@@ -14,7 +14,8 @@ concurrency:
 
 jobs:
   generate-candidate:
-    if: ${{ vars.MARKET_PROPOSAL_GENERATOR_ENABLED == 'true' }}
+    # Only run from main, so a manually dispatched run on another branch can never read these secrets.
+    if: ${{ vars.MARKET_PROPOSAL_GENERATOR_ENABLED == 'true' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
