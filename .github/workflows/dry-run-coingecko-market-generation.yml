@@ -30,4 +30,4 @@ jobs:
         env:
           MARKET_GENERATION_TEMPLATES_JSON: ${{ secrets.MARKET_GENERATION_TEMPLATES_JSON }}
           COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
-          COINGECKO_API_PLAN: ${{ vars.COINGECKO_API_PLAN }}
+          COINGECKO_API_PLAN: ${{ vars.COINGECKO_API_PLAN || 'demo' }}
