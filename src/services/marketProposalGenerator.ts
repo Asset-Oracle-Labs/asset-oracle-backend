@@ -3,6 +3,14 @@ import { marketProposalSchema, type MarketProposalInput } from "./marketValidati
 import { generateWithinNextCategory, saveMarketCandidate } from "./marketGenerationStore.js";
 import { selectProvidersForMarket } from "./marketProviderRouter.js";
 
+/**
+ * Validators have a 3-hour window after a market closes (the on-chain challenge period).
+ * The API recommendation is prepared at resolveAfterMinutes, so it must land well inside that window.
+ */
+export const MAX_RESOLUTION_DELAY_MINUTES = 90;
+/** Candidates close at a fixed time; shorter windows are often gone before a human can review them. */
+const MIN_REVIEWABLE_CLOSE_MINUTES = 180;
+
 const generationTemplateSchema = z.object({
   id: z.string().trim().min(1).max(100),
   category: z.enum(["Digital Assets", "Sports", "Economics", "RWA", "Regional"]),
@@ -31,6 +39,14 @@ const generationTemplateSchema = z.object({
   }
   if (!isSports && template.dateOffsetDays !== undefined) {
     context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "dateOffsetDays is only valid for Sports templates." });
+  }
+  if (template.resolveAfterMinutes > template.closeAfterMinutes &&
+      template.resolveAfterMinutes - template.closeAfterMinutes > MAX_RESOLUTION_DELAY_MINUTES) {
+    context.addIssue({
+      code: "custom",
+      path: ["resolveAfterMinutes"],
+      message: `resolveAfterMinutes must be at most ${MAX_RESOLUTION_DELAY_MINUTES} minutes after closeAfterMinutes. Validators have only a 3-hour window after close, and the API recommendation is prepared at the resolution time.`,
+    });
   }
 });
 
@@ -131,6 +147,13 @@ export async function generateNextMarketCandidate(): Promise<{
   invalid: number;
 }> {
   const templates = readTemplates();
+  const shortWindow = templates.filter((template) => template.closeAfterMinutes < MIN_REVIEWABLE_CLOSE_MINUTES);
+  if (shortWindow.length > 0) {
+    console.warn(
+      `Templates closing in under ${MIN_REVIEWABLE_CLOSE_MINUTES} minutes may expire before they can be reviewed, approved and published: ` +
+      shortWindow.map((template) => template.id).join(", "),
+    );
+  }
   const enabledCategories = [...new Set(templates.map((template) => template.category))];
   const { category, result } = await generateWithinNextCategory(async (category, client) => {
     const selected = templates.filter((template) => template.category === category);
