@@ -19,20 +19,27 @@ const raw = process.env.MARKET_GENERATION_TEMPLATES_JSON?.trim();
 if (!raw) throw new Error("MARKET_GENERATION_TEMPLATES_JSON is required.");
 
 const templates = parseGenerationTemplates(raw);
-if (templates.length !== expected.length) {
-  throw new Error(`Expected exactly ${expected.length} CoinGecko templates; found ${templates.length}.`);
+// One template per asset, or an above and a below template per asset.
+if (templates.length < expected.length || templates.length > expected.length * 2) {
+  throw new Error(`Expected between ${expected.length} and ${expected.length * 2} CoinGecko templates (one per asset, or an above and a below per asset); found ${templates.length}.`);
 }
 if (templates.some((template) => template.category !== "Digital Assets" || template.sourceId.trim().toLowerCase() !== "coingecko")) {
   throw new Error("Every dry-run template must use the Digital Assets category and CoinGecko provider.");
 }
 
-const byCoinId = new Map<string, (typeof templates)[number]>();
+const byCoinId = new Map<string, (typeof templates)[number][]>();
 for (const template of templates) {
   const coinId = template.query.coinId;
-  if (typeof coinId !== "string" || byCoinId.has(coinId)) {
-    throw new Error("Templates must contain unique CoinGecko query.coinId values.");
+  if (typeof coinId !== "string") {
+    throw new Error("Templates must contain a CoinGecko query.coinId value.");
   }
-  byCoinId.set(coinId, template);
+  byCoinId.set(coinId, [...(byCoinId.get(coinId) ?? []), template]);
+}
+for (const [coinId, group] of byCoinId) {
+  const comparisons = group.map((template) => template.comparison);
+  if (new Set(comparisons).size !== comparisons.length) {
+    throw new Error(`${coinId} has two templates with the same comparison; use one ABOVE and one BELOW at most.`);
+  }
 }
 for (const asset of expected) {
   if (!byCoinId.has(asset.coinId)) throw new Error(`Missing configured ${asset.symbol} template (${asset.coinId}).`);
@@ -48,7 +55,7 @@ if (!process.env.COINGECKO_API_KEY?.trim()) {
 const observationTime = new Date(Date.now() - 10 * 60_000).toISOString();
 const failures: string[] = [];
 console.log("Read-only market-generation dry run");
-console.log("Validated five Digital Assets templates; no database connection or writes are performed.");
+console.log(`Validated ${templates.length} Digital Assets templates for ${byCoinId.size} assets; no database connection or writes are performed.`);
 console.log(`Historical observation target: ${observationTime}`);
 
 for (const asset of expected) {
@@ -68,4 +75,4 @@ for (const asset of expected) {
 }
 
 if (failures.length) throw new Error(`Dry run failed for ${failures.length} asset(s).`);
-console.log("SUCCESS: all five templates passed configuration and CoinGecko historical-data checks.");
+console.log("SUCCESS: all templates passed configuration and CoinGecko historical-data checks.");
