@@ -1,0 +1,34 @@
+/** Placeholder a template uses in its question or description for the calculated target. */
+export const TARGET_PLACEHOLDER = "{{targetValue}}";
+
+function decimalPlaces(step: number): number {
+  const text = step.toFixed(8).replace(/0+$/, "");
+  return text.split(".")[1]?.length ?? 0;
+}
+
+/**
+ * Target = spot price moved by offsetPercent (negative = below), then rounded.
+ * With no rounding step the result keeps 4 significant digits.
+ */
+export function computeDynamicTarget(spotPrice: number, offsetPercent: number, rounding?: number): number {
+  if (!Number.isFinite(spotPrice) || spotPrice <= 0) throw new Error("A positive spot price is required.");
+  if (!Number.isFinite(offsetPercent) || offsetPercent <= -100) throw new Error("Invalid target offset percentage.");
+  const raw = spotPrice * (1 + offsetPercent / 100);
+  let target: number;
+  if (rounding === undefined) {
+    target = Number(raw.toPrecision(4));
+  } else {
+    if (!Number.isFinite(rounding) || rounding <= 0) throw new Error("The rounding step must be positive.");
+    target = Number((Math.round(raw / rounding) * rounding).toFixed(decimalPlaces(rounding)));
+  }
+  if (!Number.isFinite(target) || target <= 0) throw new Error("The calculated target value is not positive.");
+  return target;
+}
+
+export function formatTargetValue(value: number): string {
+  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 8 }).format(value);
+}
+
+export function applyTargetToText(text: string, value: number): string {
+  return text.replaceAll(TARGET_PLACEHOLDER, formatTargetValue(value));
+}

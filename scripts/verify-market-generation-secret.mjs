@@ -29,6 +29,8 @@ const required = new Map([
   ["ripple", "XRP"],
 ]);
 const excluded = new Set(["dogecoin", "cardano"]);
+// Validators have a 3-hour window after close, so evidence must be prepared soon after close.
+const MAX_RESOLUTION_DELAY_MINUTES = 90;
 const coinGeckoTemplates = templates.filter(
   (item) => item && typeof item === "object" &&
     typeof item.sourceId === "string" &&
@@ -59,13 +61,23 @@ for (const [coinId, ticker] of required) {
   }
 
   const item = matches[0];
+  // A target is either a fixed number or worked out from the live price when a market is generated.
+  const fixedTarget =
+    typeof item.targetValue === "number" &&
+    Number.isFinite(item.targetValue) &&
+    item.targetValue > 0;
+  const priceRelativeTarget =
+    item.targetMode === "percent_from_spot" &&
+    typeof item.targetOffsetPercent === "number" &&
+    Number.isFinite(item.targetOffsetPercent) &&
+    item.targetValue === undefined &&
+    typeof item.question === "string" &&
+    item.question.includes("{{targetValue}}");
   const valid =
     item.category === "Digital Assets" &&
     item.metric === "market_data.current_price.usd" &&
     item.comparison === "ABOVE" &&
-    typeof item.targetValue === "number" &&
-    Number.isFinite(item.targetValue) &&
-    item.targetValue > 0 &&
+    (fixedTarget || priceRelativeTarget) &&
     typeof item.currency === "string" &&
     item.currency.toUpperCase() === "USD" &&
     typeof item.query?.vsCurrency === "string" &&
@@ -80,7 +92,10 @@ for (const [coinId, ticker] of required) {
   if (!valid) {
     fail(`${ticker} (${coinId}) is present but has invalid or incomplete market settings.`);
   }
-  console.log(`PASS ${ticker}: CoinGecko ID and market settings are valid.`);
+  if (item.resolveAfterMinutes - item.closeAfterMinutes > MAX_RESOLUTION_DELAY_MINUTES) {
+    fail(`${ticker} (${coinId}) resolves more than ${MAX_RESOLUTION_DELAY_MINUTES} minutes after it closes; validators would run out of time.`);
+  }
+  console.log(`PASS ${ticker}: CoinGecko ID and market settings are valid (${priceRelativeTarget ? "price-relative target" : "fixed target"}).`);
 }
 
 console.log("PASS DOGE and ADA are absent from CoinGecko templates.");
