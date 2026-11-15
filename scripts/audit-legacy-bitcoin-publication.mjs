@@ -5,6 +5,16 @@ const CHAIN_ID = 42421;
 const MANAGER = "0xa3c11c6141689050c83f2b53f7e5892bf2fffed2";
 const PROPOSAL_ID = "5f2a6f8b-86dc-41ae-85f9-eb34bd0e4f51";
 const EXPECTED_QUESTION = "Will Bitcoin trade above 100000 USD at resolution?";
+const marketCreatedEvent = {
+  type: "event", name: "MarketCreated", anonymous: false,
+  inputs: [
+    { name: "marketId", type: "uint256", indexed: true },
+    { name: "creator", type: "address", indexed: true },
+    { name: "stablecoin", type: "uint8", indexed: false },
+    { name: "closeTime", type: "uint64", indexed: false },
+    { name: "question", type: "string", indexed: false },
+  ],
+};
 
 const chain = defineChain({
   id: CHAIN_ID,
@@ -97,8 +107,42 @@ async function main() {
   console.log(JSON.stringify(matches, null, 2));
   console.log(`Same-question records without UUID match: ${similar.length}`);
   console.log(JSON.stringify(similar, null, 2));
+
+  // Read the manager's historical MarketCreated logs in bounded ranges.
+  // Reverted transactions cannot emit persistent logs and are not discoverable here.
+  const latestBlock = await client.getBlockNumber();
+  const chunkSize = 20_000n;
+  const eventMatches = [];
+  let scannedFrom = 0n;
+  while (scannedFrom <= latestBlock) {
+    const scannedTo = scannedFrom + chunkSize - 1n > latestBlock ? latestBlock : scannedFrom + chunkSize - 1n;
+    const logs = await client.getLogs({
+      address: MANAGER,
+      event: marketCreatedEvent,
+      fromBlock: scannedFrom,
+      toBlock: scannedTo,
+    });
+    for (const log of logs) {
+      if (log.args.question === EXPECTED_QUESTION) {
+        eventMatches.push({
+          marketId: log.args.marketId?.toString(),
+          creator: log.args.creator,
+          closeTime: log.args.closeTime?.toString(),
+          transactionHash: log.transactionHash,
+          blockNumber: log.blockNumber?.toString(),
+          logIndex: log.logIndex,
+        });
+      }
+    }
+    scannedFrom = scannedTo + 1n;
+  }
+  console.log(`Historical MarketCreated events scanned through block: ${latestBlock}`);
+  console.log(`Historical exact-question creation events: ${eventMatches.length}`);
+  console.log(JSON.stringify(eventMatches, null, 2));
   if (matches.length === 0) {
-    console.log("RESULT: No currently existing market contains this proposal UUID. This does not prove that no earlier failed or reverted transaction was broadcast.");
+    console.log(eventMatches.length > 0
+      ? "RESULT: No current market contains the UUID, but a historical MarketCreated event exists for the exact Bitcoin question. Inspect the listed transaction receipt and compare its market ID before any reconciliation."
+      : "RESULT: No current market contains the UUID and no historical MarketCreated event for the exact Bitcoin question was found. This still cannot rule out an earlier reverted transaction or a transaction sent to another address.");
   } else if (matches.length === 1 && matches[0].expectedAutomatedType) {
     console.log("RESULT: One candidate on-chain market matches the proposal UUID and automated market type. Compare its remaining fields and verify its creation receipt before reconciling the database.");
   } else {

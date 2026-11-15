@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   inspect:
-    if: github.ref == 'refs/heads/audit/readonly-legacy-bitcoin-publication'
+    if: github.ref == 'refs/heads/audit/legacy-bitcoin-event-history'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
