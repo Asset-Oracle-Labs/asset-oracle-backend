@@ -25,7 +25,9 @@ const FEE_TOKEN = NETWORK.feeToken.address as Address;
 const STABLECOIN_INDEX = NETWORK.feeToken.stablecoinIndex;
 const EXPLORER = process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl;
 const WORKER_KEY = NETWORK.workerKey;
-const CHALLENGE_PERIOD_SECONDS = 3600n;
+// 3 hours: how long validators have to vote after close, and the dispute window after a result.
+// The contract accepts 1 hour to 7 days. Keep in sync with publicationVerification.ts and the frontend publisher.
+const CHALLENGE_PERIOD_SECONDS = 10800n;
 const MAX_MARKETS_PER_RUN = 500;
 const MAX_PAYOUT_BATCHES_PER_RUN = 10;
 const PAYOUT_BATCH_SIZE = 50n;
