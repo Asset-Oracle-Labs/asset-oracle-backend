@@ -25,16 +25,32 @@ const config: HardhatUserConfig = {
       url: process.env.ASSET_CHAIN_RPC_URL || "https://enugu-rpc.assetchain.org",
       chainId: 42421,
       accounts
+    },
+    // Asset Chain mainnet. Separate RPC variable so a testnet RPC override can never be reused here.
+    assetchain: {
+      url: process.env.ASSET_CHAIN_MAINNET_RPC_URL || "https://mainnet-rpc.assetchain.org",
+      chainId: 42420,
+      accounts
     }
   },
   etherscan: {
-    apiKey: { enugu: process.env.ASSET_CHAIN_EXPLORER_API_KEY || "" },
+    apiKey: {
+      enugu: process.env.ASSET_CHAIN_EXPLORER_API_KEY || "",
+      assetchain: process.env.ASSET_CHAIN_MAINNET_EXPLORER_API_KEY || ""
+    },
     customChains: [{
       network: "enugu",
       chainId: 42421,
       urls: {
         apiURL: process.env.ASSET_CHAIN_EXPLORER_API_URL || "https://scan-testnet.assetchain.org/api",
         browserURL: "https://scan-testnet.assetchain.org"
+      }
+    }, {
+      network: "assetchain",
+      chainId: 42420,
+      urls: {
+        apiURL: process.env.ASSET_CHAIN_MAINNET_EXPLORER_API_URL || "https://scan.assetchain.org/api",
+        browserURL: "https://scan.assetchain.org"
       }
     }]
   }
