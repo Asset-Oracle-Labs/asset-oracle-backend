@@ -305,6 +305,11 @@ async function main(): Promise<void> {
       // expiry guard. Expiry must never hide a market that was already broadcast.
       if (isProposalExpiredForNewPublication(proposal.closesAt)) {
         console.warn(`Skipping new publication for expired approved proposal ${proposal.id}; existing attempts were reconciled first.`);
+        // Tell the owner once per proposal. A failed alert must never affect publication or settlement.
+        await notifyOnce(
+          `expired-unpublished:${proposal.id}`,
+          `Approved market was not published because it closed before the bot could publish it: ${String(proposal.question).slice(0, 160)}. Create a new market with a later closing time if you still want it.`,
+        ).catch(() => undefined);
         continue;
       }
 
