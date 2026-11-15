@@ -29,6 +29,20 @@ The GitHub deployment workflow is manual-only, restricted to `main`, and require
 - A deployment is not authorized merely because this script exists. Compile, test, inspect the exact parameters and transaction implications, then obtain explicit approval before any on-chain deployment.
 - After deployment, set `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` only to the independently verified new address and set `AUTOMATION_WALLET_ADDRESS` to the dedicated worker wallet. Run `npm run preflight:enugu`. The read-only preflight checks chain ID, token bytecode/decimals, exact manager runtime bytecode, owner, Treasury, validator pool, USDC configuration, all three validators, both automation wallet roles, and the 1% transaction fee charged in addition to stake, a settlement fee not exceeding 10%, and a 15% validator / 85% Treasury split of the settlement fee.
 
+## Asset Chain mainnet (prepared, not deployed)
+
+Mainnet is a **separate deployment** of the same manager, configured with **USDT only** (`0x26E490d30e73c36800788DC6d6315946C4BbEa24`, Stablecoin enum `1`); USDC and cNGN stay disabled. Owner, Treasury, validator reward pool and the three validators are the same wallets as Enugu (pinned in `scripts/mainnet-config.ts`). USDT decimals are always read on-chain.
+
+The mainnet proposal fee uses `ProposalFeeEscrow.sol`, which sets `PROPOSAL_FEE = 10 * 10**decimals` from the token at deployment. `ManualProposalFeeEscrow.sol` is intentionally unchanged because `preflight:enugu` verifies the live testnet escrow byte for byte against it. Both escrows expose the same `usdc()`, `treasury()`, `PROPOSAL_FEE()` and events, so the backend verifies either with one ABI.
+
+| Step | Command | Sends transactions? |
+| --- | --- | --- |
+| Read-only checks (before and after deployment) | `npm run preflight:mainnet` | No |
+| Deploy manager | `MAINNET_DEPLOY_CONFIRM=deploy-to-asset-chain-mainnet-42420 npm run deploy:mainnet` | Yes |
+| Deploy proposal escrow | `MAINNET_DEPLOY_CONFIRM=deploy-to-asset-chain-mainnet-42420 npm run deploy:proposal-escrow:mainnet` | Yes |
+
+The deploy scripts refuse to run on any chain other than 42420 and without `MAINNET_DEPLOY_CONFIRM` set for that run. The hardhat network is `assetchain` and uses `ASSET_CHAIN_MAINNET_RPC_URL`, separate from the Enugu `ASSET_CHAIN_RPC_URL`. The review items below (audit, validator-roster rotation) still apply before real funds are involved.
+
 ## Critical review items before deployment
 
 This is an initial implementation, not audited or production-ready. Remaining review items include broader insolvency/accounting invariants, no-winner edge cases across larger participant sets, reentrancy, and role coverage. A matching evidence hash proves only that validators submitted identical bytes, not that the underlying source is truthful. Require public evidence, independent review, and a security audit before real-value deployment.
