@@ -1,53 +1,68 @@
 import { getAddress, isAddress } from "viem";
-import { ASSET_CHAIN_TESTNET_ID, ASSET_CHAIN_TESTNET_RPC_URL } from "../config/assetOracle.js";
+import { getNetworkProfile, type FeeTokenSymbol, type SubmissionNetwork } from "../config/network.js";
+import { getFeeTokenDecimals } from "./feeToken.js";
 
 /** Approved Asset Chain Enugu testnet USDC address confirmed by the project preflight. */
 export const ASSET_CHAIN_TESTNET_USDC_ADDRESS =
   getAddress("0xc33741fddEBeA854d265db6F9707900Efb0211a2");
 
 export type PaidSubmissionTokenConfig = {
+  symbol: FeeTokenSymbol;
   address: `0x${string}`;
-  decimals: 6;
+  /** null until read on-chain; a null value keeps paid submissions disabled. */
+  decimals: number | null;
 };
 
-export type PaidSubmissionTestnetConfig = {
+export type PaidSubmissionConfig = {
   enabled: boolean;
-  chainId: typeof ASSET_CHAIN_TESTNET_ID;
+  network: SubmissionNetwork;
+  chainId: number;
   rpcUrl: string;
   treasuryAddress: `0x${string}` | null;
   escrowAddress: `0x${string}` | null;
-  tokens: { USDC: PaidSubmissionTokenConfig };
+  token: PaidSubmissionTokenConfig;
   disabledReasons: string[];
 };
 
 /**
- * Testnet-only, fail-closed configuration. USDC is pinned to the project-approved
- * Asset Chain Testnet bridged-USDC address; the payment verifier also checks on-chain decimals.
+ * Fail-closed configuration for the network selected by NETWORK (default testnet).
+ * The fee token is pinned per network; the payment verifier also checks on-chain decimals.
+ * Secrets are read from network-prefixed variables, e.g.
+ * ASSET_ORACLE_TESTNET_PAID_SUBMISSION_TREASURY_ADDRESS / ASSET_ORACLE_MAINNET_PAID_SUBMISSION_TREASURY_ADDRESS.
  */
-export function getPaidSubmissionTestnetConfig(
+export function getPaidSubmissionConfig(
   env: NodeJS.ProcessEnv = process.env,
-): PaidSubmissionTestnetConfig {
-  const treasuryRaw = env.ASSET_ORACLE_TESTNET_PAID_SUBMISSION_TREASURY_ADDRESS?.trim();
+  options: { feeTokenDecimals?: number | null } = {},
+): PaidSubmissionConfig {
+  const profile = getNetworkProfile(env);
+  const prefix = profile.envPrefix;
+  const treasuryRaw = env[`ASSET_ORACLE_${prefix}_PAID_SUBMISSION_TREASURY_ADDRESS`]?.trim();
   const treasuryAddress = treasuryRaw && isAddress(treasuryRaw) ? getAddress(treasuryRaw) : null;
-  const escrowRaw = env.ASSET_ORACLE_TESTNET_PAID_SUBMISSION_ESCROW_ADDRESS?.trim();
+  const escrowRaw = env[`ASSET_ORACLE_${prefix}_PAID_SUBMISSION_ESCROW_ADDRESS`]?.trim();
   const escrowAddress = escrowRaw && isAddress(escrowRaw) ? getAddress(escrowRaw) : null;
-  const rpcUrl = env.ASSET_ORACLE_TESTNET_RPC_URL?.trim() || ASSET_CHAIN_TESTNET_RPC_URL;
+  const rpcUrl = env[`ASSET_ORACLE_${prefix}_RPC_URL`]?.trim() || profile.defaultRpcUrl;
+  const decimals = options.feeTokenDecimals !== undefined
+    ? options.feeTokenDecimals
+    : profile.feeToken.decimals ?? getFeeTokenDecimals();
+  const kind = profile.name === "mainnet" ? "Mainnet" : "Testnet";
   const disabledReasons: string[] = [];
 
-  if (env.ASSET_ORACLE_PAID_SUBMISSIONS_TESTNET_ENABLED !== "true") {
-    disabledReasons.push("Testnet paid submissions are not explicitly enabled.");
+  if (env[`ASSET_ORACLE_PAID_SUBMISSIONS_${prefix}_ENABLED`] !== "true") {
+    disabledReasons.push(`${kind} paid submissions are not explicitly enabled.`);
   }
-  if (!treasuryAddress) disabledReasons.push("Testnet paid-submission Treasury address is not configured.");
-  if (!escrowAddress) disabledReasons.push("Testnet manual proposal escrow address is not configured.");
-  if (!rpcUrl.startsWith("https://")) disabledReasons.push("Testnet RPC must use HTTPS.");
+  if (!treasuryAddress) disabledReasons.push(`${kind} paid-submission Treasury address is not configured.`);
+  if (!escrowAddress) disabledReasons.push(`${kind} manual proposal escrow address is not configured.`);
+  if (!rpcUrl.startsWith("https://")) disabledReasons.push(`${kind} RPC must use HTTPS.`);
+  if (decimals === null) disabledReasons.push(`${profile.feeToken.symbol} decimals have not been read on-chain yet.`);
 
   return {
     enabled: disabledReasons.length === 0,
-    chainId: ASSET_CHAIN_TESTNET_ID,
+    network: profile.submissionNetwork,
+    chainId: profile.chainId,
     rpcUrl,
     treasuryAddress,
     escrowAddress,
-    tokens: { USDC: { address: ASSET_CHAIN_TESTNET_USDC_ADDRESS, decimals: 6 } },
+    token: { symbol: profile.feeToken.symbol, address: getAddress(profile.feeToken.address), decimals },
     disabledReasons,
   };
 }

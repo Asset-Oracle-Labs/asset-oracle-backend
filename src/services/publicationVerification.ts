@@ -1,3 +1,5 @@
+import { NETWORK } from "../config/network.js";
+
 export type PublicationEvidence = {
   expectedChainId: number;
   actualChainId: number;
@@ -21,9 +23,9 @@ export function verifyPublicationEvidence(evidence: PublicationEvidence): string
   if (evidence.marketChallengePeriod !== 3600) {
     return "On-chain market challenge period must be exactly 3600 seconds.";
   }
-  if (evidence.expectedChainId !== 42421 || evidence.actualChainId !== 42421 ||
+  if (evidence.expectedChainId !== NETWORK.chainId || evidence.actualChainId !== NETWORK.chainId ||
       evidence.actualChainId !== evidence.expectedChainId) {
-    return "Configured RPC does not report the expected Asset Chain Enugu testnet chain ID.";
+    return `Configured RPC does not report the expected ${NETWORK.label} chain ID.`;
   }
   if (evidence.receiptStatus !== "success") {
     return "The submitted transaction did not succeed on-chain.";
@@ -38,7 +40,7 @@ export function verifyPublicationEvidence(evidence: PublicationEvidence): string
   if (
     evidence.eventMarketId !== evidence.marketId ||
     evidence.eventQuestion !== evidence.expectedQuestion ||
-    evidence.eventStablecoin !== 0 ||
+    evidence.eventStablecoin !== NETWORK.feeToken.stablecoinIndex ||
     evidence.eventCloseTime !== evidence.expectedCloseTime ||
     !evidence.eventCreator ||
     evidence.eventCreator.toLowerCase() !== evidence.authenticatedWallet.toLowerCase()
