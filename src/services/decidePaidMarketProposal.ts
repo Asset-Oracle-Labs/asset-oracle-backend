@@ -9,6 +9,12 @@ export async function decidePaidMarketProposalAtomically(input: {
     throw new Error("A valid confirmed escrow decision transaction hash is required.");
   }
 
+  // A proposal waiting for changes can be rejected (and its fee refunded) but never approved:
+  // it must be resubmitted and reviewed again first.
+  const allowedStatuses = input.decision === "REJECTED"
+    ? ["PENDING_APPROVAL", "CHANGES_REQUESTED"]
+    : ["PENDING_APPROVAL"];
+
   // Additive migration for existing installations. The unique index prevents
   // one escrow decision receipt from being attached to multiple proposals.
   await database.query("ALTER TABLE paid_market_submissions ADD COLUMN IF NOT EXISTS decision_tx_hash TEXT");
@@ -26,7 +32,7 @@ export async function decidePaidMarketProposalAtomically(input: {
       await client.query("ROLLBACK");
       return "NOT_FOUND";
     }
-    if (proposal.status !== "PENDING_APPROVAL") {
+    if (!allowedStatuses.includes(proposal.status)) {
       await client.query("ROLLBACK");
       return "CONFLICT";
     }
@@ -52,8 +58,8 @@ export async function decidePaidMarketProposalAtomically(input: {
     }
 
     const proposalUpdate = await client.query(
-      "UPDATE market_proposals SET status = $2 WHERE id = $1 AND status = 'PENDING_APPROVAL' RETURNING id",
-      [input.proposalId, input.decision],
+      "UPDATE market_proposals SET status = $2 WHERE id = $1 AND status = ANY($3::text[]) RETURNING id",
+      [input.proposalId, input.decision, allowedStatuses],
     );
     if ((proposalUpdate.rowCount ?? proposalUpdate.rows.length) !== 1) {
       await client.query("ROLLBACK");
