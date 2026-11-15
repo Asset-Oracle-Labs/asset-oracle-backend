@@ -141,19 +141,54 @@ export async function saveMarketCandidate(
   return { candidate: mapCandidate(result.rows[0]), inserted: true };
 }
 
+/**
+ * Identity of a price-relative candidate: the template definition, not the calculated question and target,
+ * which change with the price.
+ */
+export function createDynamicCandidateHash(input: {
+  category: string;
+  dynamicKey: string;
+  closeAfterMinutes: number;
+  resolveAfterMinutes: number;
+}): string {
+  return createHash("sha256").update(JSON.stringify({
+    dynamicKey: input.dynamicKey,
+    category: input.category,
+    closeAfterMinutes: input.closeAfterMinutes,
+    resolveAfterMinutes: input.resolveAfterMinutes,
+  })).digest("hex");
+}
+
+/**
+ * Which of these identities already have a live (not expired) candidate? Lets the generator skip
+ * a template without making a price lookup when today's candidate already exists.
+ */
+export async function findActiveCandidateHashes(
+  hashes: readonly string[],
+  executor?: CandidateQueryExecutor,
+): Promise<Set<string>> {
+  if (hashes.length === 0) return new Set();
+  const queryExecutor = executor ?? database as unknown as CandidateQueryExecutor;
+  const result = await queryExecutor.query(
+    `SELECT proposal_hash FROM market_generation_candidates
+      WHERE proposal_hash = ANY($1::text[]) AND status <> 'EXPIRED'`,
+    [[...hashes]],
+  );
+  return new Set(result.rows.map((row: { proposal_hash: string }) => row.proposal_hash));
+}
+
 /** Stable identity excludes runtime-generated observation, closing and resolution timestamps. */
 export function createMarketCandidateHash(
   proposal: MarketProposalInput,
   schedule: { closeAfterMinutes: number; resolveAfterMinutes: number; dynamicKey?: string },
 ): string {
   if (schedule.dynamicKey) {
-    // The question and target are calculated from the live price, so they cannot be part of the identity.
-    return createHash("sha256").update(JSON.stringify({
-      dynamicKey: schedule.dynamicKey,
+    return createDynamicCandidateHash({
       category: proposal.category,
+      dynamicKey: schedule.dynamicKey,
       closeAfterMinutes: schedule.closeAfterMinutes,
       resolveAfterMinutes: schedule.resolveAfterMinutes,
-    })).digest("hex");
+    });
   }
   const identity = {
     category: proposal.category,
