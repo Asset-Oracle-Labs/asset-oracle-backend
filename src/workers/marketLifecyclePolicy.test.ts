@@ -12,6 +12,7 @@ import {
 } from "./marketLifecyclePolicy.js";
 
 const hour = 3600n;
+const threeHours = 3n * hour;
 const sevenDays = 7n * 24n * hour;
 
 describe("market lifecycle eligibility policy", () => {
@@ -27,10 +28,21 @@ describe("market lifecycle eligibility policy", () => {
     assert.equal(isUnresolvedRefundDue(2, 100n, hour, 5000n), false);
   });
 
+  it("gives validators the full 3-hour window before unresolved refunds", () => {
+    assert.equal(isUnresolvedRefundDue(1, 100n, threeHours, 100n + threeHours - 1n), false);
+    assert.equal(isUnresolvedRefundDue(1, 100n, threeHours, 100n + threeHours), true);
+    assert.equal(isUnresolvedRefundDue(1, 100n, threeHours, 100n + hour), false);
+  });
+
   it("finalizes only validator-resolved markets after the full challenge period", () => {
     assert.equal(isMarketFinalizable(2, 100n, hour, 3699n), false);
     assert.equal(isMarketFinalizable(2, 100n, hour, 3700n), true);
     assert.equal(isMarketFinalizable(1, 100n, hour, 5000n), false);
+  });
+
+  it("finalizes only after the full 3-hour challenge period", () => {
+    assert.equal(isMarketFinalizable(2, 100n, threeHours, 100n + threeHours - 1n), false);
+    assert.equal(isMarketFinalizable(2, 100n, threeHours, 100n + threeHours), true);
   });
 
   it("refunds arbitration timeout only after seven days without leaving arbitration", () => {
