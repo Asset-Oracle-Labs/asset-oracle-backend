@@ -90,7 +90,11 @@ export async function generateWithinNextCategory<T>(
     );
     const index = Number((state.rows[0] as { next_category_index?: number } | undefined)?.next_category_index ?? 0);
     const selected = selectNextEnabledCategory(index, enabledCategories);
-    await client.query(`UPDATE market_generation_candidates SET status='EXPIRED' WHERE status='PENDING_REVIEW' AND proposal->>'closesAt' IS NOT NULL AND (proposal->>'closesAt')::timestamptz <= NOW()`);
+    // Once a candidate's market window has closed, release its identity so a recurring
+    // template can generate a fresh market. Pending, promoted and dismissed candidates
+    // all count; before this, only unreviewed candidates were released and each
+    // template produced a single market forever.
+    await client.query(`UPDATE market_generation_candidates SET status='EXPIRED' WHERE status IN ('PENDING_REVIEW', 'PROMOTED', 'DISMISSED') AND proposal->>'closesAt' IS NOT NULL AND (proposal->>'closesAt')::timestamptz <= NOW()`);
     const category = selected.category;
     const result = await work(category, client);
     await client.query(
