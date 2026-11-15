@@ -27,6 +27,8 @@ import { initializeOnchainStatsIndexer } from "./services/onchainStatsIndexer.js
 import { initializePointsStore } from "./services/pointsStore.js";
 import { initializePaidSubmissionStore } from "./services/paidSubmissionStore.js";
 import { initializeSubmissionQuoteStore } from "./services/submissionQuoteStore.js";
+import { NETWORK, assertNetworkReady, getAllowedOrigins } from "./config/network.js";
+import { loadFeeTokenDecimals } from "./services/feeToken.js";
 
 process.on("unhandledRejection", (reason) => {
   console.error("Unhandled promise rejection:", reason);
@@ -39,18 +41,8 @@ process.on("uncaughtException", (error) => {
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
-const configuredFrontendOrigins = (process.env.FRONTEND_URL || "http://localhost:5173")
-  .split(",")
-  .map((origin) => origin.trim().replace(/\/$/, ""))
-  .filter(Boolean);
-const allowedFrontendOrigins = new Set([
-  ...configuredFrontendOrigins,
-  "https://assetoracleapp.xyz",
-  "https://www.assetoracleapp.xyz",
-  "https://asset-oracle.vercel.app",
-  "https://asset-oracle.onrender.com",
-  "https://asset-oracle-bzmn.onrender.com",
-]);
+// FRONTEND_URL (comma-separated) plus the selected network's fixed allow-list.
+const allowedFrontendOrigins = getAllowedOrigins();
 
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
@@ -90,6 +82,7 @@ app.use(errorHandler);
 
 async function startServer(): Promise<void> {
   try {
+    assertNetworkReady();
     await initializeMarketStore();
     await initializeValidatorEvidenceStore();
     await initializeMarketEvidenceStore();
@@ -97,7 +90,7 @@ async function startServer(): Promise<void> {
     await database.query(`
       CREATE TABLE IF NOT EXISTS market_lifecycle_transactions (
         id BIGSERIAL PRIMARY KEY,
-        chain_id INTEGER NOT NULL CHECK (chain_id = 42421),
+        chain_id INTEGER NOT NULL CHECK (chain_id = ${NETWORK.chainId}),
         manager_address TEXT NOT NULL,
         market_id TEXT NOT NULL,
         transaction_type TEXT NOT NULL,
@@ -112,8 +105,16 @@ async function startServer(): Promise<void> {
     await initializePaidSubmissionStore();
     await initializeSubmissionQuoteStore();
 
+    try {
+      const decimals = await loadFeeTokenDecimals();
+      console.log(`${NETWORK.feeToken.symbol} fee token verified on ${NETWORK.label}: ${decimals} decimals.`);
+    } catch (error) {
+      // Paid submissions stay disabled (fail closed) until decimals are known.
+      console.error(`${NETWORK.feeToken.symbol} fee token could not be verified on-chain:`, error instanceof Error ? error.message : "Unknown error");
+    }
+
     const server = app.listen(PORT, "0.0.0.0", () => {
-      console.log(`Asset Oracle API listening on port ${PORT}`);
+      console.log(`Asset Oracle API listening on port ${PORT} (${NETWORK.label}, chain ${NETWORK.chainId})`);
       console.log("Market proposal database initialized");
     });
     server.keepAliveTimeout = 65_000;

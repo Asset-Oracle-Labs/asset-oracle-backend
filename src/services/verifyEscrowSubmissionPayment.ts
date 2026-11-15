@@ -1,4 +1,5 @@
 import { createPublicClient, getAddress, http, parseEventLogs, type PublicClient } from "viem";
+import { proposalFeeAtomic } from "../config/network.js";
 import type { SubmissionQuote } from "./paidSubmissionQuote.js";
 
 const metadataAbi = [{ type: "function", name: "decimals", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "uint8" }] }] as const;
@@ -30,7 +31,7 @@ export type VerifiedEscrowPayment = {
   proposalIdHash: `0x${string}`;
 };
 
-/** Verifies both the escrow's proposal-specific event and the underlying exact USDC transfer. */
+/** Verifies both the escrow's proposal-specific event and the underlying exact fee-token transfer. */
 export async function verifyEscrowSubmissionPayment(input: {
   rpcUrl: string;
   expectedChainId: number;
@@ -55,9 +56,10 @@ export async function verifyEscrowSubmissionPayment(input: {
   const client = clientOverride ?? createPublicClient({ transport: http(input.rpcUrl) });
   if (await client.getChainId() !== input.expectedChainId) throw new Error("Configured RPC is connected to the wrong chain.");
   const [tokenCode, escrowCode] = await Promise.all([client.getCode({ address: token }), client.getCode({ address: escrow })]);
-  if (!tokenCode || tokenCode === "0x" || !escrowCode || escrowCode === "0x") throw new Error("USDC token or proposal escrow has no deployed contract code.");
+  if (!tokenCode || tokenCode === "0x" || !escrowCode || escrowCode === "0x") throw new Error(`${input.quote.token} token or proposal escrow has no deployed contract code.`);
   const decimals = await client.readContract({ address: token, abi: metadataAbi, functionName: "decimals" });
-  if (Number(decimals) !== input.quote.tokenDecimals || Number(decimals) !== 6) throw new Error("On-chain USDC decimals do not match the stored six-decimal quote.");
+  if (Number(decimals) !== input.quote.tokenDecimals) throw new Error(`On-chain ${input.quote.token} decimals do not match the stored quote.`);
+  if (input.quote.amountAtomic !== proposalFeeAtomic(Number(decimals)).toString()) throw new Error(`Stored quote amount is not the exact 10 ${input.quote.token} proposal fee.`);
 
   const hash = input.transactionHash as `0x${string}`;
   const [receipt, transaction] = await Promise.all([client.getTransactionReceipt({ hash }), client.getTransaction({ hash })]);
@@ -93,7 +95,7 @@ export async function verifyEscrowSubmissionPayment(input: {
     event.args.to?.toLowerCase() === escrow.toLowerCase() &&
     event.args.value?.toString() === input.quote.amountAtomic,
   );
-  if (!transfer) throw new Error("No exact USDC transfer from the payer to the proposal escrow was found.");
+  if (!transfer) throw new Error(`No exact ${input.quote.token} transfer from the payer to the proposal escrow was found.`);
 
   return {
     transactionHash: hash,
