@@ -211,7 +211,11 @@ async function main(): Promise<void> {
 
     // Publish only proposals already explicitly approved by the admin. The proposal UUID
     // is embedded in resolutionRules so a retry can reconcile an on-chain success safely.
+    // A proposal that cannot be published safely is reported and skipped; it must never
+    // stop the settlement loop below, which closes, finalizes and pays out other markets.
+    let publicationFailures = 0;
     for (const proposal of proposals.filter((item) => item.status === "APPROVED" && !item.onchainTxHash && !item.onchainMarketId)) {
+      try {
       const closeTime = BigInt(Math.floor(Date.parse(proposal.closesAt) / 1000));
       const rules = JSON.stringify({
         ...proposal.resolutionRule,
@@ -355,6 +359,10 @@ async function main(): Promise<void> {
         marketId: created.args.marketId.toString(),
       });
       console.log(`Published approved proposal ${proposal.id} as market ${created.args.marketId}: ${EXPLORER}/tx/${hash}`);
+      } catch (error) {
+        publicationFailures++;
+        console.error(`Publication for proposal ${proposal.id} needs attention; continuing so other markets can still be settled:`, error instanceof Error ? error.message : "Unknown error");
+      }
     }
 
     // Settlement automation never chooses an outcome. The 2-of-3 human validator
@@ -443,6 +451,12 @@ async function main(): Promise<void> {
         "UPDATE market_lifecycle_worker_state SET next_market_id = $2, updated_at = NOW() WHERE worker_key = $1",
         [WORKER_KEY, nextMarketId],
       );
+    }
+    // Fail the run only after settlement has finished, so GitHub Actions alerts you
+    // about the stuck proposal without ever blocking other markets.
+    if (publicationFailures > 0) {
+      console.error(`${publicationFailures} approved proposal(s) could not be published and need manual review. Settlement of other markets still ran.`);
+      process.exitCode = 1;
     }
   } finally {
     await lockClient.query("SELECT pg_advisory_unlock($1)", [42421001]).catch(() => undefined);
