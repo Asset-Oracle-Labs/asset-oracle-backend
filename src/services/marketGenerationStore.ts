@@ -117,10 +117,16 @@ export async function saveMarketCandidate(
     proposal: MarketProposalInput;
     closeAfterMinutes: number;
     resolveAfterMinutes: number;
+    /** Set for price-relative templates: identifies the template, since the question text changes with the price. */
+    dynamicKey?: string;
   },
   executor?: CandidateQueryExecutor,
 ): Promise<{ candidate: MarketCandidate | null; inserted: boolean }> {
-  const hash = createMarketCandidateHash(input.proposal, { closeAfterMinutes: input.closeAfterMinutes, resolveAfterMinutes: input.resolveAfterMinutes });
+  const hash = createMarketCandidateHash(input.proposal, {
+    closeAfterMinutes: input.closeAfterMinutes,
+    resolveAfterMinutes: input.resolveAfterMinutes,
+    ...(input.dynamicKey ? { dynamicKey: input.dynamicKey } : {}),
+  });
   const id = randomUUID();
   const queryExecutor = executor ?? database as unknown as CandidateQueryExecutor;
   const result = await queryExecutor.query(
@@ -136,7 +142,19 @@ export async function saveMarketCandidate(
 }
 
 /** Stable identity excludes runtime-generated observation, closing and resolution timestamps. */
-export function createMarketCandidateHash(proposal: MarketProposalInput, schedule: { closeAfterMinutes: number; resolveAfterMinutes: number }): string {
+export function createMarketCandidateHash(
+  proposal: MarketProposalInput,
+  schedule: { closeAfterMinutes: number; resolveAfterMinutes: number; dynamicKey?: string },
+): string {
+  if (schedule.dynamicKey) {
+    // The question and target are calculated from the live price, so they cannot be part of the identity.
+    return createHash("sha256").update(JSON.stringify({
+      dynamicKey: schedule.dynamicKey,
+      category: proposal.category,
+      closeAfterMinutes: schedule.closeAfterMinutes,
+      resolveAfterMinutes: schedule.resolveAfterMinutes,
+    })).digest("hex");
+  }
   const identity = {
     category: proposal.category,
     question: proposal.question.trim(),
