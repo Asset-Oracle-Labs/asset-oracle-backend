@@ -1,14 +1,22 @@
 import { strict as assert } from "node:assert";
 import test, { after, before } from "node:test";
 import type { Request, Response } from "express";
-import { ownerOnlyActionGuard } from "./ownerOnlyActions.js";
 
 const OWNER = "0x1111111111111111111111111111111111111111";
 const MARKET_MAKER = "0x2222222222222222222222222222222222222222";
 const ID = "11111111-1111-4111-8111-111111111111";
 const originalOwner = process.env.ADMIN_WALLET_ADDRESS;
 
-before(() => { process.env.ADMIN_WALLET_ADDRESS = OWNER; });
+let ownerOnlyActionGuard: typeof import("./ownerOnlyActions.js").ownerOnlyActionGuard;
+
+before(async () => {
+  // ownerOnlyActions imports walletAuth, which initializes the database module.
+  // These tests only exercise the middleware and never connect to PostgreSQL.
+  process.env.DATABASE_URL ??= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
+  process.env.ADMIN_WALLET_ADDRESS = OWNER;
+  ({ ownerOnlyActionGuard } = await import("./ownerOnlyActions.js"));
+});
+
 after(() => {
   if (originalOwner === undefined) delete process.env.ADMIN_WALLET_ADDRESS;
   else process.env.ADMIN_WALLET_ADDRESS = originalOwner;
