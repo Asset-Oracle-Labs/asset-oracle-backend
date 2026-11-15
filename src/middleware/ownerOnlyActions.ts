@@ -6,17 +6,12 @@ const ID = "[0-9a-fA-F-]{36}";
 
 type Rule = { pattern: RegExp; applies: (body: unknown) => boolean; action: string };
 
-function statusOf(body: unknown): unknown {
-  return body && typeof body === "object" ? (body as { status?: unknown }).status : undefined;
-}
-
 /**
- * Approving a market is what makes the lifecycle bot publish it, so approval and the manual
- * publish step are owner-only. Market makers can still review, promote, reject and request changes.
+ * Approval, rejection and requesting changes are open to the owner AND market makers.
+ * Only the manual "Publish to testnet" step (recording an on-chain publication) is owner-only;
+ * the lifecycle bot publishes approved markets automatically and the owner is the backup.
  */
 const RULES: Rule[] = [
-  { pattern: new RegExp(`^/automated/${ID}/decision/session$`), applies: (body) => statusOf(body) === "APPROVED", action: "approve a market" },
-  { pattern: new RegExp(`^/admin/proposals/${ID}/decision/session$`), applies: (body) => statusOf(body) === "APPROVED", action: "approve a market" },
   { pattern: new RegExp(`^/admin/proposals/${ID}/publish(/session)?$`), applies: () => true, action: "publish a market" },
 ];
 
