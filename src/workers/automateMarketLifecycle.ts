@@ -21,6 +21,7 @@ import { NETWORK, getRpcUrl } from "../config/network.js";
 import { loadFeeTokenDecimals } from "../services/feeToken.js";
 import { createMarketPublicationAttempt, getLatestMarketPublicationAttempt, initializeMarketStore, listMarketProposals, listAutomatedMarketProposals, recordOnchainPublication, seedLegacyMarketPublicationAttempts, updateMarketPublicationAttempt } from "../services/marketStore.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
+import { processExpiredChangeRequests } from "../services/proposalChangeExpiry.js";
 import {
   buildFinalizedMessage,
   buildPublicationFailureMessage,
@@ -484,6 +485,18 @@ async function main(): Promise<void> {
         [WORKER_KEY, nextMarketId],
       );
     }
+
+    // Close proposals whose change request was not answered in time, refunding any escrowed fee.
+    // This must never stop settlement, so every failure is contained here.
+    try {
+      const expiry = await processExpiredChangeRequests({ publicClient, walletClient, account: account.address });
+      if (expiry.closedFree + expiry.refunded + expiry.skipped + expiry.failed > 0) {
+        console.log(`Expired change requests: ${expiry.closedFree} closed, ${expiry.refunded} refunded, ${expiry.skipped} left for a reviewer, ${expiry.failed} failed.`);
+      }
+    } catch (error) {
+      console.error("Could not process expired proposal change requests:", error instanceof Error ? error.message : "Unknown error");
+    }
+
     // Fail the run only after settlement has finished, so GitHub Actions alerts you
     // about the stuck proposal without ever blocking other markets.
     if (publicationFailures > 0) {
