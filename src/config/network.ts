@@ -89,6 +89,8 @@ export const NETWORK_PROFILES: Readonly<Record<NetworkName, NetworkProfile>> = {
     // Set ASSET_ORACLE_INDEXER_START_BLOCK to the mainnet manager deployment block.
     defaultStatsIndexerStartBlock: null,
     corsOrigins: [
+      // The mainnet app lives on its own subdomain; the main domain and www stay allowed.
+      "https://app.assetoracleapp.xyz",
       "https://assetoracleapp.xyz",
       "https://www.assetoracleapp.xyz",
     ],
