@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { database } from "../config/database.js";
+import { NETWORK } from "../config/network.js";
 import { keccak256, toBytes } from "viem";
 import type { StoredMarketEvidence } from "./marketEvidenceStore.js";
 import { evaluateResolutionRule, isHistoricalObservationAligned, type ResolutionComparison } from "./marketResolutionValidation.js";
@@ -124,7 +125,7 @@ export async function saveResolutionRecommendation(input: {
         SELECT 1
         FROM validator_source_links v
         INNER JOIN market_proposals p ON p.id = $1
-        WHERE v.chain_id = 42421
+        WHERE v.chain_id = ${NETWORK.chainId}
           AND lower(v.manager_address) = lower(p.onchain_manager_address)
           AND v.market_id = p.onchain_market_id
         LIMIT 1
