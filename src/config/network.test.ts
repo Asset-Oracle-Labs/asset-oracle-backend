@@ -56,12 +56,15 @@ test("CORS allow-list comes from the selected network", () => {
 
   const mainnet = getAllowedOrigins({ FRONTEND_URL: "https://staging.example/" }, NETWORK_PROFILES.mainnet);
   assert.deepEqual([...mainnet].sort(), [
+    "https://app.assetoracleapp.xyz",
     "https://assetoracleapp.xyz",
     "https://staging.example",
     "https://www.assetoracleapp.xyz",
   ]);
   assert.ok(!mainnet.has("https://testnet.assetoracleapp.xyz"));
   assert.ok(!mainnet.has("https://asset-oracle-bzmn.onrender.com"));
+  // The mainnet app subdomain must never be allowed on the testnet API.
+  assert.ok(!testnet.has("https://app.assetoracleapp.xyz"));
 });
 
 test("RPC and confirmations are read per network", () => {
