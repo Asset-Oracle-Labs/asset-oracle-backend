@@ -4,10 +4,12 @@ import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
 import type { MarketProposalInput } from "./marketValidation.js";
 
+export type ProposalStatus = "PENDING_APPROVAL" | "CHANGES_REQUESTED" | "APPROVED" | "REJECTED";
+
 export type StoredMarketProposal = MarketProposalInput & {
   id: string;
   walletAddress?: string | null;
-  status: "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
+  status: ProposalStatus;
   submittedAt: string;
   onchainMarketId?: string | null;
   onchainTxHash?: string | null;
@@ -15,6 +17,10 @@ export type StoredMarketProposal = MarketProposalInput & {
   onchainChainId?: number | null;
   origin: "MANUAL" | "AUTOMATED";
   visibility: "PRIVATE" | "PUBLIC";
+  /** The reviewer's reason when changes were requested or the proposal was rejected. Not included in public listings. */
+  reviewNote?: string | null;
+  /** When a reviewer asked for changes. The proposer has a limited time from this moment to resubmit. */
+  changesRequestedAt?: string | null;
 };
 
 type MarketProposalRow = {
@@ -35,6 +41,8 @@ type MarketProposalRow = {
   onchain_chain_id?: number | null;
   origin?: "MANUAL" | "AUTOMATED";
   visibility?: "PRIVATE" | "PUBLIC";
+  review_note?: string | null;
+  changes_requested_at?: string | Date | null;
 };
 
 function normalizeMarketCategory(category: string): MarketProposalInput["category"] {
@@ -43,7 +51,8 @@ function normalizeMarketCategory(category: string): MarketProposalInput["categor
   throw new Error(`Unsupported stored market category: ${category}`);
 }
 
-function mapProposal(row: MarketProposalRow): StoredMarketProposal {
+function mapProposal(row: MarketProposalRow, options: { includeReview?: boolean } = {}): StoredMarketProposal {
+  const includeReview = options.includeReview ?? true;
   return {
     id: row.id,
     walletAddress: row.walletAddress,
@@ -65,6 +74,12 @@ function mapProposal(row: MarketProposalRow): StoredMarketProposal {
     onchainChainId: row.onchain_chain_id ?? null,
     origin: row.origin ?? "MANUAL",
     visibility: row.visibility ?? "PRIVATE",
+    ...(includeReview
+      ? {
+          reviewNote: row.review_note ?? null,
+          changesRequestedAt: row.changes_requested_at ? new Date(row.changes_requested_at).toISOString() : null,
+        }
+      : {}),
   };
 }
 
@@ -122,6 +137,19 @@ export async function initializeMarketStore(): Promise<void> {
       ADD COLUMN IF NOT EXISTS onchain_tx_hash TEXT,
       ADD COLUMN IF NOT EXISTS onchain_manager_address TEXT,
       ADD COLUMN IF NOT EXISTS onchain_chain_id INTEGER
+  `);
+  // Review workflow: a reviewer can send a proposal back with a reason (CHANGES_REQUESTED).
+  await database.query(`
+    ALTER TABLE market_proposals
+      ADD COLUMN IF NOT EXISTS review_note TEXT,
+      ADD COLUMN IF NOT EXISTS changes_requested_at TIMESTAMPTZ
+  `);
+  await database.query(`
+    ALTER TABLE market_proposals DROP CONSTRAINT IF EXISTS market_proposals_status_check
+  `);
+  await database.query(`
+    ALTER TABLE market_proposals ADD CONSTRAINT market_proposals_status_check
+      CHECK (status IN ('PENDING_APPROVAL', 'CHANGES_REQUESTED', 'APPROVED', 'REJECTED'))
   `);
   // Fail closed on startup: stored metadata alone is not proof of a valid on-chain
   // publication. Public visibility is set only by the publication route after it
@@ -208,7 +236,7 @@ export async function createAutomatedMarketProposal(input: MarketProposalInput, 
   return mapProposal(result.rows[0]);
 }
 
-/** Any one owner or configured market maker may decide an automated API market. */
+/** Approval of an automated API market is owner-only (enforced by the owner-only guard); rejection is open to market makers. */
 export async function decideAutomatedMarketProposal(
   id: string,
   decision: "APPROVED" | "REJECTED",
@@ -233,7 +261,7 @@ export async function listAutomatedMarketProposals(): Promise<StoredMarketPropos
       WHERE origin = 'AUTOMATED' AND visibility = 'PRIVATE'
       ORDER BY "submittedAt" DESC`,
   );
-  return result.rows.map(mapProposal);
+  return result.rows.map((row) => mapProposal(row));
 }
 
 export async function updateOwnedMarketProposal(
@@ -272,12 +300,131 @@ export async function updateOwnedMarketProposal(
   return result.rows[0] ? mapProposal(result.rows[0]) : undefined;
 }
 
+/**
+ * A reviewer sends a pending proposal back to its proposer with a reason. For a paid proposal the
+ * fee stays in escrow. The proposer then has a limited time to resubmit (see resubmitProposalAfterChanges).
+ */
+export async function requestProposalChanges(
+  id: string,
+  note: string,
+): Promise<StoredMarketProposal | undefined> {
+  const result = await database.query<MarketProposalRow>(
+    `UPDATE market_proposals
+        SET status = 'CHANGES_REQUESTED',
+            review_note = $2,
+            changes_requested_at = NOW(),
+            visibility = 'PRIVATE'
+      WHERE id = $1
+        AND origin = 'MANUAL'
+        AND status = 'PENDING_APPROVAL'
+        AND onchain_tx_hash IS NULL
+        AND onchain_market_id IS NULL
+      RETURNING *`,
+    [id, note],
+  );
+  return result.rows[0] ? mapProposal(result.rows[0]) : undefined;
+}
+
+/**
+ * The proposer's edit after a change request. It succeeds only for the wallet that submitted the
+ * proposal, only while it is waiting for changes, and only inside the allowed time window, so a
+ * paid proposal can never be edited after approval or rejection, or after the window has closed.
+ */
+export async function resubmitProposalAfterChanges(
+  id: string,
+  walletAddress: string,
+  input: MarketProposalInput,
+  windowMs: number,
+): Promise<StoredMarketProposal | undefined> {
+  const result = await database.query<MarketProposalRow>(
+    `UPDATE market_proposals
+     SET question = $3,
+         description = $4,
+         category = $5,
+         sport = $6,
+         "closesAt" = $7,
+         "resolvesAt" = $8,
+         "resolutionRule" = $9,
+         status = 'PENDING_APPROVAL',
+         "submittedAt" = NOW()
+     WHERE id = $1
+       AND origin = 'MANUAL'
+       AND lower("walletAddress") = lower($2)
+       AND status = 'CHANGES_REQUESTED'
+       AND changes_requested_at > NOW() - ($10::double precision * INTERVAL '1 millisecond')
+       AND onchain_tx_hash IS NULL
+       AND onchain_market_id IS NULL
+     RETURNING *`,
+    [
+      id,
+      walletAddress,
+      input.question,
+      input.description,
+      input.category,
+      input.sport ?? null,
+      input.closesAt,
+      input.resolvesAt,
+      JSON.stringify(input.resolutionRule),
+      windowMs,
+    ],
+  );
+  return result.rows[0] ? mapProposal(result.rows[0]) : undefined;
+}
+
+/** Attach a reviewer's reason to a rejected proposal (or one waiting for changes). */
+export async function setProposalReviewNote(
+  id: string,
+  note: string,
+): Promise<StoredMarketProposal | undefined> {
+  const result = await database.query<MarketProposalRow>(
+    `UPDATE market_proposals
+        SET review_note = $2
+      WHERE id = $1
+        AND status IN ('REJECTED', 'CHANGES_REQUESTED')
+      RETURNING *`,
+    [id, note],
+  );
+  return result.rows[0] ? mapProposal(result.rows[0]) : undefined;
+}
+
+/** Change requests that were not answered within the window. Oldest first, a small batch at a time. */
+export async function listExpiredChangeRequests(windowMs: number, limit = 20): Promise<StoredMarketProposal[]> {
+  const result = await database.query<MarketProposalRow>(
+    `SELECT * FROM market_proposals
+      WHERE origin = 'MANUAL'
+        AND status = 'CHANGES_REQUESTED'
+        AND changes_requested_at <= NOW() - ($1::double precision * INTERVAL '1 millisecond')
+      ORDER BY changes_requested_at ASC
+      LIMIT $2`,
+    [windowMs, Math.max(1, Math.min(100, Math.floor(limit)))],
+  );
+  return result.rows.map((row) => mapProposal(row));
+}
+
+/** Close an unanswered change request that has no escrowed fee (a market maker's own proposal). */
+export async function closeExpiredChangeRequest(
+  id: string,
+  note: string,
+): Promise<StoredMarketProposal | undefined> {
+  const result = await database.query<MarketProposalRow>(
+    `UPDATE market_proposals
+        SET status = 'REJECTED',
+            review_note = $2,
+            visibility = 'PRIVATE'
+      WHERE id = $1
+        AND status = 'CHANGES_REQUESTED'
+      RETURNING *`,
+    [id, note],
+  );
+  return result.rows[0] ? mapProposal(result.rows[0]) : undefined;
+}
+
 export async function listMarketProposals(): Promise<StoredMarketProposal[]> {
   const result = await database.query<MarketProposalRow>(
     `SELECT * FROM market_proposals WHERE origin = 'MANUAL' ORDER BY "submittedAt" DESC`,
   );
 
-  return result.rows.map(mapProposal);
+  return result.rows.map((row) => mapProposal(row));
 }
 
 /** Approved proposals of either origin, exposed only to the owner for evidence collection. */
@@ -288,7 +435,7 @@ export async function listApprovedMarketProposalsForEvidence(): Promise<StoredMa
       ORDER BY "submittedAt" DESC`,
   );
 
-  return result.rows.map(mapProposal);
+  return result.rows.map((row) => mapProposal(row));
 }
 
 export async function getMarketProposal(
@@ -314,7 +461,8 @@ export async function getMarketProposal(
      ORDER BY "submittedAt" DESC`,
   );
 
-  return result.rows.map(mapProposal);
+  // Public listings never carry a reviewer's private note.
+  return result.rows.map((row) => mapProposal(row, { includeReview: false }));
 }
 
 export async function recordOnchainPublication(input: {
@@ -386,7 +534,7 @@ export async function listMarketProposalsByWallet(
     [walletAddress.toLowerCase()],
   );
 
-  return result.rows.map(mapProposal);
+  return result.rows.map((row) => mapProposal(row));
 }
 
 export async function updateMarketProposalStatus(
