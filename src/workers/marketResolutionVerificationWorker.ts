@@ -10,11 +10,15 @@ import {
   initializeMarketResolutionVerificationStore,
   saveResolutionRecommendation,
 } from "../services/marketResolutionVerification.js";
+import { notifyOnce } from "../services/telegramNotifier.js";
+import { buildRecommendationMessage } from "../services/notificationMessages.js";
 
 const LOCK_ID = 4242183;
 const MAX_MARKETS_PER_RUN = Math.max(1, Math.min(50, Number(process.env.MARKET_RESOLUTION_MAX_PER_RUN) || 10));
 const MAX_EVIDENCE_AGE_MS = Math.max(60_000, Number(process.env.MARKET_RESOLUTION_MAX_EVIDENCE_AGE_MS) || 15 * 60_000);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+// Validators have 3 hours after a market closes (the on-chain challenge period of new markets) to vote.
+const VALIDATOR_WINDOW_MS = 3 * 60 * 60 * 1000;
 
 function requestedMarketIds(): Set<string> | null {
   const raw = process.env.MARKET_RESOLUTION_MARKET_IDS?.trim();
@@ -118,6 +122,17 @@ async function main(): Promise<void> {
           `provider=${recommendation.provider}, value=${recommendation.observedValue}, evidence=${recommendation.evidenceHash}. ` +
           "Human validators must independently vote; this worker never submits votes or finalizes markets.",
         );
+        // Tell the validator group, once per market. A failed alert never affects the recommendation.
+        await notifyOnce(`recommendation:${market.id}`, buildRecommendationMessage({
+          marketId: market.onchainMarketId ?? "?",
+          question: market.question,
+          outcome: recommendation.proposedOutcome,
+          provider: recommendation.provider,
+          observedValue: recommendation.observedValue,
+          targetValue: market.resolutionRule.targetValue,
+          comparison: market.resolutionRule.comparison,
+          deadlineMs: Date.parse(market.closesAt) + VALIDATOR_WINDOW_MS,
+        }));
       } catch (error) {
         if (error instanceof ProviderRateLimitError) {
           await setMarketDataProviderCooldown(provider, 30, error.message);
