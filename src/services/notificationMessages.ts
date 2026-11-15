@@ -14,7 +14,7 @@ export function formatLagosTime(ms: number): string {
     month: "short",
     hour: "2-digit",
     minute: "2-digit",
-    hour12: false,
+    hourCycle: "h23",
   }).format(new Date(ms));
   return `${text} (Lagos time)`;
 }
