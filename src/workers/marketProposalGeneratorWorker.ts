@@ -3,7 +3,9 @@ import { database } from "../config/database.js";
 import { initializeMarketGenerationStore } from "../services/marketGenerationStore.js";
 import { generateNextMarketCandidate } from "../services/marketProposalGenerator.js";
 
-const LOCK_ID = 4242183;
+// Must be unique per worker: evidence = 4242182, resolution verification = 4242183,
+// lifecycle = 42421001. Sharing an ID makes one worker silently skip its run.
+const LOCK_ID = 4242184;
 
 async function main(): Promise<void> {
   if (process.env.MARKET_PROPOSAL_GENERATOR_ENABLED !== "true") {
