@@ -25,7 +25,8 @@ import {
 } from "../services/walletAuth.js";
 import { verifyPublicationEvidence } from "../services/publicationVerification.js";
 import { createPaidSubmissionQuote } from "../services/paidSubmissionQuote.js";
-import { getPaidSubmissionTestnetConfig } from "../services/paidSubmissionConfig.js";
+import { getPaidSubmissionConfig } from "../services/paidSubmissionConfig.js";
+import { NETWORK, getPaymentConfirmations, getRpcUrl, proposalFeeAtomic } from "../config/network.js";
 import { persistSubmissionQuote } from "../services/submissionQuoteStore.js";
 import { decideMarketProposalAtomically, markPaidSubmissionPublishedForProposal } from "../services/paidSubmissionStore.js";
 import { decidePaidMarketProposalAtomically } from "../services/decidePaidMarketProposal.js";
@@ -192,22 +193,23 @@ marketsRouter.post("/admin/proposals/:id/escrow-context/session", async (req, re
     if (paidEscrow.status !== "PAID_PENDING_REVIEW") {
       return res.status(409).json({ error: "Paid proposal is not awaiting an escrow decision.", status: paidEscrow.status });
     }
-    const config = getPaidSubmissionTestnetConfig();
+    const config = getPaidSubmissionConfig();
     const adminAddress = process.env.ADMIN_WALLET_ADDRESS?.trim();
     if (!config.enabled || !config.escrowAddress || !config.treasuryAddress || !adminAddress || !isAddress(adminAddress)) {
       return res.status(503).json({ error: "Proposal escrow is not fully configured.", disabledReasons: config.disabledReasons });
     }
     await verifyPaidProposalEscrowConfig({
       rpcUrl: config.rpcUrl, chainId: config.chainId, escrowAddress: config.escrowAddress,
-      usdcAddress: config.tokens.USDC.address, treasuryAddress: config.treasuryAddress, adminAddress, reviewerAddress: address,
+      usdcAddress: config.token.address, treasuryAddress: config.treasuryAddress, adminAddress, reviewerAddress: address,
     });
     return res.status(200).json({
       requiresEscrow: true,
       escrowAddress: config.escrowAddress,
       proposalIdHash: paidEscrow.proposalIdHash,
       payer: paidEscrow.payer,
-      amountAtomic: "10000000",
-      tokenAddress: config.tokens.USDC.address,
+      amountAtomic: proposalFeeAtomic(config.token.decimals!).toString(),
+      tokenAddress: config.token.address,
+      tokenSymbol: config.token.symbol,
       treasuryAddress: config.treasuryAddress,
     });
   } catch (error) { return next(error); }
@@ -230,8 +232,8 @@ marketsRouter.post("/admin/proposals/:id/decision/session", async (req, res, nex
     if (paidEscrow) {
       if (paidEscrow.status !== "PAID_PENDING_REVIEW") return res.status(409).json({ error: "Paid proposal is not awaiting an admin decision.", status: paidEscrow.status });
       if (!transactionHash) return res.status(400).json({ error: "A confirmed escrow decision transaction hash is required for paid proposals." });
-      const config = getPaidSubmissionTestnetConfig();
-      const confirmations = Number(process.env.ASSET_ORACLE_TESTNET_PAYMENT_CONFIRMATIONS || "2");
+      const config = getPaidSubmissionConfig();
+      const confirmations = getPaymentConfirmations();
       if (!config.enabled || !config.escrowAddress || !Number.isSafeInteger(confirmations) || confirmations < 1) {
         return res.status(503).json({ error: "Paid proposal decisions are disabled until escrow configuration is verified.", disabledReasons: config.disabledReasons });
       }
@@ -241,13 +243,14 @@ marketsRouter.post("/admin/proposals/:id/decision/session", async (req, res, nex
       }
       await verifyPaidProposalEscrowConfig({
         rpcUrl: config.rpcUrl, chainId: config.chainId, escrowAddress: config.escrowAddress,
-        usdcAddress: config.tokens.USDC.address, treasuryAddress: config.treasuryAddress, adminAddress, reviewerAddress: address,
+        usdcAddress: config.token.address, treasuryAddress: config.treasuryAddress, adminAddress, reviewerAddress: address,
       });
       await verifyEscrowDecision({
         rpcUrl: config.rpcUrl, expectedChainId: config.chainId, minimumConfirmations: confirmations,
         transactionHash, authenticatedReviewer: address, escrowAddress: config.escrowAddress,
         proposalIdHash: paidEscrow.proposalIdHash, expectedPayer: paidEscrow.payer,
         expectedTreasury: config.treasuryAddress!, decision: status,
+        expectedAmountAtomic: proposalFeeAtomic(config.token.decimals!),
       });
     }
 
@@ -327,11 +330,11 @@ marketsRouter.post("/auth/role", async (req, res, next) => {
   }
 });
 
-// Paid-submission quote endpoint. Testnet only; USDC is the sole accepted fee token.
+// Paid-submission quote endpoint. The network's fee token (USDC on testnet, USDT on mainnet) is the sole accepted token.
 marketsRouter.post("/paid-submissions/quote", async (req, res, next) => {
   try {
     const parsed = z.object({
-      token: z.literal("USDC"),
+      token: z.enum(["USDC", "USDT"]),
       walletAuth: walletAuthSchema,
     }).safeParse(req.body);
     if (!parsed.success) {
@@ -349,11 +352,11 @@ marketsRouter.post("/paid-submissions/quote", async (req, res, next) => {
     if (isMarketCreatorWallet(walletAuth.address)) {
       return res.status(403).json({ error: "Market makers submit proposals for free and do not need a paid submission quote." });
     }
-    const config = getPaidSubmissionTestnetConfig();
+    const config = getPaidSubmissionConfig();
     if (!config.enabled) {
       return res.status(503).json({
-        error: "Testnet USDC proposal payments are not enabled until the testnet USDC contract and treasury are verified.",
-        network: "TESTNET",
+        error: `${config.token.symbol} proposal payments are not enabled until the ${config.token.symbol} contract and treasury are verified.`,
+        network: config.network,
         chainId: config.chainId,
         disabledReasons: config.disabledReasons,
       });
@@ -364,8 +367,11 @@ marketsRouter.post("/paid-submissions/quote", async (req, res, next) => {
     }
     await verifyPaidProposalEscrowConfig({
       rpcUrl: config.rpcUrl, chainId: config.chainId, escrowAddress: config.escrowAddress,
-      usdcAddress: config.tokens.USDC.address, treasuryAddress: config.treasuryAddress, adminAddress,
+      usdcAddress: config.token.address, treasuryAddress: config.treasuryAddress, adminAddress,
     });
+    if (token !== config.token.symbol) {
+      return res.status(400).json({ error: `Only ${config.token.symbol} is accepted for proposal fees on ${NETWORK.label}.` });
+    }
     const quote = createPaidSubmissionQuote({ token, config });
     const quoteId = await persistSubmissionQuote({ walletAddress: walletAuth.address, quote });
     return res.status(201).json({
@@ -570,7 +576,7 @@ marketsRouter.post("/automated/:id/decision/session", async (req, res, next) => 
     }
     return res.status(200).json({
       message: status === "APPROVED"
-        ? "Automated market approved. It will become public after confirmed testnet publication."
+        ? `Automated market approved. It will become public after confirmed ${NETWORK.name === "testnet" ? "testnet" : "on-chain"} publication.`
         : "Automated market rejected and kept private.",
       proposal,
     });
@@ -583,11 +589,11 @@ marketsRouter.get("/public", async (_req, res, next) => {
   try {
     // The store applies a hard 100-row cap to keep this public query bounded.
     const markets = await listPublishedMarkets();
-    const rpcUrl = process.env.ASSET_CHAIN_RPC_URL?.trim() || "https://enugu-rpc.assetchain.org";
+    const rpcUrl = getRpcUrl();
     const client = createPublicClient({ transport: http(rpcUrl) });
     const chainId = await client.getChainId();
-    if (chainId !== 42421) {
-      return res.status(503).json({ error: "Configured RPC does not report Asset Chain Enugu testnet." });
+    if (chainId !== NETWORK.chainId) {
+      return res.status(503).json({ error: `Configured RPC does not report ${NETWORK.label}.` });
     }
 
     const lifecycleNames = ["OPEN", "CLOSED", "DISPUTED", "SETTLED", "REFUNDABLE", "CANCELLED", "ARBITRATION"] as const;
@@ -715,8 +721,8 @@ marketsRouter.post(
       if (paidEscrow) {
         if (paidEscrow.status !== "PAID_PENDING_REVIEW") return res.status(409).json({ error: "Paid proposal is not awaiting an admin decision.", status: paidEscrow.status });
         if (!transactionHash) return res.status(400).json({ error: "A confirmed escrow decision transaction hash is required for paid proposals." });
-        const config = getPaidSubmissionTestnetConfig();
-        const confirmations = Number(process.env.ASSET_ORACLE_TESTNET_PAYMENT_CONFIRMATIONS || "2");
+        const config = getPaidSubmissionConfig();
+        const confirmations = getPaymentConfirmations();
         if (!config.enabled || !config.escrowAddress || !Number.isSafeInteger(confirmations) || confirmations < 1) {
           return res.status(503).json({ error: "Paid proposal decisions are disabled until escrow configuration is verified.", disabledReasons: config.disabledReasons });
         }
@@ -726,13 +732,14 @@ marketsRouter.post(
         }
         await verifyPaidProposalEscrowConfig({
           rpcUrl: config.rpcUrl, chainId: config.chainId, escrowAddress: config.escrowAddress,
-          usdcAddress: config.tokens.USDC.address, treasuryAddress: config.treasuryAddress, adminAddress, reviewerAddress: walletAuth.address,
+          usdcAddress: config.token.address, treasuryAddress: config.treasuryAddress, adminAddress, reviewerAddress: walletAuth.address,
         });
 await verifyEscrowDecision({
           rpcUrl: config.rpcUrl, expectedChainId: config.chainId, minimumConfirmations: confirmations,
           transactionHash, authenticatedReviewer: walletAuth.address, escrowAddress: config.escrowAddress,
           proposalIdHash: paidEscrow.proposalIdHash, expectedPayer: paidEscrow.payer,
           expectedTreasury: config.treasuryAddress!, decision: status,
+        expectedAmountAtomic: proposalFeeAtomic(config.token.decimals!),
         });
       }
 
@@ -825,16 +832,16 @@ marketsRouter.post("/admin/proposals/:id/publish", async (req, res, next) => {
     }
 
     const manager = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS;
-    const rpcUrl = process.env.ASSET_CHAIN_RPC_URL?.trim() || "https://enugu-rpc.assetchain.org";
-    const expectedChainId = Number(process.env.ASSET_CHAIN_ID || "42421");
-    if (!manager || !isAddress(manager) || expectedChainId !== 42421) {
-      return res.status(503).json({ error: "A verified Enugu testnet manager address and chain configuration are required." });
+    const rpcUrl = getRpcUrl();
+    const expectedChainId = Number(process.env.ASSET_CHAIN_ID || String(NETWORK.chainId));
+    if (!manager || !isAddress(manager) || expectedChainId !== NETWORK.chainId) {
+      return res.status(503).json({ error: `A verified ${NETWORK.label} manager address and chain configuration are required.` });
     }
 
     const client = createPublicClient({ transport: http(rpcUrl) });
     const actualChainId = await client.getChainId();
     if (actualChainId !== expectedChainId) {
-      return res.status(503).json({ error: "Configured RPC does not report the expected Asset Chain Enugu testnet chain ID." });
+      return res.status(503).json({ error: `Configured RPC does not report the expected ${NETWORK.label} chain ID.` });
     }
 
     const receipt = await client.getTransactionReceipt({ hash: txHash as `0x${string}` });
@@ -907,7 +914,7 @@ marketsRouter.post("/admin/proposals/:id/publish", async (req, res, next) => {
         txHash: txHash.toLowerCase(),
         managerAddress: getAddress(manager),
         chainId: actualChainId,
-        explorerUrl: `${process.env.ASSET_CHAIN_EXPLORER_URL || "https://scan-testnet.assetchain.org"}/tx/${txHash}`,
+        explorerUrl: `${process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl}/tx/${txHash}`,
       },
     });
   } catch (error) {
@@ -949,16 +956,16 @@ marketsRouter.post("/admin/proposals/:id/publish/session", async (req, res, next
     }
 
     const manager = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS;
-    const rpcUrl = process.env.ASSET_CHAIN_RPC_URL?.trim() || "https://enugu-rpc.assetchain.org";
-    const expectedChainId = Number(process.env.ASSET_CHAIN_ID || "42421");
-    if (!manager || !isAddress(manager) || expectedChainId !== 42421) {
-      return res.status(503).json({ error: "A verified Enugu testnet manager address and chain configuration are required." });
+    const rpcUrl = getRpcUrl();
+    const expectedChainId = Number(process.env.ASSET_CHAIN_ID || String(NETWORK.chainId));
+    if (!manager || !isAddress(manager) || expectedChainId !== NETWORK.chainId) {
+      return res.status(503).json({ error: `A verified ${NETWORK.label} manager address and chain configuration are required.` });
     }
 
     const client = createPublicClient({ transport: http(rpcUrl) });
     const actualChainId = await client.getChainId();
     if (actualChainId !== expectedChainId) {
-      return res.status(503).json({ error: "Configured RPC does not report the expected Asset Chain Enugu testnet chain ID." });
+      return res.status(503).json({ error: `Configured RPC does not report the expected ${NETWORK.label} chain ID.` });
     }
 
     const receipt = await client.getTransactionReceipt({ hash: txHash as `0x${string}` });
@@ -1031,7 +1038,7 @@ marketsRouter.post("/admin/proposals/:id/publish/session", async (req, res, next
         txHash: txHash.toLowerCase(),
         managerAddress: getAddress(manager),
         chainId: actualChainId,
-        explorerUrl: `${process.env.ASSET_CHAIN_EXPLORER_URL || "https://scan-testnet.assetchain.org"}/tx/${txHash}`,
+        explorerUrl: `${process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl}/tx/${txHash}`,
       },
     });
   } catch (error) {
@@ -1049,13 +1056,13 @@ marketsRouter.get("/public/:marketId/verification", async (req, res, next) => {
   try {
     const id = req.params.marketId;
     if (!/^[1-9][0-9]*$/.test(id) || id.length > 78) return res.status(400).json({ error: "Invalid market ID." });
-    const p = await database.query("SELECT id, onchain_manager_address FROM market_proposals WHERE onchain_market_id=$1 AND onchain_chain_id=42421 AND status='APPROVED' AND visibility='PUBLIC' LIMIT 1", [id]);
+    const p = await database.query(`SELECT id, onchain_manager_address FROM market_proposals WHERE onchain_market_id=$1 AND onchain_chain_id=${NETWORK.chainId} AND status='APPROVED' AND visibility='PUBLIC' LIMIT 1`, [id]);
     if (!p.rows[0]) return res.status(404).json({ error: "Published market not found." });
     const proposal = p.rows[0];
     const results = await Promise.all([
       database.query("SELECT provider, source_url, retrieved_at, metric, observed_value, comparison, target_value, proposed_outcome, evidence_hash, content_hash, status, created_at FROM market_resolution_recommendations WHERE proposal_id=$1", [proposal.id]),
-      database.query("SELECT validator_address, outcome, source_url, transaction_hash, recorded_at FROM validator_source_links WHERE chain_id=42421 AND manager_address=lower($1) AND market_id=$2 ORDER BY recorded_at ASC", [proposal.onchain_manager_address, id]),
-      database.query("SELECT transaction_type, transaction_hash, recorded_at FROM market_lifecycle_transactions WHERE chain_id=42421 AND manager_address=lower($1) AND market_id=$2 ORDER BY recorded_at ASC", [proposal.onchain_manager_address, id])
+      database.query(`SELECT validator_address, outcome, source_url, transaction_hash, recorded_at FROM validator_source_links WHERE chain_id=${NETWORK.chainId} AND manager_address=lower($1) AND market_id=$2 ORDER BY recorded_at ASC`, [proposal.onchain_manager_address, id]),
+      database.query(`SELECT transaction_type, transaction_hash, recorded_at FROM market_lifecycle_transactions WHERE chain_id=${NETWORK.chainId} AND manager_address=lower($1) AND market_id=$2 ORDER BY recorded_at ASC`, [proposal.onchain_manager_address, id])
     ]);
     const rec = results[0].rows[0];
     if (!rec) return res.status(200).json({ verification: null });
@@ -1063,7 +1070,7 @@ marketsRouter.get("/public/:marketId/verification", async (req, res, next) => {
     const txs = results[2].rows;
     const finalTx = txs.find((x: any) => x.transaction_type === "FINALIZATION") || null;
     const payouts = txs.filter((x: any) => x.transaction_type === "PAYOUT");
-    return res.status(200).json({ verification: { provider: rec.provider, sourceUrl: rec.source_url, retrievedAt: new Date(rec.retrieved_at).toISOString(), metric: rec.metric, observedValue: Number(rec.observed_value), comparison: rec.comparison, targetValue: Number(rec.target_value), proposedOutcome: rec.proposed_outcome, evidenceHash: rec.evidence_hash, contentHash: rec.content_hash, recommendationStatus: rec.status, preparedAt: new Date(rec.created_at).toISOString(), validatorCount: votes.length, validatorThreshold: 2, validatorConsensus: { yes: votes.filter((x: any) => Number(x.outcome) === 1).length, no: votes.filter((x: any) => Number(x.outcome) === 2).length, invalid: votes.filter((x: any) => Number(x.outcome) === 3).length }, validators: votes.map((x: any) => ({ validatorAddress: x.validator_address, outcome: Number(x.outcome), sourceUrl: x.source_url, transactionHash: x.transaction_hash, recordedAt: new Date(x.recorded_at).toISOString() })), finalizationTransaction: finalTx ? { hash: finalTx.transaction_hash, recordedAt: new Date(finalTx.recorded_at).toISOString() } : null, payoutTransactions: payouts.map((x: any) => ({ hash: x.transaction_hash, recordedAt: new Date(x.recorded_at).toISOString() })), settlementStatus: finalTx ? (payouts.length ? "PAYOUTS_PROCESSING" : "FINALIZED") : "AWAITING_FINALIZATION", explorerBaseUrl: process.env.ASSET_CHAIN_EXPLORER_URL || "https://scan-testnet.assetchain.org" } });
+    return res.status(200).json({ verification: { provider: rec.provider, sourceUrl: rec.source_url, retrievedAt: new Date(rec.retrieved_at).toISOString(), metric: rec.metric, observedValue: Number(rec.observed_value), comparison: rec.comparison, targetValue: Number(rec.target_value), proposedOutcome: rec.proposed_outcome, evidenceHash: rec.evidence_hash, contentHash: rec.content_hash, recommendationStatus: rec.status, preparedAt: new Date(rec.created_at).toISOString(), validatorCount: votes.length, validatorThreshold: 2, validatorConsensus: { yes: votes.filter((x: any) => Number(x.outcome) === 1).length, no: votes.filter((x: any) => Number(x.outcome) === 2).length, invalid: votes.filter((x: any) => Number(x.outcome) === 3).length }, validators: votes.map((x: any) => ({ validatorAddress: x.validator_address, outcome: Number(x.outcome), sourceUrl: x.source_url, transactionHash: x.transaction_hash, recordedAt: new Date(x.recorded_at).toISOString() })), finalizationTransaction: finalTx ? { hash: finalTx.transaction_hash, recordedAt: new Date(finalTx.recorded_at).toISOString() } : null, payoutTransactions: payouts.map((x: any) => ({ hash: x.transaction_hash, recordedAt: new Date(x.recorded_at).toISOString() })), settlementStatus: finalTx ? (payouts.length ? "PAYOUTS_PROCESSING" : "FINALIZED") : "AWAITING_FINALIZATION", explorerBaseUrl: process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl } });
   } catch (error) { return next(error); }
 });
 export default marketsRouter;
