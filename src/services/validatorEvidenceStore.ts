@@ -1,4 +1,5 @@
 import { database } from "../config/database.js";
+import { NETWORK } from "../config/network.js";
 
 export type ValidatorSourceLink = {
   marketId: string;
@@ -14,7 +15,7 @@ export async function initializeValidatorEvidenceStore(): Promise<void> {
   await database.query(`
     CREATE TABLE IF NOT EXISTS validator_source_links (
       id BIGSERIAL PRIMARY KEY,
-      chain_id INTEGER NOT NULL CHECK (chain_id = 42421),
+      chain_id INTEGER NOT NULL CHECK (chain_id = ${NETWORK.chainId}),
       manager_address TEXT NOT NULL,
       market_id TEXT NOT NULL,
       validator_address TEXT NOT NULL,
@@ -41,7 +42,7 @@ export async function recordValidatorSourceLink(input: {
   }>(`
     INSERT INTO validator_source_links
       (chain_id, manager_address, market_id, validator_address, outcome, source_url, transaction_hash)
-    VALUES (42421, lower($1), $2, lower($3), $4, $5, lower($6))
+    VALUES (${NETWORK.chainId}, lower($1), $2, lower($3), $4, $5, lower($6))
     ON CONFLICT (chain_id, manager_address, market_id, validator_address)
     DO NOTHING
     RETURNING market_id, manager_address, validator_address, outcome, source_url, transaction_hash, recorded_at
@@ -53,7 +54,7 @@ export async function recordValidatorSourceLink(input: {
     }>(`
       SELECT market_id, manager_address, validator_address, outcome, source_url, transaction_hash, recorded_at
       FROM validator_source_links
-      WHERE chain_id = 42421 AND manager_address = lower($1)
+      WHERE chain_id = ${NETWORK.chainId} AND manager_address = lower($1)
         AND market_id = $2 AND validator_address = lower($3)
     `, [input.managerAddress, input.marketId, input.validatorAddress]);
     const row = existing.rows[0];
@@ -88,7 +89,7 @@ export async function listValidatorSourceLinks(marketId: string, managerAddress:
   }>(`
     SELECT market_id, manager_address, validator_address, outcome, source_url, transaction_hash, recorded_at
     FROM validator_source_links
-    WHERE chain_id = 42421 AND manager_address = lower($1) AND market_id = $2
+    WHERE chain_id = ${NETWORK.chainId} AND manager_address = lower($1) AND market_id = $2
     ORDER BY recorded_at ASC
   `, [managerAddress, marketId]);
   return result.rows.map(mapRow);

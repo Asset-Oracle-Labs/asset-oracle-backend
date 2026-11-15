@@ -30,6 +30,8 @@ export async function verifyEscrowDecision(input: {
   expectedPayer: string;
   expectedTreasury: string;
   decision: "APPROVED" | "REJECTED";
+  /** Exact fee in atomic units (10 * 10^decimals of the network fee token). */
+  expectedAmountAtomic: bigint;
 }, clientOverride?: PublicClient): Promise<{ transactionHash: `0x${string}`; confirmations: bigint }> {
   if (!/^0x[0-9a-fA-F]{64}$/.test(input.transactionHash) ||
       !/^0x[0-9a-fA-F]{64}$/.test(input.proposalIdHash)) {
@@ -66,7 +68,7 @@ export async function verifyEscrowDecision(input: {
     event.args.reviewer?.toLowerCase() === reviewer.toLowerCase() &&
     event.args.payer?.toLowerCase() === expectedPayer.toLowerCase() &&
     (input.decision === "REJECTED" || (event.args as { treasury?: string }).treasury?.toLowerCase() === expectedTreasury.toLowerCase()) &&
-    event.args.amount === 10_000_000n,
+    event.args.amount === input.expectedAmountAtomic,
   );
   if (!matching) throw new Error("No matching escrow approval/release or rejection/refund event was found.");
 

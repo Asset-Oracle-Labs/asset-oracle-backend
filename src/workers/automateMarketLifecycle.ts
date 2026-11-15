@@ -15,14 +15,16 @@ import { privateKeyToAccount } from "viem/accounts";
 import { database } from "../config/database.js";
 import {
   CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS,
-  ASSET_CHAIN_TESTNET_ID,
-  ASSET_CHAIN_TESTNET_RPC_URL,
   HUMAN_VALIDATOR_ADDRESSES,
 } from "../config/assetOracle.js";
+import { NETWORK, getRpcUrl } from "../config/network.js";
+import { loadFeeTokenDecimals } from "../services/feeToken.js";
 import { createMarketPublicationAttempt, getLatestMarketPublicationAttempt, initializeMarketStore, listMarketProposals, listAutomatedMarketProposals, recordOnchainPublication, seedLegacyMarketPublicationAttempts, updateMarketPublicationAttempt } from "../services/marketStore.js";
 
-const USDC = "0xc33741fddEBeA854d265db6F9707900Efb0211a2" as Address;
-const EXPLORER = process.env.ASSET_CHAIN_EXPLORER_URL || "https://scan-testnet.assetchain.org";
+const FEE_TOKEN = NETWORK.feeToken.address as Address;
+const STABLECOIN_INDEX = NETWORK.feeToken.stablecoinIndex;
+const EXPLORER = process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl;
+const WORKER_KEY = NETWORK.workerKey;
 const CHALLENGE_PERIOD_SECONDS = 3600n;
 const MAX_MARKETS_PER_RUN = 500;
 const MAX_PAYOUT_BATCHES_PER_RUN = 10;
@@ -42,12 +44,12 @@ import {
 } from "./marketLifecyclePolicy.js";
 
 const chain = defineChain({
-  id: ASSET_CHAIN_TESTNET_ID,
-  name: "Asset Chain Enugu Testnet",
+  id: NETWORK.chainId,
+  name: NETWORK.chainName,
   nativeCurrency: { name: "RWA", symbol: "RWA", decimals: 18 },
-  rpcUrls: { default: { http: [process.env.ASSET_CHAIN_RPC_URL?.trim() || ASSET_CHAIN_TESTNET_RPC_URL] } },
-  blockExplorers: { default: { name: "Asset Chain Testnet Explorer", url: EXPLORER } },
-  testnet: true,
+  rpcUrls: { default: { http: [getRpcUrl()] } },
+  blockExplorers: { default: { name: `${NETWORK.chainName} Explorer`, url: EXPLORER } },
+  testnet: NETWORK.name === "testnet",
 });
 
 const managerAbi = [
@@ -100,8 +102,8 @@ async function main(): Promise<void> {
   if (process.env.ASSET_ORACLE_NEW_CONTRACT_VERIFIED !== "true") {
     throw new Error("ASSET_ORACLE_NEW_CONTRACT_VERIFIED must be true after deployment preflight. Lifecycle worker stopped before database access or transactions.");
   }
-  if (process.env.ASSET_CHAIN_ID && Number(process.env.ASSET_CHAIN_ID) !== ASSET_CHAIN_TESTNET_ID) {
-    throw new Error("This worker is testnet-only and refuses any chain ID other than 42421.");
+  if (process.env.ASSET_CHAIN_ID && Number(process.env.ASSET_CHAIN_ID) !== NETWORK.chainId) {
+    throw new Error(`This worker is configured for ${NETWORK.label} and refuses any chain ID other than ${NETWORK.chainId}.`);
   }
   const account = privateKeyToAccount(requiredPrivateKey());
   const expectedAutomationWallet = process.env.AUTOMATION_WALLET_ADDRESS?.trim();
@@ -109,7 +111,7 @@ async function main(): Promise<void> {
     throw new Error("AUTOMATION_PRIVATE_KEY does not match the configured dedicated AUTOMATION_WALLET_ADDRESS. No transaction was submitted.");
   }
   if (!CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS || !/^0x[0-9a-fA-F]{40}$/.test(CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS)) {
-    throw new Error("New testnet market manager address is not configured. No transaction was submitted.");
+    throw new Error(`New ${NETWORK.label} market manager address is not configured. No transaction was submitted.`);
   }
   const manager = getAddress(CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS);
   const publicClient = createPublicClient({ chain, transport: http(chain.rpcUrls.default.http[0]) });
@@ -124,7 +126,7 @@ async function main(): Promise<void> {
   };
 
   const actualChainId = await publicClient.getChainId();
-  if (actualChainId !== ASSET_CHAIN_TESTNET_ID) throw new Error(`RPC chain ID mismatch: expected 42421, got ${actualChainId}`);
+  if (actualChainId !== NETWORK.chainId) throw new Error(`RPC chain ID mismatch: expected ${NETWORK.chainId}, got ${actualChainId}`);
   const code = await publicClient.getBytecode({ address: manager });
   if (!code || code === "0x") throw new Error("No contract bytecode found at the configured market manager.");
   const roster = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "validatorRosterConfigured" });
@@ -135,9 +137,10 @@ async function main(): Promise<void> {
       throw new Error(`Validator roster mismatch at index ${index}; expected ${HUMAN_VALIDATOR_ADDRESSES[index]}, got ${configuredValidator}. Automation stopped.`);
     }
   }
-  const token = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "stablecoins", args: [0] });
-  if (!token[2] || getAddress(token[0]) !== getAddress(USDC) || Number(token[1]) !== 6) {
-    throw new Error("Canonical manager USDC configuration failed validation; automation stopped.");
+  const feeTokenDecimals = await loadFeeTokenDecimals(NETWORK);
+  const token = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "stablecoins", args: [STABLECOIN_INDEX] });
+  if (!token[2] || getAddress(token[0]) !== getAddress(FEE_TOKEN) || Number(token[1]) !== feeTokenDecimals) {
+    throw new Error(`Canonical manager ${NETWORK.feeToken.symbol} configuration failed validation; automation stopped.`);
   }
 
   const [manualCreatorRole, automatedCreatorRole] = await Promise.all([
@@ -145,7 +148,7 @@ async function main(): Promise<void> {
     publicClient.readContract({ address: manager, abi: managerAbi, functionName: "hasRole", args: [keccak256(toBytes("AUTOMATED_MARKET_CREATOR_ROLE")), account.address] }),
   ]);
   if (!manualCreatorRole || !automatedCreatorRole) {
-    throw new Error(`Automation wallet ${account.address} must have both MARKET_CREATOR_ROLE and AUTOMATED_MARKET_CREATOR_ROLE on the new testnet manager.`);
+    throw new Error(`Automation wallet ${account.address} must have both MARKET_CREATOR_ROLE and AUTOMATED_MARKET_CREATOR_ROLE on the ${NETWORK.label} manager.`);
   }
 
   // Prevent overlapping cron runs from submitting duplicate transactions.
@@ -168,9 +171,12 @@ async function main(): Promise<void> {
 
   try {
     await initializeMarketStore();
-    const legacyAttemptsSeeded = await seedLegacyMarketPublicationAttempts({ chainId: actualChainId, managerAddress: manager });
+    // Legacy reconciliation only applies to markets broadcast on testnet before attempts were tracked.
+    const legacyAttemptsSeeded = NETWORK.name === "testnet"
+      ? await seedLegacyMarketPublicationAttempts({ chainId: actualChainId, managerAddress: manager })
+      : 0;
     if (legacyAttemptsSeeded > 0) console.warn(`Seeded ${legacyAttemptsSeeded} legacy publication attempts for one-time on-chain reconciliation.`);
-    await database.query("CREATE TABLE IF NOT EXISTS market_lifecycle_transactions (id BIGSERIAL PRIMARY KEY, chain_id INTEGER NOT NULL CHECK (chain_id = 42421), manager_address TEXT NOT NULL, market_id TEXT NOT NULL, transaction_type TEXT NOT NULL, transaction_hash TEXT NOT NULL UNIQUE, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW())");
+    await database.query(`CREATE TABLE IF NOT EXISTS market_lifecycle_transactions (id BIGSERIAL PRIMARY KEY, chain_id INTEGER NOT NULL CHECK (chain_id = ${NETWORK.chainId}), manager_address TEXT NOT NULL, market_id TEXT NOT NULL, transaction_type TEXT NOT NULL, transaction_hash TEXT NOT NULL UNIQUE, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
 
     await database.query(`
       CREATE TABLE IF NOT EXISTS market_lifecycle_payout_progress (
@@ -189,11 +195,12 @@ async function main(): Promise<void> {
     `);
     await database.query(`
       INSERT INTO market_lifecycle_worker_state (worker_key)
-      VALUES ('enugu')
+      VALUES ('${WORKER_KEY}')
       ON CONFLICT (worker_key) DO NOTHING
     `);
     const workerState = await database.query<{ next_market_id: number; next_payout_market_id: number }>(
-      "SELECT next_market_id, next_payout_market_id FROM market_lifecycle_worker_state WHERE worker_key = 'enugu'",
+      "SELECT next_market_id, next_payout_market_id FROM market_lifecycle_worker_state WHERE worker_key = $1",
+      [WORKER_KEY],
     );
     let nextPayoutMarketId = Number(workerState.rows[0]?.next_payout_market_id ?? 1);
     const [manualProposals, automatedProposals] = await Promise.all([listMarketProposals(), listAutomatedMarketProposals()]);
@@ -291,7 +298,7 @@ async function main(): Promise<void> {
         chainId: actualChainId,
         managerAddress: manager,
       });
-      const publicationArgs = [0, proposal.question, rules, proposal.resolutionRule.sourceId, closeTime, CHALLENGE_PERIOD_SECONDS] as const;
+      const publicationArgs = [STABLECOIN_INDEX, proposal.question, rules, proposal.resolutionRule.sourceId, closeTime, CHALLENGE_PERIOD_SECONDS] as const;
       let hash: Hex;
       try {
         hash = proposal.origin === "AUTOMATED"
@@ -372,7 +379,7 @@ async function main(): Promise<void> {
       } else if (isMarketFinalizable(market.status, market.resolvedAt, market.challengePeriod, now)) {
         const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "finalizeMarket", args: [BigInt(id)] });
         const receipt = await waitForReceipt(hash);
-        if (receipt.status === "success") { await database.query("INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (42421, lower($1), $2, $3, lower($4)) ON CONFLICT (transaction_hash) DO NOTHING", [manager, String(id), "FINALIZATION", hash]); console.log(`Finalized validator-resolved market ${id}: ${EXPLORER}/tx/${hash}`); }
+        if (receipt.status === "success") { await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (transaction_hash) DO NOTHING`, [manager, String(id), "FINALIZATION", hash]); console.log(`Finalized validator-resolved market ${id}: ${EXPLORER}/tx/${hash}`); }
         else console.error(`finalizeMarket failed for market ${id}: ${hash}`);
       } else if (isDisputeRefundDue(market.status, market.resolvedAt, DISPUTE_RESOLUTION_TIMEOUT_SECONDS, now)) {
         const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "refundDisputedTimeout", args: [BigInt(id)] });
@@ -411,7 +418,7 @@ async function main(): Promise<void> {
         });
         const receipt = await waitForReceipt(hash);
         if (receipt.status !== "success") throw new Error(`distributePayouts failed for market ${id}: ${hash}`);
-        await database.query("INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (42421, lower($1), $2, $3, lower($4)) ON CONFLICT (transaction_hash) DO NOTHING", [manager, String(id), "PAYOUT", hash]);
+        await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (transaction_hash) DO NOTHING`, [manager, String(id), "PAYOUT", hash]);
         await database.query(
           "UPDATE market_lifecycle_payout_progress SET next_index = $2, updated_at = NOW() WHERE market_id = $1",
           [String(id), startIndex + Number(batchSize)],
@@ -419,8 +426,8 @@ async function main(): Promise<void> {
         payoutBatchesProcessed++;
         nextPayoutMarketId = nextMarketCursor(id, currentCount);
         await database.query(
-          "UPDATE market_lifecycle_worker_state SET next_payout_market_id = $2, updated_at = NOW() WHERE worker_key = 'enugu'",
-          [nextPayoutMarketId],
+          "UPDATE market_lifecycle_worker_state SET next_payout_market_id = $2, updated_at = NOW() WHERE worker_key = $1",
+          [WORKER_KEY, nextPayoutMarketId],
         );
         console.log(`Processed payout batch for market ${id} (participants ${startIndex}-${startIndex + Number(batchSize) - 1}): ${EXPLORER}/tx/${hash}`);
         }
@@ -431,8 +438,8 @@ async function main(): Promise<void> {
     if (scanIds.length > 0) {
       const nextMarketId = nextMarketCursor(scanIds[scanIds.length - 1], currentCount);
       await database.query(
-        "UPDATE market_lifecycle_worker_state SET next_market_id = $2, updated_at = NOW() WHERE worker_key = 'enugu'",
-        [nextMarketId],
+        "UPDATE market_lifecycle_worker_state SET next_market_id = $2, updated_at = NOW() WHERE worker_key = $1",
+        [WORKER_KEY, nextMarketId],
       );
     }
   } finally {

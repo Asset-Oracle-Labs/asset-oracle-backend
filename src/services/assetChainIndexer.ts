@@ -1,8 +1,8 @@
 import { createPublicClient, http } from "viem";
 import { database } from "../config/database.js";
+import { NETWORK, getRpcUrl } from "../config/network.js";
 
-const CHAIN_ID = 42421;
-const RPC_DEFAULT = "https://enugu-rpc.assetchain.org";
+const CHAIN_ID = NETWORK.chainId;
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const ZERO = "0x0000000000000000000000000000000000000000";
 
@@ -131,9 +131,10 @@ export async function initializeAssetChainIndexer():Promise<void>{
   if(initialized)return;
   if(process.env.ASSET_CHAIN_INDEXER_ENABLED!=="true"){console.log("Full Asset Chain indexer is disabled.");return;}
   const chainId=intEnv("ASSET_CHAIN_ID",CHAIN_ID,1,2147483647);
-  if(chainId!==CHAIN_ID)throw new Error("Asset Chain full indexer currently supports Enugu testnet (42421) only.");
+  if(chainId!==CHAIN_ID)throw new Error(`Asset Chain full indexer is configured for ${NETWORK.label} (${CHAIN_ID}); ASSET_CHAIN_ID is ${chainId}.`);
+  if(NETWORK.name==="mainnet"&&!process.env.ASSET_CHAIN_INDEXER_START_BLOCK?.trim())throw new Error("ASSET_CHAIN_INDEXER_START_BLOCK is required on mainnet.");
   const start=BigInt(intEnv("ASSET_CHAIN_INDEXER_START_BLOCK",0,0,2147483647));
-  const rpc=process.env.ASSET_CHAIN_RPC_URL?.trim()||RPC_DEFAULT;
+  const rpc=getRpcUrl();
   const client=createPublicClient({transport:http(rpc,{timeout:30000})});
   const actual=await client.getChainId(); if(actual!==chainId)throw new Error(`Asset Chain RPC mismatch: expected ${chainId}, got ${actual}`);
   await schema();
@@ -184,5 +185,5 @@ export async function initializeAssetChainIndexer():Promise<void>{
     setTimeout(()=>{void poll();},interval).unref();
   };
   void poll();
-  console.log(`Asset Chain full indexer initialized on Enugu testnet from block ${effectiveStart}`);
+  console.log(`Asset Chain full indexer initialized on ${NETWORK.label} from block ${effectiveStart}`);
 }

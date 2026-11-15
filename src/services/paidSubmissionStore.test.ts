@@ -37,6 +37,15 @@ test("allows only exact 10 USDC testnet proposal payments", () => {
   }), /does not match/);
 });
 
+test("mainnet accepts only USDT proposal payments", () => {
+  assert.doesNotThrow(() => validateSubmissionPayment({
+    network: "MAINNET", token: "USDT", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
+  }));
+  assert.throws(() => validateSubmissionPayment({
+    network: "MAINNET", token: "cNGN", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
+  }), /not enabled/);
+});
+
 test("payment confirmation is idempotent for the same transaction and rejects a different payment", async () => {
   let updateCount = 0;
   db.query = async (sql, values) => {

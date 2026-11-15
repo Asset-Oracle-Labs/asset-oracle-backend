@@ -6,7 +6,8 @@ import { verifyWalletSession, verifyWalletSignature } from "../services/walletAu
 import { isAdminWallet, verifyAdminWallet } from "../services/adminAuth.js";
 import { createReferralCodeValue, fingerprintIp } from "../services/referralStore.js";
 import { awardLeaderboardPoints, getPointsLeaderboard } from "../services/pointsStore.js";
-import { ASSET_CHAIN_TESTNET_ID, CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
+import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
+import { NETWORK, getRpcUrl } from "../config/network.js";
 import { isStakeAfterReferralAttribution } from "../services/referralQualification.js";
 
 const referralsRouter = Router();
@@ -15,7 +16,7 @@ const walletAuthSchema = z.object({
   message: z.string().min(1),
   signature: z.string().regex(/^0x[0-9a-fA-F]+$/, "Invalid signature"),
 });
-const rpcUrl = process.env.ASSET_CHAIN_RPC_URL || "https://enugu-rpc.assetchain.org";
+const rpcUrl = getRpcUrl();
 const managerAddress = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS;
 const stakedEvent = parseAbiItem("event Staked(uint256 indexed marketId, address indexed user, bool yesSide, uint256 grossAmount, uint256 fee, uint256 netAmount)");
 
@@ -172,8 +173,8 @@ referralsRouter.post("/qualify/session", async (req, res, next) => {
     if (!managerAddress || !isAddress(managerAddress)) return res.status(503).json({ error: "Referral prediction verification is not enabled until the verified market manager address is configured." });
 
     const client = createPublicClient({ transport: http(rpcUrl) });
-    if (await client.getChainId() !== ASSET_CHAIN_TESTNET_ID) {
-      return res.status(503).json({ error: "Referral verification RPC is not Asset Chain Enugu testnet." });
+    if (await client.getChainId() !== NETWORK.chainId) {
+      return res.status(503).json({ error: `Referral verification RPC is not ${NETWORK.label}.` });
     }
     const receipt = await client.getTransactionReceipt({ hash: transactionHash as `0x${string}` });
     if (receipt.status !== "success") return res.status(400).json({ error: "Prediction transaction did not succeed." });
@@ -236,8 +237,8 @@ referralsRouter.post("/qualify", async (req, res, next) => {
     if (!managerAddress || !isAddress(managerAddress)) return res.status(503).json({ error: "Referral prediction verification is not enabled until the verified market manager address is configured." });
 
     const client = createPublicClient({ transport: http(rpcUrl) });
-    if (await client.getChainId() !== ASSET_CHAIN_TESTNET_ID) {
-      return res.status(503).json({ error: "Referral verification RPC is not Asset Chain Enugu testnet." });
+    if (await client.getChainId() !== NETWORK.chainId) {
+      return res.status(503).json({ error: `Referral verification RPC is not ${NETWORK.label}.` });
     }
     const receipt = await client.getTransactionReceipt({ hash: transactionHash as `0x${string}` });
     if (receipt.status !== "success") return res.status(400).json({ error: "Prediction transaction did not succeed" });

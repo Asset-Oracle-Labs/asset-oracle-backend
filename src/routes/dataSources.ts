@@ -4,6 +4,7 @@ import { z } from "zod";
 import { isAdminWallet } from "../services/adminAuth.js";
 import { verifyWalletSession } from "../services/walletAuth.js";
 import { database } from "../config/database.js";
+import { NETWORK } from "../config/network.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
 import {
   apiFootballFixtures,
@@ -144,7 +145,7 @@ dataSourcesRouter.post("/regional/open-meteo/historical", async (req, res) => {
 });
 
 
-const chainId = 42421;
+const chainId = NETWORK.chainId;
 
 dataSourcesRouter.post("/asset-chain/indexer/status", async (req, res) => {
   const parsed = authSchema.safeParse(req.body);
@@ -207,4 +208,3 @@ dataSourcesRouter.post("/asset-chain/contract-events", async (req, res) => {
 });
 
 export default dataSourcesRouter;
-

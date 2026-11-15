@@ -28,7 +28,7 @@ export type PaidSubmission = {
 };
 
 const TOKEN_SET: Record<SubmissionNetwork, readonly SubmissionToken[]> = {
-  MAINNET: [],
+  MAINNET: ["USDT"],
   TESTNET: ["USDC"],
 };
 
@@ -45,7 +45,7 @@ export function validateSubmissionPayment(input: {
   if (!/^[1-9][0-9]*$/.test(input.amountAtomic) ||
       !/^[1-9][0-9]*$/.test(input.expectedAmountAtomic) ||
       input.amountAtomic !== input.expectedAmountAtomic) {
-    throw new Error("Payment amount does not match the exact 10 USDC testnet proposal fee.");
+    throw new Error(`Payment amount does not match the exact 10 ${input.token} proposal fee.`);
   }
 }
 
@@ -68,7 +68,8 @@ export async function initializePaidSubmissionStore(): Promise<void> {
       published_market_id TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      CHECK (network <> 'TESTNET' OR token = 'USDC')
+      CHECK (network <> 'TESTNET' OR token = 'USDC'),
+      CHECK (network <> 'MAINNET' OR token = 'USDT')
     )
   `);
   await database.query(`

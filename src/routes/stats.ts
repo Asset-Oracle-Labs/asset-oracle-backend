@@ -2,10 +2,10 @@ import { Router } from "express";
 import { createPublicClient, formatUnits, http, isAddress } from "viem";
 import { formatIndexedAmount, normalizeManagerAddresses, getWalletIndexerStatus } from "./walletHistory.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
+import { NETWORK, getRpcUrl } from "../config/network.js";
 
 const statsRouter = Router();
-const DEFAULT_RPC_URL = "https://enugu-rpc.assetchain.org";
-const EXPECTED_CHAIN_ID = 42421;
+const EXPECTED_CHAIN_ID = NETWORK.chainId;
 const MARKET_MANAGER_ABI = [{
   type: "function",
   name: "marketCount",
@@ -34,7 +34,7 @@ statsRouter.get("/wallet/:address", async (req, res) => {
   const address = req.params.address;
   if (!isAddress(address)) return res.status(400).json({ error: "A valid wallet address is required." });
   const manager = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS;
-  const rpcUrl = process.env.ASSET_CHAIN_RPC_URL?.trim() || DEFAULT_RPC_URL;
+  const rpcUrl = getRpcUrl();
   const configuredChainId = Number(process.env.ASSET_CHAIN_ID || EXPECTED_CHAIN_ID);
   if (!manager || !isAddress(manager) || configuredChainId !== EXPECTED_CHAIN_ID) {
     return res.status(503).json({ error: "Verified Asset Oracle market manager is not configured." });
@@ -42,7 +42,7 @@ statsRouter.get("/wallet/:address", async (req, res) => {
 
   try {
     const client = createPublicClient({ transport: http(rpcUrl, { timeout: 15_000 }) });
-    if (await client.getChainId() !== EXPECTED_CHAIN_ID) return res.status(503).json({ error: "Configured RPC is not Asset Chain Enugu testnet." });
+    if (await client.getChainId() !== EXPECTED_CHAIN_ID) return res.status(503).json({ error: `Configured RPC is not ${NETWORK.label}.` });
     const code = await client.getCode({ address: manager });
     if (!code || code === "0x") return res.status(503).json({ error: "Verified market manager contract was not found." });
     const count = Number(await client.readContract({ address: manager, abi: WALLET_ACCOUNT_ABI, functionName: "marketCount" }));
@@ -224,7 +224,7 @@ statsRouter.get("/dashboard", async (_req, res) => {
   let lastIndexedBlock: string | null = null;
 
   const managerAddress = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS;
-  const rpcUrl = process.env.ASSET_CHAIN_RPC_URL?.trim() || DEFAULT_RPC_URL;
+  const rpcUrl = getRpcUrl();
   const configuredChainId = Number(process.env.ASSET_CHAIN_ID || EXPECTED_CHAIN_ID);
 
   if (managerAddress && isAddress(managerAddress) && configuredChainId === EXPECTED_CHAIN_ID) {

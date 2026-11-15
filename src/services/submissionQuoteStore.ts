@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { database } from "../config/database.js";
 import type { SubmissionQuote } from "./paidSubmissionQuote.js";
+import { NETWORK, type FeeTokenSymbol } from "../config/network.js";
 
 export type StoredSubmissionQuote = SubmissionQuote & {
   id: string;
@@ -13,8 +14,8 @@ export async function initializeSubmissionQuoteStore(): Promise<void> {
     CREATE TABLE IF NOT EXISTS paid_submission_quotes (
       id UUID PRIMARY KEY,
       wallet_address TEXT NOT NULL,
-      network TEXT NOT NULL CHECK (network = 'TESTNET'),
-      token TEXT NOT NULL CHECK (token = 'USDC'),
+      network TEXT NOT NULL CHECK (network = '${NETWORK.submissionNetwork}'),
+      token TEXT NOT NULL CHECK (token = '${NETWORK.feeToken.symbol}'),
       token_address TEXT NOT NULL,
       token_decimals INTEGER NOT NULL CHECK (token_decimals BETWEEN 0 AND 36),
       amount_atomic NUMERIC(78, 0) NOT NULL CHECK (amount_atomic > 0),
@@ -55,7 +56,7 @@ export async function getActiveSubmissionQuote(input: {
   nowMs?: number;
 }): Promise<StoredSubmissionQuote | null> {
   const result = await database.query<{
-    id: string; wallet_address: string; token: "USDC";
+    id: string; wallet_address: string; token: FeeTokenSymbol;
     token_address: string; token_decimals: number; amount_atomic: string;
     usd_value: string; issued_at_ms: string; expires_at_ms: string;
     rate_source: string; ngn_per_usd: string | null; used_at: string | null;
@@ -71,7 +72,7 @@ export async function getActiveSubmissionQuote(input: {
   return {
     id: row.id,
     walletAddress: row.wallet_address,
-    network: "TESTNET",
+    network: NETWORK.submissionNetwork,
     token: row.token,
     tokenAddress: row.token_address as `0x${string}`,
     tokenDecimals: row.token_decimals,

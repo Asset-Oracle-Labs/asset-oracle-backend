@@ -1,4 +1,5 @@
 import { createPublicClient, getAddress, http, parseEventLogs, type PublicClient } from "viem";
+import { NETWORK } from "../config/network.js";
 
 const transferAbi = [{
   type: "event", name: "Transfer", anonymous: false,
@@ -50,7 +51,7 @@ export async function verifyErc20SubmissionRefund(input: {
   ]);
   if (receipt.status !== "success") throw new Error("Refund transaction did not succeed.");
   if (transaction.from.toLowerCase() !== treasury.toLowerCase()) throw new Error("Refund sender does not match the configured treasury.");
-  if (!transaction.to || transaction.to.toLowerCase() !== token.toLowerCase()) throw new Error("Refund transaction was not sent to the approved USDC contract.");
+  if (!transaction.to || transaction.to.toLowerCase() !== token.toLowerCase()) throw new Error(`Refund transaction was not sent to the approved ${NETWORK.feeToken.symbol} contract.`);
 
   const latestBlock = await client.getBlockNumber();
   const confirmations = latestBlock >= receipt.blockNumber ? latestBlock - receipt.blockNumber + 1n : 0n;
@@ -67,7 +68,7 @@ export async function verifyErc20SubmissionRefund(input: {
     event.args.to?.toLowerCase() === recipient.toLowerCase() &&
     event.args.value?.toString() === input.amountAtomic,
   );
-  if (!match) throw new Error("No exact USDC Transfer event from treasury to the submitting wallet was found.");
+  if (!match) throw new Error(`No exact ${NETWORK.feeToken.symbol} Transfer event from treasury to the submitting wallet was found.`);
 
   return {
     transactionHash: hash,

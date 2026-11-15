@@ -1,9 +1,10 @@
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { createPublicClient, http, parseAbiItem, type Log } from "viem";
 import { database } from "../config/database.js";
+import { NETWORK, getRpcUrl } from "../config/network.js";
+import { getFeeTokenDecimals } from "./feeToken.js";
 
-const EXPECTED_CHAIN_ID = 42421;
-const DEFAULT_START_BLOCK = 4_502_688n;
+const EXPECTED_CHAIN_ID = NETWORK.chainId;
 const DEFAULT_BATCH_SIZE = 1_000n;
 const DEFAULT_POLL_INTERVAL_MS = 15_000;
 const CONFIRMATION_DEPTH = 3n;
@@ -48,10 +49,17 @@ function toHexHash(log: Log): string {
   return log.transactionHash.toLowerCase();
 }
 
-function decimalAmount(raw: string): string {
+/**
+ * Formats an atomic fee-token amount using the network's token decimals (6 on testnet,
+ * read on-chain on mainnet). Returns null rather than guessing when decimals are unknown.
+ */
+function decimalAmount(raw: string, decimals: number | null = getFeeTokenDecimals()): string | null {
+  if (decimals === null) return null;
   const value = BigInt(raw);
-  const whole = value / 1_000_000n;
-  const fraction = (value % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
+  if (decimals === 0) return value.toString();
+  const unit = 10n ** BigInt(decimals);
+  const whole = value / unit;
+  const fraction = (value % unit).toString().padStart(decimals, "0").replace(/0+$/, "");
   return fraction ? `${whole}.${fraction}` : whole.toString();
 }
 
@@ -82,7 +90,7 @@ export async function initializeOnchainStatsIndexer(): Promise<void> {
 async function initializeManagerIndexer(managerAddress: string): Promise<void> {
   const configuredChainId = Number(process.env.ASSET_CHAIN_ID || EXPECTED_CHAIN_ID);
   if (configuredChainId !== EXPECTED_CHAIN_ID) {
-    throw new Error("On-chain stats indexer only supports Asset Chain Enugu testnet (42421).");
+    throw new Error(`On-chain stats indexer is configured for ${NETWORK.label} (${EXPECTED_CHAIN_ID}).`);
   }
 
   await database.query(`
@@ -122,14 +130,18 @@ async function initializeManagerIndexer(managerAddress: string): Promise<void> {
     )
   `);
 
-  const startBlock = BigInt(process.env.ASSET_ORACLE_INDEXER_START_BLOCK || DEFAULT_START_BLOCK.toString());
+  const configuredStart = process.env.ASSET_ORACLE_INDEXER_START_BLOCK?.trim();
+  if (!configuredStart && NETWORK.defaultStatsIndexerStartBlock === null) {
+    throw new Error(`ASSET_ORACLE_INDEXER_START_BLOCK is required on ${NETWORK.label}.`);
+  }
+  const startBlock = BigInt(configuredStart || String(NETWORK.defaultStatsIndexerStartBlock));
   if (startBlock < 0n) throw new Error("Indexer start block must not be negative.");
 
-  const rpcUrl = process.env.ASSET_CHAIN_RPC_URL?.trim() || "https://enugu-rpc.assetchain.org";
+  const rpcUrl = getRpcUrl();
   const client = createPublicClient({ transport: http(rpcUrl, { timeout: 15_000 }) });
   const actualChainId = await client.getChainId();
   if (actualChainId !== EXPECTED_CHAIN_ID) {
-    throw new Error("Indexer RPC chain ID does not match Asset Chain Enugu testnet.");
+    throw new Error(`Indexer RPC chain ID does not match ${NETWORK.label}.`);
   }
   const code = await client.getCode({ address: managerAddress as `0x${string}` });
   if (!code || code === "0x") throw new Error("Indexer manager address has no contract bytecode.");
@@ -295,7 +307,7 @@ async function initializeManagerIndexer(managerAddress: string): Promise<void> {
   void pollOnce();
   const timer = setInterval(() => void pollOnce(), intervalMs);
   timer.unref();
-  console.log("Persistent Enugu on-chain stats indexer enabled.");
+  console.log(`Persistent ${NETWORK.label} on-chain stats indexer enabled.`);
 }
 
 export async function readOnchainDashboardMetrics(managerAddress: string): Promise<{
