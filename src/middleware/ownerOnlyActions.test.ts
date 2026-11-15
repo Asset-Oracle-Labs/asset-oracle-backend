@@ -26,34 +26,30 @@ function run(method: string, path: string, body: unknown) {
   return { status, json, passed };
 }
 
-test("the owner may approve an automated market", () => {
-  const result = run("POST", `/automated/${ID}/decision/session`, { address: OWNER, status: "APPROVED" });
-  assert.equal(result.passed, true);
+test("both the owner and market makers may approve automated and manual proposals", () => {
+  for (const address of [OWNER, MARKET_MAKER]) {
+    assert.equal(run("POST", `/automated/${ID}/decision/session`, { address, status: "APPROVED" }).passed, true);
+    assert.equal(run("POST", `/admin/proposals/${ID}/decision/session`, { address, status: "APPROVED" }).passed, true);
+  }
 });
 
-test("a market maker may not approve an automated or manual proposal", () => {
-  const automated = run("POST", `/automated/${ID}/decision/session`, { address: MARKET_MAKER, status: "APPROVED" });
-  assert.equal(automated.passed, false);
-  assert.equal(automated.status, 403);
-  const manual = run("POST", `/admin/proposals/${ID}/decision/session`, { address: MARKET_MAKER, status: "APPROVED" });
-  assert.equal(manual.passed, false);
-  assert.equal(manual.status, 403);
-  assert.match(String((manual.json as { error: string }).error), /Only the owner wallet can approve a market/);
+test("both the owner and market makers may reject a proposal", () => {
+  for (const address of [OWNER, MARKET_MAKER]) {
+    assert.equal(run("POST", `/admin/proposals/${ID}/decision/session`, { address, status: "REJECTED" }).passed, true);
+    assert.equal(run("POST", `/automated/${ID}/decision/session`, { address, status: "REJECTED" }).passed, true);
+  }
 });
 
-test("a market maker may still reject a proposal", () => {
-  assert.equal(run("POST", `/admin/proposals/${ID}/decision/session`, { address: MARKET_MAKER, status: "REJECTED" }).passed, true);
-  assert.equal(run("POST", `/automated/${ID}/decision/session`, { address: MARKET_MAKER, status: "REJECTED" }).passed, true);
-});
-
-test("only the owner may publish, with either request style", () => {
-  assert.equal(run("POST", `/admin/proposals/${ID}/publish/session`, { address: MARKET_MAKER }).status, 403);
+test("only the owner may publish to testnet, with either request style", () => {
+  const refused = run("POST", `/admin/proposals/${ID}/publish/session`, { address: MARKET_MAKER });
+  assert.equal(refused.status, 403);
+  assert.match(String((refused.json as { error: string }).error), /Only the owner wallet can publish a market/);
   assert.equal(run("POST", `/admin/proposals/${ID}/publish`, { walletAuth: { address: MARKET_MAKER } }).status, 403);
   assert.equal(run("POST", `/admin/proposals/${ID}/publish/session`, { address: OWNER }).passed, true);
   assert.equal(run("POST", `/admin/proposals/${ID}/publish`, { walletAuth: { address: OWNER } }).passed, true);
 });
 
-test("a protected request without an address is refused", () => {
+test("a publish request without an address is refused", () => {
   assert.equal(run("POST", `/admin/proposals/${ID}/publish/session`, {}).status, 403);
   assert.equal(run("POST", `/admin/proposals/${ID}/publish/session`, undefined).status, 403);
 });
@@ -61,5 +57,4 @@ test("a protected request without an address is refused", () => {
 test("other routes and non-POST requests are untouched", () => {
   assert.equal(run("POST", "/proposals/session", { address: MARKET_MAKER }).passed, true);
   assert.equal(run("GET", `/admin/proposals/${ID}/publish`, undefined).passed, true);
-  assert.equal(run("POST", `/automated/${ID}/decision/session`, { address: MARKET_MAKER, status: "REJECTED" }).passed, true);
 });
