@@ -48,8 +48,8 @@ const allowedFrontendOrigins = new Set([
   "https://assetoracleapp.xyz",
   "https://www.assetoracleapp.xyz",
   "https://asset-oracle.vercel.app",
-  "https://asset-oracle-git-milestone-1-connectivity-fixes-asset-oracle.vercel.app",
   "https://asset-oracle.onrender.com",
+  "https://asset-oracle-bzmn.onrender.com",
 ]);
 
 app.disable("x-powered-by");
@@ -61,7 +61,8 @@ app.use(cors({
       callback(null, true);
       return;
     }
-    callback(new Error("Origin not allowed by CORS"));
+    // A disallowed origin is a client error, not a server crash: respond 403.
+    callback(Object.assign(new Error("Origin not allowed by CORS"), { status: 403 }));
   },
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization"],
