@@ -1,4 +1,5 @@
 import { createPublicClient, getAddress, http, type PublicClient } from "viem";
+import { NETWORK, proposalFeeAtomic } from "../config/network.js";
 
 const escrowAbi = [
   { type: "function", name: "usdc", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
@@ -20,8 +21,8 @@ export async function verifyPaidProposalEscrowConfig(input: {
   reviewerAddress?: string;
 }, clientOverride?: PublicClient): Promise<void> {
   const client = clientOverride ?? createPublicClient({ transport: http(input.rpcUrl) });
-  if (await client.getChainId() !== input.chainId || input.chainId !== 42421) {
-    throw new Error("Paid proposal escrow is not connected to Asset Chain Enugu testnet.");
+  if (await client.getChainId() !== input.chainId || input.chainId !== NETWORK.chainId) {
+    throw new Error(`Paid proposal escrow is not connected to ${NETWORK.label}.`);
   }
   const escrowAddress = getAddress(input.escrowAddress);
   const usdcAddress = getAddress(input.usdcAddress);
@@ -33,7 +34,7 @@ export async function verifyPaidProposalEscrowConfig(input: {
     client.getCode({ address: usdcAddress }),
   ]);
   if (!escrowCode || escrowCode === "0x" || !tokenCode || tokenCode === "0x") {
-    throw new Error("Configured proposal escrow or approved USDC has no deployed contract code.");
+    throw new Error(`Configured proposal escrow or approved ${NETWORK.feeToken.symbol} has no deployed contract code.`);
   }
   const [configuredToken, configuredTreasury, fee, decimals, reviewerRole] = await Promise.all([
     client.readContract({ address: escrowAddress, abi: escrowAbi, functionName: "usdc" }),
@@ -42,9 +43,12 @@ export async function verifyPaidProposalEscrowConfig(input: {
     client.readContract({ address: usdcAddress, abi: tokenAbi, functionName: "decimals" }),
     client.readContract({ address: escrowAddress, abi: escrowAbi, functionName: "REVIEWER_ROLE" }),
   ]);
-  if (configuredToken.toLowerCase() !== usdcAddress.toLowerCase()) throw new Error("Escrow is configured with a different USDC token.");
+  if (configuredToken.toLowerCase() !== usdcAddress.toLowerCase()) throw new Error(`Escrow is configured with a different ${NETWORK.feeToken.symbol} token.`);
   if (configuredTreasury.toLowerCase() !== treasuryAddress.toLowerCase()) throw new Error("Escrow is configured with a different Treasury address.");
-  if (fee !== 10_000_000n || Number(decimals) !== 6) throw new Error("Escrow fee or USDC decimals do not match the exact 10 USDC policy.");
+  const pinnedDecimals = NETWORK.feeToken.decimals;
+  if ((pinnedDecimals !== null && Number(decimals) !== pinnedDecimals) || fee !== proposalFeeAtomic(Number(decimals))) {
+    throw new Error(`Escrow fee or ${NETWORK.feeToken.symbol} decimals do not match the exact 10 ${NETWORK.feeToken.symbol} policy.`);
+  }
   const [adminIsReviewer, callerIsReviewer] = await Promise.all([
     client.readContract({ address: escrowAddress, abi: escrowAbi, functionName: "hasRole", args: [reviewerRole, adminAddress] }),
     client.readContract({ address: escrowAddress, abi: escrowAbi, functionName: "hasRole", args: [reviewerRole, reviewerAddress] }),

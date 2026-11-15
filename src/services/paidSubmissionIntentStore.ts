@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { keccak256, stringToHex } from "viem";
 import { database } from "../config/database.js";
 import type { MarketProposalInput } from "./marketValidation.js";
+import { NETWORK, type FeeTokenSymbol, type SubmissionNetwork } from "../config/network.js";
 
 export type PaidSubmissionIntentResult = {
   submissionId: string;
@@ -12,8 +13,8 @@ export type PaidSubmissionIntentResult = {
     submittedAt: string;
   };
   payment: {
-    network: "TESTNET";
-    token: "USDC";
+    network: SubmissionNetwork;
+    token: FeeTokenSymbol;
     tokenAddress: string;
     tokenDecimals: number;
     amountAtomic: string;
@@ -44,7 +45,7 @@ export async function createPaidSubmissionIntent(input: {
     const quoteResult = await client.query<{
       id: string;
       wallet_address: string;
-      token: "USDC";
+      token: FeeTokenSymbol;
       token_address: string;
       token_decimals: number;
       amount_atomic: string;
@@ -86,8 +87,8 @@ export async function createPaidSubmissionIntent(input: {
     await client.query(
       `INSERT INTO paid_market_submissions
        (id, proposal_id, wallet_address, network, token, amount_atomic, status, quote_id)
-       VALUES ($1,$2,$3,'TESTNET',$4,$5,'AWAITING_PAYMENT',$6)`,
-      [submissionId, proposalId, wallet, quote.token, quote.amount_atomic, input.quoteId],
+       VALUES ($1,$2,$3,$4,$5,$6,'AWAITING_PAYMENT',$7)`,
+      [submissionId, proposalId, wallet, NETWORK.submissionNetwork, quote.token, quote.amount_atomic, input.quoteId],
     );
     await client.query("COMMIT");
     const proposal = proposalResult.rows[0];
@@ -100,7 +101,7 @@ export async function createPaidSubmissionIntent(input: {
         submittedAt: new Date(proposal.submittedAt).toISOString(),
       },
       payment: {
-        network: "TESTNET",
+        network: NETWORK.submissionNetwork,
         token: quote.token,
         tokenAddress: quote.token_address,
         tokenDecimals: quote.token_decimals,
@@ -128,8 +129,8 @@ export async function getPaidSubmissionPaymentContext(input: {
   paymentTxHash: string | null;
   proposalIdHash: string;
   quote: {
-    network: "TESTNET";
-    token: "USDC";
+    network: SubmissionNetwork;
+    token: FeeTokenSymbol;
     tokenAddress: `0x${string}`;
     tokenDecimals: number;
     amountAtomic: string;
@@ -142,7 +143,7 @@ export async function getPaidSubmissionPaymentContext(input: {
 } | null> {
   const result = await database.query<{
     id: string; proposal_id: string; wallet_address: string; status: string; payment_tx_hash: string | null;
-    token: "USDC"; token_address: string; token_decimals: number;
+    token: FeeTokenSymbol; token_address: string; token_decimals: number;
     amount_atomic: string; usd_value: string; issued_at_ms: string; expires_at_ms: string;
     rate_source: string; ngn_per_usd: string | null;
   }>(
@@ -163,7 +164,7 @@ export async function getPaidSubmissionPaymentContext(input: {
     paymentTxHash: row.payment_tx_hash,
     proposalIdHash: keccak256(stringToHex(row.proposal_id)),
     quote: {
-      network: "TESTNET",
+      network: NETWORK.submissionNetwork,
       token: row.token,
       tokenAddress: row.token_address as `0x${string}`,
       tokenDecimals: row.token_decimals,
