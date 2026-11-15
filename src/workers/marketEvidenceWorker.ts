@@ -19,11 +19,16 @@ const CATEGORY_ENV: Record<string, string> = {
   Economics: "MARKET_EVIDENCE_ECONOMICS_INTERVAL_MINUTES",
   Regional: "MARKET_EVIDENCE_REGIONAL_INTERVAL_MINUTES",
 };
+// Digital Assets evidence comes from CoinGecko's Demo plan (about 10,000 calls a month). With ten
+// markets open each day, checking each one every 15 minutes would exceed it, so check every 3 hours
+// unless a category override is set. The decisive price check happens after close, in the resolution worker.
+const CATEGORY_DEFAULT_INTERVAL_MINUTES: Record<string, number> = { "Digital Assets": 180 };
 
 function intervalFor(category: string): number {
   const key = CATEGORY_ENV[category];
   const configured = key ? Number(process.env[key] ?? (category === "Digital Assets" ? process.env.MARKET_EVIDENCE_CRYPTO_INTERVAL_MINUTES : undefined)) : NaN;
-  return Math.max(1, Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_INTERVAL_MINUTES);
+  const categoryDefault = CATEGORY_DEFAULT_INTERVAL_MINUTES[category] ?? DEFAULT_INTERVAL_MINUTES;
+  return Math.max(1, Number.isFinite(configured) && configured > 0 ? configured : categoryDefault);
 }
 
 async function main(): Promise<void> {
