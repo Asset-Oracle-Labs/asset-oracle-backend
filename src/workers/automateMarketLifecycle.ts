@@ -20,6 +20,14 @@ import {
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { loadFeeTokenDecimals } from "../services/feeToken.js";
 import { createMarketPublicationAttempt, getLatestMarketPublicationAttempt, initializeMarketStore, listMarketProposals, listAutomatedMarketProposals, recordOnchainPublication, seedLegacyMarketPublicationAttempts, updateMarketPublicationAttempt } from "../services/marketStore.js";
+import { notifyOnce } from "../services/telegramNotifier.js";
+import {
+  buildFinalizedMessage,
+  buildPublicationFailureMessage,
+  buildPublishedMessage,
+  buildRefundableMessage,
+  buildReminderMessage,
+} from "../services/notificationMessages.js";
 
 const FEE_TOKEN = NETWORK.feeToken.address as Address;
 const STABLECOIN_INDEX = NETWORK.feeToken.stablecoinIndex;
@@ -359,6 +367,11 @@ async function main(): Promise<void> {
         marketId: created.args.marketId.toString(),
       });
       console.log(`Published approved proposal ${proposal.id} as market ${created.args.marketId}: ${EXPLORER}/tx/${hash}`);
+      await notifyOnce(`published:${created.args.marketId}`, buildPublishedMessage({
+        marketId: created.args.marketId.toString(),
+        question: proposal.question,
+        closesAtMs: Number(closeTime) * 1000,
+      }));
       } catch (error) {
         publicationFailures++;
         console.error(`Publication for proposal ${proposal.id} needs attention; continuing so other markets can still be settled:`, error instanceof Error ? error.message : "Unknown error");
@@ -376,6 +389,18 @@ async function main(): Promise<void> {
     for (const id of orderedMarketIds) {
       try {
         const market = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "getMarket", args: [BigInt(id)] });
+      // Validators must reach consensus within the challenge period after close. Remind the group
+      // one hour before that deadline (once per market).
+      if (market.status === 1) {
+        const votingDeadline = market.closeTime + market.challengePeriod;
+        if (now < votingDeadline && now >= votingDeadline - 3600n) {
+          await notifyOnce(`reminder:${id}`, buildReminderMessage({
+            marketId: String(id),
+            question: market.question,
+            deadlineMs: Number(votingDeadline) * 1000,
+          }));
+        }
+      }
       if (isMarketClosable(market.status, market.closeTime, now)) {
         const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "closeMarket", args: [BigInt(id)] });
         const receipt = await waitForReceipt(hash);
@@ -384,12 +409,19 @@ async function main(): Promise<void> {
       } else if (isUnresolvedRefundDue(market.status, market.closeTime, market.challengePeriod, now)) {
         const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "refundTimedOutMarket", args: [BigInt(id)] });
         const receipt = await waitForReceipt(hash);
-        if (receipt.status === "success") console.log(`Marked unresolved market ${id} refundable after its timeout: ${EXPLORER}/tx/${hash}`);
+        if (receipt.status === "success") {
+          console.log(`Marked unresolved market ${id} refundable after its timeout: ${EXPLORER}/tx/${hash}`);
+          await notifyOnce(`refundable:${id}`, buildRefundableMessage({ marketId: String(id), question: market.question }));
+        }
         else console.error(`refundTimedOutMarket failed for market ${id}: ${hash}`);
       } else if (isMarketFinalizable(market.status, market.resolvedAt, market.challengePeriod, now)) {
         const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "finalizeMarket", args: [BigInt(id)] });
         const receipt = await waitForReceipt(hash);
-        if (receipt.status === "success") { await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (transaction_hash) DO NOTHING`, [manager, String(id), "FINALIZATION", hash]); console.log(`Finalized validator-resolved market ${id}: ${EXPLORER}/tx/${hash}`); }
+        if (receipt.status === "success") {
+          await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (transaction_hash) DO NOTHING`, [manager, String(id), "FINALIZATION", hash]);
+          console.log(`Finalized validator-resolved market ${id}: ${EXPLORER}/tx/${hash}`);
+          await notifyOnce(`finalized:${id}`, buildFinalizedMessage({ marketId: String(id), question: market.question, outcome: Number(market.outcome) }));
+        }
         else console.error(`finalizeMarket failed for market ${id}: ${hash}`);
       } else if (isDisputeRefundDue(market.status, market.resolvedAt, DISPUTE_RESOLUTION_TIMEOUT_SECONDS, now)) {
         const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "refundDisputedTimeout", args: [BigInt(id)] });
@@ -456,6 +488,8 @@ async function main(): Promise<void> {
     // about the stuck proposal without ever blocking other markets.
     if (publicationFailures > 0) {
       console.error(`${publicationFailures} approved proposal(s) could not be published and need manual review. Settlement of other markets still ran.`);
+      // At most one alert per hour, however often the worker runs.
+      await notifyOnce(`publication-failure:${Math.floor(Date.now() / 3_600_000)}`, buildPublicationFailureMessage(publicationFailures));
       process.exitCode = 1;
     }
   } finally {
