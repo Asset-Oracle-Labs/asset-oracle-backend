@@ -63,6 +63,15 @@ app.use(cors({
 }));
 app.use(express.json({ limit: "100kb" }));
 
+// Abuse protection. Limits are per client IP and generous for real people, so they only stop
+// scripts and repeated tapping. Each limiter keeps its own counter.
+app.use("/api", createRateLimiter({ windowMs: 60_000, max: 300 }));
+app.use("/api/markets/auth", createRateLimiter({ windowMs: 60_000, max: 40, message: "Too many wallet verification attempts. Wait a minute and try again." }));
+app.use("/api/markets/proposals", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many proposal requests. Wait a minute and try again." }));
+app.use("/api/markets/paid-submissions", createRateLimiter({ windowMs: 60_000, max: 20, message: "Too many payment requests. Wait a minute and try again." }));
+app.use("/api/referrals", createRateLimiter({ windowMs: 60_000, max: 40, message: "Too many referral requests. Wait a minute and try again." }));
+app.use("/api/validator-evidence", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many requests. Wait a minute and try again." }));
+
 app.use("/api/markets/public", createRateLimiter({ windowMs: 60_000, max: 60 }));
 app.use("/api/markets/public", createPublicMarketsCache({ ttlMs: 15_000 }));
 app.use("/api/stats/wallet", createRateLimiter({ windowMs: 60_000, max: 6 }));
