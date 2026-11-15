@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { database } from "../config/database.js";
+import { NETWORK } from "../config/network.js";
 import type { MarketProposalInput } from "./marketValidation.js";
 
 export type StoredMarketProposal = MarketProposalInput & {
@@ -139,7 +140,7 @@ export async function initializeMarketStore(): Promise<void> {
     CREATE TABLE IF NOT EXISTS market_publish_attempts (
       id BIGSERIAL PRIMARY KEY,
       proposal_id UUID NOT NULL REFERENCES market_proposals(id) ON DELETE CASCADE,
-      chain_id INTEGER NOT NULL CHECK (chain_id = 42421),
+      chain_id INTEGER NOT NULL CHECK (chain_id = ${NETWORK.chainId}),
       manager_address TEXT NOT NULL,
       attempt_number INTEGER NOT NULL CHECK (attempt_number > 0),
       status TEXT NOT NULL CHECK (status IN ('PREPARED', 'SUBMITTED', 'RECONCILIATION_REQUIRED', 'PUBLISHED', 'FAILED')),
@@ -308,7 +309,7 @@ export async function getMarketProposal(
        AND onchain_market_id ~ '^[1-9][0-9]*$'
        AND onchain_tx_hash ~ '^0x[0-9a-fA-F]{64}$'
        AND onchain_manager_address ~ '^0x[0-9a-fA-F]{40}$'
-       AND onchain_chain_id = 42421
+       AND onchain_chain_id = ${NETWORK.chainId}
        AND visibility = 'PUBLIC'
      ORDER BY "submittedAt" DESC`,
   );
@@ -348,7 +349,7 @@ export async function recordOnchainPublication(input: {
            onchain_tx_hash = $3,
            onchain_manager_address = $4,
            onchain_chain_id = $5,
-           visibility = CASE WHEN status = 'APPROVED' AND $5 = 42421 THEN 'PUBLIC' ELSE 'PRIVATE' END
+           visibility = CASE WHEN status = 'APPROVED' AND $5 = ${NETWORK.chainId} THEN 'PUBLIC' ELSE 'PRIVATE' END
        WHERE id = $1 AND status = 'APPROVED' AND onchain_tx_hash IS NULL
        RETURNING *`,
       [input.id, input.marketId, input.txHash.toLowerCase(), input.managerAddress.toLowerCase(), input.chainId],
