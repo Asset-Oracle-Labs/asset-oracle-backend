@@ -1,0 +1,99 @@
+const IMAGE_HOSTS = new Set(["assets.coingecko.com", "coin-images.coingecko.com"]);
+const REQUEST_TIMEOUT_MS = 15_000;
+const MAX_RESPONSE_BYTES = 2_000_000;
+
+export type CoinMarketRow = {
+  id: string;
+  name: string;
+  /** Provider-hosted HTTPS logo, or null when CoinGecko returned none or an untrusted host. */
+  imageUrl: string | null;
+  /** Current price in the requested currency, or null when unavailable. */
+  currentPrice: number | null;
+};
+
+function safeCoinImage(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || !IMAGE_HOSTS.has(url.hostname)) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Look up many coins with ONE CoinGecko request (/coins/markets?ids=...).
+ * The response carries both the current price and the logo, so callers that need
+ * either avoid one heavy request per coin and stay inside the provider's rate limit.
+ */
+export async function fetchCoinMarketsByIds(
+  coinIds: readonly string[],
+  vsCurrency = "usd",
+): Promise<Map<string, CoinMarketRow>> {
+  const ids = [...new Set(coinIds.map((id) => id.trim().toLowerCase()).filter(Boolean))];
+  const result = new Map<string, CoinMarketRow>();
+  if (ids.length === 0) return result;
+  if (ids.length > 100 || ids.some((id) => !/^[a-z0-9-]{1,100}$/.test(id))) {
+    throw new Error("Invalid CoinGecko coin IDs.");
+  }
+  if (!/^[a-z0-9-]{2,12}$/i.test(vsCurrency)) throw new Error("Invalid CoinGecko quote currency.");
+  const apiKey = process.env.COINGECKO_API_KEY?.trim();
+  if (!apiKey) throw new Error("COINGECKO_API_KEY is not configured on this service.");
+  const plan = (process.env.COINGECKO_API_PLAN || "demo").trim().toLowerCase();
+  if (plan !== "demo" && plan !== "pro") throw new Error("COINGECKO_API_PLAN must be demo or pro.");
+
+  const url = new URL(plan === "pro"
+    ? "https://pro-api.coingecko.com/api/v3/coins/markets"
+    : "https://api.coingecko.com/api/v3/coins/markets");
+  url.searchParams.set("vs_currency", vsCurrency.toLowerCase());
+  url.searchParams.set("ids", ids.join(","));
+  url.searchParams.set("per_page", String(Math.min(250, ids.length)));
+  url.searchParams.set("page", "1");
+  url.searchParams.set("sparkline", "false");
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      headers: {
+        accept: "application/json",
+        [plan === "pro" ? "x-cg-pro-api-key" : "x-cg-demo-api-key"]: apiKey,
+      },
+      signal: controller.signal,
+    });
+    if (response.status === 429) throw new Error("CoinGecko rate limit reached (HTTP 429).");
+    if (!response.ok) throw new Error(`CoinGecko returned HTTP ${response.status}.`);
+    const body = await response.text();
+    if (Buffer.byteLength(body, "utf8") > MAX_RESPONSE_BYTES) throw new Error("CoinGecko response exceeded the size limit.");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      throw new Error("CoinGecko returned an invalid JSON response.");
+    }
+    if (!Array.isArray(parsed)) throw new Error("CoinGecko returned an unexpected response.");
+    for (const row of parsed) {
+      if (!row || typeof row !== "object") continue;
+      const record = row as Record<string, unknown>;
+      if (typeof record.id !== "string") continue;
+      const price = typeof record.current_price === "number" && Number.isFinite(record.current_price) && record.current_price > 0
+        ? record.current_price
+        : null;
+      result.set(record.id.toLowerCase(), {
+        id: record.id.toLowerCase(),
+        name: typeof record.name === "string" && record.name.trim() ? record.name : record.id,
+        imageUrl: safeCoinImage(record.image),
+        currentPrice: price,
+      });
+    }
+    return result;
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new Error("CoinGecko request timed out.");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
