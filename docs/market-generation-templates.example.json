@@ -13,8 +13,8 @@
       "coinId": "bitcoin",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 60,
-    "resolveAfterMinutes": 120
+    "closeAfterMinutes": 360,
+    "resolveAfterMinutes": 375
   },
   {
     "id": "eth-usd-above-5000",
@@ -30,8 +30,8 @@
       "coinId": "ethereum",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 60,
-    "resolveAfterMinutes": 120
+    "closeAfterMinutes": 360,
+    "resolveAfterMinutes": 375
   },
   {
     "id": "bnb-usd-above-1000",
@@ -47,8 +47,8 @@
       "coinId": "binancecoin",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 60,
-    "resolveAfterMinutes": 120
+    "closeAfterMinutes": 360,
+    "resolveAfterMinutes": 375
   },
   {
     "id": "sol-usd-above-300",
@@ -64,8 +64,8 @@
       "coinId": "solana",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 60,
-    "resolveAfterMinutes": 120
+    "closeAfterMinutes": 360,
+    "resolveAfterMinutes": 375
   },
   {
     "id": "xrp-usd-above-5",
@@ -81,8 +81,8 @@
       "coinId": "ripple",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 60,
-    "resolveAfterMinutes": 120
+    "closeAfterMinutes": 360,
+    "resolveAfterMinutes": 375
   },
   {
     "id": "nigeria-annual-cpi-above-20",
@@ -99,7 +99,7 @@
       "indicator": "FP.CPI.TOTL.ZG"
     },
     "closeAfterMinutes": 43200,
-    "resolveAfterMinutes": 44640
+    "resolveAfterMinutes": 43215
   },
   {
     "id": "nigeria-flood-coverage-gdelt",
@@ -116,7 +116,7 @@
       "maxRecords": 100
     },
     "closeAfterMinutes": 1440,
-    "resolveAfterMinutes": 1500
+    "resolveAfterMinutes": 1455
   },
   {
     "id": "ondo-finance-protocol-tvl-above-3b",
@@ -132,7 +132,7 @@
       "protocol": "ondo-finance"
     },
     "closeAfterMinutes": 10080,
-    "resolveAfterMinutes": 10140
+    "resolveAfterMinutes": 10095
   },
   {
     "id": "epl-fixture-seven-days-ahead",
@@ -149,6 +149,6 @@
     },
     "dateOffsetDays": 7,
     "closeAfterMinutes": 1440,
-    "resolveAfterMinutes": 1500
+    "resolveAfterMinutes": 1455
   }
 ]
