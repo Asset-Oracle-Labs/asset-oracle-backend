@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { marketProposalSchema, type MarketProposalInput } from "./marketValidation.js";
-import { generateWithinNextCategory, saveMarketCandidate } from "./marketGenerationStore.js";
+import {
+  createDynamicCandidateHash,
+  findActiveCandidateHashes,
+  generateWithinNextCategory,
+  saveMarketCandidate,
+} from "./marketGenerationStore.js";
 import { selectProvidersForMarket } from "./marketProviderRouter.js";
 import { fetchCoinMarketsByIds } from "./coingeckoBulk.js";
 import { applyTargetToText, computeDynamicTarget, TARGET_PLACEHOLDER } from "./dynamicThreshold.js";
@@ -12,6 +17,8 @@ import { applyTargetToText, computeDynamicTarget, TARGET_PLACEHOLDER } from "./d
 export const MAX_RESOLUTION_DELAY_MINUTES = 90;
 /** Candidates close at a fixed time; shorter windows are often gone before a human can review them. */
 const MIN_REVIEWABLE_CLOSE_MINUTES = 180;
+/** A market with a fixed daily close time is skipped for the day if it would be open for less than this. */
+export const MIN_OPEN_MINUTES = 180;
 
 const generationTemplateSchema = z.object({
   id: z.string().trim().min(1).max(100),
@@ -32,6 +39,9 @@ const generationTemplateSchema = z.object({
   query: z.record(z.string(), z.unknown()),
   closeAfterMinutes: z.number().int().min(5).max(525600),
   resolveAfterMinutes: z.number().int().min(6).max(525600),
+  // Optional fixed daily close time (UTC, "HH:MM"). The market then closes at exactly that clock time
+  // today, and resolves (resolveAfterMinutes - closeAfterMinutes) minutes later.
+  closeAtUtc: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "closeAtUtc must be a UTC time such as 18:00.").optional(),
 }).strict().superRefine((template, context) => {
   const isSports = template.category === "Sports";
   if (isSports && template.sport !== "football") {
@@ -86,6 +96,33 @@ function isDynamicTemplate(template: Pick<GenerationTemplate, "targetMode">): bo
 }
 
 type ResolvedTarget = { value: number; question: string; description: string };
+type MarketTimes = { closesAt: number; resolvesAt: number };
+
+/**
+ * When does a market generated now close and resolve? Without closeAtUtc the times are relative to now.
+ * With closeAtUtc the market closes at that clock time today (UTC), and returns null when fewer than
+ * MIN_OPEN_MINUTES remain, so a late run skips the day instead of opening a very short market.
+ */
+export function resolveMarketTimes(
+  schedule: { closeAfterMinutes: number; resolveAfterMinutes: number; closeAtUtc?: string },
+  now: number,
+): MarketTimes | null {
+  if (!schedule.closeAtUtc) {
+    return {
+      closesAt: now + schedule.closeAfterMinutes * 60_000,
+      resolvesAt: now + schedule.resolveAfterMinutes * 60_000,
+    };
+  }
+  const [hours, minutes] = schedule.closeAtUtc.split(":").map(Number);
+  const today = new Date(now);
+  const closesAt = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate(), hours, minutes);
+  if (closesAt - now < MIN_OPEN_MINUTES * 60_000) return null;
+  return { closesAt, resolvesAt: closesAt + (schedule.resolveAfterMinutes - schedule.closeAfterMinutes) * 60_000 };
+}
+
+function dynamicKeyFor(template: GenerationTemplate): string {
+  return [template.id, template.comparison, template.targetOffsetPercent, template.targetRounding ?? "auto"].join("|");
+}
 
 function utcDateOffset(baseTime: number, offsetDays: number): string {
   const base = new Date(baseTime);
@@ -113,21 +150,21 @@ function resolveTemplate(template: z.infer<typeof generationTemplateSchema>, now
   };
 }
 
-function buildProposalInput(template: GenerationTemplate, now: number, target: ResolvedTarget) {
+function buildProposalInput(template: GenerationTemplate, times: MarketTimes, target: ResolvedTarget) {
   return {
     question: target.question,
     description: target.description,
     category: template.category,
     ...(template.sport ? { sport: template.sport } : {}),
-    closesAt: new Date(now + template.closeAfterMinutes * 60_000).toISOString(),
-    resolvesAt: new Date(now + template.resolveAfterMinutes * 60_000).toISOString(),
+    closesAt: new Date(times.closesAt).toISOString(),
+    resolvesAt: new Date(times.resolvesAt).toISOString(),
     resolutionRule: {
       sourceId: template.sourceId,
       metric: template.metric,
       comparison: template.comparison,
       targetValue: target.value,
       ...(template.currency ? { currency: template.currency } : {}),
-      observationTime: new Date(now + template.closeAfterMinutes * 60_000).toISOString(),
+      observationTime: new Date(times.closesAt).toISOString(),
       description: `Resolve using the configured ${template.sourceId} source and the ${template.metric} metric at the specified observation time.`,
       query: template.query,
     },
@@ -162,7 +199,12 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
     const validationTarget: ResolvedTarget = isDynamicTemplate(template)
       ? { value: 1, question: applyTargetToText(template.question, 1), description: applyTargetToText(template.description, 1) }
       : { value: template.targetValue ?? 0, question: template.question, description: template.description };
-    const proposal = marketProposalSchema.safeParse(buildProposalInput(template, now, validationTarget));
+    // Validation always uses relative times, so it passes at any hour of the day.
+    const validationTimes: MarketTimes = {
+      closesAt: now + template.closeAfterMinutes * 60_000,
+      resolvesAt: now + template.resolveAfterMinutes * 60_000,
+    };
+    const proposal = marketProposalSchema.safeParse(buildProposalInput(template, validationTimes, validationTarget));
     if (!proposal.success) {
       const issue = proposal.error.issues[0];
       throw new Error(`Invalid template "${template.id}" at ${issue.path.join(".")}: ${issue.message}`);
@@ -187,6 +229,7 @@ export async function generateNextMarketCandidate(): Promise<{
   duplicates: number;
   invalid: number;
   priceUnavailable: number;
+  tooLate: number;
 }> {
   const templates = readTemplates();
   const shortWindow = templates.filter((template) => template.closeAfterMinutes < MIN_REVIEWABLE_CLOSE_MINUTES);
@@ -202,12 +245,45 @@ export async function generateNextMarketCandidate(): Promise<{
     if (selected.length === 0) {
       throw new Error(`No approved generation templates are configured for ${category}.`);
     }
-    let inserted = 0, duplicates = 0, invalid = 0, priceUnavailable = 0;
+    let inserted = 0, duplicates = 0, invalid = 0, priceUnavailable = 0, tooLate = 0;
     const now = Date.now();
 
-    // One CoinGecko request covers every price-relative template in this batch.
+    // Work out each template's close and resolve times; a fixed daily close that is too close is skipped.
+    const due: Array<{ template: GenerationTemplate; times: MarketTimes }> = [];
+    for (const template of selected) {
+      const times = resolveMarketTimes(template, now);
+      if (!times) {
+        tooLate++;
+        continue;
+      }
+      due.push({ template, times });
+    }
+
+    // A price-relative template that already has a live candidate needs no price lookup.
+    // Checking first means the retries scheduled through the morning cost nothing once the day's batch exists.
+    const hashByTemplate = new Map<string, string>();
+    for (const { template } of due) {
+      if (!isDynamicTemplate(template)) continue;
+      hashByTemplate.set(template.id, createDynamicCandidateHash({
+        category: template.category,
+        dynamicKey: dynamicKeyFor(template),
+        closeAfterMinutes: template.closeAfterMinutes,
+        resolveAfterMinutes: template.resolveAfterMinutes,
+      }));
+    }
+    const activeHashes = await findActiveCandidateHashes([...hashByTemplate.values()], client);
+    const pending = due.filter(({ template }) => {
+      const hash = hashByTemplate.get(template.id);
+      if (hash !== undefined && activeHashes.has(hash)) {
+        duplicates++;
+        return false;
+      }
+      return true;
+    });
+
+    // One CoinGecko request covers every price-relative template that still needs a price.
     const spotPrices = new Map<string, number>();
-    const dynamicTemplates = selected.filter(isDynamicTemplate);
+    const dynamicTemplates = pending.map(({ template }) => template).filter(isDynamicTemplate);
     if (dynamicTemplates.length > 0) {
       try {
         const rows = await fetchCoinMarketsByIds(dynamicTemplates.map((template) => String(template.query.coinId ?? "")));
@@ -222,7 +298,7 @@ export async function generateNextMarketCandidate(): Promise<{
       }
     }
 
-    for (const template of selected) {
+    for (const { template, times } of pending) {
       let target: ResolvedTarget = { value: template.targetValue ?? 0, question: template.question, description: template.description };
       if (isDynamicTemplate(template)) {
         const spot = spotPrices.get(String(template.query.coinId ?? "").toLowerCase());
@@ -242,27 +318,24 @@ export async function generateNextMarketCandidate(): Promise<{
           continue;
         }
       }
-      const proposal = marketProposalSchema.safeParse(buildProposalInput(template, now, target));
+      const proposal = marketProposalSchema.safeParse(buildProposalInput(template, times, target));
       if (!proposal.success) {
         invalid++;
         continue;
       }
       // Price-relative markets change their wording with the price, so their identity is the
       // template definition. Otherwise every price move would look like a brand new candidate.
-      const dynamicKey = isDynamicTemplate(template)
-        ? [template.id, template.comparison, template.targetOffsetPercent, template.targetRounding ?? "auto"].join("|")
-        : undefined;
       const saved = await saveMarketCandidate({
         templateId: template.id,
         proposal: proposal.data,
         closeAfterMinutes: template.closeAfterMinutes,
         resolveAfterMinutes: template.resolveAfterMinutes,
-        ...(dynamicKey ? { dynamicKey } : {}),
+        ...(isDynamicTemplate(template) ? { dynamicKey: dynamicKeyFor(template) } : {}),
       }, client);
       if (saved.inserted) inserted++; else duplicates++;
     }
 
-    return { considered: selected.length, inserted, duplicates, invalid, priceUnavailable };
+    return { considered: selected.length, inserted, duplicates, invalid, priceUnavailable, tooLate };
   }, enabledCategories);
 
   return { category, ...result };

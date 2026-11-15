@@ -37,15 +37,10 @@ const coinGeckoTemplates = templates.filter(
     item.sourceId.trim().toLowerCase() === "coingecko"
 );
 
-const seen = new Set();
 for (const item of coinGeckoTemplates) {
   const coinId = typeof item.query?.coinId === "string"
     ? item.query.coinId.trim().toLowerCase()
     : "";
-  if (coinId && seen.has(coinId)) {
-    fail(`Duplicate CoinGecko template for asset ID: ${coinId}.`);
-  }
-  if (coinId) seen.add(coinId);
   if (excluded.has(coinId)) {
     fail(`Excluded asset is present in CoinGecko templates: ${coinId}.`);
   }
@@ -56,46 +51,56 @@ for (const [coinId, ticker] of required) {
     (item) => typeof item.query?.coinId === "string" &&
       item.query.coinId.trim().toLowerCase() === coinId
   );
-  if (matches.length !== 1) {
-    fail(`${ticker} must have exactly one CoinGecko template; found ${matches.length}.`);
+  // One template per asset, or an ABOVE and a BELOW template per asset.
+  if (matches.length < 1 || matches.length > 2) {
+    fail(`${ticker} must have one or two CoinGecko templates (one ABOVE, optionally one BELOW); found ${matches.length}.`);
+  }
+  const comparisons = matches.map((item) => item.comparison);
+  if (new Set(comparisons).size !== comparisons.length || !comparisons.includes("ABOVE")) {
+    fail(`${ticker} (${coinId}) needs exactly one ABOVE template and at most one BELOW template.`);
   }
 
-  const item = matches[0];
-  // A target is either a fixed number or worked out from the live price when a market is generated.
-  const fixedTarget =
-    typeof item.targetValue === "number" &&
-    Number.isFinite(item.targetValue) &&
-    item.targetValue > 0;
-  const priceRelativeTarget =
-    item.targetMode === "percent_from_spot" &&
-    typeof item.targetOffsetPercent === "number" &&
-    Number.isFinite(item.targetOffsetPercent) &&
-    item.targetValue === undefined &&
-    typeof item.question === "string" &&
-    item.question.includes("{{targetValue}}");
-  const valid =
-    item.category === "Digital Assets" &&
-    item.metric === "market_data.current_price.usd" &&
-    item.comparison === "ABOVE" &&
-    (fixedTarget || priceRelativeTarget) &&
-    typeof item.currency === "string" &&
-    item.currency.toUpperCase() === "USD" &&
-    typeof item.query?.vsCurrency === "string" &&
-    item.query.vsCurrency.toLowerCase() === "usd" &&
-    Number.isInteger(item.closeAfterMinutes) &&
-    item.closeAfterMinutes >= 5 &&
-    Number.isInteger(item.resolveAfterMinutes) &&
-    item.resolveAfterMinutes > item.closeAfterMinutes &&
-    typeof item.id === "string" &&
-    item.id.trim().length > 0;
+  for (const item of matches) {
+    // A target is either a fixed number or worked out from the live price when a market is generated.
+    const fixedTarget =
+      typeof item.targetValue === "number" &&
+      Number.isFinite(item.targetValue) &&
+      item.targetValue > 0;
+    const priceRelativeTarget =
+      item.targetMode === "percent_from_spot" &&
+      typeof item.targetOffsetPercent === "number" &&
+      Number.isFinite(item.targetOffsetPercent) &&
+      // ABOVE targets sit above the current price and BELOW targets sit below it.
+      ((item.comparison === "ABOVE" && item.targetOffsetPercent > 0) ||
+        (item.comparison === "BELOW" && item.targetOffsetPercent < 0)) &&
+      item.targetValue === undefined &&
+      typeof item.question === "string" &&
+      item.question.includes("{{targetValue}}");
+    const valid =
+      item.category === "Digital Assets" &&
+      item.metric === "market_data.current_price.usd" &&
+      (item.comparison === "ABOVE" || item.comparison === "BELOW") &&
+      (fixedTarget || priceRelativeTarget) &&
+      typeof item.currency === "string" &&
+      item.currency.toUpperCase() === "USD" &&
+      typeof item.query?.vsCurrency === "string" &&
+      item.query.vsCurrency.toLowerCase() === "usd" &&
+      Number.isInteger(item.closeAfterMinutes) &&
+      item.closeAfterMinutes >= 5 &&
+      Number.isInteger(item.resolveAfterMinutes) &&
+      item.resolveAfterMinutes > item.closeAfterMinutes &&
+      (item.closeAtUtc === undefined || /^([01]\d|2[0-3]):[0-5]\d$/.test(item.closeAtUtc)) &&
+      typeof item.id === "string" &&
+      item.id.trim().length > 0;
 
-  if (!valid) {
-    fail(`${ticker} (${coinId}) is present but has invalid or incomplete market settings.`);
+    if (!valid) {
+      fail(`${ticker} (${coinId}, ${item.comparison}) is present but has invalid or incomplete market settings.`);
+    }
+    if (item.resolveAfterMinutes - item.closeAfterMinutes > MAX_RESOLUTION_DELAY_MINUTES) {
+      fail(`${ticker} (${coinId}) resolves more than ${MAX_RESOLUTION_DELAY_MINUTES} minutes after it closes; validators would run out of time.`);
+    }
+    console.log(`PASS ${ticker} ${item.comparison}: CoinGecko ID and market settings are valid (${priceRelativeTarget ? "price-relative target" : "fixed target"}).`);
   }
-  if (item.resolveAfterMinutes - item.closeAfterMinutes > MAX_RESOLUTION_DELAY_MINUTES) {
-    fail(`${ticker} (${coinId}) resolves more than ${MAX_RESOLUTION_DELAY_MINUTES} minutes after it closes; validators would run out of time.`);
-  }
-  console.log(`PASS ${ticker}: CoinGecko ID and market settings are valid (${priceRelativeTarget ? "price-relative target" : "fixed target"}).`);
 }
 
 console.log("PASS DOGE and ADA are absent from CoinGecko templates.");
