@@ -1,14 +1,15 @@
-# Proposal review: request changes, owner-only approval
+# Proposal review: request changes, owner-only publish
 
 ## What reviewers can do with a proposal waiting for review
 
 | Action | Who | What happens |
 | --- | --- | --- |
-| **Approve** | **Owner only** | The proposal is approved. The lifecycle bot publishes it within about 10 minutes. A paid proposal's fee is released to the Treasury. |
+| **Approve** | Owner, market makers | The proposal is approved. The lifecycle bot publishes it within about 10 minutes. A paid proposal's fee is released to the Treasury. |
 | **Request changes** | Owner, market makers | The proposal goes back to the proposer with a written reason (10 to 500 characters). A paid proposal's fee **stays in escrow**. |
 | **Reject** | Owner, market makers | Final. A paid proposal's fee is refunded. The reviewer can attach a reason. |
+| **Publish to testnet** (manual) | **Owner only** | Backup for when the bot has not published an approved market. |
 
-Approval and the manual **Publish** step are owner-only. This is enforced on the server (`ownerOnlyActionGuard`), not only by hiding buttons. Market makers can still review, promote candidates, reject and request changes.
+Only the manual **Publish to testnet** step is owner-only. This is enforced on the server (`ownerOnlyActionGuard`), not only by hiding buttons. The bot's automatic publishing is unaffected.
 
 ## The one-hour rule
 
