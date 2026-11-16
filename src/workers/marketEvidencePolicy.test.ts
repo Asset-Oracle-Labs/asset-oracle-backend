@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EVIDENCE_GRACE_MS, selectEvidenceEligibleProposals, selectEvidenceMissedProposals } from "./marketEvidencePolicy.js";
+import { EVIDENCE_GRACE_MS, selectEvidenceEligibleProposals, selectEvidenceMissedProposals, evidenceWindowMs } from "./marketEvidencePolicy.js";
 
 test("evidence selection includes approved manual and automated proposals until resolution", () => {
   const now = Date.parse("2026-11-12T12:00:00.000Z");
@@ -47,4 +47,12 @@ test("missed proposals are only those past the bot window, recently, and provide
     make(-7), make(-2), make(5), make(-7, "human-validation"), make(-7, "coingecko", "PENDING_APPROVAL"), make(-24 * 5),
   ], now);
   assert.equal(result.length, 1);
+});
+
+test("the bot's window defaults to 2 hours and can be set per category", () => {
+  const h = 3_600_000;
+  assert.equal(evidenceWindowMs("Sports", {}), 2 * h);
+  assert.equal(evidenceWindowMs("Sports", { MARKET_EVIDENCE_WINDOW_MINUTES: "180" }), 3 * h);
+  assert.equal(evidenceWindowMs("Economics", { MARKET_EVIDENCE_WINDOW_MINUTES: "180", MARKET_EVIDENCE_ECONOMICS_WINDOW_MINUTES: "60" }), h);
+  assert.equal(evidenceWindowMs("Economics", { MARKET_EVIDENCE_ECONOMICS_WINDOW_MINUTES: "nonsense" }), 2 * h);
 });

@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildEvidenceMissedDigest } from "./evidenceAlerts.js";
+import { buildEvidenceCollectedDigest, buildEvidenceMissedDigest } from "./evidenceAlerts.js";
 
-test("missed-evidence digest tells the admin what to do", () => {
+test("missed-evidence digest tells both the owner and the validators what to do", () => {
   const text = buildEvidenceMissedDigest([{ question: "Will BTC close above 90k?" }]);
-  assert.match(text, /1 market needs you to collect provider evidence/);
-  assert.match(text, /Collect evidence/);
+  assert.match(text, /could not collect provider evidence for 1 market/);
+  assert.match(text, /Owner: .*Collect evidence/);
+  assert.match(text, /Validators: please research/);
   assert.match(text, /\+----/);
+});
+
+test("collected digest tells validators they can review", () => {
+  const text = buildEvidenceCollectedDigest([{ question: "A?" }, { question: "B?" }]);
+  assert.match(text, /collected for 2 markets/);
+  assert.match(text, /review it under Provider evidence/);
 });

@@ -19,7 +19,8 @@ export type BotJob = {
  * - lifecycle: publishes approved markets, settles, finalises, sends Telegram alerts. Every minute.
  * - resolution: reads fresh results and prepares validator recommendations. Every 5 minutes, because each run
  *   calls the data providers and their free plans are limited.
- * - evidence: early evidence checks. Every 15 minutes, as before.
+ * - evidence: collects provider evidence for every market that is ready. Every minute: most runs only read the database,
+ *   and a provider is called only for a ready market that has no evidence yet.
  */
 export const BOT_JOBS: readonly BotJob[] = [
   {
@@ -52,13 +53,12 @@ export const BOT_JOBS: readonly BotJob[] = [
     name: "evidence",
     script: "dist/workers/marketEvidenceWorker.js",
     intervalEnv: "BOT_EVIDENCE_INTERVAL_SECONDS",
-    defaultSeconds: 900,
-    minSeconds: 300,
+    defaultSeconds: 60,
+    minSeconds: 30,
     timeoutSeconds: 480,
     env: {
       MARKET_EVIDENCE_WORKER_ENABLED: "true",
-      MARKET_EVIDENCE_MAX_PER_RUN: "10",
-      MARKET_EVIDENCE_INTERVAL_MINUTES: "15",
+      MARKET_EVIDENCE_MAX_PER_RUN: "100",
     },
   },
 ];
