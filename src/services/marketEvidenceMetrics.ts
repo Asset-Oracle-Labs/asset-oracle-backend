@@ -25,11 +25,14 @@ export function filterGdeltArticlesByRequiredTerms<T extends { title?: string }>
   });
 }
 
+/** DeFiLlama metrics. "tvl" reads one protocol; the others are prepared by the RWA data provider. */
+export const DEFILLAMA_METRICS = ["tvl", "price", "rwa_total_tvl", "change_1d", "change_7d"] as const;
+
 /** Provider metric contract shared by proposal validation and evidence extraction. */
 export function isSupportedMetric(provider: string, metric: string): boolean {
   const fixed: Record<string, string[]> = {
     coingecko: ["price_usd", "BTC/USD"],
-    defillama: ["tvl"],
+    defillama: [...DEFILLAMA_METRICS],
     gdelt: ["articles.length"],
     fred: ["observations.0.value"],
     "world-bank": ["1.0.value"],
@@ -42,9 +45,8 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
   };
   if (fixed[provider]?.includes(metric)) return true;
   if (provider === "coingecko") return /^market_data\.current_price\.[a-z0-9-]{2,12}$/i.test(metric);
-  // DexScreener returns either a pair array or a search object. Require a
-  // concrete, bounded JSON path rather than accepting arbitrary expressions.
-  if (provider === "dexscreener") return /^(pairs|schemaVersion|pair|priceUsd|liquidity\.usd|volume\.h24|priceChange\.h24)$/.test(metric);
+  // DexScreener markets read the deepest eligible pool for a token, prepared by the RWA data provider.
+  if (provider === "dexscreener") return /^(priceUsd|liquidity\.usd|volume\.h24|txns\.h24|priceChange\.h24)$/.test(metric);
   return false;
 }
 
@@ -61,7 +63,9 @@ export function extractMetricValue(provider: string, data: unknown, metric: stri
     return objectValue(data, "market_data.current_price.usd");
   }
   if (provider === "defillama" && metric === "tvl") {
-    return typeof data === "number" && Number.isFinite(data) ? data : null;
+    // /tvl/{protocol} returns a bare number; the protocol list returns an object with a tvl field.
+    if (typeof data === "number") return Number.isFinite(data) ? data : null;
+    return objectValue(data, "tvl");
   }
   if (provider === "gdelt" && metric === "articles.length") {
     const relevantArticles = objectValue(data, "relevant_articles");
