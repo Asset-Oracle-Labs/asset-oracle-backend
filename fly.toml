@@ -1,7 +1,7 @@
 # Asset Oracle bot on Fly.io (app name as created in the Fly.io dashboard).
 app = "asset-oracle-backend"
-# Seattle, the closest Fly.io region to the Oregon database.
-primary_region = "sea"
+# San Jose, the closest region Fly.io offers this account to the Oregon database.
+primary_region = "sjc"
 
 [build]
   dockerfile = "Dockerfile"
