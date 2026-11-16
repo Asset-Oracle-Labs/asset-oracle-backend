@@ -72,14 +72,21 @@ export const marketProposalSchema = z.object({
   }
   const query = market.resolutionRule.query;
   const requiredQueryFields: Record<string, string[]> = {
-    coingecko: ["coinId"], dexscreener: [], defillama: ["protocol"], sportmonks: ["date"],
+    coingecko: ["coinId"],
+    // DexScreener markets read the deepest eligible pool for one token.
+    dexscreener: ["chain", "tokenAddress"],
+    // DeFiLlama needs different fields depending on the metric.
+    defillama: (() => {
+      const metric = market.resolutionRule.metric.trim();
+      if (metric === "price") return ["chain", "tokenAddress"];
+      if (metric === "rwa_total_tvl") return [];
+      return ["protocol"];
+    })(),
+    sportmonks: ["date"],
     "api-football": ["date"], fred: ["seriesId"], "world-bank": ["country", "indicator"],
     gdelt: ["search", "timespan"], "open-meteo": ["latitude", "longitude", "startDate", "endDate"],
   };
   const missing = (requiredQueryFields[sourceId] ?? []).filter((field) => !query || query[field as keyof typeof query] === undefined);
-  if (sourceId === "dexscreener" && !query?.search?.trim() && !(query?.chain?.trim() && query?.tokenAddress)) {
-    missing.push("search or both chain and tokenAddress");
-  }
   if (sourceId === "gdelt" && (!query?.requiredTerms || query.requiredTerms.length < 2)) {
     context.addIssue({ code: "custom", path: ["resolutionRule", "query", "requiredTerms"], message: "GDELT markets require at least two market-specific requiredTerms so raw search hits cannot be counted as relevant evidence." });
   }
