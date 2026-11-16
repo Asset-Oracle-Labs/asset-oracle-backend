@@ -1,0 +1,116 @@
+[
+  {
+    "id": "usdt-peg-watch",
+    "category": "Digital Assets",
+    "question": "Will Tether (USDT) trade at or above {{targetValue}} USD at resolution?",
+    "description": "Resolve using CoinGecko Tether (USDT) market data. This is a peg market: the target is set 0.1 percent below the price when this market was generated, so it asks whether the stablecoin holds its peg. Use the USD historical price observation collected for this market.",
+    "sourceId": "coingecko",
+    "metric": "market_data.current_price.usd",
+    "comparison": "AT_LEAST",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": -0.1,
+    "targetRounding": 0.0005,
+    "currency": "USD",
+    "query": {
+      "coinId": "tether",
+      "vsCurrency": "usd"
+    },
+    "closeAfterMinutes": 360,
+    "resolveAfterMinutes": 375
+  },
+  {
+    "id": "usdc-peg-watch",
+    "category": "Digital Assets",
+    "question": "Will USD Coin (USDC) trade at or above {{targetValue}} USD at resolution?",
+    "description": "Resolve using CoinGecko USD Coin (USDC) market data. This is a peg market: the target is set 0.1 percent below the price when this market was generated, so it asks whether the stablecoin holds its peg. Use the USD historical price observation collected for this market.",
+    "sourceId": "coingecko",
+    "metric": "market_data.current_price.usd",
+    "comparison": "AT_LEAST",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": -0.1,
+    "targetRounding": 0.0005,
+    "currency": "USD",
+    "query": {
+      "coinId": "usd-coin",
+      "vsCurrency": "usd"
+    },
+    "closeAfterMinutes": 360,
+    "resolveAfterMinutes": 375
+  },
+  {
+    "id": "dai-peg-watch",
+    "category": "Digital Assets",
+    "question": "Will Dai (DAI) trade at or above {{targetValue}} USD at resolution?",
+    "description": "Resolve using CoinGecko Dai (DAI) market data. This is a peg market: the target is set 0.1 percent below the price when this market was generated, so it asks whether the stablecoin holds its peg. Use the USD historical price observation collected for this market.",
+    "sourceId": "coingecko",
+    "metric": "market_data.current_price.usd",
+    "comparison": "AT_LEAST",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": -0.1,
+    "targetRounding": 0.0005,
+    "currency": "USD",
+    "query": {
+      "coinId": "dai",
+      "vsCurrency": "usd"
+    },
+    "closeAfterMinutes": 360,
+    "resolveAfterMinutes": 375
+  },
+  {
+    "id": "usde-peg-watch",
+    "category": "Digital Assets",
+    "question": "Will Ethena USDe trade at or above {{targetValue}} USD at resolution?",
+    "description": "Resolve using CoinGecko Ethena USDe market data. This is a peg market: the target is set 0.2 percent below the price when this market was generated, so it asks whether the stablecoin holds its peg. Use the USD historical price observation collected for this market.",
+    "sourceId": "coingecko",
+    "metric": "market_data.current_price.usd",
+    "comparison": "AT_LEAST",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": -0.2,
+    "targetRounding": 0.0005,
+    "currency": "USD",
+    "query": {
+      "coinId": "ethena-usde",
+      "vsCurrency": "usd"
+    },
+    "closeAfterMinutes": 360,
+    "resolveAfterMinutes": 375
+  },
+  {
+    "id": "cngn-peg-watch",
+    "category": "Digital Assets",
+    "question": "Will Compliant Naira (cNGN) trade at or above {{targetValue}} NGN at resolution?",
+    "description": "Resolve using CoinGecko Compliant Naira (cNGN) market data. This is a peg market: the target is set 0.5 percent below the price when this market was generated, so it asks whether the stablecoin holds its peg. Use the NGN historical price observation collected for this market.",
+    "sourceId": "coingecko",
+    "metric": "market_data.current_price.ngn",
+    "comparison": "AT_LEAST",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": -0.5,
+    "targetRounding": 0.005,
+    "currency": "NGN",
+    "query": {
+      "coinId": "compliant-naira",
+      "vsCurrency": "ngn"
+    },
+    "closeAfterMinutes": 360,
+    "resolveAfterMinutes": 375
+  },
+  {
+    "id": "zarp-peg-watch",
+    "category": "Digital Assets",
+    "question": "Will ZARP (South African rand stablecoin) trade at or above {{targetValue}} ZAR at resolution?",
+    "description": "Resolve using CoinGecko ZARP (South African rand stablecoin) market data. This is a peg market: the target is set 0.5 percent below the price when this market was generated, so it asks whether the stablecoin holds its peg. Use the ZAR historical price observation collected for this market.",
+    "sourceId": "coingecko",
+    "metric": "market_data.current_price.zar",
+    "comparison": "AT_LEAST",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": -0.5,
+    "targetRounding": 0.005,
+    "currency": "ZAR",
+    "query": {
+      "coinId": "zarp-stablecoin",
+      "vsCurrency": "zar"
+    },
+    "closeAfterMinutes": 360,
+    "resolveAfterMinutes": 375
+  }
+]
