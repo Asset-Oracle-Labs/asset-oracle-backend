@@ -37,6 +37,37 @@ function requestedMarketIds(): Set<string> | null {
   return ids;
 }
 
+/**
+ * Tell the owner, once per candidate, that the generator created a market waiting for review.
+ * Only recent, still-open candidates are announced, so old backlog never floods Telegram.
+ * A failed alert must never affect resolution recommendations.
+ */
+async function announceNewCandidates(): Promise<void> {
+  try {
+    const result = await database.query<{ id: string; proposal: { question?: unknown; closesAt?: unknown } | string }>(
+      `SELECT id, proposal FROM market_generation_candidates
+        WHERE status = 'PENDING_REVIEW'
+          AND created_at > NOW() - INTERVAL '24 hours'
+          AND (proposal->>'closesAt')::timestamptz > NOW()
+        ORDER BY created_at ASC LIMIT 20`,
+    );
+    for (const row of result.rows) {
+      const proposal = typeof row.proposal === "string" ? JSON.parse(row.proposal) as { question?: unknown; closesAt?: unknown } : row.proposal;
+      const question = String(proposal.question ?? "New market").replace(/[<>&]/g, "").slice(0, 160);
+      const closesMs = Date.parse(String(proposal.closesAt ?? ""));
+      const closesAt = Number.isFinite(closesMs)
+        ? new Date(closesMs).toLocaleString("en-GB", { timeZone: "Africa/Lagos", dateStyle: "medium", timeStyle: "short" }) + " WAT"
+        : "soon";
+      await notifyOnce(
+        `candidate-review:${row.id}`,
+        `New market generated and waiting for your review: ${question}. Closes ${closesAt}. Open Admin, review it under Candidates and promote it, then approve it so the bot can publish it.`,
+      ).catch(() => undefined);
+    }
+  } catch (error) {
+    console.error("Could not send new-candidate alerts:", error instanceof Error ? error.message : "Unknown error");
+  }
+}
+
 async function main(): Promise<void> {
   if (process.env.MARKET_RESOLUTION_VERIFICATION_WORKER_ENABLED !== "true") {
     console.log("Market resolution verification worker is disabled. No provider calls or transactions were made.");
@@ -57,6 +88,9 @@ async function main(): Promise<void> {
   }
 
   try {
+    // Scheduled runs only; a targeted manual run must not announce anything.
+    if (!targetIds) await announceNewCandidates();
+
     const now = Date.now();
     const allDueMarkets = (await listPublishedMarkets())
       .filter((market) => Date.parse(market.resolvesAt) <= now && market.onchainMarketId && market.onchainTxHash)
