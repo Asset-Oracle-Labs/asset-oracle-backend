@@ -41,21 +41,21 @@ test("times are shown in Lagos time", () => {
   assert.equal(formatShortLagos(CLOSE), "Sat 22 13:00");
 });
 
-test("renderTable draws lines between columns and rows, wraps long cells and cuts them after three lines", () => {
+test("renderTable draws a grid with lines between columns and rows, wraps long cells and cuts them after three lines", () => {
   const table = renderTable(
     [{ header: "ID", width: 4 }, { header: "Market", width: 10 }],
     [["#1", "Will it rain tomorrow in Lagos?"], ["#12", "Short"]],
   );
   assert.deepEqual(table.split("\n"), [
-    "┌──────┬────────────┐",
-    "│ ID   │ Market     │",
-    "├──────┼────────────┤",
-    "│ #1   │ Will it    │",
-    "│      │ rain       │",
-    "│      │ tomorrow…  │",
-    "├──────┼────────────┤",
-    "│ #12  │ Short      │",
-    "└──────┴────────────┘",
+    "+------+------------+",
+    "| ID   | Market     |",
+    "+------+------------+",
+    "| #1   | Will it    |",
+    "|      | rain       |",
+    "|      | tomorrow…  |",
+    "+------+------------+",
+    "| #12  | Short      |",
+    "+------+------------+",
   ]);
 });
 
@@ -73,7 +73,7 @@ test("every line of a table is the same width, so the lines meet", () => {
 
 test("a table with no rows still closes its box", () => {
   const lines = renderTable([{ header: "ID", width: 4 }], []).split("\n");
-  assert.equal(lines[lines.length - 1], "└──────┘");
+  assert.equal(lines[lines.length - 1], "+------+");
 });
 
 test("escapeHtml protects the characters Telegram reads as markup", () => {

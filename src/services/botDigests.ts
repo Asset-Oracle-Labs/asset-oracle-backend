@@ -1,7 +1,7 @@
 /**
  * Telegram digests: one table per batch instead of one message per market.
  * Everything here is a pure function (no database, no network) so it is easy to test.
- * The messages use Telegram's HTML mode; tables sit inside <pre> and are drawn with lines between the columns and rows.
+ * The messages use Telegram's HTML mode; tables sit inside <pre> and are drawn with plain characters (+, -, |) so every column and row is separated and they line up in any font.
  */
 
 const HOUR_MS = 3_600_000;
@@ -76,27 +76,21 @@ function wrapCell(value: string, width: number, maxLines: number): string[] {
 export type TableColumn = { header: string; width: number };
 
 /**
- * A text table drawn with lines, so every column and row is clearly separate.
+ * A text table drawn like a spreadsheet grid, so every column and row is clearly separate.
  * Long cells wrap onto up to `maxLines` lines and are cut with an ellipsis after that.
  */
 export function renderTable(columns: TableColumn[], rows: string[][], maxLines = 3): string {
-  const rule = (left: string, middle: string, right: string) =>
-    left + columns.map((column) => "─".repeat(column.width + 2)).join(middle) + right;
+  const rule = () => "+" + columns.map((column) => "-".repeat(column.width + 2)).join("+") + "+";
   const draw = (cells: string[][]) => {
     const height = Math.max(...cells.map((lines) => lines.length));
     return Array.from({ length: height }, (_unused, lineIndex) =>
-      "│ " + cells.map((lines, index) => (lines[lineIndex] ?? "").padEnd(columns[index]!.width, " ")).join(" │ ") + " │",
+      "| " + cells.map((lines, index) => (lines[lineIndex] ?? "").padEnd(columns[index]!.width, " ")).join(" | ") + " |",
     ).join("\n");
   };
-  const out = [rule("┌", "┬", "┐"), draw(columns.map((column) => [column.header]))];
-  if (rows.length === 0) {
-    out.push(rule("└", "┴", "┘"));
-  } else {
-    out.push(rule("├", "┼", "┤"));
-    rows.forEach((row, rowIndex) => {
-      out.push(draw(row.map((value, index) => wrapCell(value, columns[index]!.width, maxLines))));
-      out.push(rowIndex === rows.length - 1 ? rule("└", "┴", "┘") : rule("├", "┼", "┤"));
-    });
+  const out = [rule(), draw(columns.map((column) => [column.header])), rule()];
+  for (const row of rows) {
+    out.push(draw(row.map((value, index) => wrapCell(value, columns[index]!.width, maxLines))));
+    out.push(rule());
   }
   return out.join("\n");
 }
