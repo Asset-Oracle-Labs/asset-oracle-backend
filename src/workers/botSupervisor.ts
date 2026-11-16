@@ -1,0 +1,72 @@
+import { spawn } from "node:child_process";
+import { BOT_JOBS, intervalSeconds, jobEnvironment, type BotJob } from "./botSchedule.js";
+
+/**
+ * Always-on runner for the bot (for Fly.io, Render or any server). It starts each worker as its own process
+ * on a fixed interval, exactly as GitHub Actions did, but on time and without installing or building each run.
+ * A worker never overlaps itself, and the workers' own database locks still prevent double work.
+ * Settings come from the environment (secrets on the host); nothing here reads or prints a secret.
+ */
+function log(message: string): void {
+  console.log(`${new Date().toISOString()} [bot] ${message}`);
+}
+
+function runWorker(job: BotJob): Promise<void> {
+  return new Promise((resolve) => {
+    const startedAt = Date.now();
+    const child = spawn(process.execPath, [job.script], {
+      env: jobEnvironment(job, process.env),
+      stdio: "inherit",
+    });
+    const timer = setTimeout(() => {
+      log(`${job.name} ran longer than ${job.timeoutSeconds}s and was stopped.`);
+      child.kill("SIGTERM");
+    }, job.timeoutSeconds * 1000);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      log(`${job.name} could not start: ${error.message}`);
+      resolve();
+    });
+    child.on("exit", (code, signal) => {
+      clearTimeout(timer);
+      const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+      log(`${job.name} finished in ${seconds}s (${signal ? `signal ${signal}` : `exit code ${code}`}).`);
+      resolve();
+    });
+  });
+}
+
+let stopping = false;
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.on(signal, () => {
+    stopping = true;
+    log(`Received ${signal}; finishing the current run and stopping.`);
+  });
+}
+
+async function loop(job: BotJob): Promise<void> {
+  const everyMs = intervalSeconds(job, process.env) * 1000;
+  log(`${job.name} will run every ${everyMs / 1000}s.`);
+  while (!stopping) {
+    const startedAt = Date.now();
+    await runWorker(job);
+    const wait = Math.max(1000, everyMs - (Date.now() - startedAt));
+    // Sleep in short steps so a shutdown request is noticed quickly.
+    for (let waited = 0; waited < wait && !stopping; waited += 1000) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+}
+
+if (!process.env.DATABASE_URL?.trim()) {
+  console.error("DATABASE_URL is not set; the bot cannot start.");
+  process.exit(1);
+}
+log("Bot started.");
+// Stagger the start so the three workers do not all hit the database and providers at the same second.
+const startOffsets = [0, 20_000, 40_000];
+await Promise.all(BOT_JOBS.map(async (job, index) => {
+  await new Promise((resolve) => setTimeout(resolve, startOffsets[index] ?? 0));
+  await loop(job);
+}));
+log("Bot stopped.");
