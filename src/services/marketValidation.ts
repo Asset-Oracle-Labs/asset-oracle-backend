@@ -39,6 +39,9 @@ const resolutionRuleSchema = z.object({
     longitude: z.number().min(-180).max(180).optional(),
     startDate: z.string().date().optional(),
     endDate: z.string().date().optional(),
+    // Currency pair for ExchangeRate-API markets, such as USD and NGN.
+    base: z.string().regex(/^[A-Z]{3}$/).optional(),
+    quote: z.string().regex(/^[A-Z]{3}$/).optional(),
   }).optional(),
 });
 
@@ -84,6 +87,7 @@ export const marketProposalSchema = z.object({
     })(),
     sportmonks: ["date"],
     "api-football": ["date"], fred: ["seriesId"], "world-bank": ["country", "indicator"],
+    exchangerate: ["base", "quote"],
     gdelt: ["search", "timespan"], "open-meteo": ["latitude", "longitude", "startDate", "endDate"],
   };
   const missing = (requiredQueryFields[sourceId] ?? []).filter((field) => !query || query[field as keyof typeof query] === undefined);
