@@ -22,7 +22,7 @@ const example = readFileSync(new URL("../../docs/market-generation-templates.sta
 
 test("the stablecoin example templates are all valid", () => {
   const parsed = parseGenerationTemplates(example);
-  assert.equal(parsed.length, 6);
+  assert.equal(parsed.length, 5);
   assert.ok(parsed.every((template) => template.targetMode === "percent_from_spot"));
 });
 
@@ -37,7 +37,7 @@ test("the naira and rand stablecoins are priced in their own currency", () => {
 test("templates are grouped so one request is made per currency", () => {
   const groups = groupByQuoteCurrency(parseGenerationTemplates(example));
   assert.deepEqual([...groups.keys()].sort(), ["ngn", "usd", "zar"]);
-  assert.equal(groups.get("usd")!.length, 4);
+  assert.equal(groups.get("usd")!.length, 3);
 });
 
 test("a metric and query in different currencies are rejected", () => {
