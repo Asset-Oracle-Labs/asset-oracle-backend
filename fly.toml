@@ -1,0 +1,11 @@
+# Asset Oracle bot on Fly.io. Replace the app name with the one you create (see docs/FLY_BOT.md).
+app = "asset-oracle-bot"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+# The bot only makes outbound calls (database, chain RPC, data providers, Telegram), so it has no public service.
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
