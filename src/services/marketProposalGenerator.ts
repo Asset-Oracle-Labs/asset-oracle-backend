@@ -55,13 +55,14 @@ const fixtureSettingsSchema = z.object({
 
 export type FixtureSettings = Required<z.infer<typeof fixtureSettingsSchema>>;
 
+/** Defaults: up to 8 matches open per template, at most 4 from any one competition. */
 export function normalizeFixtureSettings(input: z.infer<typeof fixtureSettingsSchema>): FixtureSettings {
   return {
     competitions: input.competitions,
     lookaheadHours: input.lookaheadHours ?? 48,
     minLeadHours: input.minLeadHours ?? 6,
-    maxMatches: input.maxMatches ?? 4,
-    perCompetition: input.perCompetition ?? 2,
+    maxMatches: input.maxMatches ?? 8,
+    perCompetition: input.perCompetition ?? 4,
     closeMinutesBeforeKickoff: input.closeMinutesBeforeKickoff ?? 10,
     observeMinutesAfterKickoff: input.observeMinutesAfterKickoff ?? 115,
     resolveMinutesAfterKickoff: input.resolveMinutesAfterKickoff ?? 125,
