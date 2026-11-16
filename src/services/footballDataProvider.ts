@@ -5,10 +5,25 @@ import { FOOTBALL_DATA_COMPETITION_CODES } from "./footballDataMatches.js";
 /**
  * football-data.org (free plan: 10 requests a minute, key in the X-Auth-Token header).
  * The key is read from FOOTBALL_DATA_API_KEY and never appears in a stored URL.
+ *
+ * To stay well inside the free plan, requests from one process are spaced out to 8 a minute (20%
+ * headroom), and an identical request made within two minutes shares one response. Several markets
+ * about the same match therefore cost a single lookup.
  */
 const BASE_URL = "https://api.football-data.org/v4";
 const REQUEST_TIMEOUT_MS = 20_000;
 const MAX_BODY_BYTES = 5_000_000;
+const MIN_REQUEST_SPACING_MS = 7_500;
+const CACHE_TTL_MS = 120_000;
+
+let nextRequestSlot = 0;
+
+async function waitForRequestSlot(): Promise<void> {
+  const now = Date.now();
+  const start = Math.max(now, nextRequestSlot);
+  nextRequestSlot = start + MIN_REQUEST_SPACING_MS;
+  if (start > now) await new Promise((resolve) => setTimeout(resolve, start - now));
+}
 
 function validDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -16,11 +31,12 @@ function validDate(value: string): boolean {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
-async function footballDataGet<T>(url: URL): Promise<DataSourceResult<T>> {
+async function fetchFootballData<T>(url: URL): Promise<DataSourceResult<T>> {
   const token = process.env.FOOTBALL_DATA_API_KEY?.trim();
   if (!token) throw new Error("FOOTBALL_DATA_API_KEY is required.");
   let lastError: unknown;
   for (let attempt = 0; attempt <= 1; attempt++) {
+    await waitForRequestSlot();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
@@ -31,7 +47,6 @@ async function footballDataGet<T>(url: URL): Promise<DataSourceResult<T>> {
       if (response.status === 429) throw new ProviderRateLimitError("football-data");
       if (response.status >= 500 && attempt < 1) {
         lastError = new Error(`football-data returned HTTP ${response.status}.`);
-        await new Promise((resolve) => setTimeout(resolve, 750));
         continue;
       }
       if (!response.ok) throw new Error(`football-data returned HTTP ${response.status}.`);
@@ -57,12 +72,30 @@ async function footballDataGet<T>(url: URL): Promise<DataSourceResult<T>> {
         throw error;
       }
       lastError = error;
-      await new Promise((resolve) => setTimeout(resolve, 750));
     } finally {
       clearTimeout(timer);
     }
   }
   throw lastError instanceof Error ? lastError : new Error("football-data request failed.");
+}
+
+const responseCache = new Map<string, { expires: number; promise: Promise<DataSourceResult<unknown>> }>();
+
+/** Identical requests within CACHE_TTL_MS share one response; a failed request is never cached. */
+function footballDataGet<T>(url: URL): Promise<DataSourceResult<T>> {
+  const now = Date.now();
+  for (const [cachedKey, entry] of responseCache) {
+    if (entry.expires <= now) responseCache.delete(cachedKey);
+  }
+  const key = url.toString();
+  const hit = responseCache.get(key);
+  if (hit) return hit.promise as Promise<DataSourceResult<T>>;
+  const promise = fetchFootballData<T>(url);
+  responseCache.set(key, { expires: now + CACHE_TTL_MS, promise });
+  promise.catch(() => {
+    if (responseCache.get(key)?.promise === promise) responseCache.delete(key);
+  });
+  return promise;
 }
 
 /** All matches of the chosen competitions between two UTC dates (inclusive): one request for all of them. */

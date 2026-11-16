@@ -1,8 +1,8 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import {
-  featuredScore, fillMatchText, footballDataMetricValue, formatKickoff, parseFootballDataMatch,
-  regularTimeScore, safeCrestUrl, selectFeaturedMatches, type FootballMatch,
+  bigClubCount, featuredScore, fillMatchText, footballDataMetricValue, formatKickoff, parseFootballDataMatch,
+  regularTimeScore, safeCrestUrl, selectFeaturedMatches, utcDayKey, type FootballMatch,
 } from "./footballDataMatches.js";
 
 const finished = (score: Record<string, unknown>, status = "FINISHED") => ({
@@ -91,24 +91,61 @@ test("big-club matches outrank small ones, and the competition breaks ties", () 
   assert.ok(featuredScore(bigLaLiga) > featuredScore(small));
 });
 
-test("selection respects lead time, window, status, exclusions and limits", () => {
+test("clubs that drive traffic are counted, and mid-table sides are not", () => {
+  assert.equal(bigClubCount(match(1, "PL", "Arsenal", "Chelsea", "2026-11-22T15:00:00Z")), 2);
+  assert.equal(bigClubCount(match(2, "PL", "Burnley", "Manchester United", "2026-11-22T15:00:00Z")), 1);
+  assert.equal(bigClubCount(match(3, "PL", "Sunderland", "Nottingham Forest", "2026-11-22T15:00:00Z")), 0);
+  assert.equal(bigClubCount(match(4, "PD", "Villarreal", "Valencia", "2026-11-22T15:00:00Z")), 2);
+  assert.equal(bigClubCount(match(5, "SA", "Inter Milan", "AC Milan", "2026-11-22T15:00:00Z")), 2);
+});
+
+test("selection keeps big-club matches inside the window, status and exclusions", () => {
   const now = Date.parse("2026-11-20T08:00:00Z");
-  const options = { now, minLeadMinutes: 360, lookaheadHours: 48, limit: 3, perCompetition: 2, excludeIds: new Set<number>([5]) };
+  const options = {
+    now, minLeadMinutes: 360, lookaheadHours: 96, perDay: 20, minBigClubs: 1,
+    existingPerDay: new Map<string, number>(), excludeIds: new Set<number>([5]),
+  };
   const matches = [
-    match(1, "PL", "Arsenal", "Chelsea", "2026-11-20T12:00:00Z"),      // too soon (4h)
+    match(1, "PL", "Arsenal", "Chelsea", "2026-11-20T12:00:00Z"),            // too soon (4h)
     match(2, "PL", "Liverpool", "Manchester City", "2026-11-21T15:00:00Z"),
-    match(3, "PL", "Tottenham", "Newcastle", "2026-11-21T17:30:00Z"),
-    match(4, "PL", "Aston Villa", "Brighton", "2026-11-22T07:00:00Z"),   // third PL match, over per-competition cap
-    match(5, "PD", "Real Madrid", "Barcelona", "2026-11-21T20:00:00Z"),  // excluded
-    match(6, "SA", "Juventus", "Napoli", "2026-11-21T19:45:00Z"),
-    match(7, "PL", "Arsenal", "Everton", "2026-11-25T15:00:00Z"),       // beyond 48h
+    match(3, "PL", "Sunderland", "Nottingham Forest", "2026-11-21T15:00:00Z"), // no big club
+    match(4, "PL", "Burnley", "Manchester United", "2026-11-21T17:30:00Z"),
+    match(5, "PD", "Real Madrid", "Barcelona", "2026-11-21T20:00:00Z"),        // excluded
+    match(6, "CL", "Club Brugge", "Galatasaray", "2026-11-21T19:45:00Z"),      // Champions League
+    match(7, "PL", "Arsenal", "Everton", "2026-11-25T15:00:00Z"),             // beyond the lookahead
     match(8, "SA", "Genoa", "Cagliari", "2026-11-21T14:00:00Z", "FINISHED"),
     match(9, "BL1", "Bayern", "Dortmund", "2026-11-21T17:30:00Z", "POSTPONED"),
+    match(10, "SA", "Juventus", "Genoa", "2026-11-21T19:45:00Z"),
   ];
-  const picked = selectFeaturedMatches(matches, options).map((item) => item.id);
-  assert.deepEqual(picked, [2, 3, 6]);
-  assert.deepEqual(selectFeaturedMatches(matches, { ...options, limit: 1 }).map((item) => item.id), [2]);
+  assert.deepEqual(selectFeaturedMatches(matches, options).map((item) => item.id), [2, 4, 10, 6]);
+  assert.deepEqual(selectFeaturedMatches(matches, { ...options, minBigClubs: 2 }).map((item) => item.id), [2]);
   assert.deepEqual(selectFeaturedMatches([], options), []);
+});
+
+test("each kickoff day has its own quota and later runs only fill what is left", () => {
+  const now = Date.parse("2026-11-20T08:00:00Z");
+  const matches = [
+    match(2, "PL", "Liverpool", "Manchester City", "2026-11-21T15:00:00Z"),
+    match(4, "PL", "Burnley", "Manchester United", "2026-11-21T17:30:00Z"),
+    match(10, "SA", "Juventus", "Genoa", "2026-11-21T19:45:00Z"),
+    match(11, "PL", "Arsenal", "Fulham", "2026-11-22T15:00:00Z"),
+  ];
+  const options = {
+    now, minLeadMinutes: 360, lookaheadHours: 96, perDay: 2, minBigClubs: 1,
+    existingPerDay: new Map<string, number>(), excludeIds: new Set<number>(),
+  };
+  // Saturday keeps its two best; Sunday still gets its own match.
+  assert.deepEqual(selectFeaturedMatches(matches, options).map((item) => item.id), [2, 4, 11]);
+  // One Saturday match already exists, so only one more fits.
+  assert.deepEqual(
+    selectFeaturedMatches(matches, { ...options, existingPerDay: new Map([["2026-11-21", 1]]) }).map((item) => item.id),
+    [2, 11],
+  );
+});
+
+test("the kickoff day is the UTC date", () => {
+  assert.equal(utcDayKey(Date.parse("2026-11-21T23:30:00Z")), "2026-11-21");
+  assert.equal(utcDayKey(Date.parse("2026-11-22T00:05:00Z")), "2026-11-22");
 });
 
 test("kickoff and team names are filled into template wording", () => {

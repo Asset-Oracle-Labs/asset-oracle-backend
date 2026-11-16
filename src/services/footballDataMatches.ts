@@ -14,11 +14,16 @@ const COMPETITION_PRIORITY: Record<string, number> = {
   WC: 7, EC: 7, CL: 6, PL: 5, PD: 4, SA: 3, BL1: 3, FL1: 2,
 };
 
+/** Competitions whose matches always get the basic market, even without a big club. */
+const ALWAYS_FEATURED_COMPETITIONS = ["CL", "WC", "EC"];
+
 /** Clubs whose matches people most want to predict. Matched against the team's name. */
 const BIG_CLUBS = [
   "arsenal", "chelsea", "liverpool", "manchester city", "manchester united", "tottenham", "newcastle", "aston villa",
-  "real madrid", "barcelona", "atlético", "atletico", "bayern", "dortmund", "leverkusen",
-  "juventus", "internazionale", "inter milan", "milan", "napoli", "roma", "paris saint-germain", "psg",
+  "real madrid", "barcelona", "atlético", "atletico", "athletic club", "villarreal", "valencia", "sevilla", "real betis",
+  "bayern", "dortmund", "leverkusen",
+  "juventus", "internazionale", "inter milan", "milan", "napoli", "roma", "lazio", "atalanta",
+  "paris saint-germain", "psg", "marseille",
 ];
 
 export const FOOTBALL_MATCH_METRICS = ["home_win", "away_win", "draw", "total_goals", "both_teams_score"] as const;
@@ -121,11 +126,21 @@ export function footballDataMetricValue(raw: unknown, metric: string): number | 
   }
 }
 
-/** Higher means a more interesting match: big clubs first, then the more popular competition. */
-export function featuredScore(match: FootballMatch): number {
+/** How many of the two teams are big clubs (0, 1 or 2). */
+export function bigClubCount(match: Pick<FootballMatch, "home" | "away">): number {
   const names = (team: FootballTeam) => `${team.name} ${team.fullName}`.toLowerCase();
   const big = (team: FootballTeam) => BIG_CLUBS.some((club) => names(team).includes(club)) ? 1 : 0;
-  return (big(match.home) + big(match.away)) * 10 + (COMPETITION_PRIORITY[match.competitionCode] ?? 1);
+  return big(match.home) + big(match.away);
+}
+
+/** Higher means a more interesting match: big clubs first, then the more popular competition. */
+export function featuredScore(match: FootballMatch): number {
+  return bigClubCount(match) * 10 + (COMPETITION_PRIORITY[match.competitionCode] ?? 1);
+}
+
+/** "2026-11-21": the UTC kickoff day, used to give each match day its own quota. */
+export function utcDayKey(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
 }
 
 export type MatchSelection = {
@@ -133,8 +148,12 @@ export type MatchSelection = {
   /** Matches starting sooner than this are skipped: reviewers need time to approve and publish. */
   minLeadMinutes: number;
   lookaheadHours: number;
-  limit: number;
-  perCompetition: number;
+  /** The most matches any one UTC kickoff day may have. */
+  perDay: number;
+  /** Matches already counted for each kickoff day ("YYYY-MM-DD"), so a later run only fills what is left. */
+  existingPerDay: ReadonlyMap<string, number>;
+  /** A match needs at least this many big clubs; a Champions League or international-tournament match counts when this is 1 or less. */
+  minBigClubs: number;
   /** Matches that already have a market candidate. */
   excludeIds: ReadonlySet<number>;
 };
@@ -144,18 +163,20 @@ export function selectFeaturedMatches(matches: readonly FootballMatch[], options
   const latest = options.now + options.lookaheadHours * 3_600_000;
   const eligible = matches.filter((match) => {
     const start = Date.parse(match.kickoff);
-    return (match.status === "SCHEDULED" || match.status === "TIMED") &&
-      start >= earliest && start <= latest && !options.excludeIds.has(match.id);
+    if (!((match.status === "SCHEDULED" || match.status === "TIMED") &&
+      start >= earliest && start <= latest && !options.excludeIds.has(match.id))) return false;
+    return bigClubCount(match) >= options.minBigClubs ||
+      (options.minBigClubs <= 1 && ALWAYS_FEATURED_COMPETITIONS.includes(match.competitionCode));
   });
   const ranked = [...eligible].sort((a, b) =>
     featuredScore(b) - featuredScore(a) || Date.parse(a.kickoff) - Date.parse(b.kickoff) || a.id - b.id);
-  const perCompetition = new Map<string, number>();
+  const used = new Map(options.existingPerDay);
   const selected: FootballMatch[] = [];
   for (const match of ranked) {
-    if (selected.length >= options.limit) break;
-    const used = perCompetition.get(match.competitionCode) ?? 0;
-    if (used >= options.perCompetition) continue;
-    perCompetition.set(match.competitionCode, used + 1);
+    const day = utcDayKey(Date.parse(match.kickoff));
+    const count = used.get(day) ?? 0;
+    if (count >= options.perDay) continue;
+    used.set(day, count + 1);
     selected.push(match);
   }
   return selected;
