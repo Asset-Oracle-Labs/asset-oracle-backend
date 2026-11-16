@@ -218,6 +218,26 @@ async function main(): Promise<void> {
     const proposals = [...manualProposals, ...automatedProposals];
     let marketCount = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "marketCount" });
 
+    // Tell the owner, once per market, when a newly generated market is waiting for approval.
+    // Only recent, still-open proposals are announced, so old backlog never floods Telegram.
+    // A failed alert must never affect publication or settlement.
+    try {
+      for (const proposal of automatedProposals) {
+        if (proposal.status !== "PENDING_APPROVAL") continue;
+        const submittedMs = Date.parse(String(proposal.submittedAt));
+        if (!Number.isFinite(submittedMs) || Date.now() - submittedMs > 24 * 3_600_000) continue;
+        if (isProposalExpiredForNewPublication(proposal.closesAt)) continue;
+        const closesAt = new Date(proposal.closesAt).toLocaleString("en-GB", { timeZone: "Africa/Lagos", dateStyle: "medium", timeStyle: "short" });
+        const question = String(proposal.question).replace(/[<>&]/g, "").slice(0, 160);
+        await notifyOnce(
+          `approval-needed:${proposal.id}`,
+          `New market waiting for your approval: ${question}. Closes ${closesAt} WAT. Approve it in Admin under Automated markets so the bot can publish it.`,
+        ).catch(() => undefined);
+      }
+    } catch (error) {
+      console.error("Could not send approval alerts:", error instanceof Error ? error.message : "Unknown error");
+    }
+
     // Publish only proposals already explicitly approved by the admin. The proposal UUID
     // is embedded in resolutionRules so a retry can reconcile an on-chain success safely.
     // A proposal that cannot be published safely is reported and skipped; it must never
