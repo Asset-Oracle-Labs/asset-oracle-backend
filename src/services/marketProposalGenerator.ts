@@ -8,6 +8,7 @@ import {
 } from "./marketGenerationStore.js";
 import { selectProvidersForMarket } from "./marketProviderRouter.js";
 import { fetchCoinMarketsByIds } from "./coingeckoBulk.js";
+import { groupByQuoteCurrency, metricQuoteCurrency, quoteCurrencyOf } from "./coinQuote.js";
 import { fetchDefiLlamaSpots } from "./rwaDataProviders.js";
 import { fetchFredSpots } from "./fredSpot.js";
 import { fetchExchangeRateSpots } from "./exchangeRateProvider.js";
@@ -208,6 +209,14 @@ const generationTemplateSchema = z.object({
     if (!template.question.includes(TARGET_PLACEHOLDER)) {
       context.addIssue({ code: "custom", path: ["question"], message: `The question must include ${TARGET_PLACEHOLDER} so it states the calculated target.` });
     }
+    // The target is worked out from the live price in the query's currency, and the market is resolved from the
+    // metric's currency. They must be the same, or a naira market would be compared with a dollar price.
+    if (template.sourceId.trim().toLowerCase() === "coingecko") {
+      const metricCurrency = metricQuoteCurrency(template.metric);
+      if (metricCurrency !== null && metricCurrency !== quoteCurrencyOf(template.query)) {
+        context.addIssue({ code: "custom", path: ["metric"], message: `The metric is quoted in ${metricCurrency.toUpperCase()} but query.vsCurrency is ${quoteCurrencyOf(template.query).toUpperCase()}. They must match.` });
+      }
+    }
   } else {
     if (template.targetValue === undefined) {
       context.addIssue({ code: "custom", path: ["targetValue"], message: "targetValue is required unless targetMode is percent_from_spot." });
@@ -357,7 +366,7 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
     selectProvidersForMarket({ category: template.category, sourceId: template.sourceId });
     const count = (categoryCounts.get(template.category) ?? 0) + 1;
     categoryCounts.set(template.category, count);
-    if (count > 10) throw new Error(`A maximum of 10 templates is allowed for ${template.category} per rotation.`);
+    if (count > 20) throw new Error(`A maximum of 20 templates is allowed for ${template.category} per rotation.`);
     if (ids.has(template.id)) throw new Error(`Duplicate market generation template ID: ${template.id}`);
     ids.add(template.id);
     // Dynamic templates are validated with a placeholder target; the real number is set at generation time.
@@ -496,24 +505,27 @@ export async function generateNextMarketCandidate(): Promise<{
     const dynamicTemplates = pending.map(({ template }) => template).filter(isDynamicTemplate);
     const coingeckoTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "coingecko");
     if (coingeckoTemplates.length > 0) {
-      try {
-        const rows = await fetchCoinMarketsByIds(
-          coingeckoTemplates.map((template) => String(template.query.coinId ?? "")),
-          "usd",
-          { withTrend: true },
-        );
-        for (const template of coingeckoTemplates) {
-          const row = rows.get(String(template.query.coinId ?? "").toLowerCase());
-          if (row && row.currentPrice !== null) {
-            spotByTemplate.set(template.id, row.currentPrice);
-            trendByTemplate.set(template.id, { change24h: row.change24h, trend: row.trend });
+      // One request per quote currency (dollar markets share one; a naira or rand market is priced in its own currency).
+      for (const [currency, group] of groupByQuoteCurrency(coingeckoTemplates)) {
+        try {
+          const rows = await fetchCoinMarketsByIds(
+            group.map((template) => String(template.query.coinId ?? "")),
+            currency,
+            { withTrend: true },
+          );
+          for (const template of group) {
+            const row = rows.get(String(template.query.coinId ?? "").toLowerCase());
+            if (row && row.currentPrice !== null) {
+              spotByTemplate.set(template.id, row.currentPrice);
+              trendByTemplate.set(template.id, { change24h: row.change24h, trend: row.trend });
+            }
           }
+        } catch (error) {
+          console.error(
+            `Could not read current ${currency.toUpperCase()} prices; those price-relative templates are skipped this run:`,
+            error instanceof Error ? error.message : "Unknown error",
+          );
         }
-      } catch (error) {
-        console.error(
-          "Could not read current prices; price-relative templates are skipped this run:",
-          error instanceof Error ? error.message : "Unknown error",
-        );
       }
     }
     const defillamaTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "defillama");
