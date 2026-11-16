@@ -1,0 +1,56 @@
+[
+  {
+    "id": "xend-rwa-transfers",
+    "category": "Digital Assets",
+    "question": "Will Xend RWA have more than {{targetValue}} transfers in the 24 hours before resolution?",
+    "description": "Resolve using the Asset Chain mainnet record of the Xend RWA token contract 0x02afe9989D86a0357fbb238579FE035dc17BcAB0. Count every ERC-20 Transfer event from that contract in the 24 hours up to the observation time; the window is fixed by block number, so anyone can repeat the count on the Asset Chain explorer. The target is the count for the 24 hours before this market was generated.",
+    "sourceId": "assetchain",
+    "metric": "transfers_24h",
+    "comparison": "ABOVE",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": 0,
+    "targetRounding": 1,
+    "query": {
+      "chain": "asset-chain-mainnet",
+      "tokenAddress": "0x02afe9989D86a0357fbb238579FE035dc17BcAB0"
+    },
+    "closeAfterMinutes": 360,
+    "resolveAfterMinutes": 375
+  },
+  {
+    "id": "shalom-transfers",
+    "category": "Digital Assets",
+    "question": "Will Shalom have more than {{targetValue}} transfers in the 24 hours before resolution?",
+    "description": "Resolve using the Asset Chain mainnet record of the Shalom token contract 0xf20f989CAf263C513f9183B4Fed88F14Fc04c8dB. Count every ERC-20 Transfer event from that contract in the 24 hours up to the observation time; the window is fixed by block number, so anyone can repeat the count on the Asset Chain explorer. The target is the count for the 24 hours before this market was generated.",
+    "sourceId": "assetchain",
+    "metric": "transfers_24h",
+    "comparison": "ABOVE",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": 0,
+    "targetRounding": 1,
+    "query": {
+      "chain": "asset-chain-mainnet",
+      "tokenAddress": "0xf20f989CAf263C513f9183B4Fed88F14Fc04c8dB"
+    },
+    "closeAfterMinutes": 360,
+    "resolveAfterMinutes": 375
+  },
+  {
+    "id": "wnt-transfers",
+    "category": "Digital Assets",
+    "question": "Will WNT have more than {{targetValue}} transfers in the 24 hours before resolution?",
+    "description": "Resolve using the Asset Chain mainnet record of the WNT token contract 0xEc6943BB984AED25eC96986898721a7f8aB6212E. Count every ERC-20 Transfer event from that contract in the 24 hours up to the observation time; the window is fixed by block number, so anyone can repeat the count on the Asset Chain explorer. The target is the count for the 24 hours before this market was generated.",
+    "sourceId": "assetchain",
+    "metric": "transfers_24h",
+    "comparison": "ABOVE",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": 0,
+    "targetRounding": 1,
+    "query": {
+      "chain": "asset-chain-mainnet",
+      "tokenAddress": "0xEc6943BB984AED25eC96986898721a7f8aB6212E"
+    },
+    "closeAfterMinutes": 360,
+    "resolveAfterMinutes": 375
+  }
+]
