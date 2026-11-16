@@ -8,6 +8,7 @@ import {
 } from "./marketGenerationStore.js";
 import { selectProvidersForMarket } from "./marketProviderRouter.js";
 import { fetchCoinMarketsByIds } from "./coingeckoBulk.js";
+import { fetchDefiLlamaSpots } from "./rwaDataProviders.js";
 import { applyTargetToText, computeDynamicTarget, TARGET_PLACEHOLDER } from "./dynamicThreshold.js";
 
 /**
@@ -30,7 +31,7 @@ const generationTemplateSchema = z.object({
   sourceId: z.string().trim().min(1).max(80),
   metric: z.string().trim().min(1).max(200),
   comparison: z.enum(["ABOVE", "AT_LEAST", "BELOW", "EQUALS"]),
-  // A fixed target, or (with targetMode "percent_from_spot") a target worked out from the live price.
+  // A fixed target, or (with targetMode "percent_from_spot") a target worked out from the live value.
   targetValue: z.number().finite().optional(),
   targetMode: z.enum(["fixed", "percent_from_spot"]).optional(),
   targetOffsetPercent: z.number().finite().min(-50).max(50).optional(),
@@ -69,10 +70,10 @@ const generationTemplateSchema = z.object({
       context.addIssue({ code: "custom", path: ["targetOffsetPercent"], message: "targetOffsetPercent is required when targetMode is percent_from_spot." });
     }
     if (template.targetValue !== undefined) {
-      context.addIssue({ code: "custom", path: ["targetValue"], message: "Omit targetValue when targetMode is percent_from_spot; it is calculated from the live price." });
+      context.addIssue({ code: "custom", path: ["targetValue"], message: "Omit targetValue when targetMode is percent_from_spot; it is calculated from the live value." });
     }
-    if (template.sourceId.trim().toLowerCase() !== "coingecko" || typeof template.query.coinId !== "string") {
-      context.addIssue({ code: "custom", path: ["targetMode"], message: "percent_from_spot currently supports CoinGecko templates with query.coinId only." });
+    if (!supportsDynamicTarget(template)) {
+      context.addIssue({ code: "custom", path: ["targetMode"], message: "percent_from_spot currently supports CoinGecko templates with query.coinId, and DeFiLlama price, tvl or rwa_total_tvl templates." });
     }
     if (!template.question.includes(TARGET_PLACEHOLDER)) {
       context.addIssue({ code: "custom", path: ["question"], message: `The question must include ${TARGET_PLACEHOLDER} so it states the calculated target.` });
@@ -90,6 +91,19 @@ const generationTemplateSchema = z.object({
 export type GenerationTemplate = z.infer<typeof generationTemplateSchema> & {
   query: NonNullable<MarketProposalInput["resolutionRule"]["query"]>;
 };
+
+/** Which templates can have their target worked out from a live value. */
+function supportsDynamicTarget(template: { sourceId: string; metric: string; query: Record<string, unknown> }): boolean {
+  const source = template.sourceId.trim().toLowerCase();
+  const metric = template.metric.trim();
+  if (source === "coingecko") return typeof template.query.coinId === "string";
+  if (source === "defillama") {
+    if (metric === "price") return typeof template.query.chain === "string" && typeof template.query.tokenAddress === "string";
+    if (metric === "tvl") return typeof template.query.protocol === "string";
+    return metric === "rwa_total_tvl";
+  }
+  return false;
+}
 
 function isDynamicTemplate(template: Pick<GenerationTemplate, "targetMode">): boolean {
   return template.targetMode === "percent_from_spot";
@@ -281,14 +295,17 @@ export async function generateNextMarketCandidate(): Promise<{
       return true;
     });
 
-    // One CoinGecko request covers every price-relative template that still needs a price.
-    const spotPrices = new Map<string, number>();
+    // Current value per template. One CoinGecko request covers every CoinGecko template; one DeFiLlama
+    // price call and at most one DeFiLlama protocol-list call cover every DeFiLlama template.
+    const spotByTemplate = new Map<string, number>();
     const dynamicTemplates = pending.map(({ template }) => template).filter(isDynamicTemplate);
-    if (dynamicTemplates.length > 0) {
+    const coingeckoTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "coingecko");
+    if (coingeckoTemplates.length > 0) {
       try {
-        const rows = await fetchCoinMarketsByIds(dynamicTemplates.map((template) => String(template.query.coinId ?? "")));
-        for (const [coinId, row] of rows) {
-          if (row.currentPrice !== null) spotPrices.set(coinId, row.currentPrice);
+        const rows = await fetchCoinMarketsByIds(coingeckoTemplates.map((template) => String(template.query.coinId ?? "")));
+        for (const template of coingeckoTemplates) {
+          const row = rows.get(String(template.query.coinId ?? "").toLowerCase());
+          if (row && row.currentPrice !== null) spotByTemplate.set(template.id, row.currentPrice);
         }
       } catch (error) {
         console.error(
@@ -297,11 +314,29 @@ export async function generateNextMarketCandidate(): Promise<{
         );
       }
     }
+    const defillamaTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "defillama");
+    if (defillamaTemplates.length > 0) {
+      try {
+        const spots = await fetchDefiLlamaSpots(defillamaTemplates.map((template) => ({
+          id: template.id,
+          metric: template.metric.trim(),
+          chain: typeof template.query.chain === "string" ? template.query.chain : undefined,
+          tokenAddress: typeof template.query.tokenAddress === "string" ? template.query.tokenAddress : undefined,
+          protocol: typeof template.query.protocol === "string" ? template.query.protocol : undefined,
+        })));
+        for (const [id, value] of spots) spotByTemplate.set(id, value);
+      } catch (error) {
+        console.error(
+          "Could not read current DeFiLlama values; DeFiLlama price-relative templates are skipped this run:",
+          error instanceof Error ? error.message : "Unknown error",
+        );
+      }
+    }
 
     for (const { template, times } of pending) {
       let target: ResolvedTarget = { value: template.targetValue ?? 0, question: template.question, description: template.description };
       if (isDynamicTemplate(template)) {
-        const spot = spotPrices.get(String(template.query.coinId ?? "").toLowerCase());
+        const spot = spotByTemplate.get(template.id);
         if (spot === undefined) {
           priceUnavailable++;
           continue;

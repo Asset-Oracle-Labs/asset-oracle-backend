@@ -4,10 +4,11 @@ import { extractMetricValue, filterGdeltArticlesByRequiredTerms } from "./market
 import { selectProvidersForMarket } from "./marketProviderRouter.js";
 import { saveMarketEvidence, type StoredMarketEvidence } from "./marketEvidenceStore.js";
 import {
-  apiFootballFixtures, coingeckoHistoricalPrice, dexscreenerSearch, dexscreenerTokenPairs,
+  apiFootballFixtures, coingeckoHistoricalPrice, dexscreenerSearch,
   defiLlamaProtocolTvl, fredObservations, openMeteoHistorical,
   sportmonksFixturesByDate, worldBankIndicator, gdeltArticlesInWindow,
 } from "./dataProviders.js";
+import { defiLlamaCoinPriceAt, defiLlamaRwaOverview, dexscreenerBestPair } from "./rwaDataProviders.js";
 
 type QueryParams = {
   vsCurrency?: string; page?: number; perPage?: number; search?: string; timespan?: string; maxRecords?: number;
@@ -41,14 +42,27 @@ export async function collectMarketEvidence(proposalId: string): Promise<{
       result = await coingeckoHistoricalPrice(query.coinId, query.vsCurrency ?? "usd", rule.observationTime);
       break;
     case "dexscreener":
-      if (query.tokenAddress && query.chain) result = await dexscreenerTokenPairs(query.chain, query.tokenAddress);
+      // RWA markets read the deepest pool for the token; thin pools are refused.
+      if (query.tokenAddress && query.chain) result = await dexscreenerBestPair(query.chain, query.tokenAddress);
       else if (query.search) result = await dexscreenerSearch(query.search);
-      else throw new Error("DexScreener evidence requires query.search or both query.chain and query.tokenAddress.");
+      else throw new Error("DexScreener evidence requires both query.chain and query.tokenAddress.");
       break;
-    case "defillama":
-      if (!query.protocol) throw new Error("DeFiLlama evidence requires query.protocol.");
-      result = await defiLlamaProtocolTvl(query.protocol);
+    case "defillama": {
+      const metric = rule.metric.trim();
+      if (metric === "price") {
+        if (!query.chain || !query.tokenAddress) throw new Error("DeFiLlama price evidence requires query.chain and query.tokenAddress.");
+        result = await defiLlamaCoinPriceAt(query.chain, query.tokenAddress, observationTime);
+      } else if (metric === "rwa_total_tvl") {
+        result = await defiLlamaRwaOverview();
+      } else if (metric === "change_1d" || metric === "change_7d") {
+        if (!query.protocol) throw new Error("DeFiLlama evidence requires query.protocol.");
+        result = await defiLlamaRwaOverview(query.protocol);
+      } else {
+        if (!query.protocol) throw new Error("DeFiLlama evidence requires query.protocol.");
+        result = await defiLlamaProtocolTvl(query.protocol);
+      }
       break;
+    }
     case "sportmonks":
       if (!query.date) throw new Error("Sportmonks evidence requires query.date.");
       result = await sportmonksFixturesByDate(query.date);

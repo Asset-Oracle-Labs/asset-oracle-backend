@@ -4,7 +4,7 @@ export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly st
   "Digital Assets": ["coingecko"],
   Sports: [],
   Economics: ["world-bank"],
-  RWA: [],
+  RWA: ["defillama", "dexscreener"],
   Regional: [],
 };
 
