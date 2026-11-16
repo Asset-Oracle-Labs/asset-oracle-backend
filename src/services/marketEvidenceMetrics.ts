@@ -1,3 +1,5 @@
+import { FOOTBALL_MATCH_METRICS, footballDataMetricValue } from "./footballDataMatches.js";
+
 const FORBIDDEN_PATH_PARTS = new Set(["__proto__", "prototype", "constructor"]);
 
 export function objectValue(value: unknown, path: string): unknown | null {
@@ -37,6 +39,8 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
     fred: ["observations.0.value"],
     // ExchangeRate-API: the rate for one base/quote pair, prepared by the exchange-rate provider.
     exchangerate: ["rate"],
+    // football-data.org: the result of one finished match, worked out from its regular-time score.
+    "football-data": [...FOOTBALL_MATCH_METRICS],
     "world-bank": ["1.0.value"],
     "api-football": ["response.length"],
     sportmonks: ["data.length"],
@@ -73,6 +77,7 @@ export function extractMetricValue(provider: string, data: unknown, metric: stri
     const relevantArticles = objectValue(data, "relevant_articles");
     return Array.isArray(relevantArticles) ? relevantArticles.length : null;
   }
+  if (provider === "football-data") return footballDataMetricValue(data, metric);
   if (provider === "api-football" && metric === "response.length") {
     const response = objectValue(data, "response");
     return Array.isArray(response) ? response.length : null;
