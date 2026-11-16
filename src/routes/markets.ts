@@ -602,7 +602,10 @@ marketsRouter.get("/public", async (_req, res, next) => {
       const rule = market.resolutionRule as typeof market.resolutionRule & {
         query?: { coinId?: string; protocol?: string; search?: string };
       };
-      const assetIdentity = await getMarketAssetIdentity({
+      // Economics markets use FRED and exchange-rate data, never DeFiLlama protocols or coins,
+      // so they get no protocol or coin logo; the app draws its own icon for them.
+      const isEconomics = (market as { category?: string }).category === "Economics";
+      const assetIdentity = isEconomics ? null : await getMarketAssetIdentity({
         coinId: rule.query?.coinId,
         protocol: rule.query?.protocol,
         marketText: `${market.question} ${market.description ?? ""} ${rule.query?.search ?? ""}`,
