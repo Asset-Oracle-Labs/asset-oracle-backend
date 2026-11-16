@@ -316,6 +316,16 @@ async function main(): Promise<void> {
           } else {
             throw new Error(`Publication attempt ${attempt.id} for proposal ${proposal.id} has no matching market yet. Transaction state is pending or ambiguous; refusing to submit a duplicate.`);
           }
+        } else if (isProposalExpiredForNewPublication(proposal.closesAt)) {
+          // The wallet never returned a transaction hash and no matching market exists on-chain (the scan
+          // above covers every market). The market has now closed, so it must never be published anyway.
+          // Close out the attempt instead of failing every run; the expiry guard below then alerts once.
+          await updateMarketPublicationAttempt({
+            id: attempt.id,
+            status: "FAILED",
+            failureReason: "No transaction was recorded and the market closed before it could be published. Closed out automatically.",
+          });
+          attempt = undefined;
         } else {
           throw new Error(`Publication attempt ${attempt.id} for proposal ${proposal.id} has no transaction hash and no matching market. Manual reconciliation is required; refusing to submit a duplicate.`);
         }
