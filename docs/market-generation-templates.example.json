@@ -135,6 +135,57 @@
     "resolveAfterMinutes": 10095
   },
   {
+    "id": "paxg-gold-price-above-spot",
+    "category": "RWA",
+    "question": "Will tokenised gold (PAXG) trade above {{targetValue}} USD at resolution?",
+    "description": "Resolve using DeFiLlama's price for the PAXG token on Ethereum at the observation time. The target is set about 1 percent above the live price when the market is generated. PAXG is a token backed by physical gold; this measures the token price, not the official gold spot price. Verify the token address before use.",
+    "sourceId": "defillama",
+    "metric": "price",
+    "comparison": "ABOVE",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": 1,
+    "targetRounding": 5,
+    "currency": "USD",
+    "query": {
+      "chain": "ethereum",
+      "tokenAddress": "0x45804880De22913dAFE09f4980848ECE6EcbAf78"
+    },
+    "closeAfterMinutes": 1440,
+    "resolveAfterMinutes": 1455
+  },
+  {
+    "id": "rwa-total-value-locked-above",
+    "category": "RWA",
+    "question": "Will total value locked across DeFiLlama's RWA category exceed {{targetValue}} USD at resolution?",
+    "description": "Resolve using the sum of total value locked for every protocol DeFiLlama files under its RWA category. This is DeFiLlama category TVL and is not the total size of the tokenised real-world-asset market.",
+    "sourceId": "defillama",
+    "metric": "rwa_total_tvl",
+    "comparison": "ABOVE",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": 1,
+    "targetRounding": 10000000,
+    "currency": "USD",
+    "query": {},
+    "closeAfterMinutes": 1440,
+    "resolveAfterMinutes": 1455
+  },
+  {
+    "id": "ondo-finance-tvl-growth-7d",
+    "category": "RWA",
+    "question": "Will Ondo Finance's seven-day change in total value locked be above 0 percent at resolution?",
+    "description": "Resolve using DeFiLlama's reported seven-day percentage change in total value locked for the Ondo Finance protocol. This measures protocol TVL growth as defined by DeFiLlama.",
+    "sourceId": "defillama",
+    "metric": "change_7d",
+    "comparison": "ABOVE",
+    "targetValue": 0,
+    "currency": "PERCENT",
+    "query": {
+      "protocol": "ondo-finance"
+    },
+    "closeAfterMinutes": 1440,
+    "resolveAfterMinutes": 1455
+  },
+  {
     "id": "epl-fixture-seven-days-ahead",
     "category": "Sports",
     "sport": "football",
