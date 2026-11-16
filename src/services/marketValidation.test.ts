@@ -24,6 +24,18 @@ function validProposal(comparison: string = "AT_LEAST") {
   };
 }
 
+function rwaProposal(sourceId: string, metric: string, query: Record<string, unknown>) {
+  const base = validProposal();
+  return {
+    ...base,
+    question: "Will the tokenized asset meet the threshold at resolution?",
+    category: "RWA",
+    resolutionRule: { ...base.resolutionRule, sourceId, metric, query },
+  };
+}
+
+const PAXG = "0x45804880De22913dAFE09f4980848ECE6EcbAf78";
+
 test("market proposal schema accepts inclusive AT_LEAST comparison", () => {
   const parsed = marketProposalSchema.safeParse(validProposal("AT_LEAST"));
   assert.equal(parsed.success, true);
@@ -67,11 +79,11 @@ test("non-sports markets reject a sport selection", () => {
 
 test("market proposals reject providers whose category is disabled", () => {
   const cases = [
-    { category: "RWA", sourceId: "defillama", metric: "tvl", query: { protocol: "ondo-finance" } },
     { category: "Regional", sourceId: "gdelt", metric: "articles.length", query: { search: "Nigeria flood", timespan: "24h", requiredTerms: ["Nigeria", "flood"] } },
     { category: "Sports", sourceId: "sportmonks", metric: "data.length", query: { date: "2026-11-20" }, sport: "football" },
     { category: "Economics", sourceId: "fred", metric: "observations.0.value", query: { seriesId: "CPIAUCSL" } },
-    { category: "Digital Assets", sourceId: "dexscreener", metric: "priceUsd", query: { search: "bitcoin" } },
+    { category: "Digital Assets", sourceId: "dexscreener", metric: "priceUsd", query: { chain: "ethereum", tokenAddress: PAXG } },
+    { category: "Digital Assets", sourceId: "defillama", metric: "tvl", query: { protocol: "ondo-finance" } },
   ];
   for (const item of cases) {
     const base = validProposal();
@@ -83,6 +95,31 @@ test("market proposals reject providers whose category is disabled", () => {
     };
     assert.equal(marketProposalSchema.safeParse(proposal).success, false, `${item.category}/${item.sourceId} should be disabled`);
   }
+});
+
+test("RWA markets accept DeFiLlama protocol value locked, price and RWA total", () => {
+  assert.equal(marketProposalSchema.safeParse(rwaProposal("defillama", "tvl", { protocol: "ondo-finance" })).success, true);
+  assert.equal(marketProposalSchema.safeParse(rwaProposal("defillama", "change_7d", { protocol: "ondo-finance" })).success, true);
+  assert.equal(marketProposalSchema.safeParse(rwaProposal("defillama", "price", { chain: "ethereum", tokenAddress: PAXG })).success, true);
+  assert.equal(marketProposalSchema.safeParse(rwaProposal("defillama", "rwa_total_tvl", {})).success, true);
+});
+
+test("RWA DeFiLlama markets require the query fields their metric needs", () => {
+  assert.equal(marketProposalSchema.safeParse(rwaProposal("defillama", "tvl", { chain: "ethereum" })).success, false);
+  assert.equal(marketProposalSchema.safeParse(rwaProposal("defillama", "price", { chain: "ethereum" })).success, false);
+  assert.equal(marketProposalSchema.safeParse(rwaProposal("defillama", "price", { tokenAddress: PAXG })).success, false);
+});
+
+test("RWA markets accept DexScreener pool metrics only with a chain and token address", () => {
+  for (const metric of ["priceUsd", "liquidity.usd", "volume.h24", "txns.h24", "priceChange.h24"]) {
+    assert.equal(marketProposalSchema.safeParse(rwaProposal("dexscreener", metric, { chain: "ethereum", tokenAddress: PAXG })).success, true, metric);
+  }
+  assert.equal(marketProposalSchema.safeParse(rwaProposal("dexscreener", "volume.h24", { search: "paxg" })).success, false);
+  assert.equal(marketProposalSchema.safeParse(rwaProposal("dexscreener", "pairs", { chain: "ethereum", tokenAddress: PAXG })).success, false);
+});
+
+test("RWA markets reject CoinGecko", () => {
+  assert.equal(marketProposalSchema.safeParse(rwaProposal("coingecko", "price_usd", { coinId: "pax-gold" })).success, false);
 });
 
 test("market proposals accept World Bank for Economics", () => {
