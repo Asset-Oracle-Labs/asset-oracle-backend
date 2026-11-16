@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import test, { after, before } from "node:test";
-import { groupByQuoteCurrency, metricQuoteCurrency, quoteCurrencyOf } from "./coinQuote.js";
+import { coinMetricKind, groupByQuoteCurrency, metricQuoteCurrency, quoteCurrencyOf } from "./coinQuote.js";
+import { isSupportedMetric } from "./marketEvidenceMetrics.js";
 
 let parseGenerationTemplates: typeof import("./marketProposalGenerator.js").parseGenerationTemplates;
 const originalDatabaseUrl = process.env.DATABASE_URL;
@@ -20,36 +21,43 @@ after(() => {
 
 const example = readFileSync(new URL("../../docs/market-generation-templates.stablecoins.example.json", import.meta.url), "utf8");
 
-test("the stablecoin example templates are all valid", () => {
+test("the stablecoin example has a market cap and a volume market for each of the five coins", () => {
   const parsed = parseGenerationTemplates(example);
-  assert.equal(parsed.length, 5);
+  assert.equal(parsed.length, 10);
   assert.ok(parsed.every((template) => template.targetMode === "percent_from_spot"));
+  const coins = new Set(parsed.map((template) => String(template.query.coinId)));
+  assert.deepEqual([...coins].sort(), ["compliant-naira", "dai", "tether", "usd-coin", "zarp-stablecoin"]);
+  assert.equal(parsed.filter((template) => coinMetricKind(template.metric) === "market_cap").length, 5);
+  assert.equal(parsed.filter((template) => coinMetricKind(template.metric) === "total_volume").length, 5);
 });
 
-test("the naira and rand stablecoins are priced in their own currency", () => {
-  const parsed = parseGenerationTemplates(example);
-  const currencies = Object.fromEntries(parsed.map((template) => [String(template.query.coinId), quoteCurrencyOf(template.query)]));
-  assert.equal(currencies["compliant-naira"], "ngn");
-  assert.equal(currencies["zarp-stablecoin"], "zar");
-  assert.equal(currencies["tether"], "usd");
-});
-
-test("templates are grouped so one request is made per currency", () => {
+test("all ten templates are dollar markets, so one CoinGecko request covers them", () => {
   const groups = groupByQuoteCurrency(parseGenerationTemplates(example));
-  assert.deepEqual([...groups.keys()].sort(), ["ngn", "usd", "zar"]);
-  assert.equal(groups.get("usd")!.length, 3);
+  assert.deepEqual([...groups.keys()], ["usd"]);
+  assert.equal(groups.get("usd")!.length, 10);
+});
+
+test("market cap and volume metrics are accepted as CoinGecko evidence", () => {
+  assert.equal(isSupportedMetric("coingecko", "market_data.market_cap.usd"), true);
+  assert.equal(isSupportedMetric("coingecko", "market_data.total_volume.usd"), true);
+  assert.equal(isSupportedMetric("coingecko", "market_data.fully_diluted_valuation.usd"), false);
 });
 
 test("a metric and query in different currencies are rejected", () => {
   const [first] = JSON.parse(example) as Array<Record<string, unknown>>;
-  const mismatched = { ...first, metric: "market_data.current_price.usd", query: { coinId: "compliant-naira", vsCurrency: "ngn" } };
+  const mismatched = { ...first, query: { coinId: "tether", vsCurrency: "ngn" } };
   assert.throws(() => parseGenerationTemplates(JSON.stringify([mismatched])), /must match/);
 });
 
-test("quote currency helpers", () => {
+test("quote currency and metric kind helpers", () => {
   assert.equal(quoteCurrencyOf({}), "usd");
   assert.equal(quoteCurrencyOf({ vsCurrency: " NGN " }), "ngn");
   assert.equal(metricQuoteCurrency("market_data.current_price.zar"), "zar");
+  assert.equal(metricQuoteCurrency("market_data.market_cap.usd"), "usd");
+  assert.equal(metricQuoteCurrency("market_data.total_volume.ngn"), "ngn");
   assert.equal(metricQuoteCurrency("price_usd"), "usd");
   assert.equal(metricQuoteCurrency("tvl"), null);
+  assert.equal(coinMetricKind("market_data.current_price.usd"), "price");
+  assert.equal(coinMetricKind("market_data.market_cap.usd"), "market_cap");
+  assert.equal(coinMetricKind("market_data.total_volume.usd"), "total_volume");
 });

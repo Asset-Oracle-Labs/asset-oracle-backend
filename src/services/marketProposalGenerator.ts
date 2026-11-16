@@ -8,7 +8,7 @@ import {
 } from "./marketGenerationStore.js";
 import { selectProvidersForMarket } from "./marketProviderRouter.js";
 import { fetchCoinMarketsByIds } from "./coingeckoBulk.js";
-import { groupByQuoteCurrency, metricQuoteCurrency, quoteCurrencyOf } from "./coinQuote.js";
+import { coinMetricKind, groupByQuoteCurrency, metricQuoteCurrency, quoteCurrencyOf } from "./coinQuote.js";
 import { fetchDefiLlamaSpots } from "./rwaDataProviders.js";
 import { fetchFredSpots } from "./fredSpot.js";
 import { fetchExchangeRateSpots } from "./exchangeRateProvider.js";
@@ -515,10 +515,14 @@ export async function generateNextMarketCandidate(): Promise<{
           );
           for (const template of group) {
             const row = rows.get(String(template.query.coinId ?? "").toLowerCase());
-            if (row && row.currentPrice !== null) {
-              spotByTemplate.set(template.id, row.currentPrice);
-              trendByTemplate.set(template.id, { change24h: row.change24h, trend: row.trend });
-            }
+            if (!row) continue;
+            // Price markets use the price; supply and volume markets use the market cap or 24-hour volume.
+            const kind = coinMetricKind(template.metric);
+            const value = kind === "market_cap" ? row.marketCap : kind === "total_volume" ? row.totalVolume : row.currentPrice;
+            if (value === null) continue;
+            spotByTemplate.set(template.id, value);
+            // The card's 24-hour change and trend describe the price, so only price markets carry them.
+            if (kind === "price") trendByTemplate.set(template.id, { change24h: row.change24h, trend: row.trend });
           }
         } catch (error) {
           console.error(
