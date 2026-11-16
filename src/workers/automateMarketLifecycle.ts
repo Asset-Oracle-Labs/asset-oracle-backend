@@ -37,6 +37,7 @@ import {
   type RefundableItem,
   type VoteReminderItem,
 } from "../services/botDigests.js";
+import { buildChangeExpiryMessage, buildClosedDigest, buildCouldNotDigest, type ClosedItem, type CouldNotItem } from "../services/lifecycleAlerts.js";
 import { approvalItemsFromProposals, listCandidateApprovalItems, sendApprovalAlerts, sendDigestOnce } from "../services/botAlerts.js";
 import { getResolutionRecommendation } from "../services/marketResolutionVerification.js";
 
@@ -260,6 +261,8 @@ async function main(): Promise<void> {
     const expiredThisRun: Array<ExpiredItem & { id: string }> = [];
     const finalizedThisRun: Array<FinalizedItem> = [];
     const refundableThisRun: RefundableItem[] = [];
+    const closedThisRun: ClosedItem[] = [];
+    const couldNotThisRun: CouldNotItem[] = [];
     const reminderRows: VoteReminderItem[] = [];
     for (const proposal of proposals.filter((item) => item.status === "APPROVED" && !item.onchainTxHash && !item.onchainMarketId)) {
       try {
@@ -438,6 +441,8 @@ async function main(): Promise<void> {
     const scanIds = buildMarketScanIds(currentCount, Number(workerState.rows[0]?.next_market_id ?? 1), MAX_MARKETS_PER_RUN);
     const orderedMarketIds = orderMarketIdsFromCursor(scanIds, nextPayoutMarketId, currentCount);
     for (const id of orderedMarketIds) {
+      // The action being tried, so a failure can be announced to the group.
+      let attempt: CouldNotItem | null = null;
       try {
         const market = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "getMarket", args: [BigInt(id)] });
       // Validators must reach consensus within the challenge period after close. Remind the group
@@ -449,10 +454,17 @@ async function main(): Promise<void> {
         }
       }
       if (isMarketClosable(market.status, market.closeTime, now)) {
+        attempt = { action: "close", marketId: String(id), question: market.question.replace(/[<>&]/g, "") };
         const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "closeMarket", args: [BigInt(id)] });
         const receipt = await waitForReceipt(hash);
-        if (receipt.status === "success") console.log(`Closed expired market ${id}: ${EXPLORER}/tx/${hash}`);
-        else console.error(`closeMarket failed for market ${id}: ${hash}`);
+        if (receipt.status === "success") {
+          console.log(`Closed expired market ${id}: ${EXPLORER}/tx/${hash}`);
+          closedThisRun.push({ marketId: attempt.marketId, question: attempt.question });
+        } else {
+          console.error(`closeMarket failed for market ${id}: ${hash}`);
+          couldNotThisRun.push(attempt);
+        }
+        attempt = null;
       } else if (isUnresolvedRefundDue(market.status, market.closeTime, market.challengePeriod, now)) {
         const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "refundTimedOutMarket", args: [BigInt(id)] });
         const receipt = await waitForReceipt(hash);
@@ -462,6 +474,7 @@ async function main(): Promise<void> {
         }
         else console.error(`refundTimedOutMarket failed for market ${id}: ${hash}`);
       } else if (isMarketFinalizable(market.status, market.resolvedAt, market.challengePeriod, now)) {
+        attempt = { action: "finalize", marketId: String(id), question: market.question.replace(/[<>&]/g, "") };
         const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "finalizeMarket", args: [BigInt(id)] });
         const receipt = await waitForReceipt(hash);
         if (receipt.status === "success") {
@@ -469,7 +482,11 @@ async function main(): Promise<void> {
           console.log(`Finalized validator-resolved market ${id}: ${EXPLORER}/tx/${hash}`);
           finalizedThisRun.push({ marketId: String(id), question: market.question.replace(/[<>&]/g, ""), outcome: outcomeLabel(Number(market.outcome)) });
         }
-        else console.error(`finalizeMarket failed for market ${id}: ${hash}`);
+        else {
+          console.error(`finalizeMarket failed for market ${id}: ${hash}`);
+          couldNotThisRun.push(attempt);
+        }
+        attempt = null;
       } else if (isDisputeRefundDue(market.status, market.resolvedAt, DISPUTE_RESOLUTION_TIMEOUT_SECONDS, now)) {
         const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "refundDisputedTimeout", args: [BigInt(id)] });
         const receipt = await waitForReceipt(hash);
@@ -521,6 +538,7 @@ async function main(): Promise<void> {
         console.log(`Processed payout batch for market ${id} (participants ${startIndex}-${startIndex + Number(batchSize) - 1}): ${EXPLORER}/tx/${hash}`);
         }
       } catch (error) {
+        if (attempt) couldNotThisRun.push(attempt);
         console.error(`Lifecycle processing failed for market ${id}; continuing with the next market:`, error instanceof Error ? error.message : "Unknown error");
       }
     }
@@ -538,6 +556,9 @@ async function main(): Promise<void> {
       await sendDigestOnce(publishedThisRun, (item) => `published:${item.marketId}`, buildPublishedDigest);
       await sendDigestOnce(finalizedThisRun, (item) => `finalized:${item.marketId}`, buildFinalizedDigest);
       await sendDigestOnce(refundableThisRun, (item) => `refundable:${item.marketId}`, buildRefundableDigest);
+      await sendDigestOnce(closedThisRun, (item) => `closed:${item.marketId}`, buildClosedDigest);
+      await sendDigestOnce(couldNotThisRun.filter((item) => item.action === "close"), (item) => `could-not-close:${item.marketId}`, buildCouldNotDigest);
+      await sendDigestOnce(couldNotThisRun.filter((item) => item.action === "finalize"), (item) => `could-not-finalize:${item.marketId}`, buildCouldNotDigest);
       await sendDigestOnce(expiredThisRun, (item) => `expired-unpublished:${item.id}`, buildExpiredDigest);
       await sendDigestOnce(reminderRows, (item) => `reminder:${item.marketId}`, buildVoteReminder);
     } catch (error) {
@@ -550,6 +571,12 @@ async function main(): Promise<void> {
       const expiry = await processExpiredChangeRequests({ publicClient, walletClient, account: account.address });
       if (expiry.closedFree + expiry.refunded + expiry.skipped + expiry.failed > 0) {
         console.log(`Expired change requests: ${expiry.closedFree} closed, ${expiry.refunded} refunded, ${expiry.skipped} left for a reviewer, ${expiry.failed} failed.`);
+      }
+      if (expiry.closedFree + expiry.refunded > 0) {
+        await notifyOnce(`change-expiry:${Date.now()}`, buildChangeExpiryMessage(expiry.closedFree, expiry.refunded));
+      }
+      if (expiry.failed > 0) {
+        await notifyOnce(`change-expiry-failed:${Math.floor(Date.now() / 3_600_000)}`, `⚠️ ${expiry.failed} expired proposal ${expiry.failed === 1 ? "request" : "requests"} could not be closed automatically. Owner: please check the proposals list.`);
       }
     } catch (error) {
       console.error("Could not process expired proposal change requests:", error instanceof Error ? error.message : "Unknown error");
