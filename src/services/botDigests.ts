@@ -1,7 +1,7 @@
 /**
  * Telegram digests: one table per batch instead of one message per market.
  * Everything here is a pure function (no database, no network) so it is easy to test.
- * The messages use Telegram's HTML mode; tables sit inside <pre> so the columns line up.
+ * The messages use Telegram's HTML mode; tables sit inside <pre> and are drawn with lines between the columns and rows.
  */
 
 const HOUR_MS = 3_600_000;
@@ -13,7 +13,7 @@ export const VOTE_BUFFER_MS = 15 * 60_000;
 /** Reminders go out this long before a deadline. */
 export const REMINDER_LEAD_MS = HOUR_MS;
 /** Rows per message, so a table never gets close to Telegram's length limit. */
-export const DIGEST_ROWS_PER_MESSAGE = 12;
+export const DIGEST_ROWS_PER_MESSAGE = 8;
 /** Wait for this long after the newest new item before sending, so one batch becomes one table. */
 export const DIGEST_QUIET_PERIOD_MS = 90_000;
 /** Never hold the oldest new item longer than this, however busy the generator is. */
@@ -46,20 +46,59 @@ export function formatShortLagos(ms: number): string {
   return `${get("weekday")} ${get("day")} ${get("hour")}:${get("minute")}`;
 }
 
-function cell(value: string, width: number): string {
+/** Break a cell into lines of at most `width` characters, so long market names wrap instead of being cut off. */
+function wrapCell(value: string, width: number, maxLines: number): string[] {
   const flat = value.replace(/\s+/g, " ").trim();
-  const text = flat.length > width ? `${flat.slice(0, Math.max(1, width - 1)).trimEnd()}…` : flat;
-  return text.padEnd(width, " ");
+  if (!flat) return [""];
+  const lines: string[] = [];
+  let current = "";
+  for (const word of flat.split(" ")) {
+    let rest = word;
+    // A single word longer than the column is split across lines.
+    while (rest.length > width) {
+      if (current) { lines.push(current); current = ""; }
+      lines.push(rest.slice(0, width));
+      rest = rest.slice(width);
+    }
+    if (!rest) continue;
+    if (!current) current = rest;
+    else if (current.length + 1 + rest.length <= width) current = `${current} ${rest}`;
+    else { lines.push(current); current = rest; }
+  }
+  if (current) lines.push(current);
+  if (lines.length <= maxLines) return lines;
+  const kept = lines.slice(0, maxLines);
+  const last = kept[maxLines - 1]!;
+  kept[maxLines - 1] = `${last.slice(0, Math.max(1, width - 1)).trimEnd()}…`;
+  return kept;
 }
 
 export type TableColumn = { header: string; width: number };
 
-/** A fixed-width text table. Cells longer than their column are cut with an ellipsis. */
-export function renderTable(columns: TableColumn[], rows: string[][]): string {
-  const line = (values: string[]) => values.map((value, index) => cell(value, columns[index]!.width)).join("  ").trimEnd();
-  const header = line(columns.map((column) => column.header));
-  const rule = columns.map((column) => "-".repeat(column.width)).join("  ");
-  return [header, rule, ...rows.map(line)].join("\n");
+/**
+ * A text table drawn with lines, so every column and row is clearly separate.
+ * Long cells wrap onto up to `maxLines` lines and are cut with an ellipsis after that.
+ */
+export function renderTable(columns: TableColumn[], rows: string[][], maxLines = 3): string {
+  const rule = (left: string, middle: string, right: string) =>
+    left + columns.map((column) => "─".repeat(column.width + 2)).join(middle) + right;
+  const draw = (cells: string[][]) => {
+    const height = Math.max(...cells.map((lines) => lines.length));
+    return Array.from({ length: height }, (_unused, lineIndex) =>
+      "│ " + cells.map((lines, index) => (lines[lineIndex] ?? "").padEnd(columns[index]!.width, " ")).join(" │ ") + " │",
+    ).join("\n");
+  };
+  const out = [rule("┌", "┬", "┐"), draw(columns.map((column) => [column.header]))];
+  if (rows.length === 0) {
+    out.push(rule("└", "┴", "┘"));
+  } else {
+    out.push(rule("├", "┼", "┤"));
+    rows.forEach((row, rowIndex) => {
+      out.push(draw(row.map((value, index) => wrapCell(value, columns[index]!.width, maxLines))));
+      out.push(rowIndex === rows.length - 1 ? rule("└", "┴", "┘") : rule("├", "┼", "┤"));
+    });
+  }
+  return out.join("\n");
 }
 
 function tableBlock(columns: TableColumn[], rows: string[][]): string {
@@ -155,9 +194,9 @@ export function buildVoteDigest(items: VoteItem[]): string {
   const columns: TableColumn[] = [
     { header: "ID", width: 4 },
     { header: "Outcome", width: 7 },
-    { header: "Value", width: 16 },
+    { header: "Value", width: 15 },
     { header: "Vote by", width: 12 },
-    { header: "Market", width: 24 },
+    { header: "Market", width: 16 },
   ];
   const rows = items.map((item) => [
     `#${item.marketId}`,
@@ -183,7 +222,7 @@ export function buildVoteReminder(items: VoteReminderItem[]): string {
   const columns: TableColumn[] = [
     { header: "ID", width: 4 },
     { header: "Vote by", width: 12 },
-    { header: "Market", width: 34 },
+    { header: "Market", width: 30 },
   ];
   const rows = items.map((item) => [`#${item.marketId}`, formatShortLagos(item.voteByMs), item.question]);
   return [
@@ -202,7 +241,7 @@ export function buildPublishedDigest(items: PublishedItem[]): string {
   const columns: TableColumn[] = [
     { header: "ID", width: 4 },
     { header: "Closes", width: 12 },
-    { header: "Market", width: 34 },
+    { header: "Market", width: 30 },
   ];
   const rows = items.map((item) => [`#${item.marketId}`, formatShortLagos(item.closesAtMs), item.question]);
   return [
@@ -219,7 +258,7 @@ export function buildFinalizedDigest(items: FinalizedItem[]): string {
   const columns: TableColumn[] = [
     { header: "ID", width: 4 },
     { header: "Result", width: 7 },
-    { header: "Market", width: 34 },
+    { header: "Market", width: 30 },
   ];
   const rows = items.map((item) => [`#${item.marketId}`, item.outcome, item.question]);
   return [
@@ -235,7 +274,7 @@ export type RefundableItem = { marketId: string; question: string };
 export function buildRefundableDigest(items: RefundableItem[]): string {
   const columns: TableColumn[] = [
     { header: "ID", width: 4 },
-    { header: "Market", width: 42 },
+    { header: "Market", width: 36 },
   ];
   const rows = items.map((item) => [`#${item.marketId}`, item.question]);
   return [
@@ -251,7 +290,7 @@ export type ExpiredItem = { question: string };
 export function buildExpiredDigest(items: ExpiredItem[]): string {
   const columns: TableColumn[] = [
     { header: "#", width: 2 },
-    { header: "Market", width: 48 },
+    { header: "Market", width: 40 },
   ];
   const rows = items.map((item, index) => [String(index + 1), item.question]);
   return [

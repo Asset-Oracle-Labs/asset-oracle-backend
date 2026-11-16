@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   APPROVAL_LEAD_MS,
   DIGEST_MAX_WAIT_MS,
+  DIGEST_ROWS_PER_MESSAGE,
   DIGEST_QUIET_PERIOD_MS,
   approveByMs,
   buildApprovalDigest,
@@ -40,16 +41,39 @@ test("times are shown in Lagos time", () => {
   assert.equal(formatShortLagos(CLOSE), "Sat 22 13:00");
 });
 
-test("renderTable aligns columns and cuts long cells", () => {
+test("renderTable draws lines between columns and rows, wraps long cells and cuts them after three lines", () => {
   const table = renderTable(
     [{ header: "ID", width: 4 }, { header: "Market", width: 10 }],
     [["#1", "Will it rain tomorrow in Lagos?"], ["#12", "Short"]],
   );
-  const lines = table.split("\n");
-  assert.equal(lines[0], "ID    Market");
-  assert.equal(lines[1], "----  ----------");
-  assert.equal(lines[2], "#1    Will it r…");
-  assert.equal(lines[3], "#12   Short");
+  assert.deepEqual(table.split("\n"), [
+    "┌──────┬────────────┐",
+    "│ ID   │ Market     │",
+    "├──────┼────────────┤",
+    "│ #1   │ Will it    │",
+    "│      │ rain       │",
+    "│      │ tomorrow…  │",
+    "├──────┼────────────┤",
+    "│ #12  │ Short      │",
+    "└──────┴────────────┘",
+  ]);
+});
+
+test("every line of a table is the same width, so the lines meet", () => {
+  const text = buildVoteDigest([
+    { marketId: "31", question: "Will XRP trade above 0.96 USD on 16 November 2026?", outcome: "NO", observedValue: 0.9573, targetValue: 0.96, comparison: "ABOVE", provider: "coingecko", voteByMs: CLOSE },
+    { marketId: "32", question: "Will BNB trade above 590 USD on 16 November 2026?", outcome: "NO", observedValue: 589.8984, targetValue: 590, comparison: "ABOVE", provider: "coingecko", voteByMs: CLOSE },
+  ]);
+  const block = text.slice(text.indexOf("<pre>") + 5, text.indexOf("</pre>")).replace(/&gt;/g, ">");
+  const widths = new Set(block.split("\n").map((line) => line.length));
+  assert.equal(widths.size, 1);
+  // Narrow enough for a phone screen.
+  assert.ok([...widths][0]! <= 72);
+});
+
+test("a table with no rows still closes its box", () => {
+  const lines = renderTable([{ header: "ID", width: 4 }], []).split("\n");
+  assert.equal(lines[lines.length - 1], "└──────┘");
 });
 
 test("escapeHtml protects the characters Telegram reads as markup", () => {
@@ -156,6 +180,6 @@ test("the lifecycle tables name the markets and results", () => {
 });
 
 test("a table message stays well inside Telegram's length limit with a full group of rows", () => {
-  const items = Array.from({ length: 12 }, (_, index) => item({ id: String(index), question: "Will the Golden State Warriors beat the Boston Celtics tonight?" }));
+  const items = Array.from({ length: DIGEST_ROWS_PER_MESSAGE }, (_, index) => item({ id: String(index), question: "Will the Golden State Warriors beat the Boston Celtics tonight?" }));
   assert.ok(buildApprovalDigest(items).length < 3000);
 });
