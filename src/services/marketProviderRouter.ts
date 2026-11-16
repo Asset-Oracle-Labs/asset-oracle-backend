@@ -3,7 +3,8 @@ export type MarketDataCategory = "Digital Assets" | "Sports" | "Economics" | "RW
 export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly string[]> = {
   "Digital Assets": ["coingecko"],
   Sports: [],
-  Economics: ["world-bank"],
+  // World Bank stays allowed so any market already open on it can still resolve; new templates do not use it.
+  Economics: ["world-bank", "fred", "exchangerate"],
   RWA: ["defillama", "dexscreener"],
   Regional: [],
 };

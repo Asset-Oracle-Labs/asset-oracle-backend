@@ -9,6 +9,8 @@ import {
 import { selectProvidersForMarket } from "./marketProviderRouter.js";
 import { fetchCoinMarketsByIds } from "./coingeckoBulk.js";
 import { fetchDefiLlamaSpots } from "./rwaDataProviders.js";
+import { fetchFredSpots } from "./fredSpot.js";
+import { fetchExchangeRateSpots } from "./exchangeRateProvider.js";
 import { applyTargetToText, computeDynamicTarget, TARGET_PLACEHOLDER } from "./dynamicThreshold.js";
 
 /**
@@ -73,7 +75,7 @@ const generationTemplateSchema = z.object({
       context.addIssue({ code: "custom", path: ["targetValue"], message: "Omit targetValue when targetMode is percent_from_spot; it is calculated from the live value." });
     }
     if (!supportsDynamicTarget(template)) {
-      context.addIssue({ code: "custom", path: ["targetMode"], message: "percent_from_spot currently supports CoinGecko templates with query.coinId, and DeFiLlama price, tvl or rwa_total_tvl templates." });
+      context.addIssue({ code: "custom", path: ["targetMode"], message: "percent_from_spot currently supports CoinGecko templates with query.coinId, DeFiLlama price, tvl or rwa_total_tvl templates, FRED templates with query.seriesId (without units), and ExchangeRate-API templates with query.base and query.quote." });
     }
     if (!template.question.includes(TARGET_PLACEHOLDER)) {
       context.addIssue({ code: "custom", path: ["question"], message: `The question must include ${TARGET_PLACEHOLDER} so it states the calculated target.` });
@@ -102,6 +104,9 @@ function supportsDynamicTarget(template: { sourceId: string; metric: string; que
     if (metric === "tvl") return typeof template.query.protocol === "string";
     return metric === "rwa_total_tvl";
   }
+  // The target is a percentage of the latest raw value, so a FRED unit transformation would mix scales.
+  if (source === "fred") return typeof template.query.seriesId === "string" && template.query.units === undefined;
+  if (source === "exchangerate") return typeof template.query.base === "string" && typeof template.query.quote === "string";
   return false;
 }
 
@@ -296,7 +301,8 @@ export async function generateNextMarketCandidate(): Promise<{
     });
 
     // Current value per template. One CoinGecko request covers every CoinGecko template; one DeFiLlama
-    // price call and at most one DeFiLlama protocol-list call cover every DeFiLlama template.
+    // price call and at most one DeFiLlama protocol-list call cover every DeFiLlama template; FRED needs
+    // one small request per distinct series; ExchangeRate-API needs one request per base currency.
     const spotByTemplate = new Map<string, number>();
     const dynamicTemplates = pending.map(({ template }) => template).filter(isDynamicTemplate);
     const coingeckoTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "coingecko");
@@ -328,6 +334,37 @@ export async function generateNextMarketCandidate(): Promise<{
       } catch (error) {
         console.error(
           "Could not read current DeFiLlama values; DeFiLlama price-relative templates are skipped this run:",
+          error instanceof Error ? error.message : "Unknown error",
+        );
+      }
+    }
+    const fredTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "fred");
+    if (fredTemplates.length > 0) {
+      try {
+        const spots = await fetchFredSpots(fredTemplates.map((template) => ({
+          id: template.id,
+          seriesId: String(template.query.seriesId ?? ""),
+        })));
+        for (const [id, value] of spots) spotByTemplate.set(id, value);
+      } catch (error) {
+        console.error(
+          "Could not read current FRED values; FRED price-relative templates are skipped this run:",
+          error instanceof Error ? error.message : "Unknown error",
+        );
+      }
+    }
+    const exchangeRateTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "exchangerate");
+    if (exchangeRateTemplates.length > 0) {
+      try {
+        const spots = await fetchExchangeRateSpots(exchangeRateTemplates.map((template) => ({
+          id: template.id,
+          base: String(template.query.base ?? ""),
+          quote: String(template.query.quote ?? ""),
+        })));
+        for (const [id, value] of spots) spotByTemplate.set(id, value);
+      } catch (error) {
+        console.error(
+          "Could not read current exchange rates; ExchangeRate-API price-relative templates are skipped this run:",
           error instanceof Error ? error.message : "Unknown error",
         );
       }

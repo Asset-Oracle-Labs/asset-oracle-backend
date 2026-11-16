@@ -81,7 +81,6 @@ test("market proposals reject providers whose category is disabled", () => {
   const cases = [
     { category: "Regional", sourceId: "gdelt", metric: "articles.length", query: { search: "Nigeria flood", timespan: "24h", requiredTerms: ["Nigeria", "flood"] } },
     { category: "Sports", sourceId: "sportmonks", metric: "data.length", query: { date: "2026-11-20" }, sport: "football" },
-    { category: "Economics", sourceId: "fred", metric: "observations.0.value", query: { seriesId: "CPIAUCSL" } },
     { category: "Digital Assets", sourceId: "dexscreener", metric: "priceUsd", query: { chain: "ethereum", tokenAddress: PAXG } },
     { category: "Digital Assets", sourceId: "defillama", metric: "tvl", query: { protocol: "ondo-finance" } },
   ];
@@ -95,6 +94,31 @@ test("market proposals reject providers whose category is disabled", () => {
     };
     assert.equal(marketProposalSchema.safeParse(proposal).success, false, `${item.category}/${item.sourceId} should be disabled`);
   }
+});
+
+test("Economics markets accept FRED with a series ID and reject it without one", () => {
+  const base = validProposal();
+  const economics = (query: Record<string, unknown>) => ({
+    ...base,
+    category: "Economics",
+    resolutionRule: { ...base.resolutionRule, sourceId: "fred", metric: "observations.0.value", query },
+  });
+  assert.equal(marketProposalSchema.safeParse(economics({ seriesId: "DGS10" })).success, true);
+  assert.equal(marketProposalSchema.safeParse(economics({})).success, false);
+});
+
+test("Economics markets accept ExchangeRate-API pairs and require both currencies", () => {
+  const base = validProposal();
+  const economics = (query: Record<string, unknown>) => ({
+    ...base,
+    category: "Economics",
+    resolutionRule: { ...base.resolutionRule, sourceId: "exchangerate", metric: "rate", query },
+  });
+  assert.equal(marketProposalSchema.safeParse(economics({ base: "USD", quote: "NGN" })).success, true);
+  assert.equal(marketProposalSchema.safeParse(economics({ base: "USD" })).success, false);
+  assert.equal(marketProposalSchema.safeParse(economics({ base: "usd", quote: "NGN" })).success, false);
+  const wrongCategory = { ...economics({ base: "USD", quote: "NGN" }), category: "RWA" };
+  assert.equal(marketProposalSchema.safeParse(wrongCategory).success, false);
 });
 
 test("RWA markets accept DeFiLlama protocol value locked, price and RWA total", () => {
