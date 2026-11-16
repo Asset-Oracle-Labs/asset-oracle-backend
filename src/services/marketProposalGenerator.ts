@@ -10,6 +10,7 @@ import { selectProvidersForMarket } from "./marketProviderRouter.js";
 import { fetchCoinMarketsByIds } from "./coingeckoBulk.js";
 import { coinMetricKind, groupByQuoteCurrency, metricQuoteCurrency, quoteCurrencyOf } from "./coinQuote.js";
 import { fetchDefiLlamaSpots } from "./rwaDataProviders.js";
+import { fetchAssetChainSpots } from "./assetChainTokens.js";
 import { fetchFredSpots } from "./fredSpot.js";
 import { fetchExchangeRateSpots } from "./exchangeRateProvider.js";
 import { footballDataMatchesBetween } from "./footballDataProvider.js";
@@ -204,7 +205,7 @@ const generationTemplateSchema = z.object({
       context.addIssue({ code: "custom", path: ["targetValue"], message: "Omit targetValue when targetMode is percent_from_spot; it is calculated from the live value." });
     }
     if (!supportsDynamicTarget(template)) {
-      context.addIssue({ code: "custom", path: ["targetMode"], message: "percent_from_spot currently supports CoinGecko templates with query.coinId, DeFiLlama price, tvl or rwa_total_tvl templates, FRED templates with query.seriesId (without units), and ExchangeRate-API templates with query.base and query.quote." });
+      context.addIssue({ code: "custom", path: ["targetMode"], message: "percent_from_spot currently supports CoinGecko templates with query.coinId, DeFiLlama price, tvl or rwa_total_tvl templates, FRED templates with query.seriesId (without units), ExchangeRate-API templates with query.base and query.quote, and Asset Chain token templates with query.tokenAddress (transfers_24h or total_supply)." });
     }
     if (!template.question.includes(TARGET_PLACEHOLDER)) {
       context.addIssue({ code: "custom", path: ["question"], message: `The question must include ${TARGET_PLACEHOLDER} so it states the calculated target.` });
@@ -244,6 +245,7 @@ function supportsDynamicTarget(template: { sourceId: string; metric: string; que
   // The target is a percentage of the latest raw value, so a FRED unit transformation would mix scales.
   if (source === "fred") return typeof template.query.seriesId === "string" && template.query.units === undefined;
   if (source === "exchangerate") return typeof template.query.base === "string" && typeof template.query.quote === "string";
+  if (source === "assetchain") return typeof template.query.tokenAddress === "string" && (metric === "transfers_24h" || metric === "total_supply");
   return false;
 }
 
@@ -577,6 +579,23 @@ export async function generateNextMarketCandidate(): Promise<{
       } catch (error) {
         console.error(
           "Could not read current exchange rates; ExchangeRate-API price-relative templates are skipped this run:",
+          error instanceof Error ? error.message : "Unknown error",
+        );
+      }
+    }
+    const assetChainTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "assetchain");
+    if (assetChainTemplates.length > 0) {
+      try {
+        const spots = await fetchAssetChainSpots(assetChainTemplates.map((template) => ({
+          id: template.id,
+          metric: template.metric.trim(),
+          tokenAddress: String(template.query.tokenAddress ?? ""),
+          tokenSymbol: typeof template.query.tokenSymbol === "string" ? template.query.tokenSymbol : undefined,
+        })));
+        for (const [id, value] of spots) spotByTemplate.set(id, value);
+      } catch (error) {
+        console.error(
+          "Could not read Asset Chain token data; token templates are skipped this run:",
           error instanceof Error ? error.message : "Unknown error",
         );
       }
