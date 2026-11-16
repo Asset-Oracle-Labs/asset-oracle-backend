@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { BOT_JOBS, intervalSeconds, jobEnvironment, type BotJob } from "./botSchedule.js";
 
 /**
@@ -63,6 +64,12 @@ if (!process.env.DATABASE_URL?.trim()) {
   process.exit(1);
 }
 log("Bot started.");
+// Fly.io and similar hosts expect a web port. This page only says the bot is alive; it shows no data and no secrets.
+const port = Number(process.env.PORT) || 8080;
+createServer((_request, response) => {
+  response.writeHead(200, { "content-type": "text/plain" });
+  response.end("asset-oracle bot is running\n");
+}).listen(port, "0.0.0.0", () => log(`Health page listening on port ${port}.`));
 // Stagger the start so the three workers do not all hit the database and providers at the same second.
 const startOffsets = [0, 20_000, 40_000];
 await Promise.all(BOT_JOBS.map(async (job, index) => {
