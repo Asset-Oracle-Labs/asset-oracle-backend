@@ -1,4 +1,4 @@
-import { escapeHtml, renderTable, type TableColumn } from "./botDigests.js";
+import { tableBlock, type TableColumn } from "./botDigests.js";
 
 export type ClosedItem = { marketId: string; question: string };
 export type CouldNotItem = { action: "close" | "finalize"; marketId: string; question: string };
@@ -11,7 +11,7 @@ const noun = (count: number, one: string, many: string) => (count === 1 ? one : 
 
 function block(items: Array<{ marketId: string; question: string }>): string {
   const rows = items.map((item) => [`#${item.marketId}`, item.question]);
-  return `<pre>${escapeHtml(renderTable(columns, rows))}</pre>`;
+  return tableBlock(columns, rows);
 }
 
 /** Sent when the bot closed markets whose time ended. */

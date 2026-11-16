@@ -1,4 +1,5 @@
 import { database } from "../config/database.js";
+import { plainHtml, richHtml } from "./botDigests.js";
 
 const TELEGRAM_API = "https://api.telegram.org";
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -9,40 +10,51 @@ export function telegramConfigured(): boolean {
   return Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim() && process.env.TELEGRAM_CHAT_ID?.trim());
 }
 
-/**
- * Send one message to the configured Telegram group. Returns whether Telegram accepted it.
- * The bot token is part of the request address, so errors are logged without it.
- */
-export async function sendTelegramMessage(text: string, options: { html?: boolean } = {}): Promise<boolean> {
+async function callTelegram(method: string, body: Record<string, unknown>): Promise<number | null> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
-  if (!token || !chatId) return false;
+  if (!token) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(`${TELEGRAM_API}/bot${token}/sendMessage`, {
+    const response = await fetch(`${TELEGRAM_API}/bot${token}/${method}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        chat_id: chatId,
-        // HTML messages are never cut, because that could break a tag; digests are built in small groups instead.
-        text: options.html ? text : text.slice(0, MAX_MESSAGE_LENGTH),
-        disable_web_page_preview: true,
-        ...(options.html ? { parse_mode: "HTML" } : {}),
-      }),
+      body: JSON.stringify(body),
       signal: controller.signal,
     });
-    if (!response.ok) {
-      console.warn(`Telegram did not accept the message (HTTP ${response.status}). Check the bot token, that the bot is in the group, and the chat ID.`);
-      return false;
-    }
-    return true;
+    return response.ok ? 200 : response.status;
   } catch (error) {
     console.warn("Telegram message could not be sent:", error instanceof Error ? error.name : "unknown error");
-    return false;
+    return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Send one message to the configured Telegram group. Returns whether Telegram accepted it.
+ * The bot token is part of the request address, so errors are logged without it.
+ * HTML messages with tables are tried as a rich message first (real bordered tables); if Telegram does not accept that,
+ * the same message goes out as a normal message with each table drawn as a monospace grid. Set TELEGRAM_RICH_TABLES=off to skip the rich attempt.
+ */
+export async function sendTelegramMessage(text: string, options: { html?: boolean } = {}): Promise<boolean> {
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (!process.env.TELEGRAM_BOT_TOKEN?.trim() || !chatId) return false;
+  if (options.html && process.env.TELEGRAM_RICH_TABLES?.trim().toLowerCase() !== "off") {
+    const rich = await callTelegram("sendRichMessage", { chat_id: chatId, rich_message: { html: richHtml(text) } });
+    if (rich === 200) return true;
+    console.warn(`Telegram did not accept the rich table${rich ? ` (HTTP ${rich})` : ""}; sending it as a plain table.`);
+  }
+  const status = await callTelegram("sendMessage", {
+    chat_id: chatId,
+    // HTML messages are never cut, because that could break a tag; digests are built in small groups instead.
+    text: options.html ? plainHtml(text) : text.slice(0, MAX_MESSAGE_LENGTH),
+    disable_web_page_preview: true,
+    ...(options.html ? { parse_mode: "HTML" } : {}),
+  });
+  if (status === 200) return true;
+  if (status) console.warn(`Telegram did not accept the message (HTTP ${status}). Check the bot token, that the bot is in the group, and the chat ID.`);
+  return false;
 }
 
 let tableReady: Promise<void> | null = null;

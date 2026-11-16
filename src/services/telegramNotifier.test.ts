@@ -102,3 +102,39 @@ test("a network error never throws", async () => {
   await notifyOnce("published:9", "Live");
   assert.equal(claimed.has("published:9"), false);
 });
+
+test("a table message goes out as a rich message first", async () => {
+  const urls: string[] = [];
+  globalThis.fetch = (async (input: unknown) => { urls.push(String(input)); return new Response("{}", { status: 200 }); }) as typeof fetch;
+  const html = '<b>Done</b>\n<table border="1" data-w="2,6"><tr><th>#</th><th>Market</th></tr><tr><td>1</td><td>Q?</td></tr></table>';
+  assert.equal(await sendTelegramMessage(html, { html: true }), true);
+  assert.equal(urls.length, 1);
+  assert.match(urls[0], /\/sendRichMessage$/);
+});
+
+test("if the rich message is refused the same table is sent as a plain grid", async () => {
+  const sent: { url: string; body: { text?: string } }[] = [];
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    const url = String(input);
+    sent.push({ url, body: JSON.parse(String(init?.body)) });
+    return new Response("{}", { status: url.endsWith("/sendRichMessage") ? 404 : 200 });
+  }) as typeof fetch;
+  const html = '<table border="1" data-w="2,6"><tr><th>#</th><th>Market</th></tr><tr><td>1</td><td>Q?</td></tr></table>';
+  assert.equal(await sendTelegramMessage(html, { html: true }), true);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1].url, /\/sendMessage$/);
+  assert.match(sent[1].body.text ?? "", /^<pre>\+/);
+});
+
+test("TELEGRAM_RICH_TABLES=off skips the rich attempt", async () => {
+  process.env.TELEGRAM_RICH_TABLES = "off";
+  const urls: string[] = [];
+  globalThis.fetch = (async (input: unknown) => { urls.push(String(input)); return new Response("{}", { status: 200 }); }) as typeof fetch;
+  try {
+    await sendTelegramMessage("<b>Hi</b>", { html: true });
+  } finally {
+    delete process.env.TELEGRAM_RICH_TABLES;
+  }
+  assert.equal(urls.length, 1);
+  assert.match(urls[0], /\/sendMessage$/);
+});

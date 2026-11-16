@@ -1,4 +1,4 @@
-import { escapeHtml, renderTable, type TableColumn } from "./botDigests.js";
+import { tableBlock, type TableColumn } from "./botDigests.js";
 
 export type EvidenceAlertItem = { question: string };
 
@@ -8,7 +8,7 @@ function table(items: EvidenceAlertItem[]): string {
     { header: "Market", width: 40 },
   ];
   const rows = items.map((item, index) => [String(index + 1), item.question]);
-  return `<pre>${escapeHtml(renderTable(columns, rows))}</pre>`;
+  return tableBlock(columns, rows);
 }
 
 const noun = (count: number, one: string, many: string) => (count === 1 ? one : many);

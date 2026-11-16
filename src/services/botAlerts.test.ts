@@ -44,6 +44,8 @@ beforeEach(() => {
   sent.length = 0;
   process.env.TELEGRAM_BOT_TOKEN = "123:test-token";
   process.env.TELEGRAM_CHAT_ID = "-1001234567890";
+  // These tests read the plain message; the rich path is covered in telegramNotifier.test.ts.
+  process.env.TELEGRAM_RICH_TABLES = "off";
   globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
     sent.push(JSON.parse(String(init?.body)));
     return new Response("{}", { status: 200 });
@@ -55,6 +57,7 @@ afterEach(() => {
 });
 
 after(() => {
+  delete process.env.TELEGRAM_RICH_TABLES;
   db.query = originalQuery;
   if (originalToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
   else process.env.TELEGRAM_BOT_TOKEN = originalToken;

@@ -7,7 +7,7 @@ test("missed-evidence digest tells both the owner and the validators what to do"
   assert.match(text, /could not collect provider evidence for 1 market/);
   assert.match(text, /Owner: .*Collect evidence/);
   assert.match(text, /Validators: please research/);
-  assert.match(text, /\+----/);
+  assert.match(text, /<table/);
 });
 
 test("collected digest tells validators they can review", () => {
