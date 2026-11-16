@@ -12,12 +12,13 @@ import { fetchDefiLlamaSpots } from "./rwaDataProviders.js";
 import { fetchFredSpots } from "./fredSpot.js";
 import { fetchExchangeRateSpots } from "./exchangeRateProvider.js";
 import { footballDataMatchesBetween } from "./footballDataProvider.js";
-import { findActiveMatchIds } from "./footballCandidateStore.js";
+import { findActiveMatches } from "./footballCandidateStore.js";
 import {
   FOOTBALL_DATA_COMPETITION_CODES,
   fillMatchText,
   parseFootballDataMatch,
   selectFeaturedMatches,
+  utcDayKey,
   type FootballMatch,
 } from "./footballDataMatches.js";
 import { applyTargetToText, computeDynamicTarget, TARGET_PLACEHOLDER } from "./dynamicThreshold.js";
@@ -46,8 +47,10 @@ const fixtureSettingsSchema = z.object({
   competitions: z.array(z.enum(FOOTBALL_DATA_COMPETITION_CODES)).min(1).max(12),
   lookaheadHours: z.number().int().min(6).max(168).optional(),
   minLeadHours: z.number().min(1).max(48).optional(),
-  maxMatches: z.number().int().min(1).max(10).optional(),
-  perCompetition: z.number().int().min(1).max(10).optional(),
+  // The most matches one UTC kickoff day may have for this template.
+  maxPerDay: z.number().int().min(1).max(30).optional(),
+  // How many of the two teams must be big clubs (0 to 2). A Champions League match always counts when this is 1 or less.
+  minBigClubs: z.number().int().min(0).max(2).optional(),
   closeMinutesBeforeKickoff: z.number().int().min(5).max(120).optional(),
   observeMinutesAfterKickoff: z.number().int().min(100).max(240).optional(),
   resolveMinutesAfterKickoff: z.number().int().min(105).max(300).optional(),
@@ -55,14 +58,22 @@ const fixtureSettingsSchema = z.object({
 
 export type FixtureSettings = Required<z.infer<typeof fixtureSettingsSchema>>;
 
-/** Defaults: up to 8 matches open per template, at most 4 from any one competition. */
-export function normalizeFixtureSettings(input: z.infer<typeof fixtureSettingsSchema>): FixtureSettings {
+/**
+ * Defaults depend on the metric. The match-result markets (winner, draw) cover every match that has a big
+ * club: up to 20 a day. The goals markets are for the biggest games only: both teams big, up to 6 a day.
+ * Look ahead 4 days so the weekend slate can be reviewed early in the week.
+ */
+export function normalizeFixtureSettings(
+  input: z.infer<typeof fixtureSettingsSchema>,
+  metric = "home_win",
+): FixtureSettings {
+  const extra = metric === "total_goals" || metric === "both_teams_score";
   return {
     competitions: input.competitions,
-    lookaheadHours: input.lookaheadHours ?? 48,
+    lookaheadHours: input.lookaheadHours ?? 96,
     minLeadHours: input.minLeadHours ?? 6,
-    maxMatches: input.maxMatches ?? 8,
-    perCompetition: input.perCompetition ?? 4,
+    maxPerDay: input.maxPerDay ?? (extra ? 6 : 20),
+    minBigClubs: input.minBigClubs ?? (extra ? 2 : 1),
     closeMinutesBeforeKickoff: input.closeMinutesBeforeKickoff ?? 10,
     observeMinutesAfterKickoff: input.observeMinutesAfterKickoff ?? 115,
     resolveMinutesAfterKickoff: input.resolveMinutesAfterKickoff ?? 125,
@@ -112,7 +123,7 @@ const generationTemplateSchema = z.object({
     context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "dateOffsetDays is only valid for Sports templates." });
   }
   if (isFixture) {
-    const settings = normalizeFixtureSettings(template.fixtures!);
+    const settings = normalizeFixtureSettings(template.fixtures!, template.metric.trim());
     if (!isSports) {
       context.addIssue({ code: "custom", path: ["fixtures"], message: "fixtures is only valid for Sports templates." });
     }
@@ -323,7 +334,7 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
         : { value: template.targetValue ?? 0, question: template.question, description: template.description };
     // Validation always uses relative times, so it passes at any hour of the day.
     const validationTimes: MarketTimes = template.fixtures
-      ? resolveFixtureTimes(now + 24 * 3_600_000, normalizeFixtureSettings(template.fixtures))
+      ? resolveFixtureTimes(now + 24 * 3_600_000, normalizeFixtureSettings(template.fixtures, template.metric.trim()))
       : {
           closesAt: now + template.closeAfterMinutes * 60_000,
           resolvesAt: now + template.resolveAfterMinutes * 60_000,
@@ -518,17 +529,18 @@ export async function generateNextMarketCandidate(): Promise<{
       if (saved.inserted) inserted++; else duplicates++;
     }
 
-    // Football match templates: one market per featured upcoming match. A template keeps at most
-    // maxMatches matches open at once, so a template with no room left makes no request at all, and
-    // templates asking for the same competitions share one football-data request.
+    // Football match templates: one market per featured upcoming match. Each UTC kickoff day has its own
+    // quota (maxPerDay), so a busy day cannot use up the next day's slots, and only matches with big clubs
+    // qualify. Templates asking for the same competitions share one football-data request.
     const matchCache = new Map<string, FootballMatch[] | null>();
     for (const template of fixtureTemplates) {
-      const settings = normalizeFixtureSettings(template.fixtures!);
-      const active = await findActiveMatchIds(template.id, client);
-      const room = settings.maxMatches - active.size;
-      if (room <= 0) {
-        duplicates++;
-        continue;
+      const settings = normalizeFixtureSettings(template.fixtures!, template.metric.trim());
+      const active = await findActiveMatches(template.id, client);
+      const existingPerDay = new Map<string, number>();
+      for (const closesAt of active.values()) {
+        const kickoff = Date.parse(closesAt) + settings.closeMinutesBeforeKickoff * 60_000;
+        const day = utcDayKey(kickoff);
+        existingPerDay.set(day, (existingPerDay.get(day) ?? 0) + 1);
       }
       const cacheKey = `${[...settings.competitions].sort().join(",")}|${settings.lookaheadHours}`;
       let matches = matchCache.get(cacheKey);
@@ -557,9 +569,10 @@ export async function generateNextMarketCandidate(): Promise<{
         now,
         minLeadMinutes: settings.minLeadHours * 60,
         lookaheadHours: settings.lookaheadHours,
-        limit: room,
-        perCompetition: settings.perCompetition,
-        excludeIds: active,
+        perDay: settings.maxPerDay,
+        existingPerDay,
+        minBigClubs: settings.minBigClubs,
+        excludeIds: new Set(active.keys()),
       });
       for (const match of picks) {
         const times = resolveFixtureTimes(Date.parse(match.kickoff), settings);

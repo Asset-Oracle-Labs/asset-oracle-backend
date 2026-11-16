@@ -193,13 +193,24 @@ test("a match market closes before kickoff, is read after the match, and resolve
   assert.equal((times.resolvesAt - times.closesAt) / 60_000, 135);
 });
 
-test("football templates keep up to 8 matches open, at most 4 per competition, unless they say otherwise", () => {
-  const defaults = normalizeFixtureSettings({ competitions: ["PL"] });
-  assert.equal(defaults.maxMatches, 8);
-  assert.equal(defaults.perCompetition, 4);
-  const custom = normalizeFixtureSettings({ competitions: ["PL"], maxMatches: 3, perCompetition: 1 });
-  assert.equal(custom.maxMatches, 3);
-  assert.equal(custom.perCompetition, 1);
+test("result markets cover every big-club match up to 20 a day; goals markets only the biggest games, 6 a day", () => {
+  const winner = normalizeFixtureSettings({ competitions: ["PL"] }, "home_win");
+  assert.equal(winner.maxPerDay, 20);
+  assert.equal(winner.minBigClubs, 1);
+  assert.equal(winner.lookaheadHours, 96);
+  for (const metric of ["total_goals", "both_teams_score"]) {
+    const extra = normalizeFixtureSettings({ competitions: ["PL"] }, metric);
+    assert.equal(extra.maxPerDay, 6, metric);
+    assert.equal(extra.minBigClubs, 2, metric);
+  }
+  const custom = normalizeFixtureSettings({ competitions: ["PL"], maxPerDay: 3, minBigClubs: 0, lookaheadHours: 48 }, "total_goals");
+  assert.equal(custom.maxPerDay, 3);
+  assert.equal(custom.minBigClubs, 0);
+  assert.equal(custom.lookaheadHours, 48);
+});
+
+test("the old per-template match caps are no longer accepted", () => {
+  assert.throws(() => parseGenerationTemplates(JSON.stringify([{ ...footballTemplate, fixtures: { competitions: ["PL"], maxMatches: 4 } }])), /Unrecognized key/i);
 });
 
 test("generator fails closed before database rotation when template configuration is missing", async () => {
