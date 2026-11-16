@@ -1,7 +1,7 @@
 /**
  * Telegram digests: one table per batch instead of one message per market.
  * Everything here is a pure function (no database, no network) so it is easy to test.
- * The messages use Telegram's HTML mode; tables sit inside <pre> and are drawn with plain characters (+, -, |) so every column and row is separated and they line up in any font.
+ * The messages use Telegram's HTML mode. Tables are real HTML tables, sent as a rich message first; if Telegram does not accept that, each one is drawn as a monospace grid (+, -, |) so every column and row is separate.
  */
 
 const HOUR_MS = 3_600_000;
@@ -95,9 +95,51 @@ export function renderTable(columns: TableColumn[], rows: string[][], maxLines =
   return out.join("\n");
 }
 
-function tableBlock(columns: TableColumn[], rows: string[][]): string {
-  return `<pre>${escapeHtml(renderTable(columns, rows))}</pre>`;
+/**
+ * A table as real HTML. Telegram's rich messages draw it as a bordered table; if that is not accepted,
+ * `plainHtml` turns it into the monospace grid above. The widths ride along so the grid keeps its shape.
+ */
+export function tableBlock(columns: TableColumn[], rows: string[][]): string {
+  const head = columns.map((column) => `<th>${escapeHtml(column.header)}</th>`).join("");
+  const body = rows.map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("");
+  const widths = columns.map((column) => column.width).join(",");
+  return `<table border="1" data-w="${widths}"><tr>${head}</tr>${body}</table>`;
 }
+
+const TABLE_PATTERN = /(<table[\s\S]*?<\/table>)/g;
+
+const unescapeHtml = (value: string) => value.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
+/** The message for Telegram's rich-message method: every line a paragraph, real tables, "$" written as &#36; (Telegram drops a bare one). */
+export function richHtml(html: string): string {
+  return html
+    .split(TABLE_PATTERN)
+    .map((part) =>
+      part.startsWith("<table")
+        ? part.replace(/ data-w="[^"]*"/, "")
+        : part.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => `<p>${line}</p>`).join(""),
+    )
+    .join("")
+    .replace(/\$/g, "&#36;");
+}
+
+/** The message for a normal Telegram send: each table becomes the monospace grid inside <pre>. */
+export function plainHtml(html: string): string {
+  return html.replace(TABLE_PATTERN, (table) => {
+    const widths = (/data-w="([^"]*)"/.exec(table)?.[1] ?? "").split(",").map(Number);
+    const rows = [...table.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((row) =>
+      [...row[1]!.matchAll(/<t[hd]>([\s\S]*?)<\/t[hd]>/g)].map((cell) => unescapeHtml(cell[1]!)),
+    );
+    const [header = [], ...body] = rows;
+    const columns = header.map((title, index) => ({ header: title, width: widths[index] || Math.max(4, title.length) }));
+    return `<pre>${escapeHtml(renderTable(columns, body))}</pre>`;
+  });
+}
+
+function tableBlockPlaceholder(): never {
+  throw new Error("unused");
+}
+void tableBlockPlaceholder;
 
 /** Split a list into groups that each fit in one message. */
 export function chunkRows<T>(items: T[], size: number = DIGEST_ROWS_PER_MESSAGE): T[][] {
