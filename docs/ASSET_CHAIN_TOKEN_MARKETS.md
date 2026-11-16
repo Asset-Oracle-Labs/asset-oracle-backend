@@ -11,6 +11,8 @@ Markets about tokens on Asset Chain use the `assetchain` data source (category D
 
 The 24-hour window is defined by block numbers: the last block at or before the observation time, and the last block at or before 24 hours earlier. The observation must be at least 5 blocks behind the chain head. Anyone repeating the lookup gets the same number, and the evidence stores the start and end block and their times.
 
+Events are requested by the standard `Transfer(address,address,uint256)` signature, in block ranges that shrink automatically if the RPC refuses a large range.
+
 ## Configuration
 
 - `ASSET_CHAIN_MAINNET_RPC_URL` (optional): read-only RPC. Default `https://mainnet-rpc.assetchain.org`. This is separate from the network the service itself runs on, so mainnet tokens can be used while the platform is on testnet.
