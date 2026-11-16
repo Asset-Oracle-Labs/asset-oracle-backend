@@ -1,5 +1,5 @@
-# Asset Oracle bot on Fly.io. Replace the app name with the one you create (see docs/FLY_BOT.md).
-app = "asset-oracle-bot"
+# Asset Oracle bot on Fly.io (app name as created in the Fly.io dashboard).
+app = "asset-oracle-backend"
 # Seattle, the closest Fly.io region to the Oregon database.
 primary_region = "sea"
 
