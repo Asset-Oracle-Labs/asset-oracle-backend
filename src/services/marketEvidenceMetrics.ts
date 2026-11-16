@@ -53,7 +53,7 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
     ],
   };
   if (fixed[provider]?.includes(metric)) return true;
-  if (provider === "coingecko") return /^market_data\.current_price\.[a-z0-9-]{2,12}$/i.test(metric);
+  if (provider === "coingecko") return /^market_data\.(?:current_price|market_cap|total_volume)\.[a-z0-9-]{2,12}$/i.test(metric);
   // DexScreener markets read the deepest eligible pool for a token, prepared by the RWA data provider.
   if (provider === "dexscreener") return /^(priceUsd|liquidity\.usd|volume\.h24|txns\.h24|priceChange\.h24)$/.test(metric);
   return false;

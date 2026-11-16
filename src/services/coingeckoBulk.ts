@@ -10,6 +10,10 @@ export type CoinMarketRow = {
   imageUrl: string | null;
   /** Current price in the requested currency, or null when unavailable. */
   currentPrice: number | null;
+  /** Market capitalisation (circulating supply x price) in the requested currency, or null when unavailable. */
+  marketCap: number | null;
+  /** Trading volume over the last 24 hours in the requested currency, or null when unavailable. */
+  totalVolume: number | null;
   /** Price change over the last 24 hours, in percent, or null when unavailable. */
   change24h: number | null;
   /** About 28 prices across the last 7 days, only when the trend was requested. */
@@ -104,8 +108,12 @@ export async function fetchCoinMarketsByIds(
         : null;
       const sparkline = record.sparkline_in_7d as { price?: unknown } | null | undefined;
       const trend = options.withTrend && Array.isArray(sparkline?.price) ? downsampleTrend(sparkline.price) : null;
+      const positive = (value: unknown): number | null =>
+        typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
       result.set(record.id.toLowerCase(), {
         id: record.id.toLowerCase(),
+        marketCap: positive(record.market_cap),
+        totalVolume: positive(record.total_volume),
         name: typeof record.name === "string" && record.name.trim() ? record.name : record.id,
         imageUrl: safeCoinImage(record.image),
         currentPrice: price,
