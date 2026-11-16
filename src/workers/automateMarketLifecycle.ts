@@ -22,13 +22,23 @@ import { loadFeeTokenDecimals } from "../services/feeToken.js";
 import { createMarketPublicationAttempt, getLatestMarketPublicationAttempt, initializeMarketStore, listMarketProposals, listAutomatedMarketProposals, recordOnchainPublication, seedLegacyMarketPublicationAttempts, updateMarketPublicationAttempt } from "../services/marketStore.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
 import { processExpiredChangeRequests } from "../services/proposalChangeExpiry.js";
+import { buildPublicationFailureMessage, outcomeLabel } from "../services/notificationMessages.js";
 import {
-  buildFinalizedMessage,
-  buildPublicationFailureMessage,
-  buildPublishedMessage,
-  buildRefundableMessage,
-  buildReminderMessage,
-} from "../services/notificationMessages.js";
+  REMINDER_LEAD_MS,
+  buildExpiredDigest,
+  buildFinalizedDigest,
+  buildPublishedDigest,
+  buildRefundableDigest,
+  buildVoteReminder,
+  voteByMs,
+  type ExpiredItem,
+  type FinalizedItem,
+  type PublishedItem,
+  type RefundableItem,
+  type VoteReminderItem,
+} from "../services/botDigests.js";
+import { approvalItemsFromProposals, listCandidateApprovalItems, sendApprovalAlerts, sendDigestOnce } from "../services/botAlerts.js";
+import { getResolutionRecommendation } from "../services/marketResolutionVerification.js";
 
 const FEE_TOKEN = NETWORK.feeToken.address as Address;
 const STABLECOIN_INDEX = NETWORK.feeToken.stablecoinIndex;
@@ -62,6 +72,18 @@ const chain = defineChain({
   blockExplorers: { default: { name: `${NETWORK.chainName} Explorer`, url: EXPLORER } },
   testnet: NETWORK.name === "testnet",
 });
+
+/** True when the API recommendation for this market is ready, so validators have something to vote on. */
+async function hasRecommendation(resolutionRules: string): Promise<boolean> {
+  try {
+    const proposalId = (JSON.parse(resolutionRules) as { proposalId?: unknown }).proposalId;
+    if (typeof proposalId !== "string") return true;
+    return (await getResolutionRecommendation(proposalId)) !== null;
+  } catch {
+    // If we cannot tell, a reminder is safer than silence.
+    return true;
+  }
+}
 
 const managerAbi = [
   { type: "function", name: "marketCount", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
@@ -218,22 +240,12 @@ async function main(): Promise<void> {
     const proposals = [...manualProposals, ...automatedProposals];
     let marketCount = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "marketCount" });
 
-    // Tell the owner, once per market, when a newly generated market is waiting for approval.
-    // Only recent, still-open proposals are announced, so old backlog never floods Telegram.
+    // Tell the market creators about new markets in one table, and remind them an hour before each
+    // approve-by time. Only recent, still-open items are included, so old backlog never floods Telegram.
     // A failed alert must never affect publication or settlement.
     try {
-      for (const proposal of automatedProposals) {
-        if (proposal.status !== "PENDING_APPROVAL") continue;
-        const submittedMs = Date.parse(String(proposal.submittedAt));
-        if (!Number.isFinite(submittedMs) || Date.now() - submittedMs > 24 * 3_600_000) continue;
-        if (isProposalExpiredForNewPublication(proposal.closesAt)) continue;
-        const closesAt = new Date(proposal.closesAt).toLocaleString("en-GB", { timeZone: "Africa/Lagos", dateStyle: "medium", timeStyle: "short" });
-        const question = String(proposal.question).replace(/[<>&]/g, "").slice(0, 160);
-        await notifyOnce(
-          `approval-needed:${proposal.id}`,
-          `New market waiting for your approval: ${question}. Closes ${closesAt} WAT. Approve it in Admin under Automated markets so the bot can publish it.`,
-        ).catch(() => undefined);
-      }
+      const candidateItems = await listCandidateApprovalItems().catch(() => []);
+      await sendApprovalAlerts([...approvalItemsFromProposals(automatedProposals), ...candidateItems]);
     } catch (error) {
       console.error("Could not send approval alerts:", error instanceof Error ? error.message : "Unknown error");
     }
@@ -243,6 +255,12 @@ async function main(): Promise<void> {
     // A proposal that cannot be published safely is reported and skipped; it must never
     // stop the settlement loop below, which closes, finalizes and pays out other markets.
     let publicationFailures = 0;
+    // Collected during this run and announced as one table per kind at the end of the settlement loop.
+    const publishedThisRun: PublishedItem[] = [];
+    const expiredThisRun: Array<ExpiredItem & { id: string }> = [];
+    const finalizedThisRun: Array<FinalizedItem> = [];
+    const refundableThisRun: RefundableItem[] = [];
+    const reminderRows: VoteReminderItem[] = [];
     for (const proposal of proposals.filter((item) => item.status === "APPROVED" && !item.onchainTxHash && !item.onchainMarketId)) {
       try {
       const closeTime = BigInt(Math.floor(Date.parse(proposal.closesAt) / 1000));
@@ -335,11 +353,8 @@ async function main(): Promise<void> {
       // expiry guard. Expiry must never hide a market that was already broadcast.
       if (isProposalExpiredForNewPublication(proposal.closesAt)) {
         console.warn(`Skipping new publication for expired approved proposal ${proposal.id}; existing attempts were reconciled first.`);
-        // Tell the owner once per proposal. A failed alert must never affect publication or settlement.
-        await notifyOnce(
-          `expired-unpublished:${proposal.id}`,
-          `Approved market was not published because it closed before the bot could publish it: ${String(proposal.question).slice(0, 160)}. Create a new market with a later closing time if you still want it.`,
-        ).catch(() => undefined);
+        // Reported once per proposal, in the table sent at the end of the run.
+        expiredThisRun.push({ id: String(proposal.id), question: String(proposal.question).replace(/[<>&]/g, "") });
         continue;
       }
 
@@ -403,11 +418,11 @@ async function main(): Promise<void> {
         marketId: created.args.marketId.toString(),
       });
       console.log(`Published approved proposal ${proposal.id} as market ${created.args.marketId}: ${EXPLORER}/tx/${hash}`);
-      await notifyOnce(`published:${created.args.marketId}`, buildPublishedMessage({
+      publishedThisRun.push({
         marketId: created.args.marketId.toString(),
-        question: proposal.question,
+        question: proposal.question.replace(/[<>&]/g, ""),
         closesAtMs: Number(closeTime) * 1000,
-      }));
+      });
       } catch (error) {
         publicationFailures++;
         console.error(`Publication for proposal ${proposal.id} needs attention; continuing so other markets can still be settled:`, error instanceof Error ? error.message : "Unknown error");
@@ -426,15 +441,11 @@ async function main(): Promise<void> {
       try {
         const market = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "getMarket", args: [BigInt(id)] });
       // Validators must reach consensus within the challenge period after close. Remind the group
-      // one hour before that deadline (once per market).
+      // one hour before the vote-by time (once per market), once the API recommendation is ready.
       if (market.status === 1) {
-        const votingDeadline = market.closeTime + market.challengePeriod;
-        if (now < votingDeadline && now >= votingDeadline - 3600n) {
-          await notifyOnce(`reminder:${id}`, buildReminderMessage({
-            marketId: String(id),
-            question: market.question,
-            deadlineMs: Number(votingDeadline) * 1000,
-          }));
+        const voteBy = voteByMs(Number(market.closeTime) * 1000, Number(market.challengePeriod) * 1000);
+        if (Date.now() >= voteBy - REMINDER_LEAD_MS && Date.now() < voteBy && await hasRecommendation(market.resolutionRules)) {
+          reminderRows.push({ marketId: String(id), question: market.question.replace(/[<>&]/g, ""), voteByMs: voteBy });
         }
       }
       if (isMarketClosable(market.status, market.closeTime, now)) {
@@ -447,7 +458,7 @@ async function main(): Promise<void> {
         const receipt = await waitForReceipt(hash);
         if (receipt.status === "success") {
           console.log(`Marked unresolved market ${id} refundable after its timeout: ${EXPLORER}/tx/${hash}`);
-          await notifyOnce(`refundable:${id}`, buildRefundableMessage({ marketId: String(id), question: market.question }));
+          refundableThisRun.push({ marketId: String(id), question: market.question.replace(/[<>&]/g, "") });
         }
         else console.error(`refundTimedOutMarket failed for market ${id}: ${hash}`);
       } else if (isMarketFinalizable(market.status, market.resolvedAt, market.challengePeriod, now)) {
@@ -456,7 +467,7 @@ async function main(): Promise<void> {
         if (receipt.status === "success") {
           await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (transaction_hash) DO NOTHING`, [manager, String(id), "FINALIZATION", hash]);
           console.log(`Finalized validator-resolved market ${id}: ${EXPLORER}/tx/${hash}`);
-          await notifyOnce(`finalized:${id}`, buildFinalizedMessage({ marketId: String(id), question: market.question, outcome: Number(market.outcome) }));
+          finalizedThisRun.push({ marketId: String(id), question: market.question.replace(/[<>&]/g, ""), outcome: outcomeLabel(Number(market.outcome)) });
         }
         else console.error(`finalizeMarket failed for market ${id}: ${hash}`);
       } else if (isDisputeRefundDue(market.status, market.resolvedAt, DISPUTE_RESOLUTION_TIMEOUT_SECONDS, now)) {
@@ -519,6 +530,18 @@ async function main(): Promise<void> {
         "UPDATE market_lifecycle_worker_state SET next_market_id = $2, updated_at = NOW() WHERE worker_key = $1",
         [WORKER_KEY, nextMarketId],
       );
+    }
+
+    // One table per kind of event. Each market is announced at most once, and a failed send is retried next run.
+    // A failed alert must never affect settlement.
+    try {
+      await sendDigestOnce(publishedThisRun, (item) => `published:${item.marketId}`, buildPublishedDigest);
+      await sendDigestOnce(finalizedThisRun, (item) => `finalized:${item.marketId}`, buildFinalizedDigest);
+      await sendDigestOnce(refundableThisRun, (item) => `refundable:${item.marketId}`, buildRefundableDigest);
+      await sendDigestOnce(expiredThisRun, (item) => `expired-unpublished:${item.id}`, buildExpiredDigest);
+      await sendDigestOnce(reminderRows, (item) => `reminder:${item.marketId}`, buildVoteReminder);
+    } catch (error) {
+      console.error("Could not send lifecycle digests:", error instanceof Error ? error.message : "Unknown error");
     }
 
     // Close proposals whose change request was not answered in time, refunding any escrowed fee.
