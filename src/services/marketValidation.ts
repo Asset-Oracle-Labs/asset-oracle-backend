@@ -50,6 +50,13 @@ const resolutionRuleSchema = z.object({
     homeCrest: z.string().max(300).refine((value) => safeCrestUrl(value) !== null, "Crest links must come from a trusted football-data host over https.").optional(),
     awayCrest: z.string().max(300).refine((value) => safeCrestUrl(value) !== null, "Crest links must come from a trusted football-data host over https.").optional(),
     competition: z.string().trim().min(1).max(80).optional(),
+    // What the market's data looked like when it was generated: shown on the card, never used to resolve the market.
+    snapshot: z.object({
+      value: z.number().finite(),
+      at: z.string().datetime({ offset: true }),
+      change24h: z.number().finite().optional(),
+      trend: z.array(z.number().finite()).min(2).max(48).optional(),
+    }).optional(),
   }).optional(),
 });
 

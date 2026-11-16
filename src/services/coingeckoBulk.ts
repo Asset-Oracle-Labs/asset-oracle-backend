@@ -1,6 +1,7 @@
 const IMAGE_HOSTS = new Set(["assets.coingecko.com", "coin-images.coingecko.com"]);
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 2_000_000;
+const MAX_TREND_POINTS = 28;
 
 export type CoinMarketRow = {
   id: string;
@@ -9,6 +10,10 @@ export type CoinMarketRow = {
   imageUrl: string | null;
   /** Current price in the requested currency, or null when unavailable. */
   currentPrice: number | null;
+  /** Price change over the last 24 hours, in percent, or null when unavailable. */
+  change24h: number | null;
+  /** About 28 prices across the last 7 days, only when the trend was requested. */
+  trend: number[] | null;
 };
 
 function safeCoinImage(value: unknown): string | null {
@@ -22,14 +27,28 @@ function safeCoinImage(value: unknown): string | null {
   }
 }
 
+/** Evenly spaced points from a longer price series, always including the first and last. */
+export function downsampleTrend(values: readonly unknown[], max = MAX_TREND_POINTS): number[] | null {
+  const clean = values.filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  if (clean.length < 2) return null;
+  if (clean.length <= max) return [...clean];
+  const points: number[] = [];
+  for (let index = 0; index < max; index++) {
+    points.push(clean[Math.round((index * (clean.length - 1)) / (max - 1))]);
+  }
+  return points;
+}
+
 /**
  * Look up many coins with ONE CoinGecko request (/coins/markets?ids=...).
  * The response carries both the current price and the logo, so callers that need
  * either avoid one heavy request per coin and stay inside the provider's rate limit.
+ * Pass `withTrend` to also receive a 7-day price trend (a larger response, so it is off by default).
  */
 export async function fetchCoinMarketsByIds(
   coinIds: readonly string[],
   vsCurrency = "usd",
+  options: { withTrend?: boolean } = {},
 ): Promise<Map<string, CoinMarketRow>> {
   const ids = [...new Set(coinIds.map((id) => id.trim().toLowerCase()).filter(Boolean))];
   const result = new Map<string, CoinMarketRow>();
@@ -50,7 +69,7 @@ export async function fetchCoinMarketsByIds(
   url.searchParams.set("ids", ids.join(","));
   url.searchParams.set("per_page", String(Math.min(250, ids.length)));
   url.searchParams.set("page", "1");
-  url.searchParams.set("sparkline", "false");
+  url.searchParams.set("sparkline", options.withTrend ? "true" : "false");
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -80,11 +99,18 @@ export async function fetchCoinMarketsByIds(
       const price = typeof record.current_price === "number" && Number.isFinite(record.current_price) && record.current_price > 0
         ? record.current_price
         : null;
+      const change = typeof record.price_change_percentage_24h === "number" && Number.isFinite(record.price_change_percentage_24h)
+        ? record.price_change_percentage_24h
+        : null;
+      const sparkline = record.sparkline_in_7d as { price?: unknown } | null | undefined;
+      const trend = options.withTrend && Array.isArray(sparkline?.price) ? downsampleTrend(sparkline.price) : null;
       result.set(record.id.toLowerCase(), {
         id: record.id.toLowerCase(),
         name: typeof record.name === "string" && record.name.trim() ? record.name : record.id,
         imageUrl: safeCoinImage(record.image),
         currentPrice: price,
+        change24h: change,
+        trend,
       });
     }
     return result;
