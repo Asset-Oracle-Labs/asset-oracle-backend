@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EVIDENCE_GRACE_MS, selectEvidenceEligibleProposals } from "./marketEvidencePolicy.js";
+import { EVIDENCE_GRACE_MS, selectEvidenceEligibleProposals, selectEvidenceMissedProposals } from "./marketEvidencePolicy.js";
 
 test("evidence selection includes approved manual and automated proposals until resolution", () => {
   const now = Date.parse("2026-11-12T12:00:00.000Z");
@@ -33,4 +33,18 @@ test("evidence selection still collects when observation and resolution time are
   assert.equal(selectEvidenceEligibleProposals([proposal], Date.parse(moment) - 60_000).length, 0);
   assert.equal(selectEvidenceEligibleProposals([proposal], Date.parse(moment) + 60_000).length, 1);
   assert.equal(selectEvidenceEligibleProposals([proposal], Date.parse(moment) + EVIDENCE_GRACE_MS + 60_000).length, 0);
+});
+
+test("missed proposals are only those past the bot window, recently, and provider-backed", () => {
+  const now = Date.parse("2026-11-16T12:00:00Z");
+  const h = 3_600_000;
+  const make = (resolvesOffsetH: number, source = "coingecko", status = "APPROVED") => ({
+    status,
+    resolvesAt: new Date(now + resolvesOffsetH * h).toISOString(),
+    resolutionRule: { sourceId: source, observationTime: new Date(now + resolvesOffsetH * h).toISOString() },
+  });
+  const result = selectEvidenceMissedProposals([
+    make(-7), make(-2), make(5), make(-7, "human-validation"), make(-7, "coingecko", "PENDING_APPROVAL"), make(-24 * 5),
+  ], now);
+  assert.equal(result.length, 1);
 });
