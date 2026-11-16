@@ -191,8 +191,15 @@ test("a match market closes before kickoff, is read after the match, and resolve
   assert.equal(new Date(times.resolvesAt).toISOString(), "2026-11-21T17:05:00.000Z");
   // Resolution lands 135 minutes after close, leaving 45 of the 180 validator minutes.
   assert.equal((times.resolvesAt - times.closesAt) / 60_000, 135);
-  assert.equal(settings.maxMatches, 4);
-  assert.equal(settings.perCompetition, 2);
+});
+
+test("football templates keep up to 8 matches open, at most 4 per competition, unless they say otherwise", () => {
+  const defaults = normalizeFixtureSettings({ competitions: ["PL"] });
+  assert.equal(defaults.maxMatches, 8);
+  assert.equal(defaults.perCompetition, 4);
+  const custom = normalizeFixtureSettings({ competitions: ["PL"], maxMatches: 3, perCompetition: 1 });
+  assert.equal(custom.maxMatches, 3);
+  assert.equal(custom.perCompetition, 1);
 });
 
 test("generator fails closed before database rotation when template configuration is missing", async () => {
