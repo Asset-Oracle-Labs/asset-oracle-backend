@@ -6,7 +6,8 @@ import { verifyWalletSession } from "../services/walletAuth.js";
 import { collectMarketEvidence } from "../services/marketEvidenceCollector.js";
 import { getResolutionRecommendation } from "../services/marketResolutionVerification.js";
 import { listMarketEvidence } from "../services/marketEvidenceStore.js";
-import { listEvidenceReviews, listEvidenceReviewQueue, submitEvidenceReview } from "../services/marketEvidenceReviewStore.js";
+import { listEvidenceReviews, submitEvidenceReview } from "../services/marketEvidenceReviewStore.js";
+import { listPendingEvidenceMarkets, listRecentlyDecidedEvidence } from "../services/marketEvidenceReviewView.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
 
 const router = Router();
@@ -116,8 +117,9 @@ router.post("/review-queue", async (req, res, next) => {
   if (!parsed.success) return res.status(400).json({ error: "A valid validator wallet address is required." });
   if (!await authorizeEvidenceReviewer(req, res, parsed.data.address)) return;
   try {
-    const evidence = await listEvidenceReviewQueue(getAddress(parsed.data.address));
-    return res.status(200).json({ evidence, count: evidence.length });
+    const evidence = await listRecentlyDecidedEvidence(getAddress(parsed.data.address));
+    const pending = await listPendingEvidenceMarkets();
+    return res.status(200).json({ evidence, count: evidence.length, pending });
   } catch (error) {
     return next(error);
   }
