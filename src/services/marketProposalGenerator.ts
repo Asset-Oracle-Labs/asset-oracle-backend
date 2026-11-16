@@ -426,14 +426,23 @@ export async function generateNextMarketCandidate(): Promise<{
     // price call and at most one DeFiLlama protocol-list call cover every DeFiLlama template; FRED needs
     // one small request per distinct series; ExchangeRate-API needs one request per base currency.
     const spotByTemplate = new Map<string, number>();
+    // The 24-hour change and 7-day trend that come with a CoinGecko price, shown on the card.
+    const trendByTemplate = new Map<string, { change24h: number | null; trend: number[] | null }>();
     const dynamicTemplates = pending.map(({ template }) => template).filter(isDynamicTemplate);
     const coingeckoTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "coingecko");
     if (coingeckoTemplates.length > 0) {
       try {
-        const rows = await fetchCoinMarketsByIds(coingeckoTemplates.map((template) => String(template.query.coinId ?? "")));
+        const rows = await fetchCoinMarketsByIds(
+          coingeckoTemplates.map((template) => String(template.query.coinId ?? "")),
+          "usd",
+          { withTrend: true },
+        );
         for (const template of coingeckoTemplates) {
           const row = rows.get(String(template.query.coinId ?? "").toLowerCase());
-          if (row && row.currentPrice !== null) spotByTemplate.set(template.id, row.currentPrice);
+          if (row && row.currentPrice !== null) {
+            spotByTemplate.set(template.id, row.currentPrice);
+            trendByTemplate.set(template.id, { change24h: row.change24h, trend: row.trend });
+          }
         }
       } catch (error) {
         console.error(
@@ -494,6 +503,7 @@ export async function generateNextMarketCandidate(): Promise<{
 
     for (const { template, times } of pending) {
       let target: ResolvedTarget = { value: template.targetValue ?? 0, question: template.question, description: template.description };
+      let proposalTemplate: GenerationTemplate = template;
       if (isDynamicTemplate(template)) {
         const spot = spotByTemplate.get(template.id);
         if (spot === undefined) {
@@ -511,8 +521,18 @@ export async function generateNextMarketCandidate(): Promise<{
           invalid++;
           continue;
         }
+        // What the data looked like when this market was generated. It is shown on the card for context and is
+        // never used to resolve the market.
+        const extras = trendByTemplate.get(template.id);
+        const snapshot = {
+          value: spot,
+          at: new Date(now).toISOString(),
+          ...(extras?.change24h !== null && extras?.change24h !== undefined ? { change24h: extras.change24h } : {}),
+          ...(extras?.trend ? { trend: extras.trend } : {}),
+        };
+        proposalTemplate = { ...template, query: { ...template.query, snapshot } as GenerationTemplate["query"] };
       }
-      const proposal = marketProposalSchema.safeParse(buildProposalInput(template, times, target));
+      const proposal = marketProposalSchema.safeParse(buildProposalInput(proposalTemplate, times, target));
       if (!proposal.success) {
         invalid++;
         continue;
