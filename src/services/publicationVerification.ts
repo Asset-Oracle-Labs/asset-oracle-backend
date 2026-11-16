@@ -44,3 +44,17 @@ export function verifyPublicationEvidence(evidence: PublicationEvidence): string
     return "Transaction target does not match the configured market manager.";
   }
   if (evidence.transactionFrom.toLowerCase() !== evidence.authenticatedWallet.toLowerCase()) {
+    return "Transaction sender does not match the authenticated market-creator wallet.";
+  }
+  if (
+    evidence.eventMarketId !== evidence.marketId ||
+    evidence.eventQuestion !== evidence.expectedQuestion ||
+    evidence.eventStablecoin !== NETWORK.feeToken.stablecoinIndex ||
+    evidence.eventCloseTime !== evidence.expectedCloseTime ||
+    !evidence.eventCreator ||
+    evidence.eventCreator.toLowerCase() !== evidence.authenticatedWallet.toLowerCase()
+  ) {
+    return "Receipt does not contain a matching MarketCreated event for this approved proposal and creator wallet.";
+  }
+  return null;
+}
