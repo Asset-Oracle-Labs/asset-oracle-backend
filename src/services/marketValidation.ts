@@ -2,7 +2,12 @@ import { z } from "zod";
 import { isSupportedMetric } from "./marketEvidenceMetrics.js";
 import { safeCrestUrl } from "./footballDataMatches.js";
 import { safeNbaLogoUrl } from "./nbaGames.js";
+import { safeUploadedImage } from "./uploadedImage.js";
 import { selectProvidersForMarket } from "./marketProviderRouter.js";
+
+/** A team logo is either a link from a trusted host or a small picture uploaded with the proposal. */
+const isAcceptedLogo = (value: string) =>
+  safeCrestUrl(value) !== null || safeNbaLogoUrl(value) !== null || safeUploadedImage(value) !== null;
 
 const resolutionRuleSchema = z.object({
   sourceId: z.string().trim().min(1, "A data source is required"),
@@ -50,8 +55,10 @@ const resolutionRuleSchema = z.object({
     matchId: z.number().int().positive().optional(),
     homeTeam: z.string().trim().min(1).max(80).optional(),
     awayTeam: z.string().trim().min(1).max(80).optional(),
-    homeCrest: z.string().max(300).refine((value) => safeCrestUrl(value) !== null || safeNbaLogoUrl(value) !== null, "Crest links must come from a trusted host over https.").optional(),
-    awayCrest: z.string().max(300).refine((value) => safeCrestUrl(value) !== null || safeNbaLogoUrl(value) !== null, "Crest links must come from a trusted host over https.").optional(),
+    homeCrest: z.string().max(30_000).refine(isAcceptedLogo, "Team images must be a small PNG, JPEG or WebP picture, or a link from a trusted host.").optional(),
+    awayCrest: z.string().max(30_000).refine(isAcceptedLogo, "Team images must be a small PNG, JPEG or WebP picture, or a link from a trusted host.").optional(),
+    // The picture a person attached to a non-sports proposal. Shown on the card, never used to resolve the market.
+    image: z.string().max(30_000).refine((value) => safeUploadedImage(value) !== null, "The image must be a small PNG, JPEG or WebP picture.").optional(),
     competition: z.string().trim().min(1).max(80).optional(),
     // What the market's data looked like when it was generated: shown on the card, never used to resolve the market.
     snapshot: z.object({
