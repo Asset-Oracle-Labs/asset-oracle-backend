@@ -35,6 +35,8 @@ export const DEFILLAMA_METRICS = ["tvl", "price", "rwa_total_tvl", "change_1d", 
 export function isSupportedMetric(provider: string, metric: string): boolean {
   const fixed: Record<string, string[]> = {
     coingecko: ["price_usd", "BTC/USD"],
+    // Asset Chain tokens: transfers in the 24 hours before the observation time, and total supply.
+    assetchain: ["transfers_24h", "total_supply"],
     defillama: [...DEFILLAMA_METRICS],
     gdelt: ["articles.length"],
     fred: ["observations.0.value"],

@@ -1,7 +1,8 @@
 export type MarketDataCategory = "Digital Assets" | "Sports" | "Economics" | "RWA" | "Regional";
 
 export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly string[]> = {
-  "Digital Assets": ["coingecko"],
+  // CoinGecko prices; Asset Chain tokens (the Regional Tokens tab) read on-chain facts.
+  "Digital Assets": ["coingecko", "assetchain"],
   // Football match markets read football-data.org; NBA game markets read API-Sports (api-nba).
   // API-Football and Sportmonks stay disabled for now.
   Sports: ["football-data", "api-nba"],

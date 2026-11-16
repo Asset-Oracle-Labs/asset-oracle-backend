@@ -12,10 +12,11 @@ import { defiLlamaCoinPriceAt, defiLlamaRwaOverview, dexscreenerBestPair } from 
 import { exchangeRateLatest } from "./exchangeRateProvider.js";
 import { footballDataMatch } from "./footballDataProvider.js";
 import { nbaGame } from "./nbaProvider.js";
+import { assetChainTokenEvidence } from "./assetChainTokens.js";
 
 type QueryParams = {
   vsCurrency?: string; page?: number; perPage?: number; search?: string; timespan?: string; maxRecords?: number;
-  chain?: string; tokenAddress?: string; protocol?: string;
+  chain?: string; tokenAddress?: string; tokenSymbol?: string; protocol?: string;
   date?: string; league?: number; season?: number;
   seriesId?: string; start?: string; end?: string; units?: string;
   country?: string; indicator?: string; dateRange?: string; requiredTerms?: string[];
@@ -74,6 +75,10 @@ export async function collectMarketEvidence(proposalId: string): Promise<{
     case "api-nba":
       if (!query.matchId) throw new Error("api-nba evidence requires query.matchId.");
       result = await nbaGame(query.matchId);
+      break;
+    case "assetchain":
+      if (!query.tokenAddress) throw new Error("Asset Chain evidence requires query.tokenAddress.");
+      result = await assetChainTokenEvidence(query.tokenAddress, observationTime, query.tokenSymbol);
       break;
     case "sportmonks":
       if (!query.date) throw new Error("Sportmonks evidence requires query.date.");
@@ -154,6 +159,9 @@ export async function collectMarketEvidence(proposalId: string): Promise<{
   }
   if (selected === "api-nba" && normalizedValue === null) {
     throw new Error("The NBA game has no final result yet; no evidence was recorded.");
+  }
+  if (selected === "assetchain" && normalizedValue === null) {
+    throw new Error("The token has no readable on-chain value for this metric; no evidence was recorded.");
   }
   // Version the historical observation identity so a corrected time-window
   // query never collides with a legacy evidence row containing the wrong window.

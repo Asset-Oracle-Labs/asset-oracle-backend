@@ -26,6 +26,8 @@ const resolutionRuleSchema = z.object({
     requiredTerms: z.array(z.string().trim().min(2).max(60)).min(2).max(10).optional(),
     chain: z.string().trim().min(1).max(40).optional(),
     tokenAddress: z.string().regex(/^0x[0-9a-fA-F]{40}$/).optional(),
+    // Asset Chain token markets: the symbol the contract must report, so a wrong address is refused.
+    tokenSymbol: z.string().trim().min(1).max(20).optional(),
     protocol: z.string().trim().min(1).max(100).optional(),
     date: z.string().date().optional(),
     league: z.number().int().positive().optional(),
@@ -106,6 +108,7 @@ export const marketProposalSchema = z.object({
     exchangerate: ["base", "quote"],
     "football-data": ["matchId"],
     "api-nba": ["matchId"],
+    assetchain: ["chain", "tokenAddress"],
     gdelt: ["search", "timespan"], "open-meteo": ["latitude", "longitude", "startDate", "endDate"],
   };
   const missing = (requiredQueryFields[sourceId] ?? []).filter((field) => !query || query[field as keyof typeof query] === undefined);
