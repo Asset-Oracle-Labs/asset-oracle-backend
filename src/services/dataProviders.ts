@@ -141,7 +141,7 @@ export async function coingeckoHistoricalPrice(coinId: string, vsCurrency: strin
   url.searchParams.set("vs_currency", vsCurrency.toLowerCase());
   url.searchParams.set("from", String(Math.floor((observedAt - 60 * 60_000) / 1000)));
   url.searchParams.set("to", String(Math.ceil((observedAt + 60_000) / 1000)));
-  const result = await getJson<{ prices?: [number, number][] }>("coingecko", url,
+  const result = await getJson<{ prices?: [number, number][]; market_caps?: [number, number][]; total_volumes?: [number, number][] }>("coingecko", url,
     { [plan === "pro" ? "x-cg-pro-api-key" : "x-cg-demo-api-key"]: requiredEnv("COINGECKO_API_KEY") });
   const point = (result.data.prices ?? [])
     .filter((item) => Array.isArray(item) && Number.isFinite(item[0]) && Number.isFinite(item[1]) && item[0] <= observedAt)
@@ -149,10 +149,23 @@ export async function coingeckoHistoricalPrice(coinId: string, vsCurrency: strin
   if (!point || observedAt - point[0] > 65 * 60_000) {
     throw new Error("CoinGecko did not return a sufficiently close historical price at or before the configured observation time.");
   }
+  // The same response carries market cap and 24-hour volume, so supply and volume markets cost no extra request.
+  const latestBefore = (series?: [number, number][]): number | undefined =>
+    (series ?? [])
+      .filter((item) => Array.isArray(item) && Number.isFinite(item[0]) && Number.isFinite(item[1]) && item[1] > 0 &&
+        item[0] <= observedAt && observedAt - item[0] <= 65 * 60_000)
+      .sort((a, b) => b[0] - a[0])[0]?.[1];
+  const currency = vsCurrency.toLowerCase();
+  const marketCap = latestBefore(result.data.market_caps);
+  const totalVolume = latestBefore(result.data.total_volumes);
   return {
     ...result,
     data: {
-      market_data: { current_price: { [vsCurrency.toLowerCase()]: point[1] } },
+      market_data: {
+        current_price: { [currency]: point[1] },
+        ...(marketCap !== undefined ? { market_cap: { [currency]: marketCap } } : {}),
+        ...(totalVolume !== undefined ? { total_volume: { [currency]: totalVolume } } : {}),
+      },
       historical_observation_time: new Date(point[0]).toISOString(),
       requested_observation_time: new Date(observedAt).toISOString(),
     },
