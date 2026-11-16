@@ -3,7 +3,7 @@ export type MarketDataCategory = "Digital Assets" | "Sports" | "Economics" | "RW
 export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly string[]> = {
   "Digital Assets": ["coingecko"],
   Sports: [],
-  Economics: ["world-bank"],
+  Economics: ["world-bank", "fred"],
   RWA: ["defillama", "dexscreener"],
   Regional: [],
 };
