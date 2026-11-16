@@ -136,11 +136,6 @@ export function plainHtml(html: string): string {
   });
 }
 
-function tableBlockPlaceholder(): never {
-  throw new Error("unused");
-}
-void tableBlockPlaceholder;
-
 /** Split a list into groups that each fit in one message. */
 export function chunkRows<T>(items: T[], size: number = DIGEST_ROWS_PER_MESSAGE): T[][] {
   const groups: T[][] = [];

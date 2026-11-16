@@ -19,6 +19,8 @@ import {
   escapeHtml,
   formatShortLagos,
   renderTable,
+  plainHtml,
+  richHtml,
   voteByMs,
   type ApprovalItem,
 } from "./botDigests.js";
@@ -64,7 +66,8 @@ test("every line of a table is the same width, so the lines meet", () => {
     { marketId: "31", question: "Will XRP trade above 0.96 USD on 16 November 2026?", outcome: "NO", observedValue: 0.9573, targetValue: 0.96, comparison: "ABOVE", provider: "coingecko", voteByMs: CLOSE },
     { marketId: "32", question: "Will BNB trade above 590 USD on 16 November 2026?", outcome: "NO", observedValue: 589.8984, targetValue: 590, comparison: "ABOVE", provider: "coingecko", voteByMs: CLOSE },
   ]);
-  const block = text.slice(text.indexOf("<pre>") + 5, text.indexOf("</pre>")).replace(/&gt;/g, ">");
+  const plain = plainHtml(text);
+  const block = plain.slice(plain.indexOf("<pre>") + 5, plain.indexOf("</pre>")).replace(/&gt;/g, ">");
   const widths = new Set(block.split("\n").map((line) => line.length));
   assert.equal(widths.size, 1);
   // Narrow enough for a phone screen.
@@ -105,7 +108,7 @@ test("the approval table has one row per market with its approve-by time", () =>
     item({ id: "a2", question: "Will Lakers beat Celtics?", stage: "review", closesAtMs: CLOSE + 2 * HOUR }),
   ]);
   assert.match(text, /2 new markets need your action/);
-  assert.match(text, /<pre>/);
+  assert.match(text, /<table/);
   assert.match(text, /Approve by/);
   // 13:00 close minus 3 hours.
   assert.match(text, /Sat 22 10:00/);
@@ -182,4 +185,18 @@ test("the lifecycle tables name the markets and results", () => {
 test("a table message stays well inside Telegram's length limit with a full group of rows", () => {
   const items = Array.from({ length: DIGEST_ROWS_PER_MESSAGE }, (_, index) => item({ id: String(index), question: "Will the Golden State Warriors beat the Boston Celtics tonight?" }));
   assert.ok(buildApprovalDigest(items).length < 3000);
+});
+
+test("a table becomes a real HTML table for rich messages and the monospace grid for plain ones", () => {
+  const text = buildFinalizedDigest([{ marketId: "7", question: "Will A < B & C cost $5?", outcome: "YES" }]);
+  const rich = richHtml(text);
+  assert.match(rich, /<table border="1">/);
+  assert.doesNotMatch(rich, /data-w/);
+  assert.doesNotMatch(rich, /\$/);
+  assert.match(rich, /&#36;5/);
+  assert.match(rich, /<p><b>/);
+  const plain = plainHtml(text);
+  assert.match(plain, /<pre>\+/);
+  assert.doesNotMatch(plain, /<table/);
+  assert.match(plain, /A &lt; B &amp; C cost \$5\?/);
 });
