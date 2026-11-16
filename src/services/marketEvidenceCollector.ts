@@ -9,6 +9,7 @@ import {
   sportmonksFixturesByDate, worldBankIndicator, gdeltArticlesInWindow,
 } from "./dataProviders.js";
 import { defiLlamaCoinPriceAt, defiLlamaRwaOverview, dexscreenerBestPair } from "./rwaDataProviders.js";
+import { exchangeRateLatest } from "./exchangeRateProvider.js";
 
 type QueryParams = {
   vsCurrency?: string; page?: number; perPage?: number; search?: string; timespan?: string; maxRecords?: number;
@@ -17,6 +18,7 @@ type QueryParams = {
   seriesId?: string; start?: string; end?: string; units?: string;
   country?: string; indicator?: string; dateRange?: string; requiredTerms?: string[];
   latitude?: number; longitude?: number; startDate?: string; endDate?: string;
+  base?: string; quote?: string;
 };
 
 export async function collectMarketEvidence(proposalId: string): Promise<{
@@ -74,6 +76,10 @@ export async function collectMarketEvidence(proposalId: string): Promise<{
     case "fred":
       if (!query.seriesId) throw new Error("FRED evidence requires query.seriesId.");
       result = await fredObservations(query.seriesId, query.start, query.end, query.units);
+      break;
+    case "exchangerate":
+      if (!query.base || !query.quote) throw new Error("ExchangeRate-API evidence requires query.base and query.quote.");
+      result = await exchangeRateLatest(query.base, query.quote);
       break;
     case "world-bank":
       if (!query.country || !query.indicator) throw new Error("World Bank evidence requires query.country and query.indicator.");
