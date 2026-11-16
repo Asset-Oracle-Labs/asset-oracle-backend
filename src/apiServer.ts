@@ -1,0 +1,168 @@
+import express from "express";
+import cors from "cors";
+import helmet from "helmet";
+import { z } from "zod";
+import { isAddress } from "viem";
+import { database } from "./config/database.js";
+import { NETWORK } from "./config/network.js";
+import { createRateLimiter } from "./middleware/rateLimit.js";
+import { errorHandler } from "./middleware/errorHandler.js";
+import { requireApiKey } from "./middleware/apiKeyAuth.js";
+import { initializeMarketStore, listPublishedMarkets } from "./services/marketStore.js";
+import { initializeMarketResolutionVerificationStore } from "./services/marketResolutionVerification.js";
+import { initializeWalletAuth, createWalletNonce, createWalletSession, verifyWalletSession, verifyWalletSignature } from "./services/walletAuth.js";
+import { FREE_PLAN, createApiKey, initializeApiKeyStore, listApiKeys, revokeApiKey } from "./services/apiKeys.js";
+
+/**
+ * Asset Oracle developer API (v1). Read-only: published markets, their results and the evidence behind
+ * each result. Runs as its own service from the same code and database as the main backend.
+ * Free on testnet; paid plans start with mainnet.
+ */
+export const app = express();
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
+app.use(helmet());
+// Keys are sent as headers by developers' own servers or apps, so any origin may read the v1 data.
+app.use(cors({ origin: true, methods: ["GET", "POST", "DELETE", "OPTIONS"], allowedHeaders: ["Content-Type", "Authorization", "X-API-Key", "X-Wallet-Address"] }));
+app.use(express.json({ limit: "20kb" }));
+app.use(createRateLimiter({ windowMs: 60_000, max: 300 }));
+
+app.get("/", (_req, res) => res.json({ name: "Asset Oracle API", version: "v1", network: NETWORK.label, plan: FREE_PLAN.name, docs: "/v1" }));
+app.get("/health", (_req, res) => res.json({ status: "ok", network: NETWORK.label }));
+app.get("/v1", (_req, res) => res.json({
+  version: "v1", network: NETWORK.label, auth: "Send your key as the X-API-Key header.",
+  limits: { perMinute: FREE_PLAN.perMinute, perDay: FREE_PLAN.dailyLimit },
+  endpoints: ["GET /v1/markets?category=&limit=", "GET /v1/markets/:id", "GET /v1/markets/:id/result"],
+}));
+
+// ---- Key management: the wallet owner signs once, then manages keys with that session ----
+const keyAuth = createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many key requests. Wait a minute and try again." });
+const addr = z.string().refine(isAddress, "Invalid wallet address");
+
+app.post("/keys/nonce", keyAuth, async (req, res, next) => {
+  try {
+    const r = z.object({ address: addr }).safeParse(req.body);
+    if (!r.success) return res.status(400).json({ error: "A valid wallet address is required" });
+    const nonce = await createWalletNonce(r.data.address);
+    return res.json({ nonce, message: `Asset Oracle wallet verification\nAddress: ${r.data.address}\nNonce: ${nonce}` });
+  } catch (e) { return next(e); }
+});
+
+app.post("/keys/session", keyAuth, async (req, res, next) => {
+  try {
+    const r = z.object({ address: addr, message: z.string().min(1), signature: z.string().regex(/^0x[0-9a-fA-F]+$/) }).safeParse(req.body);
+    if (!r.success) return res.status(400).json({ error: "Valid wallet authentication is required" });
+    if (!await verifyWalletSignature(r.data.address, r.data.signature as `0x${string}`, r.data.message)) {
+      return res.status(401).json({ error: "Wallet verification failed. Request a new nonce and sign again." });
+    }
+    return res.status(201).json({ address: r.data.address, ...(await createWalletSession(r.data.address)) });
+  } catch (e) { return next(e); }
+});
+
+const walletSession: express.RequestHandler = async (req, res, next) => {
+  try {
+    const token = (req.header("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
+    const address = (req.header("x-wallet-address") ?? "").trim();
+    if (!isAddress(address) || !await verifyWalletSession(token, address)) {
+      return res.status(401).json({ error: "Sign in with your wallet first." });
+    }
+    res.locals.wallet = address.toLowerCase();
+    return next();
+  } catch (e) { return next(e); }
+};
+
+app.get("/keys", keyAuth, walletSession, async (_req, res, next) => {
+  try { res.json({ plan: FREE_PLAN, keys: await listApiKeys(res.locals.wallet) }); } catch (e) { next(e); }
+});
+app.post("/keys", keyAuth, walletSession, async (req, res, next) => {
+  try {
+    const label = typeof req.body?.label === "string" ? req.body.label.trim() : "";
+    const made = await createApiKey(res.locals.wallet, label);
+    if (!made) return res.status(409).json({ error: `You already have ${FREE_PLAN.maxKeysPerWallet} active keys. Revoke one first.` });
+    return res.status(201).json({ key: made.key, note: "Copy this key now. It is shown only once.", ...made.record });
+  } catch (e) { return next(e); }
+});
+app.delete("/keys/:id", keyAuth, walletSession, async (req, res, next) => {
+  try {
+    const ok = await revokeApiKey(res.locals.wallet, String(req.params.id));
+    return ok ? res.json({ revoked: true }) : res.status(404).json({ error: "Key not found." });
+  } catch (e) { return next(e); }
+});
+
+// ---- Data: read-only, key required ----
+const v1 = express.Router();
+v1.use(requireApiKey);
+
+function publicMarket(m: Awaited<ReturnType<typeof listPublishedMarkets>>[number]) {
+  return {
+    id: m.onchainMarketId, question: m.question, description: m.description, category: m.category,
+    closesAt: m.closesAt, resolvesAt: m.resolvesAt, createdAt: m.submittedAt,
+    contract: { chainId: m.onchainChainId, manager: m.onchainManagerAddress, transaction: m.onchainTxHash },
+  };
+}
+
+v1.get("/markets", async (req, res, next) => {
+  try {
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
+    const category = typeof req.query.category === "string" ? req.query.category.toLowerCase() : "";
+    const all = await listPublishedMarkets();
+    const rows = all.filter((m) => !category || m.category.toLowerCase() === category).slice(0, limit);
+    res.json({ count: rows.length, markets: rows.map(publicMarket) });
+  } catch (e) { next(e); }
+});
+
+v1.get("/markets/:id", async (req, res, next) => {
+  try {
+    if (!/^[1-9][0-9]{0,77}$/.test(req.params.id)) return res.status(400).json({ error: "Invalid market ID." });
+    const m = (await listPublishedMarkets()).find((x) => x.onchainMarketId === req.params.id);
+    return m ? res.json(publicMarket(m)) : res.status(404).json({ error: "Market not found." });
+  } catch (e) { return next(e); }
+});
+
+v1.get("/markets/:id/result", async (req, res, next) => {
+  try {
+    const id = req.params.id;
+    if (!/^[1-9][0-9]{0,77}$/.test(id)) return res.status(400).json({ error: "Invalid market ID." });
+    const p = await database.query(
+      `SELECT id, onchain_manager_address FROM market_proposals WHERE onchain_market_id=$1 AND onchain_chain_id=${NETWORK.chainId} AND status='APPROVED' AND visibility='PUBLIC' LIMIT 1`, [id]);
+    if (!p.rows[0]) return res.status(404).json({ error: "Market not found." });
+    const [rec, votes, txs] = await Promise.all([
+      database.query("SELECT provider, source_url, retrieved_at, metric, observed_value, comparison, target_value, proposed_outcome, evidence_hash, status FROM market_resolution_recommendations WHERE proposal_id=$1", [p.rows[0].id]),
+      database.query(`SELECT validator_address, outcome, source_url, transaction_hash, recorded_at FROM validator_source_links WHERE chain_id=${NETWORK.chainId} AND manager_address=lower($1) AND market_id=$2 ORDER BY recorded_at ASC`, [p.rows[0].onchain_manager_address, id]),
+      database.query(`SELECT transaction_type, transaction_hash, recorded_at FROM market_lifecycle_transactions WHERE chain_id=${NETWORK.chainId} AND manager_address=lower($1) AND market_id=$2 ORDER BY recorded_at ASC`, [p.rows[0].onchain_manager_address, id]),
+    ]);
+    const r = rec.rows[0];
+    if (!r) return res.json({ id, status: "AWAITING_EVIDENCE", evidence: null });
+    const fin = txs.rows.find((x: any) => x.transaction_type === "FINALIZATION");
+    const name = (n: number) => (n === 1 ? "YES" : n === 2 ? "NO" : "INVALID");
+    return res.json({
+      id, status: fin ? "FINALIZED" : "AWAITING_FINALIZATION",
+      evidence: {
+        provider: r.provider, sourceUrl: r.source_url, retrievedAt: new Date(r.retrieved_at).toISOString(),
+        metric: r.metric, observedValue: Number(r.observed_value), comparison: r.comparison, targetValue: Number(r.target_value),
+        proposedOutcome: r.proposed_outcome, evidenceHash: r.evidence_hash,
+      },
+      validators: votes.rows.map((x: any) => ({ address: x.validator_address, outcome: name(Number(x.outcome)), sourceUrl: x.source_url, transaction: x.transaction_hash, recordedAt: new Date(x.recorded_at).toISOString() })),
+      finalization: fin ? { transaction: fin.transaction_hash, recordedAt: new Date(fin.recorded_at).toISOString() } : null,
+    });
+  } catch (e) { return next(e); }
+});
+
+app.use("/v1", v1);
+app.use((_req, res) => res.status(404).json({ error: "Endpoint not found" }));
+app.use(errorHandler);
+
+async function start(): Promise<void> {
+  await initializeMarketStore();
+  await initializeMarketResolutionVerificationStore();
+  await initializeWalletAuth();
+  await initializeApiKeyStore();
+  const port = Number(process.env.PORT) || 3000;
+  const server = app.listen(port, "0.0.0.0", () => console.log(`Asset Oracle developer API on port ${port} (${NETWORK.label})`));
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+}
+
+if (process.argv[1] && /apiServer\.(js|ts)$/.test(process.argv[1])) {
+  start().catch((error) => { console.error("Developer API failed to start:", error instanceof Error ? error.message : error); process.exit(1); });
+}
