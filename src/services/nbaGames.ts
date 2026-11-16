@@ -6,14 +6,26 @@
  * basketball has no draws and a game that goes to overtime is decided in overtime, so the final score
  * (overtime included) is the result.
  */
-import { safeCrestUrl, utcDayKey, type FootballTeam } from "./footballDataMatches.js";
+import { utcDayKey, type FootballTeam } from "./footballDataMatches.js";
 
-const SAFE_API_SPORTS_LOGO = /^https:\/\/media\.api-sports\.io\/[A-Za-z0-9_./%()-]+$/;
+/** Only these hosts are ever stored or shown, and only over https. */
+const TRUSTED_LOGO_HOSTS = new Set(["crests.football-data.org", "upload.wikimedia.org", "media.api-sports.io"]);
 
-/** Team logos may come from the football crest hosts (Wikimedia) or from API-Sports' own media host, over https only. */
+/**
+ * Team logos may come from the football crest hosts (Wikimedia) or from API-Sports' own media host, over https only.
+ * The host is checked exactly. The path may hold letters from any language and common URL marks (commas, plus
+ * signs and so on), because some team logos (such as Portland's) use them; spaces, quotes and angle brackets are never allowed.
+ */
 export function safeNbaLogoUrl(value: unknown): string | null {
-  if (typeof value !== "string" || value.length > 300) return null;
-  return safeCrestUrl(value) ?? (SAFE_API_SPORTS_LOGO.test(value) ? value : null);
+  if (typeof value !== "string" || value.length > 300 || /[\s<>"'`\\]/u.test(value)) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.username || url.password || url.port || !TRUSTED_LOGO_HOSTS.has(url.hostname)) return null;
+  return /^\/[\p{L}\p{N}_.\/%()+,~@:!&=-]*$/u.test(url.pathname) ? value : null;
 }
 
 export const NBA_GAME_METRICS = ["home_win", "away_win", "total_points"] as const;
