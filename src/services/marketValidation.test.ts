@@ -107,6 +107,20 @@ test("Economics markets accept FRED with a series ID and reject it without one",
   assert.equal(marketProposalSchema.safeParse(economics({})).success, false);
 });
 
+test("Economics markets accept ExchangeRate-API pairs and require both currencies", () => {
+  const base = validProposal();
+  const economics = (query: Record<string, unknown>) => ({
+    ...base,
+    category: "Economics",
+    resolutionRule: { ...base.resolutionRule, sourceId: "exchangerate", metric: "rate", query },
+  });
+  assert.equal(marketProposalSchema.safeParse(economics({ base: "USD", quote: "NGN" })).success, true);
+  assert.equal(marketProposalSchema.safeParse(economics({ base: "USD" })).success, false);
+  assert.equal(marketProposalSchema.safeParse(economics({ base: "usd", quote: "NGN" })).success, false);
+  const wrongCategory = { ...economics({ base: "USD", quote: "NGN" }), category: "RWA" };
+  assert.equal(marketProposalSchema.safeParse(wrongCategory).success, false);
+});
+
 test("RWA markets accept DeFiLlama protocol value locked, price and RWA total", () => {
   assert.equal(marketProposalSchema.safeParse(rwaProposal("defillama", "tvl", { protocol: "ondo-finance" })).success, true);
   assert.equal(marketProposalSchema.safeParse(rwaProposal("defillama", "change_7d", { protocol: "ondo-finance" })).success, true);
