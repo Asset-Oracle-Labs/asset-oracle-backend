@@ -3,7 +3,8 @@ import { database } from "../config/database.js";
 import { initializeMarketStore, listApprovedMarketProposalsForEvidence } from "../services/marketStore.js";
 import { selectEvidenceEligibleProposals, selectEvidenceMissedProposals } from "./marketEvidencePolicy.js";
 import { sendDigestOnce } from "../services/botAlerts.js";
-import { buildEvidenceCollectedDigest, buildEvidenceMissedDigest } from "../services/evidenceAlerts.js";
+import { buildEvidenceApprovedDigest, buildEvidenceMissedDigest, buildManualCheckDigest } from "../services/evidenceAlerts.js";
+import { approveCollectedEvidence, hasUsableOutcome } from "../services/evidenceAutoApproval.js";
 import {
   ensureAttemptColumns,
   clearAttemptFailure,
@@ -66,7 +67,8 @@ async function main(): Promise<void> {
     // Ready markets only: provider-backed, observation time arrived, still inside the bot's window.
     const ready = selectEvidenceEligibleProposals(approved);
 
-    const collectedNow: typeof approved = [];
+    const approvedNow: typeof approved = [];
+    const noOutcome: typeof approved = [];
     let waiting = 0;
     let failed = 0;
     let alreadyHave = 0;
@@ -90,7 +92,11 @@ async function main(): Promise<void> {
         await recordMarketEvidenceAttempt(proposal.id, provider);
         const result = await collectMarketEvidence(proposal.id);
         await clearAttemptFailure(proposal.id, provider);
-        if (result.inserted) collectedNow.push(proposal);
+        // The bot approves evidence that holds a real outcome. Without one it is left for the validators.
+        if (result.inserted) {
+          if (hasUsableOutcome(result.evidence.normalizedValue) && await approveCollectedEvidence(result.evidence.id)) approvedNow.push(proposal);
+          else noOutcome.push(proposal);
+        }
         console.log(`Evidence ${result.inserted ? "stored" : "unchanged"} for proposal ${proposal.id} using ${provider}.`);
       } catch (error) {
         failed++;
@@ -100,16 +106,29 @@ async function main(): Promise<void> {
       }
     }
 
-    // Tell the group, once per market, that evidence was collected.
-    if (collectedNow.length > 0) {
+    // Tell the group, once per market, that the bot approved the evidence.
+    if (approvedNow.length > 0) {
       try {
         await sendDigestOnce(
-          collectedNow,
-          (item) => `evidence-collected:${item.id}`,
-          (group) => buildEvidenceCollectedDigest(group.map((item) => ({ question: String(item.question).replace(/[<>&]/g, "") }))),
+          approvedNow,
+          (item) => `evidence-approved:${item.id}`,
+          (group) => buildEvidenceApprovedDigest(group.map((item) => ({ question: String(item.question).replace(/[<>&]/g, "") }))),
         );
       } catch (error) {
-        console.error("Could not send the evidence-collected alert:", error instanceof Error ? error.message : "Unknown error");
+        console.error("Could not send the evidence-approved alert:", error instanceof Error ? error.message : "Unknown error");
+      }
+    }
+
+    // The provider answered but gave no outcome: the bot does not approve it, and the validators are asked to check by hand.
+    if (noOutcome.length > 0) {
+      try {
+        await sendDigestOnce(
+          noOutcome,
+          (item) => `evidence-no-outcome:${item.id}`,
+          (group) => buildManualCheckDigest(group.map((item) => ({ question: String(item.question).replace(/[<>&]/g, "") }))),
+        );
+      } catch (error) {
+        console.error("Could not send the no-outcome alert:", error instanceof Error ? error.message : "Unknown error");
       }
     }
 
@@ -130,7 +149,7 @@ async function main(): Promise<void> {
       }
     }
     // A market the provider cannot answer yet is normal and is retried; it is not a failed run.
-    console.log(`Market evidence run complete: ${ready.length} ready, ${alreadyHave} already collected, ${collectedNow.length} newly collected, ${waiting} waiting to retry, ${failed} not collected yet, ${attempted} attempted.`);
+    console.log(`Market evidence run complete: ${ready.length} ready, ${alreadyHave} already collected, ${approvedNow.length} approved by the bot, ${noOutcome.length} without an outcome, ${waiting} waiting to retry, ${failed} not collected yet, ${attempted} attempted.`);
   } finally {
     await lockClient.query("SELECT pg_advisory_unlock($1)", [LOCK_ID]).catch(() => undefined);
     lockClient.release();
