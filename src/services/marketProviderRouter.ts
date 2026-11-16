@@ -2,8 +2,9 @@ export type MarketDataCategory = "Digital Assets" | "Sports" | "Economics" | "RW
 
 export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly string[]> = {
   "Digital Assets": ["coingecko"],
-  // Football match markets read football-data.org. API-Football and Sportmonks stay disabled for now.
-  Sports: ["football-data"],
+  // Football match markets read football-data.org; NBA game markets read API-Sports (api-nba).
+  // API-Football and Sportmonks stay disabled for now.
+  Sports: ["football-data", "api-nba"],
   // World Bank stays allowed so any market already open on it can still resolve; new templates do not use it.
   Economics: ["world-bank", "fred", "exchangerate"],
   RWA: ["defillama", "dexscreener"],

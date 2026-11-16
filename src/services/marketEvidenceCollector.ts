@@ -11,6 +11,7 @@ import {
 import { defiLlamaCoinPriceAt, defiLlamaRwaOverview, dexscreenerBestPair } from "./rwaDataProviders.js";
 import { exchangeRateLatest } from "./exchangeRateProvider.js";
 import { footballDataMatch } from "./footballDataProvider.js";
+import { nbaGame } from "./nbaProvider.js";
 
 type QueryParams = {
   vsCurrency?: string; page?: number; perPage?: number; search?: string; timespan?: string; maxRecords?: number;
@@ -69,6 +70,10 @@ export async function collectMarketEvidence(proposalId: string): Promise<{
     case "football-data":
       if (!query.matchId) throw new Error("football-data evidence requires query.matchId.");
       result = await footballDataMatch(query.matchId);
+      break;
+    case "api-nba":
+      if (!query.matchId) throw new Error("api-nba evidence requires query.matchId.");
+      result = await nbaGame(query.matchId);
       break;
     case "sportmonks":
       if (!query.date) throw new Error("Sportmonks evidence requires query.date.");
@@ -146,6 +151,9 @@ export async function collectMarketEvidence(proposalId: string): Promise<{
   // result yet. Record nothing, so no recommendation is built; the verification worker tries again.
   if (selected === "football-data" && normalizedValue === null) {
     throw new Error("The football match has no final regular-time result yet; no evidence was recorded.");
+  }
+  if (selected === "api-nba" && normalizedValue === null) {
+    throw new Error("The NBA game has no final result yet; no evidence was recorded.");
   }
   // Version the historical observation identity so a corrected time-window
   // query never collides with a legacy evidence row containing the wrong window.

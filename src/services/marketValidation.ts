@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isSupportedMetric } from "./marketEvidenceMetrics.js";
 import { safeCrestUrl } from "./footballDataMatches.js";
+import { safeNbaLogoUrl } from "./nbaGames.js";
 import { selectProvidersForMarket } from "./marketProviderRouter.js";
 
 const resolutionRuleSchema = z.object({
@@ -43,12 +44,12 @@ const resolutionRuleSchema = z.object({
     // Currency pair for ExchangeRate-API markets, such as USD and NGN.
     base: z.string().regex(/^[A-Z]{3}$/).optional(),
     quote: z.string().regex(/^[A-Z]{3}$/).optional(),
-    // football-data.org match markets: the match, the two teams and their crests (kept so cards can show them).
+    // football-data.org and NBA game markets: the match, the two teams and their crests (kept so cards can show them).
     matchId: z.number().int().positive().optional(),
     homeTeam: z.string().trim().min(1).max(80).optional(),
     awayTeam: z.string().trim().min(1).max(80).optional(),
-    homeCrest: z.string().max(300).refine((value) => safeCrestUrl(value) !== null, "Crest links must come from a trusted football-data host over https.").optional(),
-    awayCrest: z.string().max(300).refine((value) => safeCrestUrl(value) !== null, "Crest links must come from a trusted football-data host over https.").optional(),
+    homeCrest: z.string().max(300).refine((value) => safeCrestUrl(value) !== null || safeNbaLogoUrl(value) !== null, "Crest links must come from a trusted host over https.").optional(),
+    awayCrest: z.string().max(300).refine((value) => safeCrestUrl(value) !== null || safeNbaLogoUrl(value) !== null, "Crest links must come from a trusted host over https.").optional(),
     competition: z.string().trim().min(1).max(80).optional(),
     // What the market's data looked like when it was generated: shown on the card, never used to resolve the market.
     snapshot: z.object({
@@ -104,6 +105,7 @@ export const marketProposalSchema = z.object({
     "api-football": ["date"], fred: ["seriesId"], "world-bank": ["country", "indicator"],
     exchangerate: ["base", "quote"],
     "football-data": ["matchId"],
+    "api-nba": ["matchId"],
     gdelt: ["search", "timespan"], "open-meteo": ["latitude", "longitude", "startDate", "endDate"],
   };
   const missing = (requiredQueryFields[sourceId] ?? []).filter((field) => !query || query[field as keyof typeof query] === undefined);
