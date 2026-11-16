@@ -23,6 +23,16 @@ export function buildEvidenceCollectedDigest(items: EvidenceAlertItem[]): string
   ].join("\n");
 }
 
+/** Sent when the bot collected evidence with a real outcome and approved it itself. */
+export function buildEvidenceApprovedDigest(items: EvidenceAlertItem[]): string {
+  return [
+    `<b>✅ Provider evidence approved by the bot for ${items.length} ${noun(items.length, "market", "markets")}</b>`,
+    "",
+    table(items),
+    "No validator action is needed for the evidence. The vote table follows once the result is prepared.",
+  ].join("\n");
+}
+
 /** Sent when the bot's window has ended and no evidence is stored: the owner collects, validators research by hand. */
 export function buildEvidenceMissedDigest(items: EvidenceAlertItem[]): string {
   return [
