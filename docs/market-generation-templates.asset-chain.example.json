@@ -12,7 +12,8 @@
     "targetRounding": 1,
     "query": {
       "chain": "asset-chain-mainnet",
-      "tokenAddress": "0x02afe9989D86a0357fbb238579FE035dc17BcAB0"
+      "tokenAddress": "0x02afe9989D86a0357fbb238579FE035dc17BcAB0",
+      "tokenSymbol": "xRWA"
     },
     "closeAfterMinutes": 360,
     "resolveAfterMinutes": 375
@@ -30,7 +31,8 @@
     "targetRounding": 1,
     "query": {
       "chain": "asset-chain-mainnet",
-      "tokenAddress": "0xf20f989CAf263C513f9183B4Fed88F14Fc04c8dB"
+      "tokenAddress": "0xf20f989CAf263C513f9183B4Fed88F14Fc04c8dB",
+      "tokenSymbol": "SHALOM"
     },
     "closeAfterMinutes": 360,
     "resolveAfterMinutes": 375
@@ -48,7 +50,8 @@
     "targetRounding": 1,
     "query": {
       "chain": "asset-chain-mainnet",
-      "tokenAddress": "0xEc6943BB984AED25eC96986898721a7f8aB6212E"
+      "tokenAddress": "0xEc6943BB984AED25eC96986898721a7f8aB6212E",
+      "tokenSymbol": "WNT"
     },
     "closeAfterMinutes": 360,
     "resolveAfterMinutes": 375
