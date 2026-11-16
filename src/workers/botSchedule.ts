@@ -46,7 +46,7 @@ export const BOT_JOBS: readonly BotJob[] = [
     env: {
       MARKET_RESOLUTION_VERIFICATION_WORKER_ENABLED: "true",
       MARKET_RESOLUTION_REQUIRE_TARGET_IDS: "false",
-      MARKET_RESOLUTION_MAX_PER_RUN: "10",
+      MARKET_RESOLUTION_MAX_PER_RUN: "30",
     },
   },
   {
