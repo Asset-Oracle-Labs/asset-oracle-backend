@@ -35,6 +35,8 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
     defillama: [...DEFILLAMA_METRICS],
     gdelt: ["articles.length"],
     fred: ["observations.0.value"],
+    // ExchangeRate-API: the rate for one base/quote pair, prepared by the exchange-rate provider.
+    exchangerate: ["rate"],
     "world-bank": ["1.0.value"],
     "api-football": ["response.length"],
     sportmonks: ["data.length"],
