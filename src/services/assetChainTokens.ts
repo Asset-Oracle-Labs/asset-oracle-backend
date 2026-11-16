@@ -9,7 +9,7 @@ import type { DataSourceResult } from "./dataProviders.js";
  * The 24-hour window is fixed by block numbers (the last block at or before the observation time, and the last
  * block at or before 24 hours earlier), so a validator who repeats the lookup gets the same number.
  */
-const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef" as const;
+const TRANSFER_EVENT = "event Transfer(address indexed from, address indexed to, uint256 value)";
 const DEFAULT_RPC = "https://mainnet-rpc.assetchain.org";
 const WINDOW_SECONDS = 24 * 3600;
 /** The observation must be this many blocks behind the head, so a reorganisation cannot change the answer. */
@@ -47,8 +47,9 @@ export type ChainReader = {
 
 /** viem is loaded only when the chain is actually read. */
 export async function viemChainReader(rpcUrl = process.env.ASSET_CHAIN_MAINNET_RPC_URL?.trim() || DEFAULT_RPC): Promise<ChainReader> {
-  const { createPublicClient, http, parseAbi } = await import("viem");
+  const { createPublicClient, http, parseAbi, parseAbiItem } = await import("viem");
   const erc20Abi = parseAbi(ERC20_ABI_TEXT);
+  const transferEvent = parseAbiItem(TRANSFER_EVENT);
   const client = createPublicClient({ transport: http(rpcUrl, { timeout: 20_000, retryCount: 2 }) });
   const address = (token: string) => token as `0x${string}`;
   return {
@@ -65,7 +66,7 @@ export async function viemChainReader(rpcUrl = process.env.ASSET_CHAIN_MAINNET_R
     totalSupplyAt: (token, block) =>
       client.readContract({ address: address(token), abi: erc20Abi, functionName: "totalSupply", blockNumber: block }),
     countTransfers: async (token, fromBlock, toBlock) =>
-      (await client.getLogs({ address: address(token), topics: [TRANSFER_TOPIC], fromBlock, toBlock })).length,
+      (await client.getLogs({ address: address(token), event: transferEvent, fromBlock, toBlock })).length,
   };
 }
 
