@@ -34,6 +34,17 @@ function rwaProposal(sourceId: string, metric: string, query: Record<string, unk
   };
 }
 
+function footballProposal(metric: string, query: Record<string, unknown>, comparison = "EQUALS", targetValue = 1) {
+  const base = validProposal();
+  return {
+    ...base,
+    question: "Will Arsenal beat Chelsea in regular time?",
+    category: "Sports",
+    sport: "football",
+    resolutionRule: { ...base.resolutionRule, sourceId: "football-data", metric, comparison, targetValue, query },
+  };
+}
+
 const PAXG = "0x45804880De22913dAFE09f4980848ECE6EcbAf78";
 
 test("market proposal schema accepts inclusive AT_LEAST comparison", () => {
@@ -57,7 +68,7 @@ test("market proposal schema requires resolution after closing", () => {
   assert.equal(parsed.success, false);
 });
 
-test("sports markets are rejected while the Sports provider route is disabled", () => {
+test("sports markets reject providers that are not enabled for Sports", () => {
   const base = validProposal();
   const proposal = {
     ...base,
@@ -73,6 +84,35 @@ test("sports markets are rejected while the Sports provider route is disabled", 
   assert.equal(marketProposalSchema.safeParse(proposal).success, false);
 });
 
+test("Sports markets accept football-data match results and require a match ID", () => {
+  for (const metric of ["home_win", "away_win", "draw", "total_goals", "both_teams_score"]) {
+    assert.equal(marketProposalSchema.safeParse(footballProposal(metric, { matchId: 12345 })).success, true, metric);
+  }
+  assert.equal(marketProposalSchema.safeParse(footballProposal("home_win", {})).success, false);
+  assert.equal(marketProposalSchema.safeParse(footballProposal("corners", { matchId: 12345 })).success, false);
+  assert.equal(marketProposalSchema.safeParse(footballProposal("total_goals", { matchId: 12345 }, "ABOVE", 2.5)).success, true);
+});
+
+test("football-data markets keep team names and trusted crest links", () => {
+  const query = {
+    matchId: 12345, homeTeam: "Arsenal", awayTeam: "Chelsea", competition: "Premier League",
+    homeCrest: "https://crests.football-data.org/57.png", awayCrest: "https://crests.football-data.org/61.png",
+  };
+  const parsed = marketProposalSchema.safeParse(footballProposal("home_win", query));
+  assert.equal(parsed.success, true);
+  if (parsed.success) {
+    assert.equal(parsed.data.resolutionRule.query?.homeTeam, "Arsenal");
+    assert.equal(parsed.data.resolutionRule.query?.homeCrest, "https://crests.football-data.org/57.png");
+  }
+  assert.equal(marketProposalSchema.safeParse(footballProposal("home_win", { ...query, homeCrest: "https://evil.example/x.png" })).success, false);
+  assert.equal(marketProposalSchema.safeParse(footballProposal("home_win", { ...query, awayCrest: "http://crests.football-data.org/61.png" })).success, false);
+});
+
+test("football-data is rejected outside Sports", () => {
+  const base = footballProposal("home_win", { matchId: 1 });
+  assert.equal(marketProposalSchema.safeParse({ ...base, category: "Economics", sport: undefined }).success, false);
+});
+
 test("non-sports markets reject a sport selection", () => {
   assert.equal(marketProposalSchema.safeParse({ ...validProposal(), sport: "football" }).success, false);
 });
@@ -81,6 +121,7 @@ test("market proposals reject providers whose category is disabled", () => {
   const cases = [
     { category: "Regional", sourceId: "gdelt", metric: "articles.length", query: { search: "Nigeria flood", timespan: "24h", requiredTerms: ["Nigeria", "flood"] } },
     { category: "Sports", sourceId: "sportmonks", metric: "data.length", query: { date: "2026-11-20" }, sport: "football" },
+    { category: "Sports", sourceId: "api-football", metric: "response.length", query: { date: "2026-11-20" }, sport: "football" },
     { category: "Digital Assets", sourceId: "dexscreener", metric: "priceUsd", query: { chain: "ethereum", tokenAddress: PAXG } },
     { category: "Digital Assets", sourceId: "defillama", metric: "tvl", query: { protocol: "ondo-finance" } },
   ];

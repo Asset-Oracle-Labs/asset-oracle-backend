@@ -4,12 +4,15 @@ import { marketProposalSchema } from "./marketValidation.js";
 
 let parseGenerationTemplates: typeof import("./marketProposalGenerator.js").parseGenerationTemplates;
 let generateNextMarketCandidate: typeof import("./marketProposalGenerator.js").generateNextMarketCandidate;
+let normalizeFixtureSettings: typeof import("./marketProposalGenerator.js").normalizeFixtureSettings;
+let resolveFixtureTimes: typeof import("./marketProposalGenerator.js").resolveFixtureTimes;
 const originalDatabaseUrl = process.env.DATABASE_URL;
 
 before(async () => {
   // The generator imports the database module, but these parser tests never connect to it.
   process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
-  ({ parseGenerationTemplates, generateNextMarketCandidate } = await import("./marketProposalGenerator.js"));
+  ({ parseGenerationTemplates, generateNextMarketCandidate, normalizeFixtureSettings, resolveFixtureTimes } =
+    await import("./marketProposalGenerator.js"));
   if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
   else process.env.DATABASE_URL = originalDatabaseUrl;
 });
@@ -32,6 +35,22 @@ const validTemplate = {
   query: { coinId: "bitcoin", vsCurrency: "usd" },
   closeAfterMinutes: 60,
   resolveAfterMinutes: 120,
+};
+
+const footballTemplate = {
+  id: "football-match-winner",
+  category: "Sports",
+  sport: "football",
+  question: "Will {{homeTeam}} beat {{awayTeam}} in regular time? ({{competition}})",
+  description: "Resolve using football-data.org's record of {{homeTeam}} against {{awayTeam}} ({{competition}}, kickoff {{kickoff}}). Only the score after regular time counts.",
+  sourceId: "football-data",
+  metric: "home_win",
+  comparison: "EQUALS",
+  targetValue: 1,
+  query: {},
+  closeAfterMinutes: 600,
+  resolveAfterMinutes: 725,
+  fixtures: { competitions: ["PL", "PD", "SA", "BL1", "CL"] },
 };
 
 test("generated candidate proposal requires future close and later resolution", () => {
@@ -107,6 +126,73 @@ test("template parser rejects duplicate IDs and unsafe time offsets", () => {
 test("template parser rejects more than ten templates in one enabled category", () => {
   const tooMany = Array.from({ length: 11 }, (_, index) => ({ ...validTemplate, id: `digital-${index}` }));
   assert.throws(() => parseGenerationTemplates(JSON.stringify(tooMany)), /maximum of 10 templates/i);
+});
+
+test("template parser accepts football match templates for the top leagues", () => {
+  const goals = {
+    ...footballTemplate,
+    id: "football-over-2-5-goals",
+    question: "Will {{homeTeam}} vs {{awayTeam}} have more than 2.5 goals in regular time? ({{competition}})",
+    metric: "total_goals",
+    comparison: "ABOVE",
+    targetValue: 2.5,
+  };
+  const parsed = parseGenerationTemplates(JSON.stringify([footballTemplate, goals]));
+  assert.equal(parsed.length, 2);
+  assert.deepEqual(parsed[0].fixtures?.competitions, ["PL", "PD", "SA", "BL1", "CL"]);
+  assert.equal(parsed[1].metric, "total_goals");
+});
+
+test("football match templates reject a wrong source, missing team placeholders and unknown competitions", () => {
+  assert.throws(() => parseGenerationTemplates(JSON.stringify([{ ...footballTemplate, sourceId: "api-football" }])), /football-data source/i);
+  assert.throws(() => parseGenerationTemplates(JSON.stringify([{ ...footballTemplate, question: "Will the home side win this match in regular time?" }])), /homeTeam/);
+  assert.throws(() => parseGenerationTemplates(JSON.stringify([{ ...footballTemplate, fixtures: { competitions: ["XX"] } }])), /fixtures/);
+  assert.throws(() => parseGenerationTemplates(JSON.stringify([{ ...footballTemplate, fixtures: { competitions: [] } }])), /fixtures/);
+  assert.throws(() => parseGenerationTemplates(JSON.stringify([{ ...footballTemplate, fixtures: { competitions: ["PL"], extra: 1 } }])), /Unrecognized key/i);
+});
+
+test("football match templates cannot resolve outside the validators' window", () => {
+  const late = { ...footballTemplate, fixtures: { competitions: ["PL"], resolveMinutesAfterKickoff: 200 } };
+  assert.throws(() => parseGenerationTemplates(JSON.stringify([late])), /within 150 minutes/i);
+  const backwards = { ...footballTemplate, fixtures: { competitions: ["PL"], observeMinutesAfterKickoff: 130, resolveMinutesAfterKickoff: 125 } };
+  assert.throws(() => parseGenerationTemplates(JSON.stringify([backwards])), /after the observation time/i);
+});
+
+test("football fixtures are only valid for Sports templates and cannot mix with dates", () => {
+  assert.throws(() => parseGenerationTemplates(JSON.stringify([{ ...validTemplate, fixtures: { competitions: ["PL"] } }])), /only valid for Sports/i);
+  assert.throws(() => parseGenerationTemplates(JSON.stringify([{ ...footballTemplate, dateOffsetDays: 1 }])), /omit dateOffsetDays/i);
+});
+
+test("the disabled date-based API-Football sports templates are still rejected", () => {
+  const legacy = {
+    id: "epl-fixture-seven-days-ahead",
+    category: "Sports",
+    sport: "football",
+    question: "Will the English Premier League have a scheduled fixture on {{fixtureDate}}?",
+    description: "Resolve using the API-Football fixture list for the selected UTC fixture date.",
+    sourceId: "api-football",
+    metric: "response.length",
+    comparison: "AT_LEAST",
+    targetValue: 1,
+    dateOffsetDays: 7,
+    query: { league: 39 },
+    closeAfterMinutes: 600,
+    resolveAfterMinutes: 660,
+  };
+  assert.throws(() => parseGenerationTemplates(JSON.stringify([legacy])), /not approved for the Sports market category/i);
+});
+
+test("a match market closes before kickoff, is read after the match, and resolves inside the validator window", () => {
+  const kickoff = Date.parse("2026-11-21T15:00:00.000Z");
+  const settings = normalizeFixtureSettings({ competitions: ["PL"] });
+  const times = resolveFixtureTimes(kickoff, settings);
+  assert.equal(new Date(times.closesAt).toISOString(), "2026-11-21T14:50:00.000Z");
+  assert.equal(new Date(times.observationAt ?? 0).toISOString(), "2026-11-21T16:55:00.000Z");
+  assert.equal(new Date(times.resolvesAt).toISOString(), "2026-11-21T17:05:00.000Z");
+  // Resolution lands 135 minutes after close, leaving 45 of the 180 validator minutes.
+  assert.equal((times.resolvesAt - times.closesAt) / 60_000, 135);
+  assert.equal(settings.maxMatches, 4);
+  assert.equal(settings.perCompetition, 2);
 });
 
 test("generator fails closed before database rotation when template configuration is missing", async () => {

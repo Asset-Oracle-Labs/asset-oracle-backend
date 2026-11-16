@@ -10,6 +10,7 @@ import {
 } from "./dataProviders.js";
 import { defiLlamaCoinPriceAt, defiLlamaRwaOverview, dexscreenerBestPair } from "./rwaDataProviders.js";
 import { exchangeRateLatest } from "./exchangeRateProvider.js";
+import { footballDataMatch } from "./footballDataProvider.js";
 
 type QueryParams = {
   vsCurrency?: string; page?: number; perPage?: number; search?: string; timespan?: string; maxRecords?: number;
@@ -18,7 +19,7 @@ type QueryParams = {
   seriesId?: string; start?: string; end?: string; units?: string;
   country?: string; indicator?: string; dateRange?: string; requiredTerms?: string[];
   latitude?: number; longitude?: number; startDate?: string; endDate?: string;
-  base?: string; quote?: string;
+  base?: string; quote?: string; matchId?: number;
 };
 
 export async function collectMarketEvidence(proposalId: string): Promise<{
@@ -65,6 +66,10 @@ export async function collectMarketEvidence(proposalId: string): Promise<{
       }
       break;
     }
+    case "football-data":
+      if (!query.matchId) throw new Error("football-data evidence requires query.matchId.");
+      result = await footballDataMatch(query.matchId);
+      break;
     case "sportmonks":
       if (!query.date) throw new Error("Sportmonks evidence requires query.date.");
       result = await sportmonksFixturesByDate(query.date);
@@ -137,6 +142,11 @@ export async function collectMarketEvidence(proposalId: string): Promise<{
   }
 
   const normalizedValue = extractMetricValue(selected, result.data, rule.metric);
+  // A match that is still being played, postponed, or decided only after extra time has no regular-time
+  // result yet. Record nothing, so no recommendation is built; the verification worker tries again.
+  if (selected === "football-data" && normalizedValue === null) {
+    throw new Error("The football match has no final regular-time result yet; no evidence was recorded.");
+  }
   // Version the historical observation identity so a corrected time-window
   // query never collides with a legacy evidence row containing the wrong window.
   const historicalData = result.data as Record<string, unknown>;
