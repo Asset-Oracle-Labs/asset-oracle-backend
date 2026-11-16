@@ -1,19 +1,35 @@
 import { escapeHtml, renderTable, type TableColumn } from "./botDigests.js";
 
-export type EvidenceMissedItem = { question: string };
+export type EvidenceAlertItem = { question: string };
 
-/** Sent when the bot has stopped trying and no evidence is stored, so the admin must collect it. */
-export function buildEvidenceMissedDigest(items: EvidenceMissedItem[]): string {
+function table(items: EvidenceAlertItem[]): string {
   const columns: TableColumn[] = [
     { header: "#", width: 2 },
     { header: "Market", width: 40 },
   ];
   const rows = items.map((item, index) => [String(index + 1), item.question]);
-  const noun = items.length === 1 ? "market needs" : "markets need";
+  return `<pre>${escapeHtml(renderTable(columns, rows))}</pre>`;
+}
+
+const noun = (count: number, one: string, many: string) => (count === 1 ? one : many);
+
+/** Sent when the bot has collected evidence: validators can start reviewing it. */
+export function buildEvidenceCollectedDigest(items: EvidenceAlertItem[]): string {
   return [
-    `<b>🛠 ${items.length} ${noun} you to collect provider evidence</b>`,
+    `<b>✅ Provider evidence collected for ${items.length} ${noun(items.length, "market", "markets")}</b>`,
     "",
-    `<pre>${escapeHtml(renderTable(columns, rows))}</pre>`,
-    "The bot tried and could not collect these. Open Admin → Provider evidence and press “Collect evidence”.",
+    table(items),
+    "Validators can now review it under Provider evidence.",
+  ].join("\n");
+}
+
+/** Sent when the bot's window has ended and no evidence is stored: the owner collects, validators research by hand. */
+export function buildEvidenceMissedDigest(items: EvidenceAlertItem[]): string {
+  return [
+    `<b>🛠 The bot could not collect provider evidence for ${items.length} ${noun(items.length, "market", "markets")}</b>`,
+    "",
+    table(items),
+    "Owner: open Admin → Provider evidence → To collect and press “Collect evidence”.",
+    "Validators: please research these by hand and use your findings for the vote.",
   ].join("\n");
 }

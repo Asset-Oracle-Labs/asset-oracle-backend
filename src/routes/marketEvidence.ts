@@ -8,6 +8,7 @@ import { getResolutionRecommendation } from "../services/marketResolutionVerific
 import { listMarketEvidence } from "../services/marketEvidenceStore.js";
 import { listEvidenceReviews, submitEvidenceReview } from "../services/marketEvidenceReviewStore.js";
 import { listPendingEvidenceMarkets, listRecentlyDecidedEvidence } from "../services/marketEvidenceReviewView.js";
+import { listEvidenceStatuses } from "../services/evidenceAttempts.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
 
 const router = Router();
@@ -120,6 +121,19 @@ router.post("/review-queue", async (req, res, next) => {
     const evidence = await listRecentlyDecidedEvidence(getAddress(parsed.data.address));
     const pending = await listPendingEvidenceMarkets();
     return res.status(200).json({ evidence, count: evidence.length, pending });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/** Owner only: where every recent provider-backed market stands (collected, last failure reason, when the bot stops). */
+router.post("/status", async (req, res, next) => {
+  const parsed = z.object({ address: addressSchema }).safeParse({ address: req.body?.address });
+  if (!parsed.success) return res.status(400).json({ error: "A valid owner wallet address is required." });
+  if (!await authorizeOwner(req, res, parsed.data.address)) return;
+  try {
+    const statuses = await listEvidenceStatuses();
+    return res.status(200).json({ statuses, count: statuses.length });
   } catch (error) {
     return next(error);
   }

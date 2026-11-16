@@ -1,8 +1,36 @@
-/** The bot keeps trying for this long after a market's resolution time, so a late observation is still collected. */
-export const EVIDENCE_GRACE_MS = 6 * 3_600_000;
+/** Default time the bot keeps trying after a market's time. After it, the owner and validators are told. */
+export const DEFAULT_EVIDENCE_WINDOW_MINUTES = 120;
+export const EVIDENCE_GRACE_MS = DEFAULT_EVIDENCE_WINDOW_MINUTES * 60_000;
 
-type EvidenceCandidate = {
+const CATEGORY_WINDOW_ENV: Record<string, string> = {
+  "Digital Assets": "MARKET_EVIDENCE_DIGITAL_ASSETS_WINDOW_MINUTES",
+  RWA: "MARKET_EVIDENCE_RWA_WINDOW_MINUTES",
+  Sports: "MARKET_EVIDENCE_SPORTS_WINDOW_MINUTES",
+  Economics: "MARKET_EVIDENCE_ECONOMICS_WINDOW_MINUTES",
+  Regional: "MARKET_EVIDENCE_REGIONAL_WINDOW_MINUTES",
+};
+
+/** How long the bot keeps trying for a category: its own setting, else MARKET_EVIDENCE_WINDOW_MINUTES, else 2 hours. */
+export function evidenceWindowMs(category?: string, env: NodeJS.ProcessEnv = process.env): number {
+  const positive = (value: string | undefined) => {
+    const minutes = Number(value);
+    return Number.isFinite(minutes) && minutes > 0 ? minutes : undefined;
+  };
+  const key = category ? CATEGORY_WINDOW_ENV[category] : undefined;
+  const minutes = (key ? positive(env[key]) : undefined) ?? positive(env.MARKET_EVIDENCE_WINDOW_MINUTES) ?? DEFAULT_EVIDENCE_WINDOW_MINUTES;
+  return minutes * 60_000;
+}
+
+/** The moment the bot stops trying for a market: the later of its observation and resolution time, plus the window. */
+export function evidenceWindowEndsAt(proposal: EvidenceCandidate, env: NodeJS.ProcessEnv = process.env): number {
+  const resolves = Date.parse(String(proposal.resolvesAt));
+  const observation = Date.parse(String(proposal.resolutionRule?.observationTime ?? ""));
+  return Math.max(resolves, Number.isFinite(observation) ? observation : resolves) + evidenceWindowMs(proposal.category, env);
+}
+
+export type EvidenceCandidate = {
   status: string;
+  category?: string;
   resolvesAt: string | Date;
   resolutionRule?: { sourceId?: string; observationTime?: string };
 };
@@ -25,8 +53,7 @@ export function selectEvidenceEligibleProposals<T extends EvidenceCandidate>(pro
       const observationText = proposal.resolutionRule?.observationTime;
       const observation = observationText ? Date.parse(observationText) : NaN;
       if (Number.isFinite(observation) && observation > now) return false;
-      const lastUsefulMoment = Math.max(resolves, Number.isFinite(observation) ? observation : resolves) + EVIDENCE_GRACE_MS;
-      return now <= lastUsefulMoment;
+      return now <= evidenceWindowEndsAt(proposal);
     })
     .sort((a, b) => Date.parse(String(a.resolvesAt)) - Date.parse(String(b.resolvesAt)));
 }
@@ -45,8 +72,7 @@ export function selectEvidenceMissedProposals<T extends EvidenceCandidate>(propo
     if (source === "human-validation") return false;
     const resolves = Date.parse(String(proposal.resolvesAt));
     if (!Number.isFinite(resolves)) return false;
-    const observation = Date.parse(String(proposal.resolutionRule?.observationTime ?? ""));
-    const lastUseful = Math.max(resolves, Number.isFinite(observation) ? observation : resolves) + EVIDENCE_GRACE_MS;
+    const lastUseful = evidenceWindowEndsAt(proposal);
     return now > lastUseful && now - lastUseful <= MISSED_ALERT_MAX_AGE_MS;
   });
 }

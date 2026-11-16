@@ -3,7 +3,13 @@ import { database } from "../config/database.js";
 import { initializeMarketStore, listApprovedMarketProposalsForEvidence } from "../services/marketStore.js";
 import { selectEvidenceEligibleProposals, selectEvidenceMissedProposals } from "./marketEvidencePolicy.js";
 import { sendDigestOnce } from "../services/botAlerts.js";
-import { buildEvidenceMissedDigest } from "../services/evidenceAlerts.js";
+import { buildEvidenceCollectedDigest, buildEvidenceMissedDigest } from "../services/evidenceAlerts.js";
+import {
+  ensureAttemptColumns,
+  clearAttemptFailure,
+  recordAttemptFailure,
+  safeReason,
+} from "../services/evidenceAttempts.js";
 import {
   initializeMarketEvidenceStore,
   listMarketEvidence,
@@ -13,25 +19,27 @@ import {
 import { collectMarketEvidence } from "../services/marketEvidenceCollector.js";
 
 const LOCK_ID = 4242182;
-const MAX_MARKETS_PER_RUN = Math.max(1, Math.min(50, Number(process.env.MARKET_EVIDENCE_MAX_PER_RUN) || 10));
-const DEFAULT_INTERVAL_MINUTES = Math.max(1, Number(process.env.MARKET_EVIDENCE_INTERVAL_MINUTES) || 15);
-const CATEGORY_ENV: Record<string, string> = {
-  "Digital Assets": "MARKET_EVIDENCE_DIGITAL_ASSETS_INTERVAL_MINUTES",
-  RWA: "MARKET_EVIDENCE_RWA_INTERVAL_MINUTES",
-  Sports: "MARKET_EVIDENCE_SPORTS_INTERVAL_MINUTES",
-  Economics: "MARKET_EVIDENCE_ECONOMICS_INTERVAL_MINUTES",
-  Regional: "MARKET_EVIDENCE_REGIONAL_INTERVAL_MINUTES",
+/** Every ready market is handled in one run; this is only a safety ceiling. */
+const MAX_MARKETS_PER_RUN = Math.max(1, Math.min(300, Number(process.env.MARKET_EVIDENCE_MAX_PER_RUN) || 100));
+/** A run stops starting new markets after this long, so the next run can pick up the rest. */
+const RUN_BUDGET_MS = 6 * 60_000;
+/** After a failed attempt the market waits here (as "not ready") before the bot tries it again. */
+const DEFAULT_RETRY_MINUTES = Math.max(1, Number(process.env.MARKET_EVIDENCE_RETRY_MINUTES) || 5);
+const CATEGORY_RETRY_ENV: Record<string, string> = {
+  "Digital Assets": "MARKET_EVIDENCE_DIGITAL_ASSETS_RETRY_MINUTES",
+  RWA: "MARKET_EVIDENCE_RWA_RETRY_MINUTES",
+  Sports: "MARKET_EVIDENCE_SPORTS_RETRY_MINUTES",
+  Economics: "MARKET_EVIDENCE_ECONOMICS_RETRY_MINUTES",
+  Regional: "MARKET_EVIDENCE_REGIONAL_RETRY_MINUTES",
 };
-// Digital Assets evidence comes from CoinGecko's Demo plan (about 10,000 calls a month). With ten
-// markets open each day, checking each one every 15 minutes would exceed it, so check every 3 hours
-// unless a category override is set. The decisive price check happens after close, in the resolution worker.
-const CATEGORY_DEFAULT_INTERVAL_MINUTES: Record<string, number> = { "Digital Assets": 180 };
+// CoinGecko's Demo plan allows about 10,000 calls a month, so crypto retries are spaced wider.
+const CATEGORY_DEFAULT_RETRY_MINUTES: Record<string, number> = { "Digital Assets": 15 };
 
-function intervalFor(category: string): number {
-  const key = CATEGORY_ENV[category];
-  const configured = key ? Number(process.env[key] ?? (category === "Digital Assets" ? process.env.MARKET_EVIDENCE_CRYPTO_INTERVAL_MINUTES : undefined)) : NaN;
-  const categoryDefault = CATEGORY_DEFAULT_INTERVAL_MINUTES[category] ?? DEFAULT_INTERVAL_MINUTES;
-  return Math.max(1, Number.isFinite(configured) && configured > 0 ? configured : categoryDefault);
+function retryMinutesFor(category: string): number {
+  const key = CATEGORY_RETRY_ENV[category];
+  const configured = key ? Number(process.env[key]) : NaN;
+  const fallback = CATEGORY_DEFAULT_RETRY_MINUTES[category] ?? DEFAULT_RETRY_MINUTES;
+  return Math.max(1, Number.isFinite(configured) && configured > 0 ? configured : fallback);
 }
 
 async function main(): Promise<void> {
@@ -42,6 +50,7 @@ async function main(): Promise<void> {
 
   await initializeMarketStore();
   await initializeMarketEvidenceStore();
+  await ensureAttemptColumns();
   const lockClient = await database.connect();
   const lockResult = await lockClient.query("SELECT pg_try_advisory_lock($1) AS locked", [LOCK_ID]);
   if (!lockResult.rows[0]?.locked) {
@@ -52,41 +61,59 @@ async function main(): Promise<void> {
   }
 
   try {
+    const startedAt = Date.now();
     const approved = await listApprovedMarketProposalsForEvidence();
-    const proposals = selectEvidenceEligibleProposals(approved);
+    // Ready markets only: provider-backed, observation time arrived, still inside the bot's window.
+    const ready = selectEvidenceEligibleProposals(approved);
 
-    let collected = 0;
-    let skippedFresh = 0;
+    const collectedNow: typeof approved = [];
+    let waiting = 0;
     let failed = 0;
-    let considered = 0;
     let alreadyHave = 0;
-    for (const proposal of proposals) {
-      if (considered >= MAX_MARKETS_PER_RUN) break;
-      // Evidence is collected once. If the bot or the admin already stored it, leave it alone.
+    let attempted = 0;
+    for (const proposal of ready) {
+      if (attempted >= MAX_MARKETS_PER_RUN || Date.now() - startedAt > RUN_BUDGET_MS) break;
+      // Evidence is collected once. If the bot or the owner already stored it, leave it alone.
       if ((await listMarketEvidence(proposal.id)).length > 0) {
         alreadyHave++;
         continue;
       }
       const provider = proposal.resolutionRule.sourceId.trim().toLowerCase();
+      // A market that was tried and failed stays "not ready" until its retry time comes.
       const latestAttempt = await getLatestMarketEvidenceAttemptAt(proposal.id, provider);
-      const intervalMs = intervalFor(proposal.category) * 60_000;
-      if (latestAttempt && Date.now() - Date.parse(latestAttempt) < intervalMs) {
-        skippedFresh++;
+      if (latestAttempt && Date.now() - Date.parse(latestAttempt) < retryMinutesFor(proposal.category) * 60_000) {
+        waiting++;
         continue;
       }
-      considered++;
+      attempted++;
       try {
         await recordMarketEvidenceAttempt(proposal.id, provider);
         const result = await collectMarketEvidence(proposal.id);
-        if (result.inserted) collected++;
+        await clearAttemptFailure(proposal.id, provider);
+        if (result.inserted) collectedNow.push(proposal);
         console.log(`Evidence ${result.inserted ? "stored" : "unchanged"} for proposal ${proposal.id} using ${provider}.`);
       } catch (error) {
         failed++;
-        console.error(`Evidence collection failed for proposal ${proposal.id} (${provider}):`, error instanceof Error ? error.message : "Unknown error");
+        const reason = safeReason(error);
+        await recordAttemptFailure(proposal.id, provider, reason).catch(() => undefined);
+        console.error(`Evidence not collected yet for proposal ${proposal.id} (${provider}): ${reason}`);
       }
     }
 
-    // The bot's window has closed and nothing was stored: tell the admin right away (once per market).
+    // Tell the group, once per market, that evidence was collected.
+    if (collectedNow.length > 0) {
+      try {
+        await sendDigestOnce(
+          collectedNow,
+          (item) => `evidence-collected:${item.id}`,
+          (group) => buildEvidenceCollectedDigest(group.map((item) => ({ question: String(item.question).replace(/[<>&]/g, "") }))),
+        );
+      } catch (error) {
+        console.error("Could not send the evidence-collected alert:", error instanceof Error ? error.message : "Unknown error");
+      }
+    }
+
+    // The bot's window has closed and nothing was stored: tell the owner and validators (once per market).
     const missed: typeof approved = [];
     for (const proposal of selectEvidenceMissedProposals(approved)) {
       if ((await listMarketEvidence(proposal.id)).length === 0) missed.push(proposal);
@@ -102,8 +129,8 @@ async function main(): Promise<void> {
         console.error("Could not send the missed-evidence alert:", error instanceof Error ? error.message : "Unknown error");
       }
     }
-    console.log(`Market evidence run complete: ${alreadyHave} already collected, ${collected} new, ${skippedFresh} fresh/skipped, ${failed} failed, ${considered} attempted; approved manual and automated proposals with future resolution times considered.`);
-    if (failed > 0) process.exitCode = 1;
+    // A market the provider cannot answer yet is normal and is retried; it is not a failed run.
+    console.log(`Market evidence run complete: ${ready.length} ready, ${alreadyHave} already collected, ${collectedNow.length} newly collected, ${waiting} waiting to retry, ${failed} not collected yet, ${attempted} attempted.`);
   } finally {
     await lockClient.query("SELECT pg_advisory_unlock($1)", [LOCK_ID]).catch(() => undefined);
     lockClient.release();
