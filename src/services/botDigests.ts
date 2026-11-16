@@ -1,0 +1,263 @@
+/**
+ * Telegram digests: one table per batch instead of one message per market.
+ * Everything here is a pure function (no database, no network) so it is easy to test.
+ * The messages use Telegram's HTML mode; tables sit inside <pre> so the columns line up.
+ */
+
+const HOUR_MS = 3_600_000;
+
+/** Market creators should approve at least this long before a market closes, so people have time to stake. */
+export const APPROVAL_LEAD_MS = 3 * HOUR_MS;
+/** Validators are asked to vote this long before the on-chain voting window ends. */
+export const VOTE_BUFFER_MS = 15 * 60_000;
+/** Reminders go out this long before a deadline. */
+export const REMINDER_LEAD_MS = HOUR_MS;
+/** Rows per message, so a table never gets close to Telegram's length limit. */
+export const DIGEST_ROWS_PER_MESSAGE = 12;
+/** Wait for this long after the newest new item before sending, so one batch becomes one table. */
+export const DIGEST_QUIET_PERIOD_MS = 90_000;
+/** Never hold the oldest new item longer than this, however busy the generator is. */
+export const DIGEST_MAX_WAIT_MS = 5 * 60_000;
+
+export function approveByMs(closesAtMs: number): number {
+  return closesAtMs - APPROVAL_LEAD_MS;
+}
+
+/** The last time validators should vote: a little before the on-chain window closes. */
+export function voteByMs(closeMs: number, windowMs: number): number {
+  return closeMs + windowMs - VOTE_BUFFER_MS;
+}
+
+export function escapeHtml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/** "Sat 22 15:00" in Lagos time. */
+export function formatShortLagos(ms: number): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Lagos",
+    weekday: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(ms));
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${get("weekday")} ${get("day")} ${get("hour")}:${get("minute")}`;
+}
+
+function cell(value: string, width: number): string {
+  const flat = value.replace(/\s+/g, " ").trim();
+  const text = flat.length > width ? `${flat.slice(0, Math.max(1, width - 1)).trimEnd()}…` : flat;
+  return text.padEnd(width, " ");
+}
+
+export type TableColumn = { header: string; width: number };
+
+/** A fixed-width text table. Cells longer than their column are cut with an ellipsis. */
+export function renderTable(columns: TableColumn[], rows: string[][]): string {
+  const line = (values: string[]) => values.map((value, index) => cell(value, columns[index]!.width)).join("  ").trimEnd();
+  const header = line(columns.map((column) => column.header));
+  const rule = columns.map((column) => "-".repeat(column.width)).join("  ");
+  return [header, rule, ...rows.map(line)].join("\n");
+}
+
+function tableBlock(columns: TableColumn[], rows: string[][]): string {
+  return `<pre>${escapeHtml(renderTable(columns, rows))}</pre>`;
+}
+
+/** Split a list into groups that each fit in one message. */
+export function chunkRows<T>(items: T[], size: number = DIGEST_ROWS_PER_MESSAGE): T[][] {
+  const groups: T[][] = [];
+  for (let index = 0; index < items.length; index += size) groups.push(items.slice(index, index + size));
+  return groups;
+}
+
+function plural(count: number, one: string, many: string): string {
+  return count === 1 ? one : many;
+}
+
+// ---------------------------------------------------------------- approvals
+
+export type ApprovalItem = {
+  id: string;
+  question: string;
+  closesAtMs: number;
+  /** "review": the owner must promote the generated candidate first. "approve": it is ready to approve. */
+  stage: "review" | "approve";
+  /** When the market was generated or submitted. */
+  createdMs: number;
+};
+
+const APPROVAL_COLUMNS: TableColumn[] = [
+  { header: "#", width: 2 },
+  { header: "Step", width: 7 },
+  { header: "Approve by", width: 12 },
+  { header: "Market", width: 26 },
+];
+
+function approvalRows(items: ApprovalItem[]): string[][] {
+  return items.map((item, index) => [
+    String(index + 1),
+    item.stage === "review" ? "Review" : "Approve",
+    formatShortLagos(approveByMs(item.closesAtMs)),
+    item.question,
+  ]);
+}
+
+/** Decide whether a batch of new items is ready to send: the batch has gone quiet, or has waited long enough. */
+export function digestReady(items: Array<{ createdMs: number }>, now: number): boolean {
+  if (items.length === 0) return false;
+  const newest = Math.max(...items.map((item) => item.createdMs));
+  const oldest = Math.min(...items.map((item) => item.createdMs));
+  return now - newest >= DIGEST_QUIET_PERIOD_MS || now - oldest >= DIGEST_MAX_WAIT_MS;
+}
+
+export function buildApprovalDigest(items: ApprovalItem[]): string {
+  return [
+    `<b>📋 ${items.length} new ${plural(items.length, "market needs", "markets need")} your action</b>`,
+    "Please act by the time shown, so people have at least 3 hours to stake.",
+    "",
+    tableBlock(APPROVAL_COLUMNS, approvalRows(items)),
+    "Open Admin to review and approve. Times are Lagos time.",
+  ].join("\n");
+}
+
+export function buildApprovalReminder(items: ApprovalItem[]): string {
+  return [
+    `<b>⏰ ${items.length} ${plural(items.length, "market is", "markets are")} still waiting, and the deadline is under an hour away</b>`,
+    "",
+    tableBlock(APPROVAL_COLUMNS, approvalRows(items)),
+    "Open Admin to review and approve. Times are Lagos time.",
+  ].join("\n");
+}
+
+// --------------------------------------------------------------- validators
+
+const COMPARISON_SYMBOLS: Record<string, string> = { ABOVE: ">", AT_LEAST: "≥", BELOW: "<", EQUALS: "=" };
+
+function formatPlainNumber(value: number): string {
+  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 }).format(value);
+}
+
+export type VoteItem = {
+  marketId: string;
+  question: string;
+  outcome: string;
+  observedValue: number;
+  targetValue: number;
+  comparison: string;
+  provider: string;
+  voteByMs: number;
+};
+
+export function buildVoteDigest(items: VoteItem[]): string {
+  const columns: TableColumn[] = [
+    { header: "ID", width: 4 },
+    { header: "Outcome", width: 7 },
+    { header: "Value", width: 16 },
+    { header: "Vote by", width: 12 },
+    { header: "Market", width: 24 },
+  ];
+  const rows = items.map((item) => [
+    `#${item.marketId}`,
+    item.outcome,
+    `${formatPlainNumber(item.observedValue)} ${COMPARISON_SYMBOLS[item.comparison] ?? item.comparison} ${formatPlainNumber(item.targetValue)}`,
+    formatShortLagos(item.voteByMs),
+    item.question,
+  ]);
+  const sources = [...new Set(items.map((item) => item.provider).filter(Boolean))];
+  return [
+    `<b>🗳️ ${items.length} ${plural(items.length, "market needs", "markets need")} your vote</b>`,
+    "Open the Validators page, check the evidence and approve the outcome shown.",
+    "",
+    tableBlock(columns, rows),
+    sources.length ? `Sources: ${escapeHtml(sources.join(", "))}.` : "",
+    "Two validators must agree before the deadline, or the market becomes refundable. Times are Lagos time.",
+  ].filter((line, index, all) => line !== "" || index < all.length - 1).join("\n");
+}
+
+export type VoteReminderItem = { marketId: string; question: string; voteByMs: number };
+
+export function buildVoteReminder(items: VoteReminderItem[]): string {
+  const columns: TableColumn[] = [
+    { header: "ID", width: 4 },
+    { header: "Vote by", width: 12 },
+    { header: "Market", width: 34 },
+  ];
+  const rows = items.map((item) => [`#${item.marketId}`, formatShortLagos(item.voteByMs), item.question]);
+  return [
+    `<b>⏰ ${items.length} ${plural(items.length, "market still needs", "markets still need")} votes, and the deadline is under an hour away</b>`,
+    "",
+    tableBlock(columns, rows),
+    "Two validators must agree, or the market becomes refundable. Times are Lagos time.",
+  ].join("\n");
+}
+
+// ------------------------------------------------------------ lifecycle log
+
+export type PublishedItem = { marketId: string; question: string; closesAtMs: number };
+
+export function buildPublishedDigest(items: PublishedItem[]): string {
+  const columns: TableColumn[] = [
+    { header: "ID", width: 4 },
+    { header: "Closes", width: 12 },
+    { header: "Market", width: 34 },
+  ];
+  const rows = items.map((item) => [`#${item.marketId}`, formatShortLagos(item.closesAtMs), item.question]);
+  return [
+    `<b>📈 ${items.length} ${plural(items.length, "market is", "markets are")} live</b>`,
+    "",
+    tableBlock(columns, rows),
+    "Staking is open until each close time. Times are Lagos time.",
+  ].join("\n");
+}
+
+export type FinalizedItem = { marketId: string; question: string; outcome: string };
+
+export function buildFinalizedDigest(items: FinalizedItem[]): string {
+  const columns: TableColumn[] = [
+    { header: "ID", width: 4 },
+    { header: "Result", width: 7 },
+    { header: "Market", width: 34 },
+  ];
+  const rows = items.map((item) => [`#${item.marketId}`, item.outcome, item.question]);
+  return [
+    `<b>✅ ${items.length} ${plural(items.length, "market", "markets")} finalized</b>`,
+    "",
+    tableBlock(columns, rows),
+    "Payouts are being processed automatically.",
+  ].join("\n");
+}
+
+export type RefundableItem = { marketId: string; question: string };
+
+export function buildRefundableDigest(items: RefundableItem[]): string {
+  const columns: TableColumn[] = [
+    { header: "ID", width: 4 },
+    { header: "Market", width: 42 },
+  ];
+  const rows = items.map((item) => [`#${item.marketId}`, item.question]);
+  return [
+    `<b>⚠️ ${items.length} ${plural(items.length, "market is", "markets are")} now refundable</b>`,
+    "",
+    tableBlock(columns, rows),
+    "Validators did not reach consensus in time. Participants can claim their stakes back.",
+  ].join("\n");
+}
+
+export type ExpiredItem = { question: string };
+
+export function buildExpiredDigest(items: ExpiredItem[]): string {
+  const columns: TableColumn[] = [
+    { header: "#", width: 2 },
+    { header: "Market", width: 48 },
+  ];
+  const rows = items.map((item, index) => [String(index + 1), item.question]);
+  return [
+    `<b>🚫 ${items.length} approved ${plural(items.length, "market was", "markets were")} not published</b>`,
+    "",
+    tableBlock(columns, rows),
+    "Each one closed before the bot could publish it. Create a new market with a later closing time if you still want it.",
+  ].join("\n");
+}

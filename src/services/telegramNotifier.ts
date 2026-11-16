@@ -13,7 +13,7 @@ export function telegramConfigured(): boolean {
  * Send one message to the configured Telegram group. Returns whether Telegram accepted it.
  * The bot token is part of the request address, so errors are logged without it.
  */
-export async function sendTelegramMessage(text: string): Promise<boolean> {
+export async function sendTelegramMessage(text: string, options: { html?: boolean } = {}): Promise<boolean> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
   if (!token || !chatId) return false;
@@ -25,8 +25,10 @@ export async function sendTelegramMessage(text: string): Promise<boolean> {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         chat_id: chatId,
-        text: text.slice(0, MAX_MESSAGE_LENGTH),
+        // HTML messages are never cut, because that could break a tag; digests are built in small groups instead.
+        text: options.html ? text : text.slice(0, MAX_MESSAGE_LENGTH),
         disable_web_page_preview: true,
+        ...(options.html ? { parse_mode: "HTML" } : {}),
       }),
       signal: controller.signal,
     });
@@ -76,5 +78,50 @@ export async function notifyOnce(key: string, text: string): Promise<void> {
     if (!sent) await database.query("DELETE FROM notification_log WHERE notification_key = $1", [key]);
   } catch (error) {
     console.warn("Could not record or send an alert:", error instanceof Error ? error.message : "unknown error");
+  }
+}
+
+/** Which of these keys have not been announced yet. Used to decide what goes into a digest. */
+export async function unclaimedKeys(keys: string[]): Promise<Set<string>> {
+  if (!telegramConfigured() || keys.length === 0) return new Set();
+  try {
+    await ensureLogTable();
+    const result = await database.query<{ notification_key: string }>(
+      "SELECT notification_key FROM notification_log WHERE notification_key = ANY($1::text[])",
+      [keys],
+    );
+    const done = new Set(result.rows.map((row) => row.notification_key));
+    return new Set(keys.filter((key) => !done.has(key)));
+  } catch (error) {
+    console.warn("Could not read the alert log:", error instanceof Error ? error.message : "unknown error");
+    return new Set();
+  }
+}
+
+/**
+ * Send one digest (an HTML message) that covers several keys, at most once per key.
+ * If Telegram is unreachable the keys are released, so the next run tries again.
+ * This never throws: a failed alert must not stop a worker from settling markets.
+ */
+export async function notifyKeysOnce(keys: string[], htmlText: string): Promise<boolean> {
+  if (!telegramConfigured() || keys.length === 0) return false;
+  try {
+    await ensureLogTable();
+    const claimed = await database.query<{ notification_key: string }>(
+      "INSERT INTO notification_log (notification_key) SELECT unnest($1::text[]) ON CONFLICT DO NOTHING RETURNING notification_key",
+      [keys],
+    );
+    if (claimed.rows.length === 0) return false;
+    const sent = await sendTelegramMessage(htmlText, { html: true });
+    if (!sent) {
+      await database.query(
+        "DELETE FROM notification_log WHERE notification_key = ANY($1::text[])",
+        [claimed.rows.map((row) => row.notification_key)],
+      );
+    }
+    return sent;
+  } catch (error) {
+    console.warn("Could not record or send a digest:", error instanceof Error ? error.message : "unknown error");
+    return false;
   }
 }
