@@ -10,8 +10,8 @@ import {
   initializeMarketResolutionVerificationStore,
   saveResolutionRecommendation,
 } from "../services/marketResolutionVerification.js";
-import { notifyOnce } from "../services/telegramNotifier.js";
-import { buildRecommendationMessage } from "../services/notificationMessages.js";
+import { buildVoteDigest, voteByMs, type VoteItem } from "../services/botDigests.js";
+import { sendDigestOnce } from "../services/botAlerts.js";
 
 const LOCK_ID = 4242183;
 const MAX_MARKETS_PER_RUN = Math.max(1, Math.min(50, Number(process.env.MARKET_RESOLUTION_MAX_PER_RUN) || 10));
@@ -37,37 +37,6 @@ function requestedMarketIds(): Set<string> | null {
   return ids;
 }
 
-/**
- * Tell the owner, once per candidate, that the generator created a market waiting for review.
- * Only recent, still-open candidates are announced, so old backlog never floods Telegram.
- * A failed alert must never affect resolution recommendations.
- */
-async function announceNewCandidates(): Promise<void> {
-  try {
-    const result = await database.query<{ id: string; proposal: { question?: unknown; closesAt?: unknown } | string }>(
-      `SELECT id, proposal FROM market_generation_candidates
-        WHERE status = 'PENDING_REVIEW'
-          AND created_at > NOW() - INTERVAL '24 hours'
-          AND (proposal->>'closesAt')::timestamptz > NOW()
-        ORDER BY created_at ASC LIMIT 20`,
-    );
-    for (const row of result.rows) {
-      const proposal = typeof row.proposal === "string" ? JSON.parse(row.proposal) as { question?: unknown; closesAt?: unknown } : row.proposal;
-      const question = String(proposal.question ?? "New market").replace(/[<>&]/g, "").slice(0, 160);
-      const closesMs = Date.parse(String(proposal.closesAt ?? ""));
-      const closesAt = Number.isFinite(closesMs)
-        ? new Date(closesMs).toLocaleString("en-GB", { timeZone: "Africa/Lagos", dateStyle: "medium", timeStyle: "short" }) + " WAT"
-        : "soon";
-      await notifyOnce(
-        `candidate-review:${row.id}`,
-        `New market generated and waiting for your review: ${question}. Closes ${closesAt}. Open Admin, review it under Candidates and promote it, then approve it so the bot can publish it.`,
-      ).catch(() => undefined);
-    }
-  } catch (error) {
-    console.error("Could not send new-candidate alerts:", error instanceof Error ? error.message : "Unknown error");
-  }
-}
-
 async function main(): Promise<void> {
   if (process.env.MARKET_RESOLUTION_VERIFICATION_WORKER_ENABLED !== "true") {
     console.log("Market resolution verification worker is disabled. No provider calls or transactions were made.");
@@ -88,9 +57,6 @@ async function main(): Promise<void> {
   }
 
   try {
-    // Scheduled runs only; a targeted manual run must not announce anything.
-    if (!targetIds) await announceNewCandidates();
-
     const now = Date.now();
     const allDueMarkets = (await listPublishedMarkets())
       .filter((market) => Date.parse(market.resolvesAt) <= now && market.onchainMarketId && market.onchainTxHash)
@@ -109,6 +75,8 @@ async function main(): Promise<void> {
       ? `Targeted verification run restricted to ${dueMarkets.length} explicitly requested market(s).`
       : `Scheduled verification run selected up to ${MAX_MARKETS_PER_RUN} due market(s).`);
 
+    // Recommendations prepared in this run are announced to the validators as one table at the end.
+    const voteRows: Array<VoteItem & { key: string }> = [];
     let proposed = 0;
     let skipped = 0;
     let failed = 0;
@@ -156,17 +124,17 @@ async function main(): Promise<void> {
           `provider=${recommendation.provider}, value=${recommendation.observedValue}, evidence=${recommendation.evidenceHash}. ` +
           "Human validators must independently vote; this worker never submits votes or finalizes markets.",
         );
-        // Tell the validator group, once per market. A failed alert never affects the recommendation.
-        await notifyOnce(`recommendation:${market.id}`, buildRecommendationMessage({
+        voteRows.push({
+          key: market.id,
           marketId: market.onchainMarketId ?? "?",
-          question: market.question,
+          question: market.question.replace(/[<>&]/g, ""),
           outcome: recommendation.proposedOutcome,
           provider: recommendation.provider,
           observedValue: recommendation.observedValue,
           targetValue: market.resolutionRule.targetValue,
           comparison: market.resolutionRule.comparison,
-          deadlineMs: Date.parse(market.closesAt) + VALIDATOR_WINDOW_MS,
-        }));
+          voteByMs: voteByMs(Date.parse(market.closesAt), VALIDATOR_WINDOW_MS),
+        });
       } catch (error) {
         if (error instanceof ProviderRateLimitError) {
           await setMarketDataProviderCooldown(provider, 30, error.message);
@@ -177,6 +145,12 @@ async function main(): Promise<void> {
         failed++;
         console.error(`Resolution evidence failed for market ${market.onchainMarketId}:`, error instanceof Error ? error.message : "Unknown error");
       }
+    }
+    // Scheduled runs only (a targeted manual run announces nothing). Each market is announced at most once,
+    // and a failed alert never affects the recommendations.
+    if (!targetIds) {
+      await sendDigestOnce(voteRows, (item) => `recommendation:${item.key}`, buildVoteDigest)
+        .catch((error) => console.error("Could not send the validator vote table:", error instanceof Error ? error.message : "Unknown error"));
     }
     console.log(`Resolution verification run: ${proposed} recommendations prepared, ${skipped} already prepared, ${failed} failed.`);
     if (failed) process.exitCode = 1;
