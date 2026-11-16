@@ -11,6 +11,15 @@ import { fetchCoinMarketsByIds } from "./coingeckoBulk.js";
 import { fetchDefiLlamaSpots } from "./rwaDataProviders.js";
 import { fetchFredSpots } from "./fredSpot.js";
 import { fetchExchangeRateSpots } from "./exchangeRateProvider.js";
+import { footballDataMatchesBetween } from "./footballDataProvider.js";
+import { findActiveMatchIds } from "./footballCandidateStore.js";
+import {
+  FOOTBALL_DATA_COMPETITION_CODES,
+  fillMatchText,
+  parseFootballDataMatch,
+  selectFeaturedMatches,
+  type FootballMatch,
+} from "./footballDataMatches.js";
 import { applyTargetToText, computeDynamicTarget, TARGET_PLACEHOLDER } from "./dynamicThreshold.js";
 
 /**
@@ -18,10 +27,46 @@ import { applyTargetToText, computeDynamicTarget, TARGET_PLACEHOLDER } from "./d
  * The API recommendation is prepared at resolveAfterMinutes, so it must land well inside that window.
  */
 export const MAX_RESOLUTION_DELAY_MINUTES = 90;
+/**
+ * A football match is only over about two hours after kickoff, so match markets cannot resolve within 90
+ * minutes of closing. Their whole close-to-resolution span is capped here instead, still inside the 3-hour window.
+ */
+export const SPORTS_MAX_RESOLUTION_DELAY_MINUTES = 150;
 /** Candidates close at a fixed time; shorter windows are often gone before a human can review them. */
 const MIN_REVIEWABLE_CLOSE_MINUTES = 180;
 /** A market with a fixed daily close time is skipped for the day if it would be open for less than this. */
 export const MIN_OPEN_MINUTES = 180;
+
+/**
+ * Football match templates: one market is generated for each featured upcoming match. All minutes are
+ * relative to kickoff. The market closes shortly before kickoff, the result is read once the match is
+ * over, and the recommendation is prepared a little after that.
+ */
+const fixtureSettingsSchema = z.object({
+  competitions: z.array(z.enum(FOOTBALL_DATA_COMPETITION_CODES)).min(1).max(12),
+  lookaheadHours: z.number().int().min(6).max(168).optional(),
+  minLeadHours: z.number().min(1).max(48).optional(),
+  maxMatches: z.number().int().min(1).max(10).optional(),
+  perCompetition: z.number().int().min(1).max(10).optional(),
+  closeMinutesBeforeKickoff: z.number().int().min(5).max(120).optional(),
+  observeMinutesAfterKickoff: z.number().int().min(100).max(240).optional(),
+  resolveMinutesAfterKickoff: z.number().int().min(105).max(300).optional(),
+}).strict();
+
+export type FixtureSettings = Required<z.infer<typeof fixtureSettingsSchema>>;
+
+export function normalizeFixtureSettings(input: z.infer<typeof fixtureSettingsSchema>): FixtureSettings {
+  return {
+    competitions: input.competitions,
+    lookaheadHours: input.lookaheadHours ?? 48,
+    minLeadHours: input.minLeadHours ?? 6,
+    maxMatches: input.maxMatches ?? 4,
+    perCompetition: input.perCompetition ?? 2,
+    closeMinutesBeforeKickoff: input.closeMinutesBeforeKickoff ?? 10,
+    observeMinutesAfterKickoff: input.observeMinutesAfterKickoff ?? 115,
+    resolveMinutesAfterKickoff: input.resolveMinutesAfterKickoff ?? 125,
+  };
+}
 
 const generationTemplateSchema = z.object({
   id: z.string().trim().min(1).max(100),
@@ -40,17 +85,23 @@ const generationTemplateSchema = z.object({
   targetRounding: z.number().finite().positive().optional(),
   currency: z.string().trim().min(1).max(12).optional(),
   query: z.record(z.string(), z.unknown()),
+  // For football match templates (see `fixtures`) the close and resolution times come from each match's
+  // kickoff, so these two numbers are not used to schedule it; they only identify the template.
   closeAfterMinutes: z.number().int().min(5).max(525600),
   resolveAfterMinutes: z.number().int().min(6).max(525600),
   // Optional fixed daily close time (UTC, "HH:MM"). The market then closes at exactly that clock time
   // today, and resolves (resolveAfterMinutes - closeAfterMinutes) minutes later.
   closeAtUtc: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "closeAtUtc must be a UTC time such as 18:00.").optional(),
+  // Makes this a football match template. The question and description may use {{homeTeam}}, {{awayTeam}},
+  // {{competition}} and {{kickoff}}.
+  fixtures: fixtureSettingsSchema.optional(),
 }).strict().superRefine((template, context) => {
   const isSports = template.category === "Sports";
+  const isFixture = template.fixtures !== undefined;
   if (isSports && template.sport !== "football") {
-    context.addIssue({ code: "custom", path: ["sport"], message: "The configured Sportmonks and API-Football adapters currently support football only." });
+    context.addIssue({ code: "custom", path: ["sport"], message: "Sports templates currently support football only." });
   }
-  if (isSports && !template.query.date && template.dateOffsetDays === undefined) {
+  if (isSports && !isFixture && !template.query.date && template.dateOffsetDays === undefined) {
     context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "Sports templates require query.date or dateOffsetDays." });
   }
   if (isSports && template.query.date && template.dateOffsetDays !== undefined) {
@@ -59,7 +110,34 @@ const generationTemplateSchema = z.object({
   if (!isSports && template.dateOffsetDays !== undefined) {
     context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "dateOffsetDays is only valid for Sports templates." });
   }
-  if (template.resolveAfterMinutes > template.closeAfterMinutes &&
+  if (isFixture) {
+    const settings = normalizeFixtureSettings(template.fixtures!);
+    if (!isSports) {
+      context.addIssue({ code: "custom", path: ["fixtures"], message: "fixtures is only valid for Sports templates." });
+    }
+    if (template.sourceId.trim().toLowerCase() !== "football-data") {
+      context.addIssue({ code: "custom", path: ["sourceId"], message: "Football match templates must use the football-data source." });
+    }
+    if (template.dateOffsetDays !== undefined || template.query.date !== undefined) {
+      context.addIssue({ code: "custom", path: ["fixtures"], message: "Football match templates take their dates from the matches; omit dateOffsetDays and query.date." });
+    }
+    if (template.targetMode === "percent_from_spot" || template.closeAtUtc !== undefined) {
+      context.addIssue({ code: "custom", path: ["fixtures"], message: "Football match templates cannot use percent_from_spot or closeAtUtc." });
+    }
+    if (!template.question.includes("{{homeTeam}}") || !template.question.includes("{{awayTeam}}")) {
+      context.addIssue({ code: "custom", path: ["question"], message: "A football match question must include {{homeTeam}} and {{awayTeam}}." });
+    }
+    if (settings.resolveMinutesAfterKickoff <= settings.observeMinutesAfterKickoff) {
+      context.addIssue({ code: "custom", path: ["fixtures", "resolveMinutesAfterKickoff"], message: "The resolution time must be after the observation time." });
+    }
+    if (settings.resolveMinutesAfterKickoff + settings.closeMinutesBeforeKickoff > SPORTS_MAX_RESOLUTION_DELAY_MINUTES) {
+      context.addIssue({
+        code: "custom",
+        path: ["fixtures", "resolveMinutesAfterKickoff"],
+        message: `A match market must resolve within ${SPORTS_MAX_RESOLUTION_DELAY_MINUTES} minutes of closing. Validators have only a 3-hour window after close.`,
+      });
+    }
+  } else if (template.resolveAfterMinutes > template.closeAfterMinutes &&
       template.resolveAfterMinutes - template.closeAfterMinutes > MAX_RESOLUTION_DELAY_MINUTES) {
     context.addIssue({
       code: "custom",
@@ -115,7 +193,8 @@ function isDynamicTemplate(template: Pick<GenerationTemplate, "targetMode">): bo
 }
 
 type ResolvedTarget = { value: number; question: string; description: string };
-type MarketTimes = { closesAt: number; resolvesAt: number };
+/** observationAt defaults to the closing time; match markets read the result after the match instead. */
+type MarketTimes = { closesAt: number; resolvesAt: number; observationAt?: number };
 
 /**
  * When does a market generated now close and resolve? Without closeAtUtc the times are relative to now.
@@ -137,6 +216,15 @@ export function resolveMarketTimes(
   const closesAt = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate(), hours, minutes);
   if (closesAt - now < MIN_OPEN_MINUTES * 60_000) return null;
   return { closesAt, resolvesAt: closesAt + (schedule.resolveAfterMinutes - schedule.closeAfterMinutes) * 60_000 };
+}
+
+/** A match market closes just before kickoff, reads the result once the match is over, and resolves shortly after. */
+export function resolveFixtureTimes(kickoffMs: number, settings: FixtureSettings): MarketTimes {
+  return {
+    closesAt: kickoffMs - settings.closeMinutesBeforeKickoff * 60_000,
+    observationAt: kickoffMs + settings.observeMinutesAfterKickoff * 60_000,
+    resolvesAt: kickoffMs + settings.resolveMinutesAfterKickoff * 60_000,
+  };
 }
 
 function dynamicKeyFor(template: GenerationTemplate): string {
@@ -183,12 +271,20 @@ function buildProposalInput(template: GenerationTemplate, times: MarketTimes, ta
       comparison: template.comparison,
       targetValue: target.value,
       ...(template.currency ? { currency: template.currency } : {}),
-      observationTime: new Date(times.closesAt).toISOString(),
+      observationTime: new Date(times.observationAt ?? times.closesAt).toISOString(),
       description: `Resolve using the configured ${template.sourceId} source and the ${template.metric} metric at the specified observation time.`,
       query: template.query,
     },
   };
 }
+
+/** A made-up match, used only to check that a football template builds a valid market. */
+const SAMPLE_MATCH: Pick<FootballMatch, "home" | "away" | "competitionName" | "kickoff"> = {
+  home: { name: "Home FC", fullName: "Home FC", crest: null },
+  away: { name: "Away FC", fullName: "Away FC", crest: null },
+  competitionName: "Premier League",
+  kickoff: "2026-01-01T15:00:00.000Z",
+};
 
 /** Parse the secret as untrusted configuration before any database writes occur. */
 export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
@@ -215,15 +311,26 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
     if (ids.has(template.id)) throw new Error(`Duplicate market generation template ID: ${template.id}`);
     ids.add(template.id);
     // Dynamic templates are validated with a placeholder target; the real number is set at generation time.
-    const validationTarget: ResolvedTarget = isDynamicTemplate(template)
-      ? { value: 1, question: applyTargetToText(template.question, 1), description: applyTargetToText(template.description, 1) }
-      : { value: template.targetValue ?? 0, question: template.question, description: template.description };
+    const validationTarget: ResolvedTarget = template.fixtures
+      ? {
+          value: template.targetValue ?? 0,
+          question: fillMatchText(template.question, SAMPLE_MATCH),
+          description: fillMatchText(template.description, SAMPLE_MATCH),
+        }
+      : isDynamicTemplate(template)
+        ? { value: 1, question: applyTargetToText(template.question, 1), description: applyTargetToText(template.description, 1) }
+        : { value: template.targetValue ?? 0, question: template.question, description: template.description };
     // Validation always uses relative times, so it passes at any hour of the day.
-    const validationTimes: MarketTimes = {
-      closesAt: now + template.closeAfterMinutes * 60_000,
-      resolvesAt: now + template.resolveAfterMinutes * 60_000,
-    };
-    const proposal = marketProposalSchema.safeParse(buildProposalInput(template, validationTimes, validationTarget));
+    const validationTimes: MarketTimes = template.fixtures
+      ? resolveFixtureTimes(now + 24 * 3_600_000, normalizeFixtureSettings(template.fixtures))
+      : {
+          closesAt: now + template.closeAfterMinutes * 60_000,
+          resolvesAt: now + template.resolveAfterMinutes * 60_000,
+        };
+    const validationTemplate: GenerationTemplate = template.fixtures
+      ? { ...template, query: { ...template.query, matchId: 1, homeTeam: "Home FC", awayTeam: "Away FC" } as GenerationTemplate["query"] }
+      : template;
+    const proposal = marketProposalSchema.safeParse(buildProposalInput(validationTemplate, validationTimes, validationTarget));
     if (!proposal.success) {
       const issue = proposal.error.issues[0];
       throw new Error(`Invalid template "${template.id}" at ${issue.path.join(".")}: ${issue.message}`);
@@ -249,9 +356,10 @@ export async function generateNextMarketCandidate(): Promise<{
   invalid: number;
   priceUnavailable: number;
   tooLate: number;
+  fixturesUnavailable: number;
 }> {
   const templates = readTemplates();
-  const shortWindow = templates.filter((template) => template.closeAfterMinutes < MIN_REVIEWABLE_CLOSE_MINUTES);
+  const shortWindow = templates.filter((template) => !template.fixtures && template.closeAfterMinutes < MIN_REVIEWABLE_CLOSE_MINUTES);
   if (shortWindow.length > 0) {
     console.warn(
       `Templates closing in under ${MIN_REVIEWABLE_CLOSE_MINUTES} minutes may expire before they can be reviewed, approved and published: ` +
@@ -264,12 +372,14 @@ export async function generateNextMarketCandidate(): Promise<{
     if (selected.length === 0) {
       throw new Error(`No approved generation templates are configured for ${category}.`);
     }
-    let inserted = 0, duplicates = 0, invalid = 0, priceUnavailable = 0, tooLate = 0;
+    const fixtureTemplates = selected.filter((template) => template.fixtures !== undefined);
+    const standardTemplates = selected.filter((template) => template.fixtures === undefined);
+    let inserted = 0, duplicates = 0, invalid = 0, priceUnavailable = 0, tooLate = 0, fixturesUnavailable = 0;
     const now = Date.now();
 
     // Work out each template's close and resolve times; a fixed daily close that is too close is skipped.
     const due: Array<{ template: GenerationTemplate; times: MarketTimes }> = [];
-    for (const template of selected) {
+    for (const template of standardTemplates) {
       const times = resolveMarketTimes(template, now);
       if (!times) {
         tooLate++;
@@ -407,7 +517,81 @@ export async function generateNextMarketCandidate(): Promise<{
       if (saved.inserted) inserted++; else duplicates++;
     }
 
-    return { considered: selected.length, inserted, duplicates, invalid, priceUnavailable, tooLate };
+    // Football match templates: one market per featured upcoming match. A template keeps at most
+    // maxMatches matches open at once, so a template with no room left makes no request at all, and
+    // templates asking for the same competitions share one football-data request.
+    const matchCache = new Map<string, FootballMatch[] | null>();
+    for (const template of fixtureTemplates) {
+      const settings = normalizeFixtureSettings(template.fixtures!);
+      const active = await findActiveMatchIds(template.id, client);
+      const room = settings.maxMatches - active.size;
+      if (room <= 0) {
+        duplicates++;
+        continue;
+      }
+      const cacheKey = `${[...settings.competitions].sort().join(",")}|${settings.lookaheadHours}`;
+      let matches = matchCache.get(cacheKey);
+      if (matches === undefined) {
+        try {
+          const dateFrom = new Date(now).toISOString().slice(0, 10);
+          const dateTo = new Date(now + settings.lookaheadHours * 3_600_000).toISOString().slice(0, 10);
+          const response = await footballDataMatchesBetween(settings.competitions, dateFrom, dateTo);
+          matches = (response.data.matches ?? [])
+            .map((item) => parseFootballDataMatch(item))
+            .filter((item): item is FootballMatch => item !== null);
+        } catch (error) {
+          console.error(
+            "Could not read football fixtures; football match templates are skipped this run:",
+            error instanceof Error ? error.message : "Unknown error",
+          );
+          matches = null;
+        }
+        matchCache.set(cacheKey, matches);
+      }
+      if (matches === null) {
+        fixturesUnavailable++;
+        continue;
+      }
+      const picks = selectFeaturedMatches(matches, {
+        now,
+        minLeadMinutes: settings.minLeadHours * 60,
+        lookaheadHours: settings.lookaheadHours,
+        limit: room,
+        perCompetition: settings.perCompetition,
+        excludeIds: active,
+      });
+      for (const match of picks) {
+        const times = resolveFixtureTimes(Date.parse(match.kickoff), settings);
+        const matchQuery = {
+          ...template.query,
+          matchId: match.id,
+          homeTeam: match.home.name.slice(0, 80),
+          awayTeam: match.away.name.slice(0, 80),
+          ...(match.home.crest ? { homeCrest: match.home.crest } : {}),
+          ...(match.away.crest ? { awayCrest: match.away.crest } : {}),
+          ...(match.competitionName ? { competition: match.competitionName.slice(0, 80) } : {}),
+        } as GenerationTemplate["query"];
+        const target: ResolvedTarget = {
+          value: template.targetValue ?? 0,
+          question: fillMatchText(template.question, match),
+          description: fillMatchText(template.description, match),
+        };
+        const proposal = marketProposalSchema.safeParse(buildProposalInput({ ...template, query: matchQuery }, times, target));
+        if (!proposal.success) {
+          invalid++;
+          continue;
+        }
+        const saved = await saveMarketCandidate({
+          templateId: template.id,
+          proposal: proposal.data,
+          closeAfterMinutes: template.closeAfterMinutes,
+          resolveAfterMinutes: template.resolveAfterMinutes,
+        }, client);
+        if (saved.inserted) inserted++; else duplicates++;
+      }
+    }
+
+    return { considered: selected.length, inserted, duplicates, invalid, priceUnavailable, tooLate, fixturesUnavailable };
   }, enabledCategories);
 
   return { category, ...result };
