@@ -45,9 +45,11 @@ const FEE_TOKEN = NETWORK.feeToken.address as Address;
 const STABLECOIN_INDEX = NETWORK.feeToken.stablecoinIndex;
 const EXPLORER = process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl;
 const WORKER_KEY = NETWORK.workerKey;
-// 3 hours: how long validators have to vote after close, and the dispute window after a result.
-// The contract accepts 1 hour to 7 days. Keep in sync with publicationVerification.ts and the frontend publisher.
-const CHALLENGE_PERIOD_SECONDS = 10800n;
+// How long validators have to vote after close, and the dispute window after a result. New markets use
+// 1 hour, the shortest the contract allows (1 hour to 7 days); markets published earlier keep their 3 hours.
+// Keep in sync with publicationVerification.ts and the frontend publisher.
+const CHALLENGE_PERIOD_SECONDS = 3600n;
+const LEGACY_CHALLENGE_PERIOD_SECONDS = 10800n;
 const MAX_MARKETS_PER_RUN = 500;
 const MAX_PAYOUT_BATCHES_PER_RUN = 10;
 const PAYOUT_BATCH_SIZE = 50n;
@@ -288,7 +290,7 @@ async function main(): Promise<void> {
         for (let id = 1; id <= count; id++) {
           const existing = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "getMarket", args: [BigInt(id)] });
           if (existing.question === proposal.question && existing.resolutionRules.includes(proposal.id) && Number(existing.marketType) === (proposal.origin === "AUTOMATED" ? 1 : 0)) {
-            if (existing.challengePeriod !== CHALLENGE_PERIOD_SECONDS) {
+            if (existing.challengePeriod !== CHALLENGE_PERIOD_SECONDS && existing.challengePeriod !== LEGACY_CHALLENGE_PERIOD_SECONDS) {
               throw new Error(`Recovered market ${id} has challenge period ${existing.challengePeriod}; expected exactly ${CHALLENGE_PERIOD_SECONDS}. Manual reconciliation required.`);
             }
             recoveredMarketId = BigInt(id);
