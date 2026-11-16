@@ -33,3 +33,13 @@ export function buildEvidenceMissedDigest(items: EvidenceAlertItem[]): string {
     "Validators: please research these by hand and use your findings for the vote.",
   ].join("\n");
 }
+
+/** Sent when the provider still has no usable result after a market's time: validators research by hand. */
+export function buildManualCheckDigest(items: EvidenceAlertItem[]): string {
+  return [
+    `<b>🔎 No provider result yet for ${items.length} ${noun(items.length, "market", "markets")}</b>`,
+    "",
+    table(items),
+    "Validators: please research these by hand and vote from your own findings. The bot keeps trying and will post the vote table if a result arrives.",
+  ].join("\n");
+}

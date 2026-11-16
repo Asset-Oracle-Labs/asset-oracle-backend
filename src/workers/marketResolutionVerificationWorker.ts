@@ -11,14 +11,14 @@ import {
   saveResolutionRecommendation,
 } from "../services/marketResolutionVerification.js";
 import { buildVoteDigest, voteByMs, type VoteItem } from "../services/botDigests.js";
+import { buildManualCheckDigest } from "../services/evidenceAlerts.js";
+import { VALIDATOR_WINDOW_MS, isResolutionStillUseful, shouldAskForManualCheck } from "./resolutionPolicy.js";
 import { sendDigestOnce } from "../services/botAlerts.js";
 
 const LOCK_ID = 4242183;
-const MAX_MARKETS_PER_RUN = Math.max(1, Math.min(50, Number(process.env.MARKET_RESOLUTION_MAX_PER_RUN) || 10));
+const MAX_MARKETS_PER_RUN = Math.max(1, Math.min(100, Number(process.env.MARKET_RESOLUTION_MAX_PER_RUN) || 30));
 const MAX_EVIDENCE_AGE_MS = Math.max(60_000, Number(process.env.MARKET_RESOLUTION_MAX_EVIDENCE_AGE_MS) || 15 * 60_000);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-// Validators have 3 hours after a market closes (the on-chain challenge period of new markets) to vote.
-const VALIDATOR_WINDOW_MS = 3 * 60 * 60 * 1000;
 
 function requestedMarketIds(): Set<string> | null {
   const raw = process.env.MARKET_RESOLUTION_MARKET_IDS?.trim();
@@ -60,6 +60,8 @@ async function main(): Promise<void> {
     const now = Date.now();
     const allDueMarkets = (await listPublishedMarkets())
       .filter((market) => Date.parse(market.resolvesAt) <= now && market.onchainMarketId && market.onchainTxHash)
+      // Markets long past their vote deadline are left alone, so they never crowd out current ones.
+      .filter((market) => targetIds !== null || isResolutionStillUseful(Date.parse(market.closesAt), now))
       .sort((a, b) => Date.parse(a.resolvesAt) - Date.parse(b.resolvesAt));
     let dueMarkets = allDueMarkets;
     if (targetIds) {
@@ -70,17 +72,20 @@ async function main(): Promise<void> {
       }
       dueMarkets = [...targetIds].map((id) => dueById.get(id)!);
     }
-    dueMarkets = dueMarkets.slice(0, targetIds ? targetIds.size : MAX_MARKETS_PER_RUN);
+    // Markets that already have a recommendation are skipped below without using one of the run's slots.
     console.log(targetIds
       ? `Targeted verification run restricted to ${dueMarkets.length} explicitly requested market(s).`
       : `Scheduled verification run selected up to ${MAX_MARKETS_PER_RUN} due market(s).`);
 
     // Recommendations prepared in this run are announced to the validators as one table at the end.
     const voteRows: Array<VoteItem & { key: string }> = [];
+    const manualRows: Array<{ key: string; question: string }> = [];
     let proposed = 0;
     let skipped = 0;
     let failed = 0;
+    let attempts = 0;
     for (const market of dueMarkets) {
+      if (!targetIds && attempts >= MAX_MARKETS_PER_RUN) break;
       const provider = market.resolutionRule.sourceId.trim().toLowerCase();
       try {
         const existingRecommendation = await getResolutionRecommendation(market.id);
@@ -96,6 +101,7 @@ async function main(): Promise<void> {
             `stored evidence does not prove alignment with observation time ${market.resolutionRule.observationTime}.`,
           );
         }
+        attempts++;
         const cooldownUntil = await getMarketDataProviderCooldown(provider);
         if (cooldownUntil) {
           skipped++;
@@ -144,6 +150,10 @@ async function main(): Promise<void> {
         }
         failed++;
         console.error(`Resolution evidence failed for market ${market.onchainMarketId}:`, error instanceof Error ? error.message : "Unknown error");
+        // Still no usable provider result some time after the market's time: validators research by hand.
+        if (shouldAskForManualCheck(Date.parse(market.resolvesAt))) {
+          manualRows.push({ key: market.id, question: market.question.replace(/[<>&]/g, "") });
+        }
       }
     }
     // Scheduled runs only (a targeted manual run announces nothing). Each market is announced at most once,
@@ -152,8 +162,14 @@ async function main(): Promise<void> {
       await sendDigestOnce(voteRows, (item) => `recommendation:${item.key}`, buildVoteDigest)
         .catch((error) => console.error("Could not send the validator vote table:", error instanceof Error ? error.message : "Unknown error"));
     }
+    if (!targetIds && manualRows.length > 0) {
+      await sendDigestOnce(
+        manualRows,
+        (item) => `resolution-manual:${item.key}`,
+        (group) => buildManualCheckDigest(group.map((item) => ({ question: item.question }))),
+      ).catch((error) => console.error("Could not send the manual-check alert:", error instanceof Error ? error.message : "Unknown error"));
+    }
     console.log(`Resolution verification run: ${proposed} recommendations prepared, ${skipped} already prepared, ${failed} failed.`);
-    if (failed) process.exitCode = 1;
   } finally {
     await lockClient.query("SELECT pg_advisory_unlock($1)", [LOCK_ID]).catch(() => undefined);
     lockClient.release();
