@@ -51,6 +51,7 @@ jobs:
           MARKET_RESOLUTION_MARKET_IDS: ${{ inputs.market_ids }}
           MARKET_RESOLUTION_MAX_PER_RUN: "10"
           COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          FOOTBALL_DATA_API_KEY: ${{ secrets.FOOTBALL_DATA_API_KEY }}
           SPORTMONKS_API_TOKEN: ${{ secrets.SPORTMONKS_API_TOKEN }}
           API_FOOTBALL_API_KEY: ${{ secrets.API_FOOTBALL_API_KEY }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
