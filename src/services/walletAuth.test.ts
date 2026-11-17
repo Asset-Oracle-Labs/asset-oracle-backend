@@ -4,7 +4,7 @@ import { privateKeyToAccount } from "viem/accounts";
 
 process.env.DATABASE_URL ??= "postgresql://test:test@127.0.0.1:5432/test";
 const { database } = await import("../config/database.js");
-const { createWalletNonce, verifyWalletSignature } = await import("./walletAuth.js");
+const { createWalletNonce, verifyWalletSignature, buildSignInMessage, resolveSignInOrigin } = await import("./walletAuth.js");
 
 type Row = Record<string, unknown>;
 type Query = (sql: string, values?: unknown[]) => Promise<{ rows: Row[]; rowCount?: number | null }>;
@@ -15,7 +15,7 @@ afterEach(() => { db.query = originalQuery; });
 
 test("concurrent wallet nonces coexist and are consumed independently", async () => {
   const account = privateKeyToAccount(`0x${"11".repeat(32)}`);
-  const records = new Map<string, { address: string; nonce: string; expiresAt: Date }>();
+  const records = new Map<string, { address: string; nonce: string; expiresAt: Date; message: string }>();
 
   db.query = async (sql, values) => {
     const address = String(values?.[0] ?? "").toLowerCase();
@@ -30,14 +30,15 @@ test("concurrent wallet nonces coexist and are consumed independently", async ()
       records.set(`${address}:${nonce}`, {
         address,
         nonce,
-        expiresAt: new Date(Date.now() + 5 * 60_000),
+        expiresAt: values?.[2] as Date,
+        message: String(values?.[3]),
       });
       return { rows: [], rowCount: 1 };
     }
     if (sql.includes('SELECT nonce, "expiresAt"')) {
       const nonce = String(values?.[1]);
       const record = records.get(`${address}:${nonce}`);
-      return { rows: record ? [{ nonce: record.nonce, expiresAt: record.expiresAt }] : [] };
+      return { rows: record ? [{ nonce: record.nonce, expiresAt: record.expiresAt, message: record.message }] : [] };
     }
     if (sql.includes("DELETE FROM wallet_auth_nonces") && sql.includes("AND nonce = $2")) {
       const nonce = String(values?.[1]);
@@ -50,20 +51,66 @@ test("concurrent wallet nonces coexist and are consumed independently", async ()
     throw new Error(`Unexpected wallet-auth query: ${sql}`);
   };
 
-  const firstNonce = await createWalletNonce(account.address);
-  const secondNonce = await createWalletNonce(account.address);
-  assert.notEqual(firstNonce, secondNonce);
+  const first = await createWalletNonce(account.address);
+  const second = await createWalletNonce(account.address);
+  assert.notEqual(first.nonce, second.nonce);
   assert.equal(records.size, 2);
 
-  const newline = String.fromCharCode(10);
-  const firstMessage = ["Asset Oracle wallet verification", `Address: ${account.address}`, `Nonce: ${firstNonce}`].join(newline);
-  const secondMessage = ["Asset Oracle wallet verification", `Address: ${account.address}`, `Nonce: ${secondNonce}`].join(newline);
-  const firstSignature = await account.signMessage({ message: firstMessage });
-  const secondSignature = await account.signMessage({ message: secondMessage });
+  const firstSignature = await account.signMessage({ message: first.message });
+  const secondSignature = await account.signMessage({ message: second.message });
 
-  assert.equal(await verifyWalletSignature(account.address, firstSignature, firstMessage), true);
+  assert.equal(await verifyWalletSignature(account.address, firstSignature, first.message), true);
   assert.equal(records.size, 1);
-  assert.equal(await verifyWalletSignature(account.address, secondSignature, secondMessage), true);
+  assert.equal(await verifyWalletSignature(account.address, secondSignature, second.message), true);
   assert.equal(records.size, 0);
-  assert.equal(await verifyWalletSignature(account.address, firstSignature, firstMessage), false);
+  assert.equal(await verifyWalletSignature(account.address, firstSignature, first.message), false);
+});
+
+test("the sign-in message follows EIP-4361 and names the site, chain and nonce", async () => {
+  const account = privateKeyToAccount(`0x${"22".repeat(32)}`);
+  const message = buildSignInMessage({
+    address: account.address.toLowerCase(),
+    origin: new URL("https://app.example.com"),
+    chainId: 42421,
+    nonce: "a".repeat(64),
+    issuedAt: new Date("2026-11-17T10:00:00.000Z"),
+    expiresAt: new Date("2026-11-17T10:05:00.000Z"),
+  });
+  const lines = message.split("\n");
+  assert.equal(lines[0], "app.example.com wants you to sign in with your Ethereum account:");
+  assert.equal(lines[1], account.address);
+  assert.ok(lines.includes("URI: https://app.example.com"));
+  assert.ok(lines.includes("Chain ID: 42421"));
+  assert.ok(lines.includes(`Nonce: ${"a".repeat(64)}`));
+  assert.ok(lines.includes("Expiration Time: 2026-11-17T10:05:00.000Z"));
+});
+
+test("an unknown Origin header never becomes the signed domain", () => {
+  const chosen = resolveSignInOrigin("https://phishing.example");
+  assert.notEqual(chosen.host, "phishing.example");
+});
+
+test("a signature over any message other than the one issued is rejected", async () => {
+  const account = privateKeyToAccount(`0x${"33".repeat(32)}`);
+  const records = new Map<string, { nonce: string; expiresAt: Date; message: string }>();
+  db.query = async (sql, values) => {
+    if (sql.includes("INSERT INTO wallet_auth_nonces")) {
+      records.set(String(values?.[1]), { nonce: String(values?.[1]), expiresAt: values?.[2] as Date, message: String(values?.[3]) });
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes('SELECT nonce, "expiresAt"')) {
+      const record = records.get(String(values?.[1]));
+      return { rows: record ? [record] : [] };
+    }
+    if (sql.includes("DELETE FROM wallet_auth_nonces")) return { rows: [], rowCount: 1 };
+    throw new Error(`Unexpected wallet-auth query: ${sql}`);
+  };
+
+  const issued = await createWalletNonce(account.address);
+  // Same nonce, but the old message format: must not be accepted.
+  const legacy = ["Asset Oracle wallet verification", `Address: ${account.address}`, `Nonce: ${issued.nonce}`, ""].join("\n");
+  assert.equal(await verifyWalletSignature(account.address, await account.signMessage({ message: legacy }), legacy), false);
+  // Issued message signed by a different wallet: must not be accepted.
+  const other = privateKeyToAccount(`0x${"44".repeat(32)}`);
+  assert.equal(await verifyWalletSignature(account.address, await other.signMessage({ message: issued.message }), issued.message), false);
 });

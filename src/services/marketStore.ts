@@ -470,15 +470,13 @@ export async function listPublishedMarkets(options: { limit?: number; category?:
       : `LOWER(category) = ${parameter}`);
   }
 
-  let limitClause = "";
-  if (options.limit !== undefined) {
-    const requested = Number(options.limit);
-    const limit = Number.isFinite(requested)
-      ? Math.min(100, Math.max(1, Math.trunc(requested)))
-      : 100;
-    values.push(limit);
-    limitClause = `LIMIT $${values.length}`;
-  }
+  // Always bounded: the public endpoint reads on-chain state for every returned market.
+  const requested = Number(options.limit ?? 100);
+  const limit = Number.isFinite(requested)
+    ? Math.min(100, Math.max(1, Math.trunc(requested)))
+    : 100;
+  values.push(limit);
+  const limitClause = `LIMIT $${values.length}`;
 
   const result = await database.query<MarketProposalRow>(
     `SELECT * FROM market_proposals

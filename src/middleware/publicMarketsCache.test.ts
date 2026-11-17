@@ -3,8 +3,9 @@ import { test } from "node:test";
 import type { Request, Response } from "express";
 import { createPublicMarketsCache } from "./publicMarketsCache.js";
 
-function request(url: string): Request {
-  return { method: "GET", originalUrl: url, url } as unknown as Request;
+// `path` is relative to the /api/markets/public mount point, as Express provides it.
+function request(url: string, path = "/"): Request {
+  return { method: "GET", originalUrl: url, url, path } as unknown as Request;
 }
 
 function response() {
@@ -62,4 +63,28 @@ test("public markets cache does not cache non-200 responses", () => {
   callEndpoint();
   callEndpoint();
   assert.equal(databaseCalls, 2);
+});
+
+test("market verification sub-paths are never served from, or stored in, the list cache", () => {
+  const cache = createPublicMarketsCache({ ttlMs: 15_000 });
+
+  const list = response();
+  cache(request("/api/markets/public"), list.res, () => {
+    list.res.status(200).json({ markets: [{ id: "market-1" }], count: 1 });
+  });
+
+  const verification = response();
+  let verificationHandled = 0;
+  cache(request("/api/markets/public/7/verification", "/7/verification"), verification.res, () => {
+    verificationHandled += 1;
+    verification.res.status(200).json({ verification: { provider: "coingecko" } });
+  });
+  assert.equal(verificationHandled, 1);
+  assert.deepEqual(verification.body, { verification: { provider: "coingecko" } });
+
+  const listAgain = response();
+  let listHandled = 0;
+  cache(request("/api/markets/public"), listAgain.res, () => { listHandled += 1; });
+  assert.equal(listHandled, 0);
+  assert.deepEqual(listAgain.body, { markets: [{ id: "market-1" }], count: 1 });
 });

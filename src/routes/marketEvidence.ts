@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { isAddress, getAddress } from "viem";
 import { isAdminWallet, isHumanValidator } from "../services/adminAuth.js";
-import { verifyWalletSession } from "../services/walletAuth.js";
+import { bearerToken, verifyWalletSession } from "../services/walletAuth.js";
 import { collectMarketEvidence } from "../services/marketEvidenceCollector.js";
 import { getResolutionRecommendation } from "../services/marketResolutionVerification.js";
 import { listMarketEvidence } from "../services/marketEvidenceStore.js";
@@ -18,8 +18,7 @@ const evidenceIdSchema = z.string().uuid();
 const addressSchema = z.string().refine(isAddress, "Invalid wallet address");
 
 function sessionToken(req: import("express").Request): string {
-  const header = req.header("authorization") ?? "";
-  return header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  return bearerToken(req.header("authorization"));
 }
 
 async function authorizeOwner(req: import("express").Request, res: import("express").Response, address: string): Promise<boolean> {
