@@ -49,10 +49,15 @@ test("CORS allow-list comes from the selected network", () => {
   for (const origin of [
     "https://testnet.assetoracleapp.xyz",
     "https://asset-oracle-bzmn.onrender.com",
-    "https://assetoracleapp.xyz",
-    "https://www.assetoracleapp.xyz",
     "http://localhost:5173",
   ]) assert.ok(testnet.has(origin), origin);
+  // Addresses that no longer serve the testnet app, and the mainnet domain, are not accepted on testnet.
+  for (const origin of [
+    "https://assetoracleapp.xyz",
+    "https://www.assetoracleapp.xyz",
+    "https://asset-oracle.vercel.app",
+    "https://asset-oracle.onrender.com",
+  ]) assert.ok(!testnet.has(origin), origin);
 
   const mainnet = getAllowedOrigins({ FRONTEND_URL: "https://staging.example/" }, NETWORK_PROFILES.mainnet);
   assert.deepEqual([...mainnet].sort(), [

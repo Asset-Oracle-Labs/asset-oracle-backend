@@ -58,13 +58,12 @@ export const NETWORK_PROFILES: Readonly<Record<NetworkName, NetworkProfile>> = {
     },
     proposalFeeWholeTokens: 10n,
     defaultStatsIndexerStartBlock: 4_502_688n,
+    // Only the sites that serve the testnet app. assetoracleapp.xyz belongs to mainnet now that
+    // testnet runs on its own subdomain; the old Vercel and asset-oracle.onrender.com addresses
+    // no longer serve this app and were removed (November 2026 audit).
     corsOrigins: [
       "https://testnet.assetoracleapp.xyz",
-      // Kept until DNS for the testnet subdomain is switched over.
-      "https://assetoracleapp.xyz",
-      "https://www.assetoracleapp.xyz",
-      "https://asset-oracle.vercel.app",
-      "https://asset-oracle.onrender.com",
+      // The Render address of the testnet site; still live and used for the social preview image.
       "https://asset-oracle-bzmn.onrender.com",
     ],
   },
