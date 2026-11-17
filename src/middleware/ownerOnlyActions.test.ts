@@ -66,3 +66,14 @@ test("other routes and non-POST requests are untouched", () => {
   assert.equal(run("POST", "/proposals/session", { address: MARKET_MAKER }).passed, true);
   assert.equal(run("GET", `/admin/proposals/${ID}/publish`, undefined).passed, true);
 });
+
+test("the owner-only guard cannot be skipped with a different letter case or a trailing slash", () => {
+  for (const path of [
+    `/ADMIN/proposals/${ID}/publish/session`,
+    `/admin/Proposals/${ID}/PUBLISH/session`,
+    `/admin/proposals/${ID}/publish/session/`,
+    `/admin/proposals/${ID}/publish/`,
+  ]) {
+    assert.equal(run("POST", path, { address: MARKET_MAKER }).status, 403, path);
+  }
+});

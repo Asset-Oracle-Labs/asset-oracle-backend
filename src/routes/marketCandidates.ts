@@ -3,7 +3,7 @@ import { isAddress } from "viem";
 import { z } from "zod";
 import { createRateLimiter } from "../middleware/rateLimit.js";
 import { isAdminWallet, isMarketCreatorWallet } from "../services/adminAuth.js";
-import { verifyWalletSession } from "../services/walletAuth.js";
+import { bearerToken, verifyWalletSession } from "../services/walletAuth.js";
 import {
   listPendingMarketCandidates,
   reviewMarketCandidate,
@@ -20,8 +20,7 @@ const addressSchema = z.string().refine(isAddress, "Invalid wallet address");
 const candidateIdSchema = z.string().uuid();
 
 function sessionToken(req: import("express").Request): string {
-  const header = req.header("authorization") ?? "";
-  return header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  return bearerToken(req.header("authorization"));
 }
 
 async function authorize(

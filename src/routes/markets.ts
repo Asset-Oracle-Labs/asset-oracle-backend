@@ -1,9 +1,10 @@
 import { Router } from "express";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { database } from "../config/database.js";
 import { createPublicClient, getAddress, http, isAddress, parseEventLogs } from "viem";
 import { z } from "zod";
 import { marketProposalSchema } from "../services/marketValidation.js";
-import { getWalletRole, getWalletRoleDetails, isAdminWallet, isMarketCreatorWallet, verifyAdminWallet } from "../services/adminAuth.js";
+import { getWalletRole, getWalletRoleDetails, isAdminWallet, isMarketCreatorWallet } from "../services/adminAuth.js";
 import {
   createMarketProposal,
   updateOwnedMarketProposal,
@@ -18,6 +19,7 @@ import {
   listAutomatedMarketProposals,
 } from "../services/marketStore.js";
 import {
+  bearerToken,
   createWalletNonce,
   createWalletSession,
   verifyWalletSession,
@@ -40,6 +42,12 @@ import { getMarketAssetIdentity } from "../services/marketAssetIdentity.js";
 
 const marketsRouter = Router();
 
+function constantTimeEqual(actual: string, expected: string): boolean {
+  const a = createHash("sha256").update(actual).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
 const walletAuthSchema = z.object({
   address: z.string().refine(isAddress, "Invalid wallet address"),
   message: z.string().min(1),
@@ -58,18 +66,12 @@ marketsRouter.post("/auth/nonce", async (req, res, next) => {
       });
     }
 
-    const nonce = await createWalletNonce(result.data.address);
-    const message =
-      `Asset Oracle wallet verification\n` +
-      `Address: ${result.data.address}\n` +
-      `Nonce: ${nonce}`;
-
+    const { nonce, message } = await createWalletNonce(result.data.address, req.header("origin"));
     return res.status(200).json({ nonce, message });
   } catch (error) {
     return next(error);
   }
 });
-
 
 marketsRouter.post("/auth/session", async (req, res, next) => {
   try {
@@ -86,7 +88,7 @@ marketsRouter.post("/auth/revoke", async (req, res, next) => {
   try {
     const parsed = z.object({ address: z.string().refine(isAddress, "Invalid wallet address") }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "A valid wallet address is required" });
-    const token = (req.header("authorization") ?? "").toLowerCase().startsWith("bearer ") ? (req.header("authorization") ?? "").slice(7).trim() : "";
+    const token = sessionToken(req);
     if (!token) return res.status(401).json({ error: "Wallet session token is required." });
     const revoked = await revokeWalletSession(token, parsed.data.address);
     return res.status(200).json({
@@ -97,10 +99,8 @@ marketsRouter.post("/auth/revoke", async (req, res, next) => {
 });
 
 function sessionToken(req: import("express").Request): string {
-  const header = req.header("authorization") ?? "";
-  return header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  return bearerToken(req.header("authorization"));
 }
-
 
 marketsRouter.post("/proposals/session", async (req, res, next) => {
   try {
@@ -313,67 +313,19 @@ marketsRouter.post("/auth/role/session", async (req, res, next) => {
   }
 });
 
-marketsRouter.post("/auth/role", async (req, res, next) => {
-  try {
-    const result = walletAuthSchema.safeParse(req.body);
-
-    if (!result.success) {
-      return res.status(400).json({
-        error: "Valid wallet authentication is required",
-      });
-    }
-
-    const { address, message, signature } = result.data;
-    const verified = await verifyWalletSignature(
-      address,
-      signature as `0x${string}`,
-      message,
-    );
-
-    if (!verified) {
-      return res.status(401).json({
-        error: "Wallet verification failed. Request a new nonce and sign again.",
-      });
-    }
-
-    return res.status(200).json({
-      address,
-      ...getWalletRoleDetails(address),
-    });
-  } catch (error) {
-    return next(error);
-  }
-});
-
 // Paid-submission quote endpoint. The network's fee token (USDC on testnet, USDT on mainnet) is the sole accepted token.
 marketsRouter.post("/paid-submissions/quote", async (req, res, next) => {
   try {
     const parsed = z.object({
       token: z.enum(["USDC", "USDT"]),
-      address: z.string().refine(isAddress, "Invalid wallet address").optional(),
-      walletAuth: walletAuthSchema.optional(),
-    }).refine((value) => Boolean(value.address || value.walletAuth), {
-      message: "A wallet address or legacy wallet signature is required.",
+      address: z.string().refine(isAddress, "Invalid wallet address"),
     }).safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: "A supported token and wallet authentication are required." });
+      return res.status(400).json({ error: "A supported token and wallet address are required." });
     }
-    const { token, walletAuth } = parsed.data;
-    const address = parsed.data.address ?? walletAuth?.address;
-    if (!address) return res.status(400).json({ error: "A valid wallet address is required." });
-    if (walletAuth && walletAuth.address.toLowerCase() !== address.toLowerCase()) {
-      return res.status(400).json({ error: "Wallet address does not match the signed authentication." });
-    }
-    const sessionValid = await verifyWalletSession(sessionToken(req), address);
-    const legacySignatureValid = !sessionValid && walletAuth
-      ? await verifyWalletSignature(address, walletAuth.signature as `0x${string}`, walletAuth.message)
-      : false;
-    if (!sessionValid && !legacySignatureValid) {
-      return res.status(401).json({
-        error: walletAuth
-          ? "Wallet verification failed. Request a new nonce and sign again."
-          : "Wallet session expired. Verify your wallet again.",
-      });
+    const { token, address } = parsed.data;
+    if (!await verifyWalletSession(sessionToken(req), address)) {
+      return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
     }
     if (isMarketCreatorWallet(address)) {
       return res.status(403).json({ error: "Market makers submit proposals for free and do not need a paid submission quote." });
@@ -440,92 +392,6 @@ marketsRouter.post("/proposals/validate", (req, res) => {
   });
 });
 
-marketsRouter.post("/proposals", async (req, res, next) => {
-  try {
-    const bodyResult = z.object({
-      proposal: marketProposalSchema,
-      walletAuth: walletAuthSchema,
-    }).safeParse(req.body);
-
-    if (!bodyResult.success) {
-      return res.status(400).json({
-        error: "A valid proposal and wallet authentication are required",
-        details: bodyResult.error.issues.map((issue) => ({
-          field: issue.path.join("."),
-          message: issue.message,
-        })),
-      });
-    }
-
-    const { proposal: input, walletAuth } = bodyResult.data;
-
-    const verified = await verifyWalletSignature(
-      walletAuth.address,
-      walletAuth.signature as `0x${string}`,
-      walletAuth.message,
-    );
-
-    if (!verified) {
-      return res.status(401).json({
-        error: "Wallet verification failed. Request a new nonce and sign again.",
-      });
-    }
-
-    if (!isMarketCreatorWallet(walletAuth.address)) {
-      return res.status(403).json({
-        error: "Only configured market creators can submit market proposals.",
-      });
-    }
-
-    const stored = await createMarketProposal(
-      input,
-      walletAuth.address,
-    );
-
-    return res.status(201).json({
-      message: "Market proposal submitted for approval.",
-      proposal: stored,
-    });
-  } catch (error) {
-    return next(error);
-  }
-});
-
-marketsRouter.post("/proposals/mine", async (req, res, next) => {
-  try {
-    const result = walletAuthSchema.safeParse(req.body);
-
-    if (!result.success) {
-      return res.status(400).json({
-        error: "Valid wallet authentication is required",
-      });
-    }
-
-    const { address, message, signature } = result.data;
-    const verified = await verifyWalletSignature(
-      address,
-      signature as `0x${string}`,
-      message,
-    );
-
-    if (!verified) {
-      return res.status(401).json({
-        error: "Wallet verification failed. Request a new nonce and sign again.",
-      });
-    }
-
-    const proposals = await listMarketProposalsByWallet(address);
-
-    return res.status(200).json({
-      proposals,
-      count: proposals.length,
-    });
-  } catch (error) {
-    return next(error);
-  }
-});
-
-
 // API workers submit generated markets through this server-to-server endpoint.
 // The API key is configured only on the backend; ingested markets always start private.
 marketsRouter.post("/automated/ingest", async (req, res, next) => {
@@ -534,7 +400,7 @@ marketsRouter.post("/automated/ingest", async (req, res, next) => {
     if (!configuredKey || configuredKey.length < 32) {
       return res.status(503).json({ error: "Automated market ingestion is not configured." });
     }
-    if (req.header("authorization") !== `Bearer ${configuredKey}`) {
+    if (!constantTimeEqual(req.header("authorization") ?? "", `Bearer ${configuredKey}`)) {
       return res.status(401).json({ error: "Automated market ingestion authorization failed." });
     }
     const parsed = marketProposalSchema.safeParse(req.body?.proposal ?? req.body);
@@ -702,101 +568,6 @@ marketsRouter.get("/proposals/:id", async (req, res, next) => {
 });
 
 
-marketsRouter.post("/admin/proposals/list", async (req, res, next) => {
-  try {
-    const result = walletAuthSchema.safeParse(req.body);
-
-    if (!result.success) {
-      return res.status(400).json({
-        error: "Valid admin wallet authentication is required",
-      });
-    }
-
-    const { address, message, signature } = result.data;
-
-    const verified = await verifyAdminWallet(
-      address,
-      signature as `0x${string}`,
-      message,
-    );
-
-    if (!verified) {
-      return res.status(403).json({
-        error: "Admin authorization failed",
-      });
-    }
-
-    const proposals = await listMarketProposals();
-
-    return res.status(200).json({
-      proposals,
-      count: proposals.length,
-    });
-  } catch (error) {
-    return next(error);
-  }
-});
-
-marketsRouter.post(
-  "/admin/proposals/:id/decision",
-  async (req, res, next) => {
-    try {
-      const idResult = z.string().uuid().safeParse(req.params.id);
-      if (!idResult.success) return res.status(400).json({ error: "Invalid proposal ID" });
-      const bodyResult = z.object({
-        status: z.enum(["APPROVED", "REJECTED"]),
-        transactionHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/).optional(),
-        walletAuth: walletAuthSchema,
-      }).safeParse(req.body);
-      if (!bodyResult.success) return res.status(400).json({ error: "A valid decision and admin authentication are required." });
-      const { status, walletAuth, transactionHash } = bodyResult.data;
-      const verified = await verifyAdminWallet(walletAuth.address, walletAuth.signature as `0x${string}`, walletAuth.message);
-      if (!verified) return res.status(403).json({ error: "Admin authorization failed" });
-
-      const paidEscrow = await getPaidProposalEscrowContext(idResult.data);
-      if (paidEscrow) {
-        if (paidEscrow.status !== "PAID_PENDING_REVIEW") return res.status(409).json({ error: "Paid proposal is not awaiting an admin decision.", status: paidEscrow.status });
-        if (!transactionHash) return res.status(400).json({ error: "A confirmed escrow decision transaction hash is required for paid proposals." });
-        const config = getPaidSubmissionConfig();
-        const confirmations = getPaymentConfirmations();
-        if (!config.enabled || !config.escrowAddress || !Number.isSafeInteger(confirmations) || confirmations < 1) {
-          return res.status(503).json({ error: "Paid proposal decisions are disabled until escrow configuration is verified.", disabledReasons: config.disabledReasons });
-        }
-                const adminAddress = process.env.ADMIN_WALLET_ADDRESS?.trim();
-        if (!adminAddress || !isAddress(adminAddress) || !config.treasuryAddress || !config.escrowAddress) {
-          return res.status(503).json({ error: "Verified admin, Treasury and proposal escrow configuration is required." });
-        }
-        await verifyPaidProposalEscrowConfig({
-          rpcUrl: config.rpcUrl, chainId: config.chainId, escrowAddress: config.escrowAddress,
-          usdcAddress: config.token.address, treasuryAddress: config.treasuryAddress, adminAddress, reviewerAddress: walletAuth.address,
-        });
-await verifyEscrowDecision({
-          rpcUrl: config.rpcUrl, expectedChainId: config.chainId, minimumConfirmations: confirmations,
-          transactionHash, authenticatedReviewer: walletAuth.address, escrowAddress: config.escrowAddress,
-          proposalIdHash: paidEscrow.proposalIdHash, expectedPayer: paidEscrow.payer,
-          expectedTreasury: config.treasuryAddress!, decision: status,
-        expectedAmountAtomic: proposalFeeAtomic(config.token.decimals!),
-        });
-      }
-
-      const decision = paidEscrow && transactionHash
-        ? await decidePaidMarketProposalAtomically({ proposalId: idResult.data, decision: status, decisionTxHash: transactionHash })
-        : await decideMarketProposalAtomically({ proposalId: idResult.data, decision: status });
-      if (decision === "NOT_FOUND") return res.status(404).json({ error: "Market proposal not found." });
-      if (decision === "CONFLICT") {
-        const existing = await getMarketProposal(idResult.data);
-        return res.status(409).json({ error: "Only pending proposals with confirmed payment can receive a decision.", status: existing?.status ?? null });
-      }
-      const proposal = await getMarketProposal(idResult.data);
-      if (!proposal) return res.status(500).json({ error: "Decision was recorded but the proposal could not be reloaded." });
-      return res.status(200).json({ message: `Market proposal ${status.toLowerCase()}.`, proposal });
-    } catch (error) {
-      return next(error);
-    }
-  },
-);
-
-
 const marketCreatedAbi = [{
   type: "event",
   name: "MarketCreated",
@@ -839,131 +610,6 @@ const marketTypeAbi = [{
   }],
 }] as const;
 
-marketsRouter.post("/admin/proposals/:id/publish", async (req, res, next) => {
-  try {
-    const idResult = z.string().uuid().safeParse(req.params.id);
-    const bodyResult = z.object({
-      txHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
-      marketId: z.string().regex(/^[1-9][0-9]*$/),
-      walletAuth: walletAuthSchema,
-    }).safeParse(req.body);
-    if (!idResult.success || !bodyResult.success) {
-      return res.status(400).json({ error: "A valid proposal ID, transaction hash, market ID, and wallet authentication are required." });
-    }
-
-    const { txHash, marketId, walletAuth } = bodyResult.data;
-    const verified = await verifyWalletSignature(
-      walletAuth.address,
-      walletAuth.signature as `0x${string}`,
-      walletAuth.message,
-    );
-    if (!verified || !isMarketCreatorWallet(walletAuth.address)) {
-      return res.status(403).json({ error: "An authenticated, configured market-creator wallet is required." });
-    }
-
-    const proposal = await getMarketProposal(idResult.data);
-    if (!proposal) return res.status(404).json({ error: "Market proposal not found." });
-    if (proposal.status !== "APPROVED") {
-      return res.status(409).json({ error: "Only approved proposals can be linked to an on-chain market." });
-    }
-
-    const manager = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS;
-    const rpcUrl = getRpcUrl();
-    const expectedChainId = Number(process.env.ASSET_CHAIN_ID || String(NETWORK.chainId));
-    if (!manager || !isAddress(manager) || expectedChainId !== NETWORK.chainId) {
-      return res.status(503).json({ error: `A verified ${NETWORK.label} manager address and chain configuration are required.` });
-    }
-
-    const client = createPublicClient({ transport: http(rpcUrl) });
-    const actualChainId = await client.getChainId();
-    if (actualChainId !== expectedChainId) {
-      return res.status(503).json({ error: `Configured RPC does not report the expected ${NETWORK.label} chain ID.` });
-    }
-
-    const receipt = await client.getTransactionReceipt({ hash: txHash as `0x${string}` });
-    const transaction = await client.getTransaction({ hash: txHash as `0x${string}` });
-    const onchainMarket = await client.readContract({
-      address: getAddress(manager),
-      abi: marketTypeAbi,
-      functionName: "getMarket",
-      args: [BigInt(marketId)],
-    });
-    const expectedMarketType = proposal.origin === "AUTOMATED" ? 1 : 0;
-    if (Number(onchainMarket.marketType) !== expectedMarketType) {
-      return res.status(400).json({
-        error: proposal.origin === "AUTOMATED"
-          ? "The on-chain market is not classified as AUTOMATED by the current contract."
-          : "The on-chain market is not classified as MANUAL by the current contract.",
-      });
-    }
-
-
-    const matching = parseEventLogs({
-      abi: marketCreatedAbi,
-      logs: receipt.logs.filter((log) => getAddress(log.address) === getAddress(manager)),
-      eventName: "MarketCreated",
-      strict: false,
-    }).find((event) => event.args.marketId?.toString() === marketId);
-
-    const evidenceError = verifyPublicationEvidence({
-      expectedChainId,
-      actualChainId,
-      receiptStatus: receipt.status,
-      transactionTo: transaction.to,
-      transactionFrom: transaction.from,
-      managerAddress: getAddress(manager),
-      authenticatedWallet: walletAuth.address,
-      marketId,
-      eventMarketId: matching?.args.marketId?.toString() ?? null,
-      expectedQuestion: proposal.question,
-      eventQuestion: matching?.args.question ?? null,
-      eventStablecoin: matching?.args.stablecoin === undefined ? null : Number(matching.args.stablecoin),
-      eventCloseTime: matching?.args.closeTime ?? null,
-      expectedCloseTime: BigInt(Math.floor(Date.parse(proposal.closesAt) / 1000)),
-      marketChallengePeriod: Number(onchainMarket.challengePeriod),
-      eventCreator: matching?.args.creator ?? null,
-    });
-    if (evidenceError) {
-      const status = evidenceError.startsWith("Configured RPC") ? 503
-        : evidenceError.startsWith("Transaction sender") ? 403
-        : 400;
-      return res.status(status).json({ error: evidenceError });
-    }
-
-    const stored = await recordOnchainPublication({
-      id: proposal.id,
-      marketId,
-      txHash: txHash.toLowerCase(),
-      managerAddress: getAddress(manager),
-      chainId: actualChainId,
-    });
-    if (!stored) {
-      return res.status(409).json({ error: "Publication could not be recorded. Confirm the proposal is still approved and has not already been published." });
-    }
-    await markPaidSubmissionPublishedForProposal({ proposalId: proposal.id, marketId });
-
-    return res.status(200).json({
-      message: "Verified on-chain publication recorded.",
-      proposal: stored,
-      publication: {
-        marketId,
-        txHash: txHash.toLowerCase(),
-        managerAddress: getAddress(manager),
-        chainId: actualChainId,
-        explorerUrl: `${process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl}/tx/${txHash}`,
-      },
-    });
-  } catch (error) {
-    if (error instanceof Error && (
-      error.message.includes("already has a recorded on-chain publication") ||
-      error.message.includes("already recorded for another proposal")
-    )) {
-      return res.status(409).json({ error: error.message });
-    }
-    return next(error);
-  }
-});
-
 // Session-authenticated publication recording reuses the wallet verification session.
 marketsRouter.post("/admin/proposals/:id/publish/session", async (req, res, next) => {
   try {
@@ -981,8 +627,9 @@ marketsRouter.post("/admin/proposals/:id/publish/session", async (req, res, next
     if (!await verifyWalletSession(sessionToken(req), address)) {
       return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
     }
-    if (!isMarketCreatorWallet(address)) {
-      return res.status(403).json({ error: "An authenticated, configured market-creator wallet is required." });
+    // Manual publication recording is owner-only; the lifecycle bot publishes approved markets itself.
+    if (!isAdminWallet(address)) {
+      return res.status(403).json({ error: "Only the owner wallet can publish a market." });
     }
 
     const proposal = await getMarketProposal(idResult.data);

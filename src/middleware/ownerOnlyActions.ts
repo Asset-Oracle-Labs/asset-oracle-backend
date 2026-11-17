@@ -11,8 +11,11 @@ type Rule = { pattern: RegExp; applies: (body: unknown) => boolean; action: stri
  * Only the manual "Publish to testnet" step (recording an on-chain publication) is owner-only;
  * the lifecycle bot publishes approved markets automatically and the owner is the backup.
  */
+// Express matches routes case-insensitively and ignores a trailing slash, so this pattern must too;
+// otherwise "/ADMIN/proposals/<id>/publish/session/" would skip the guard. The route handler also
+// checks the owner itself, so this guard is defence in depth rather than the only check.
 const RULES: Rule[] = [
-  { pattern: new RegExp(`^/admin/proposals/${ID}/publish(/session)?$`), applies: () => true, action: "publish a market" },
+  { pattern: new RegExp(`^/admin/proposals/${ID}/publish(/session)?/?$`, "i"), applies: () => true, action: "publish a market" },
 ];
 
 function claimedAddress(body: unknown): string | undefined {

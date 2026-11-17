@@ -1,8 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
-import { verifyMessage } from "viem";
+import { getAddress, isAddress, verifyMessage } from "viem";
 import { database } from "../config/database.js";
+import { NETWORK, getAllowedOrigins } from "../config/network.js";
 
-const NONCE_TTL_MINUTES = 5;
+const NONCE_TTL_MS = 5 * 60_000;
+/** A session that is not used for this long expires. */
+const SESSION_IDLE_DAYS = 7;
+/** A session can never live longer than this, however often it is used. */
+const SESSION_MAX_AGE_DAYS = 30;
 
 function hashSessionToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -18,15 +23,10 @@ export async function initializeWalletAuth(): Promise<void> {
     )
   `);
 
-  // Wallet sessions are persistent until explicitly revoked. Migrate existing 12-hour
-  // sessions so users are not forced to sign again after this deployment.
-  await database.query("UPDATE wallet_sessions SET expires_at = NOW() + INTERVAL '30 days' WHERE expires_at IS NULL");
-  await database.query("ALTER TABLE wallet_sessions ALTER COLUMN expires_at SET DEFAULT (NOW() + INTERVAL '30 days')");
+  await database.query("UPDATE wallet_sessions SET expires_at = NOW() + INTERVAL '7 days' WHERE expires_at IS NULL");
+  await database.query("ALTER TABLE wallet_sessions ALTER COLUMN expires_at SET DEFAULT (NOW() + INTERVAL '7 days')");
   await database.query("ALTER TABLE wallet_sessions ALTER COLUMN expires_at SET NOT NULL");
-
-  await database.query(`
-    CREATE INDEX IF NOT EXISTS wallet_sessions_address_idx ON wallet_sessions (address)
-  `);
+  await database.query("CREATE INDEX IF NOT EXISTS wallet_sessions_address_idx ON wallet_sessions (address)");
 
   await database.query(`
     CREATE TABLE IF NOT EXISTS wallet_auth_nonces (
@@ -36,39 +36,101 @@ export async function initializeWalletAuth(): Promise<void> {
       PRIMARY KEY (address, nonce)
     )
   `);
+  // The exact sign-in message is stored with its nonce, so the server verifies the
+  // message it issued rather than rebuilding it from user input.
+  await database.query("ALTER TABLE wallet_auth_nonces ADD COLUMN IF NOT EXISTS message TEXT");
 
-  // Upgrade databases created with the previous address-only primary key.
-  // Keep the lock and DDL in one transaction so simultaneous service startups
-  // cannot race if production and testnet share the same database.
+  // Upgrade databases created with the previous address-only primary key. This runs only
+  // when the old key is still present, so a normal restart takes no table lock.
   await database.query(`
-    BEGIN;
-    SELECT pg_advisory_xact_lock(hashtext('asset_oracle_wallet_auth_nonces_pk_migration'));
-    ALTER TABLE wallet_auth_nonces
-      DROP CONSTRAINT IF EXISTS wallet_auth_nonces_pkey;
-    ALTER TABLE wallet_auth_nonces
-      ADD CONSTRAINT wallet_auth_nonces_pkey PRIMARY KEY (address, nonce);
-    COMMIT;
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_index
+        WHERE indrelid = 'wallet_auth_nonces'::regclass AND indisprimary AND indnatts = 2
+      ) THEN
+        PERFORM pg_advisory_xact_lock(hashtext('asset_oracle_wallet_auth_nonces_pk_migration'));
+        ALTER TABLE wallet_auth_nonces DROP CONSTRAINT IF EXISTS wallet_auth_nonces_pkey;
+        ALTER TABLE wallet_auth_nonces ADD CONSTRAINT wallet_auth_nonces_pkey PRIMARY KEY (address, nonce);
+      END IF;
+    END $$;
   `);
+
+  await pruneExpiredWalletAuth();
 }
 
+/** Remove expired nonces and sessions for every wallet. Safe to call at any time. */
+export async function pruneExpiredWalletAuth(): Promise<void> {
+  await database.query(`DELETE FROM wallet_auth_nonces WHERE "expiresAt" <= NOW()`);
+  await database.query("DELETE FROM wallet_sessions WHERE expires_at <= NOW()");
+}
+
+/**
+ * The domain and URI the user is signing in to. The browser's Origin header is used only when it
+ * is one of the allowed frontend origins (CORS has already rejected the others); otherwise the
+ * first configured frontend origin is used. Wallets compare this domain with the page asking for
+ * the signature and warn the user when they differ, which defeats sign-in phishing pages.
+ */
+export function resolveSignInOrigin(requestOrigin: string | undefined): URL {
+  const allowed = [...getAllowedOrigins()];
+  const candidate = requestOrigin?.trim().replace(/\/$/, "");
+  const chosen = candidate && allowed.includes(candidate) ? candidate : allowed[0] ?? "http://localhost:5173";
+  return new URL(chosen);
+}
+
+/** EIP-4361 (Sign-In with Ethereum) message, so wallets show it as a sign-in request. */
+export function buildSignInMessage(input: {
+  address: string;
+  origin: URL;
+  chainId: number;
+  nonce: string;
+  issuedAt: Date;
+  expiresAt: Date;
+}): string {
+  return [
+    `${input.origin.host} wants you to sign in with your Ethereum account:`,
+    getAddress(input.address),
+    "",
+    "Sign in to Asset Oracle. This request will not trigger a blockchain transaction or cost any gas.",
+    "",
+    `URI: ${input.origin.origin}`,
+    "Version: 1",
+    `Chain ID: ${input.chainId}`,
+    `Nonce: ${input.nonce}`,
+    `Issued At: ${input.issuedAt.toISOString()}`,
+    `Expiration Time: ${input.expiresAt.toISOString()}`,
+  ].join("\n");
+}
+
+/** Create a single-use nonce and the exact message the wallet must sign. */
 export async function createWalletNonce(
   address: string,
-): Promise<string> {
+  requestOrigin?: string,
+): Promise<{ nonce: string; message: string }> {
+  if (!isAddress(address)) throw new Error("A valid wallet address is required.");
   const normalized = address.toLowerCase();
   const nonce = randomBytes(32).toString("hex");
+  const issuedAt = new Date();
+  const expiresAt = new Date(issuedAt.getTime() + NONCE_TTL_MS);
+  const message = buildSignInMessage({
+    address,
+    origin: resolveSignInOrigin(requestOrigin),
+    chainId: NETWORK.chainId,
+    nonce,
+    issuedAt,
+    expiresAt,
+  });
 
   await database.query(
-    `DELETE FROM wallet_auth_nonces
-     WHERE address = $1 AND "expiresAt" <= NOW()`,
+    `DELETE FROM wallet_auth_nonces WHERE address = $1 AND "expiresAt" <= NOW()`,
     [normalized],
   );
   await database.query(
-    `INSERT INTO wallet_auth_nonces (address, nonce, "expiresAt")
-     VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 minute'))`,
-    [normalized, nonce, NONCE_TTL_MINUTES],
+    `INSERT INTO wallet_auth_nonces (address, nonce, "expiresAt", message) VALUES ($1, $2, $3, $4)`,
+    [normalized, nonce, expiresAt, message],
   );
 
-  return nonce;
+  return { nonce, message };
 }
 
 export async function verifyWalletSignature(
@@ -76,101 +138,82 @@ export async function verifyWalletSignature(
   signature: `0x${string}`,
   message: string,
 ): Promise<boolean> {
+  if (!isAddress(address) || typeof message !== "string" || message.length > 2000) return false;
   const normalized = address.toLowerCase();
 
-  const messagePrefix = `Asset Oracle wallet verification\nAddress: ${address}\nNonce: `;
-  if (!message.startsWith(messagePrefix)) return false;
-  const nonce = message.slice(messagePrefix.length);
-  if (!/^[0-9a-f]{64}$/.test(nonce)) return false;
+  const nonce = /\nNonce: ([0-9a-f]{64})\n/.exec(message)?.[1];
+  if (!nonce) return false;
 
-  const result = await database.query<{
-    nonce: string;
-    expiresAt: string | Date;
-  }>(
-    `SELECT nonce, "expiresAt"
-     FROM wallet_auth_nonces
-     WHERE address = $1 AND nonce = $2`,
+  const result = await database.query<{ nonce: string; expiresAt: string | Date; message: string | null }>(
+    `SELECT nonce, "expiresAt", message FROM wallet_auth_nonces WHERE address = $1 AND nonce = $2`,
     [normalized, nonce],
   );
-
   const record = result.rows[0];
-  if (!record || new Date(record.expiresAt).getTime() <= Date.now()) return false;
-
-  const expectedMessage =
-    `Asset Oracle wallet verification\n` +
-    `Address: ${address}\n` +
-    `Nonce: ${record.nonce}`;
-
-  if (message !== expectedMessage) return false;
+  if (!record || !record.message || new Date(record.expiresAt).getTime() <= Date.now()) return false;
+  // Only the exact message this server issued for this wallet is accepted.
+  if (message !== record.message) return false;
 
   let valid = false;
-
   try {
-    valid = await verifyMessage({
-      address: address as `0x${string}`,
-      message,
-      signature,
-    });
+    valid = await verifyMessage({ address: getAddress(address), message, signature });
   } catch {
     return false;
   }
+  if (!valid) return false;
 
-  if (!valid) {
-    return false;
-  }
-
-  // Consume only the nonce that was actually verified.
+  // Consume the nonce. A concurrent second use of the same signature loses this race.
   const consumed = await database.query(
-    `DELETE FROM wallet_auth_nonces
-     WHERE address = $1 AND nonce = $2 AND "expiresAt" > NOW()`,
+    `DELETE FROM wallet_auth_nonces WHERE address = $1 AND nonce = $2 AND "expiresAt" > NOW()`,
     [normalized, record.nonce],
   );
-
   return (consumed.rowCount ?? 0) === 1;
 }
 
-/** Issue an opaque persistent session after a one-time wallet signature. */
+/** Issue an opaque session after a one-time wallet signature. */
 export async function createWalletSession(address: string): Promise<{ token: string; expiresAt: string }> {
   const normalized = address.toLowerCase();
   const token = randomBytes(32).toString("base64url");
-  await database.query(
+  const created = await database.query<{ expires_at: string | Date }>(
     `INSERT INTO wallet_sessions (token_hash, address, expires_at)
-     VALUES ($1, $2, NOW() + INTERVAL '30 days')`,
-    [hashSessionToken(token), normalized],
+     VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 day'))
+     RETURNING expires_at`,
+    [hashSessionToken(token), normalized, SESSION_IDLE_DAYS],
   );
-  const expiry = await database.query<{ expires_at: string }>(
-    "SELECT expires_at FROM wallet_sessions WHERE token_hash = $1",
-    [hashSessionToken(token)],
-  );
-  return { token, expiresAt: expiry.rows[0].expires_at };
+  return { token, expiresAt: new Date(created.rows[0].expires_at).toISOString() };
 }
 
-/** Verify a session against both its token and the currently connected wallet. */
+/**
+ * Verify a session against both its token and the wallet it was issued to. Each use extends the
+ * idle expiry, but never past the session's maximum age.
+ */
 export async function verifyWalletSession(token: string, address: string): Promise<boolean> {
+  if (!token || !address || !isAddress(address)) return false;
+  const result = await database.query(
+    `UPDATE wallet_sessions
+     SET expires_at = LEAST(NOW() + ($3 * INTERVAL '1 day'), created_at + ($4 * INTERVAL '1 day'))
+     WHERE token_hash = $1 AND address = $2 AND expires_at > NOW()
+       AND created_at > NOW() - ($4 * INTERVAL '1 day')
+     RETURNING 1`,
+    [hashSessionToken(token), address.toLowerCase(), SESSION_IDLE_DAYS, SESSION_MAX_AGE_DAYS],
+  );
+  return (result.rowCount ?? 0) === 1;
+}
+
+/**
+ * Logout. Works after expiry: the bearer token proves possession and the address binds the
+ * deletion to the owning wallet. Returns whether a session was removed.
+ */
+export async function revokeWalletSession(token: string, address: string): Promise<boolean> {
   if (!token || !address) return false;
   const result = await database.query(
-    `UPDATE wallet_sessions SET expires_at = NOW() + INTERVAL '30 days'
-     WHERE token_hash = $1 AND address = $2 AND expires_at > NOW()
-     RETURNING 1`,
+    "DELETE FROM wallet_sessions WHERE token_hash = $1 AND address = $2 RETURNING 1",
     [hashSessionToken(token), address.toLowerCase()],
   );
   return (result.rowCount ?? 0) === 1;
 }
 
-export async function revokeWalletSession(token: string, address?: string): Promise<boolean> {
-  if (!token) return false;
-  if (address) {
-    // Logout works after expiry; the bearer token proves possession and the
-    // address binds deletion to the owning wallet. Return whether a row was removed.
-    const result = await database.query(
-      "DELETE FROM wallet_sessions WHERE token_hash = $1 AND LOWER(address) = LOWER($2) RETURNING 1",
-      [hashSessionToken(token), address],
-    );
-    return (result.rowCount ?? 0) === 1;
-  }
-  const result = await database.query(
-    "DELETE FROM wallet_sessions WHERE token_hash = $1 RETURNING 1",
-    [hashSessionToken(token)],
-  );
-  return (result.rowCount ?? 0) === 1;
+/** Shared bearer-token reader for every route that accepts a wallet session. */
+export function bearerToken(header: string | undefined): string {
+  const match = /^Bearer\s+(\S+)\s*$/i.exec(header ?? "");
+  return match?.[1] ?? "";
 }

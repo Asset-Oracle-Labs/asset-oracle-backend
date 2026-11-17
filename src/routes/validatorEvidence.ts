@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { createPublicClient, decodeFunctionData, getAddress, http, isAddress } from "viem";
 import { z } from "zod";
-import { verifyWalletSession } from "../services/walletAuth.js";
+import { bearerToken, verifyWalletSession } from "../services/walletAuth.js";
 import { getHumanValidatorNumber } from "../services/adminAuth.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
@@ -26,8 +26,7 @@ async function isConfiguredNetworkRpc(): Promise<boolean> {
 }
 
 function sessionToken(req: import("express").Request): string {
-  const header = req.header("authorization") ?? "";
-  return header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  return bearerToken(req.header("authorization"));
 }
 
 const addressSchema = z.string().refine(isAddress, "Invalid wallet address");

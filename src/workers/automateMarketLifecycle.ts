@@ -54,6 +54,9 @@ const MAX_MARKETS_PER_RUN = 500;
 const MAX_PAYOUT_BATCHES_PER_RUN = 10;
 const PAYOUT_BATCH_SIZE = 50n;
 const DISPUTE_RESOLUTION_TIMEOUT_SECONDS = 7n * 24n * 60n * 60n;
+// One lock per network: testnet keeps its historical key (42421001), mainnet gets its own, so a
+// testnet run can never block mainnet settlement when both share one database.
+const LIFECYCLE_LOCK_KEY = NETWORK.chainId * 1000 + 1;
 import { buildMarketScanIds, orderMarketIdsFromCursor, nextMarketCursor } from "./marketLifecycleScheduling.js";
 import { findLogInBlockRanges } from "./marketLifecycleLogRecovery.js";
 import {
@@ -191,7 +194,7 @@ async function main(): Promise<void> {
   const lockClient = await database.connect();
   let lockAcquired = false;
   try {
-    const lock = await lockClient.query("SELECT pg_try_advisory_lock($1) AS locked", [42421001]);
+    const lock = await lockClient.query("SELECT pg_try_advisory_lock($1) AS locked", [LIFECYCLE_LOCK_KEY]);
     lockAcquired = Boolean(lock.rows[0]?.locked);
   } catch (error) {
     lockClient.release();
@@ -266,6 +269,22 @@ async function main(): Promise<void> {
     const closedThisRun: ClosedItem[] = [];
     const couldNotThisRun: CouldNotItem[] = [];
     const reminderRows: VoteReminderItem[] = [];
+    // Every on-chain market, read at most once per run and only if a proposal needs reconciling.
+    // Previously each stuck proposal re-read every market, so a few stuck proposals multiplied
+    // the RPC calls of every run.
+    type ScannedMarket = { id: number; question: string; resolutionRules: string; marketType: number; challengePeriod: bigint };
+    let scannedMarkets: ScannedMarket[] | null = null;
+    const scanAllMarkets = async () => {
+      if (scannedMarkets) return scannedMarkets;
+      const count = Number(await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "marketCount" }));
+      const rows: ScannedMarket[] = [];
+      for (let id = 1; id <= count; id++) {
+        const existing = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "getMarket", args: [BigInt(id)] });
+        rows.push({ id, question: existing.question, resolutionRules: existing.resolutionRules, marketType: Number(existing.marketType), challengePeriod: existing.challengePeriod });
+      }
+      scannedMarkets = rows;
+      return rows;
+    };
     for (const proposal of proposals.filter((item) => item.status === "APPROVED" && !item.onchainTxHash && !item.onchainMarketId)) {
       try {
       const closeTime = BigInt(Math.floor(Date.parse(proposal.closesAt) / 1000));
@@ -285,15 +304,12 @@ async function main(): Promise<void> {
       });
       if (attempt && attempt.status !== "FAILED") {
         let recoveredMarketId: bigint | undefined;
-        marketCount = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "marketCount" });
-        const count = Number(marketCount);
-        for (let id = 1; id <= count; id++) {
-          const existing = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "getMarket", args: [BigInt(id)] });
-          if (existing.question === proposal.question && existing.resolutionRules.includes(proposal.id) && Number(existing.marketType) === (proposal.origin === "AUTOMATED" ? 1 : 0)) {
+        for (const existing of await scanAllMarkets()) {
+          if (existing.question === proposal.question && existing.resolutionRules.includes(proposal.id) && existing.marketType === (proposal.origin === "AUTOMATED" ? 1 : 0)) {
             if (existing.challengePeriod !== CHALLENGE_PERIOD_SECONDS && existing.challengePeriod !== LEGACY_CHALLENGE_PERIOD_SECONDS) {
-              throw new Error(`Recovered market ${id} has challenge period ${existing.challengePeriod}; expected exactly ${CHALLENGE_PERIOD_SECONDS}. Manual reconciliation required.`);
+              throw new Error(`Recovered market ${existing.id} has challenge period ${existing.challengePeriod}; expected exactly ${CHALLENGE_PERIOD_SECONDS}. Manual reconciliation required.`);
             }
-            recoveredMarketId = BigInt(id);
+            recoveredMarketId = BigInt(existing.id);
             break;
           }
         }
@@ -593,7 +609,7 @@ async function main(): Promise<void> {
       process.exitCode = 1;
     }
   } finally {
-    await lockClient.query("SELECT pg_advisory_unlock($1)", [42421001]).catch(() => undefined);
+    await lockClient.query("SELECT pg_advisory_unlock($1)", [LIFECYCLE_LOCK_KEY]).catch(() => undefined);
     lockClient.release();
     await database.end();
   }

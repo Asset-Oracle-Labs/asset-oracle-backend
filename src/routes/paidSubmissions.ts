@@ -5,7 +5,7 @@ import { marketProposalSchema } from "../services/marketValidation.js";
 
 import { getPaidSubmissionConfig } from "../services/paidSubmissionConfig.js";
 import { getPaymentConfirmations } from "../config/network.js";
-import { isMarketCreatorWallet } from "../services/adminAuth.js";
+import { isAdminWallet, isMarketCreatorWallet } from "../services/adminAuth.js";
 import { createPaidSubmissionIntent, getPaidSubmissionPaymentContext } from "../services/paidSubmissionIntentStore.js";
 import { getActiveSubmissionQuote } from "../services/submissionQuoteStore.js";
 import { verifyEscrowSubmissionPayment } from "../services/verifyEscrowSubmissionPayment.js";
@@ -13,34 +13,12 @@ import { verifyPaidProposalEscrowConfig } from "../services/verifyPaidProposalEs
 import {
   recordConfirmedSubmissionPayment,
 } from "../services/paidSubmissionStore.js";
-import { isAdminWallet } from "../services/adminAuth.js";
-import { verifyWalletSession, verifyWalletSignature } from "../services/walletAuth.js";
+import { bearerToken, verifyWalletSession } from "../services/walletAuth.js";
 
 
 const router = Router();
 function sessionToken(req: import("express").Request): string {
-  const header = req.header("authorization") ?? "";
-  return /^Bearer\s+/i.test(header) ? header.replace(/^Bearer\s+/i, "").trim() : "";
-}
-
-const walletAuthSchema = z.object({
-  address: z.string().refine(isAddress, "Invalid wallet address"),
-  message: z.string().min(1),
-  signature: z.string().regex(/^0x[0-9a-fA-F]+$/),
-});
-
-async function authenticatePaidSubmissionWallet(
-  req: import("express").Request,
-  address: string,
-  walletAuth?: z.infer<typeof walletAuthSchema>,
-): Promise<"session" | "signature" | "invalid"> {
-  if (await verifyWalletSession(sessionToken(req), address)) return "session";
-  if (!walletAuth || walletAuth.address.toLowerCase() !== address.toLowerCase()) return "invalid";
-  return await verifyWalletSignature(
-    address,
-    walletAuth.signature as `0x${string}`,
-    walletAuth.message,
-  ) ? "signature" : "invalid";
+  return bearerToken(req.header("authorization"));
 }
 
 router.post("/intent", async (req, res, next) => {
@@ -48,24 +26,13 @@ router.post("/intent", async (req, res, next) => {
     const parsed = z.object({
       proposal: marketProposalSchema,
       quoteId: z.string().uuid(),
-      address: z.string().refine(isAddress, "Invalid wallet address").optional(),
-      walletAuth: walletAuthSchema.optional(),
-    }).refine((value) => Boolean(value.address || value.walletAuth)).safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: "A valid proposal, quote ID, and wallet authentication are required." });
+      address: z.string().refine(isAddress, "Invalid wallet address"),
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "A valid proposal, quote ID, and wallet address are required." });
 
-    const { proposal, quoteId, walletAuth } = parsed.data;
-    const address = parsed.data.address ?? walletAuth?.address;
-    if (!address) return res.status(400).json({ error: "A valid wallet address is required." });
-    if (walletAuth && walletAuth.address.toLowerCase() !== address.toLowerCase()) {
-      return res.status(400).json({ error: "Wallet address does not match the signed authentication." });
-    }
-    const authentication = await authenticatePaidSubmissionWallet(req, address, walletAuth);
-    if (authentication === "invalid") {
-      return res.status(401).json({
-        error: walletAuth
-          ? "Wallet verification failed. Request a new nonce and sign again."
-          : "Wallet session expired. Verify your wallet again.",
-      });
+    const { proposal, quoteId, address } = parsed.data;
+    if (!await verifyWalletSession(sessionToken(req), address)) {
+      return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
     }
     if (isMarketCreatorWallet(address) || isAdminWallet(address)) {
       return res.status(403).json({ error: "Market makers submit proposals for free and cannot create paid submission intents." });
@@ -113,24 +80,13 @@ router.post("/verify-payment", async (req, res, next) => {
     const parsed = z.object({
       submissionId: z.string().uuid(),
       transactionHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
-      address: z.string().refine(isAddress, "Invalid wallet address").optional(),
-      walletAuth: walletAuthSchema.optional(),
-    }).refine((value) => Boolean(value.address || value.walletAuth)).safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: "A valid submission ID, transaction hash, and wallet authentication are required." });
+      address: z.string().refine(isAddress, "Invalid wallet address"),
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "A valid submission ID, transaction hash, and wallet address are required." });
 
-    const { submissionId, transactionHash, walletAuth } = parsed.data;
-    const address = parsed.data.address ?? walletAuth?.address;
-    if (!address) return res.status(400).json({ error: "A valid wallet address is required." });
-    if (walletAuth && walletAuth.address.toLowerCase() !== address.toLowerCase()) {
-      return res.status(400).json({ error: "Wallet address does not match the signed authentication." });
-    }
-    const authentication = await authenticatePaidSubmissionWallet(req, address, walletAuth);
-    if (authentication === "invalid") {
-      return res.status(401).json({
-        error: walletAuth
-          ? "Wallet verification failed. Request a new nonce and sign again."
-          : "Wallet session expired. Verify your wallet again.",
-      });
+    const { submissionId, transactionHash, address } = parsed.data;
+    if (!await verifyWalletSession(sessionToken(req), address)) {
+      return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
     }
     if (isMarketCreatorWallet(address) || isAdminWallet(address)) {
       return res.status(403).json({ error: "Market makers do not pay proposal fees." });

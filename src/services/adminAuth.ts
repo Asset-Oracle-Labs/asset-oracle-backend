@@ -1,5 +1,4 @@
 import { getAddress, isAddress } from "viem";
-import { verifyWalletSignature } from "./walletAuth.js";
 import { HUMAN_VALIDATOR_ADDRESSES } from "../config/assetOracle.js";
 
 export type WalletRole = "OWNER" | "VALIDATOR_2" | "VALIDATOR_3" | "MARKET_CREATOR" | "USER";
@@ -78,16 +77,4 @@ export function getWalletRoleDetails(address: string) {
       validatorNumber,
     },
   };
-}
-
-export async function verifyAdminWallet(
-  address: string,
-  signature: `0x${string}`,
-  message: string,
-): Promise<boolean> {
-  if (!isAdminWallet(address)) {
-    return false;
-  }
-
-  return verifyWalletSignature(address, signature, message);
 }

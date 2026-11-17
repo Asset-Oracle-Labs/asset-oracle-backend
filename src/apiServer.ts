@@ -10,7 +10,7 @@ import { errorHandler } from "./middleware/errorHandler.js";
 import { requireApiKey } from "./middleware/apiKeyAuth.js";
 import { initializeMarketStore, listPublishedMarkets, getPublishedMarketByOnchainId } from "./services/marketStore.js";
 import { initializeMarketResolutionVerificationStore } from "./services/marketResolutionVerification.js";
-import { initializeWalletAuth, createWalletNonce, createWalletSession, verifyWalletSession, verifyWalletSignature, revokeWalletSession } from "./services/walletAuth.js";
+import { bearerToken, initializeWalletAuth, createWalletNonce, createWalletSession, verifyWalletSession, verifyWalletSignature, revokeWalletSession } from "./services/walletAuth.js";
 import { FREE_PLAN, createApiKey, initializeApiKeyStore, listApiKeys, revokeApiKey } from "./services/apiKeys.js";
 
 /**
@@ -51,8 +51,8 @@ app.post("/keys/nonce", keyAuth, async (req, res, next) => {
   try {
     const r = z.object({ address: addr }).safeParse(req.body);
     if (!r.success) return res.status(400).json({ error: "A valid wallet address is required" });
-    const nonce = await createWalletNonce(r.data.address);
-    return res.json({ nonce, message: `Asset Oracle wallet verification\nAddress: ${r.data.address}\nNonce: ${nonce}` });
+    const { nonce, message } = await createWalletNonce(r.data.address, req.header("origin"));
+    return res.json({ nonce, message });
   } catch (e) { return next(e); }
 });
 
@@ -70,7 +70,7 @@ app.post("/keys/session", keyAuth, async (req, res, next) => {
 
 const walletSession: express.RequestHandler = async (req, res, next) => {
   try {
-    const token = (req.header("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
+    const token = bearerToken(req.header("authorization"));
     const address = (req.header("x-wallet-address") ?? "").trim();
     if (!isAddress(address) || !await verifyWalletSession(token, address)) {
       return res.status(401).json({ error: "Sign in with your wallet first." });
@@ -83,11 +83,11 @@ const walletSession: express.RequestHandler = async (req, res, next) => {
 app.post("/keys/session/revoke", keyAuth, async (req, res, next) => {
   try {
     const address = String(req.header("x-wallet-address") ?? "").trim();
-    const token = (req.header("authorization") ?? "").toLowerCase().startsWith("bearer ") ? (req.header("authorization") ?? "").slice(7).trim() : "";
+    const token = bearerToken(req.header("authorization"));
     if (!isAddress(address) || !token || !await verifyWalletSession(token, address)) {
       return res.status(401).json({ error: "Wallet session is not valid." });
     }
-    await revokeWalletSession(token);
+    await revokeWalletSession(token, address);
     return res.json({ revoked: true });
   } catch (e) { return next(e); }
 });

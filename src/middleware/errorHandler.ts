@@ -1,4 +1,5 @@
 import type { ErrorRequestHandler } from "express";
+import { NETWORK } from "../config/network.js";
 
 export const errorHandler: ErrorRequestHandler = (
   error,
@@ -22,7 +23,7 @@ export const errorHandler: ErrorRequestHandler = (
   // failure, not an application crash. Never mark the refund verified here.
   if (receiptUnavailable) {
     res.status(502).json({
-      error: "The configured Asset Chain Testnet RPC could not find this transaction or its receipt. The refund has NOT been recorded as verified. Check the transaction on the testnet explorer and retry when the RPC can retrieve it.",
+      error: `The configured ${NETWORK.label} RPC could not find this transaction or its receipt yet. Nothing was recorded as verified. Check the transaction on the explorer and retry once it is confirmed.`,
       code: "REFUND_TRANSACTION_NOT_FOUND",
     });
     return;

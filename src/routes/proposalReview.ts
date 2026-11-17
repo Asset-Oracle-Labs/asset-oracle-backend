@@ -3,7 +3,7 @@ import { isAddress } from "viem";
 import { z } from "zod";
 import { createRateLimiter } from "../middleware/rateLimit.js";
 import { isAdminWallet, isMarketCreatorWallet } from "../services/adminAuth.js";
-import { verifyWalletSession } from "../services/walletAuth.js";
+import { bearerToken, verifyWalletSession } from "../services/walletAuth.js";
 import { marketProposalSchema } from "../services/marketValidation.js";
 import {
   getMarketProposal,
@@ -31,8 +31,7 @@ const idSchema = z.string().uuid();
 const noteSchema = z.string().trim().min(MIN_REVIEW_NOTE_LENGTH).max(MAX_REVIEW_NOTE_LENGTH);
 
 function sessionToken(req: Request): string {
-  const header = req.header("authorization") ?? "";
-  return header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  return bearerToken(req.header("authorization"));
 }
 
 async function authorizeSession(req: Request, res: Response, address: string): Promise<boolean> {

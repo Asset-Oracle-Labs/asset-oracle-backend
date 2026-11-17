@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { NETWORK } from "../config/network.js";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { database } from "../config/database.js";
@@ -7,7 +8,8 @@ import { generateNextMarketCandidate } from "../services/marketProposalGenerator
 
 // Must be unique per worker: evidence = 4242182, resolution verification = 4242183,
 // lifecycle = 42421001. Sharing an ID makes one worker silently skip its run.
-const LOCK_ID = 4242184;
+// Testnet keeps its historical lock number; mainnet gets its own so the two never block each other on a shared database.
+const LOCK_ID = NETWORK.name === "testnet" ? 4242184 : 4242184 + 100_000;
 
 // The approved templates live in the repository (they hold market wording only, no credentials).
 // When this file exists it is the source of truth and replaces the MARKET_GENERATION_TEMPLATES_JSON secret.
