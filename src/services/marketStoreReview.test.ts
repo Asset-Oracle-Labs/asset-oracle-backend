@@ -7,6 +7,7 @@ const {
   closeExpiredChangeRequest,
   listExpiredChangeRequests,
   listPublishedMarkets,
+  getPublishedMarketByOnchainId,
   requestProposalChanges,
   resubmitProposalAfterChanges,
   setProposalReviewNote,
@@ -109,4 +110,30 @@ test("public listings never carry the reviewer's private note", async () => {
   const [market] = await listPublishedMarkets();
   assert.equal("reviewNote" in market, false);
   assert.equal("changesRequestedAt" in market, false);
+});
+
+
+test("published market listing applies SQL category filtering and a bounded row limit", async () => {
+  let sql = "";
+  let values: unknown[] = [];
+  db.query = async (statement, params) => { sql = statement; values = params ?? []; return { rows: [baseRow] }; };
+  const result = await listPublishedMarkets({ limit: 100, category: "Digital Assets" });
+  assert.match(sql, /visibility = 'PUBLIC'/);
+  assert.match(sql, /LOWER\(category\)/);
+  assert.match(sql, /LIMIT \$2/);
+  assert.deepEqual(values, ["digital assets", 100]);
+  assert.equal(result.length, 1);
+  assert.equal("reviewNote" in result[0], false);
+});
+
+test("published market detail lookup is constrained to one public on-chain market", async () => {
+  let sql = "";
+  let values: unknown[] = [];
+  db.query = async (statement, params) => { sql = statement; values = params ?? []; return { rows: [{ ...baseRow, status: "APPROVED", visibility: "PUBLIC", onchain_market_id: "1", onchain_tx_hash: "0x" + "a".repeat(64), onchain_manager_address: "0x" + "b".repeat(40) }] }; };
+  const result = await getPublishedMarketByOnchainId("1");
+  assert.match(sql, /onchain_market_id = \$1/);
+  assert.match(sql, /visibility = 'PUBLIC'/);
+  assert.match(sql, /LIMIT 1/);
+  assert.deepEqual(values, ["1"]);
+  assert.equal(result?.onchainMarketId, "1");
 });
