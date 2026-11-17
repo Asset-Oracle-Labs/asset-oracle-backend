@@ -38,32 +38,16 @@ export async function initializeWalletAuth(): Promise<void> {
   `);
 
   // Upgrade databases created with the previous address-only primary key.
-  // The transaction-scoped advisory lock prevents the production and testnet
-  // services from racing this idempotent migration if they share a database.
+  // Keep the lock and DDL in one transaction so simultaneous service startups
+  // cannot race if production and testnet share the same database.
   await database.query(`
-    DO $
-    DECLARE
-      current_pk_name TEXT;
-      current_pk_definition TEXT;
-    BEGIN
-      PERFORM pg_advisory_xact_lock(hashtext('asset_oracle_wallet_auth_nonces_pk_migration'));
-
-      SELECT constraint_row.conname, pg_get_constraintdef(constraint_row.oid)
-      INTO current_pk_name, current_pk_definition
-      FROM pg_constraint AS constraint_row
-      WHERE constraint_row.conrelid = 'wallet_auth_nonces'::regclass
-        AND constraint_row.contype = 'p';
-
-      IF current_pk_definition IS DISTINCT FROM 'PRIMARY KEY (address, nonce)' THEN
-        IF current_pk_name IS NOT NULL THEN
-          EXECUTE format('ALTER TABLE wallet_auth_nonces DROP CONSTRAINT %I', current_pk_name);
-        END IF;
-
-        ALTER TABLE wallet_auth_nonces
-          ADD CONSTRAINT wallet_auth_nonces_pkey PRIMARY KEY (address, nonce);
-      END IF;
-    END
-    $;
+    BEGIN;
+    SELECT pg_advisory_xact_lock(hashtext('asset_oracle_wallet_auth_nonces_pk_migration'));
+    ALTER TABLE wallet_auth_nonces
+      DROP CONSTRAINT IF EXISTS wallet_auth_nonces_pkey;
+    ALTER TABLE wallet_auth_nonces
+      ADD CONSTRAINT wallet_auth_nonces_pkey PRIMARY KEY (address, nonce);
+    COMMIT;
   `);
 }
 
