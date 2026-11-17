@@ -48,7 +48,10 @@ app.get("/v1", (_req, res) => res.json({
 const keyAuthLocal = createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many key requests. Wait a minute and try again." });
 // Also shared across instances through the database, because key and session routes are sensitive.
 const keyAuthShared = createSharedRateLimiter({ name: "developer-keys", windowMs: 60_000, max: 30, message: "Too many key requests. Wait a minute and try again.", db: database });
-const keyAuth: express.RequestHandler[] = [keyAuthLocal, keyAuthShared];
+// One handler (not an array) so Express keeps inferring the route handlers' types.
+const keyAuth: express.RequestHandler = (req, res, next) => {
+  void keyAuthLocal(req, res, (error?: unknown) => (error ? next(error) : keyAuthShared(req, res, next)));
+};
 const addr = z.string().refine(isAddress, "Invalid wallet address");
 
 app.post("/keys/nonce", keyAuth, async (req, res, next) => {
