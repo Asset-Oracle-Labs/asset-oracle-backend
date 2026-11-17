@@ -387,9 +387,6 @@ marketsRouter.post("/paid-submissions/quote", async (req, res, next) => {
       rateSource: quote.rateSource,
     });
   } catch (error) {
-    if (error instanceof Error && error.message.includes("cNGN/NGN-per-USD")) {
-      return res.status(503).json({ error: "cNGN quotes are temporarily unavailable until the trusted rate source is configured." });
-    }
     return next(error);
   }
 });
