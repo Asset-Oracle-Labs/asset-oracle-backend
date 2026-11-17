@@ -2,7 +2,7 @@ import { database } from "../config/database.js";
 import { awardLeaderboardPoints } from "./pointsStore.js";
 
 export type SubmissionNetwork = "MAINNET" | "TESTNET";
-export type SubmissionToken = "USDC" | "USDT" | "cNGN";
+export type SubmissionToken = "USDC" | "USDT";
 export type PaidSubmissionStatus =
   | "AWAITING_PAYMENT"
   | "PAID_PENDING_REVIEW"
@@ -56,7 +56,7 @@ export async function initializePaidSubmissionStore(): Promise<void> {
       proposal_id UUID NOT NULL UNIQUE REFERENCES market_proposals(id),
       wallet_address TEXT NOT NULL,
       network TEXT NOT NULL CHECK (network IN ('MAINNET', 'TESTNET')),
-      token TEXT NOT NULL CHECK (token IN ('USDC', 'USDT', 'cNGN')),
+      token TEXT NOT NULL CHECK (token IN ('USDC', 'USDT')),
       amount_atomic NUMERIC(78, 0) NOT NULL CHECK (amount_atomic > 0),
       status TEXT NOT NULL CHECK (status IN (
         'AWAITING_PAYMENT', 'PAID_PENDING_REVIEW', 'APPROVED',
