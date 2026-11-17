@@ -55,7 +55,7 @@ The same code runs as two separate deployments, each with its own database and e
 | Explorer | `https://scan-testnet.assetchain.org` | `https://scan.assetchain.org` |
 | Fee token | USDC `0xc33741fddEBeA854d265db6F9707900Efb0211a2` (6 decimals) | USDT `0x26E490d30e73c36800788DC6d6315946C4BbEa24` (decimals read on-chain at startup) |
 | Proposal fee | 10 USDC | 10 USDT |
-| CORS | `testnet.assetoracleapp.xyz`, `asset-oracle-bzmn.onrender.com` and the other current origins | `assetoracleapp.xyz`, `www.assetoracleapp.xyz` |
+| CORS | `testnet.assetoracleapp.xyz` only | `assetoracleapp.xyz`, `www.assetoracleapp.xyz` |
 
 Network-specific secrets use a `TESTNET` / `MAINNET` prefix, so a mainnet service can never pick up testnet addresses:
 

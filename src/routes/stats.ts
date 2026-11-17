@@ -30,6 +30,35 @@ const WALLET_ACCOUNT_ABI = [
   { type: "function", name: "stablecoins", stateMutability: "view", inputs: [{ name: "", type: "uint8" }], outputs: [{ name: "token", type: "address" }, { name: "decimals", type: "uint8" }, { name: "enabled", type: "bool" }] }
 ] as const;
 
+/**
+ * Market ids this wallet staked in, from the on-chain event index, or null when the index is
+ * off, behind, or unreadable (the caller then reads every market, as before).
+ */
+async function indexedStakedMarketIds(
+  client: { getBlockNumber: () => Promise<bigint> },
+  manager: string,
+  wallet: string,
+): Promise<number[] | null> {
+  if (process.env.ONCHAIN_STATS_INDEXER_ENABLED !== "true") return null;
+  try {
+    const managers = normalizeManagerAddresses(manager, []);
+    const database = (await import("../config/database.js")).database;
+    const cursors = await database.query<{ manager_address: string; last_scanned_block: string; updated_at: Date }>(
+      "SELECT manager_address, last_scanned_block::text, updated_at FROM onchain_stats_cursors WHERE chain_id = $1 AND manager_address = ANY($2::text[])",
+      [EXPECTED_CHAIN_ID, managers],
+    );
+    if (getWalletIndexerStatus(managers, cursors.rows, await client.getBlockNumber(), Date.now()) !== "VERIFIED_ONCHAIN_EVENT_INDEX") return null;
+    const result = await database.query<{ market_id: string }>(
+      `SELECT DISTINCT market_id::text AS market_id FROM onchain_stats_events
+       WHERE chain_id = $1 AND manager_address = $2 AND wallet_address = $3 AND event_name = 'Staked'`,
+      [EXPECTED_CHAIN_ID, manager.toLowerCase(), wallet],
+    );
+    return result.rows.map((row) => Number(row.market_id)).filter((id) => Number.isSafeInteger(id)).sort((a, b) => a - b);
+  } catch {
+    return null;
+  }
+}
+
 statsRouter.get("/wallet/:address", async (req, res) => {
   const address = req.params.address;
   if (!isAddress(address)) return res.status(400).json({ error: "A valid wallet address is required." });
@@ -81,9 +110,15 @@ statsRouter.get("/wallet/:address", async (req, res) => {
     const positions: Array<Record<string, unknown>> = [];
     const claimable: Array<Record<string, unknown>> = [];
     const wallet = address.toLowerCase();
+    // When the event indexer is on and caught up, read only the markets this wallet staked in
+    // (from its Staked events) instead of every market on the manager.
+    const stakedMarketIds = await indexedStakedMarketIds(client, manager, wallet);
     for (const [managerAddress, marketCount] of managerCounts) {
-      for (let start = 1; start <= marketCount; start += 10) {
-        const ids = Array.from({ length: Math.min(10, marketCount - start + 1) }, (_, index) => start + index);
+      const marketIds = stakedMarketIds && managerAddress === manager.toLowerCase()
+        ? stakedMarketIds.filter((id) => id >= 1 && id <= marketCount)
+        : Array.from({ length: marketCount }, (_, index) => index + 1);
+      for (let start = 0; start < marketIds.length; start += 10) {
+        const ids = marketIds.slice(start, start + 10);
         const batch = await Promise.all(ids.map(async (id) => {
           try {
             const contractAddress = managerAddress as `0x${string}`;
