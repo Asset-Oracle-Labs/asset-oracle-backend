@@ -3,7 +3,6 @@ import { verifyMessage } from "viem";
 import { database } from "../config/database.js";
 
 const NONCE_TTL_MINUTES = 5;
-const SESSION_TTL_HOURS = 12;
 
 function hashSessionToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -14,10 +13,15 @@ export async function initializeWalletAuth(): Promise<void> {
     CREATE TABLE IF NOT EXISTS wallet_sessions (
       token_hash TEXT PRIMARY KEY,
       address TEXT NOT NULL,
-      expires_at TIMESTAMPTZ NOT NULL,
+      expires_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+
+  // Wallet sessions are persistent until explicitly revoked. Migrate existing 12-hour
+  // sessions so users are not forced to sign again after this deployment.
+  await database.query("ALTER TABLE wallet_sessions ALTER COLUMN expires_at DROP NOT NULL");
+  await database.query("UPDATE wallet_sessions SET expires_at = NULL WHERE expires_at IS NOT NULL");
 
   await database.query(`
     CREATE INDEX IF NOT EXISTS wallet_sessions_address_idx ON wallet_sessions (address)
@@ -109,17 +113,16 @@ export async function verifyWalletSignature(
   return (consumed.rowCount ?? 0) === 1;
 }
 
-/** Issue an opaque, short-lived session after a one-time wallet signature. */
-export async function createWalletSession(address: string): Promise<{ token: string; expiresAt: string }> {
+/** Issue an opaque persistent session after a one-time wallet signature. */
+export async function createWalletSession(address: string): Promise<{ token: string; expiresAt: null }> {
   const normalized = address.toLowerCase();
   const token = randomBytes(32).toString("base64url");
-  const result = await database.query<{ expires_at: string }>(
+  await database.query(
     `INSERT INTO wallet_sessions (token_hash, address, expires_at)
-     VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 hour'))
-     RETURNING expires_at`,
-    [hashSessionToken(token), normalized, SESSION_TTL_HOURS],
+     VALUES ($1, $2, NULL)`,
+    [hashSessionToken(token), normalized],
   );
-  return { token, expiresAt: new Date(result.rows[0].expires_at).toISOString() };
+  return { token, expiresAt: null };
 }
 
 /** Verify a session against both its token and the currently connected wallet. */
@@ -127,7 +130,7 @@ export async function verifyWalletSession(token: string, address: string): Promi
   if (!token || !address) return false;
   const result = await database.query(
     `SELECT 1 FROM wallet_sessions
-     WHERE token_hash = $1 AND address = $2 AND expires_at > NOW()`,
+     WHERE token_hash = $1 AND address = $2 AND (expires_at IS NULL OR expires_at > NOW())`,
     [hashSessionToken(token), address.toLowerCase()],
   );
   return (result.rowCount ?? 0) === 1;
