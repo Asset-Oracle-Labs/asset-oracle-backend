@@ -116,7 +116,8 @@ export async function verifyWalletSignature(
 
 /** Issue an opaque persistent session after a one-time wallet signature. */
 export const WALLET_SESSION_COOKIE = "asset_oracle_session";
-export const WALLET_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+// Keep the browser cookie available; the database enforces a rolling 30-day inactivity limit.
+export const WALLET_SESSION_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 
 export function readWalletSessionCookie(cookieHeader: string | undefined): string {
   if (!cookieHeader) return "";
