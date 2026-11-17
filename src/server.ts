@@ -5,6 +5,7 @@ import helmet from "helmet";
 import healthRouter from "./routes/health.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { createRateLimiter } from "./middleware/rateLimit.js";
+import { createSharedRateLimiter } from "./middleware/sharedRateLimit.js";
 import { createPublicMarketsCache } from "./middleware/publicMarketsCache.js";
 import { ownerOnlyActionGuard } from "./middleware/ownerOnlyActions.js";
 import marketsRouter from "./routes/markets.js";
@@ -69,6 +70,10 @@ app.use("/api", createRateLimiter({ windowMs: 60_000, max: 300 }));
 app.use("/api/markets/auth", createRateLimiter({ windowMs: 60_000, max: 40, message: "Too many wallet verification attempts. Wait a minute and try again." }));
 app.use("/api/markets/proposals", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many proposal requests. Wait a minute and try again." }));
 app.use("/api/markets/paid-submissions", createRateLimiter({ windowMs: 60_000, max: 20, message: "Too many payment requests. Wait a minute and try again." }));
+// Sensitive routes also get a limit shared by every instance (kept in the database), so running
+// more than one server never multiplies what one visitor may send. Only these routes pay for it.
+app.use("/api/markets/auth", createSharedRateLimiter({ name: "wallet-auth", windowMs: 60_000, max: 40, message: "Too many wallet verification attempts. Wait a minute and try again.", db: database }));
+app.use("/api/markets/paid-submissions", createSharedRateLimiter({ name: "paid-submissions", windowMs: 60_000, max: 20, message: "Too many payment requests. Wait a minute and try again.", db: database }));
 app.use("/api/referrals", createRateLimiter({ windowMs: 60_000, max: 40, message: "Too many referral requests. Wait a minute and try again." }));
 app.use("/api/validator-evidence", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many requests. Wait a minute and try again." }));
 
