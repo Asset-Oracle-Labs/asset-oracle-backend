@@ -55,8 +55,9 @@ test("concurrent wallet nonces coexist and are consumed independently", async ()
   assert.notEqual(firstNonce, secondNonce);
   assert.equal(records.size, 2);
 
-  const firstMessage = `Asset Oracle wallet verification\\nAddress: ${account.address}\\nNonce: ${firstNonce}`;
-  const secondMessage = `Asset Oracle wallet verification\\nAddress: ${account.address}\\nNonce: ${secondNonce}`;
+  const newline = String.fromCharCode(10);
+  const firstMessage = ["Asset Oracle wallet verification", `Address: ${account.address}`, `Nonce: ${firstNonce}`].join(newline);
+  const secondMessage = ["Asset Oracle wallet verification", `Address: ${account.address}`, `Nonce: ${secondNonce}`].join(newline);
   const firstSignature = await account.signMessage({ message: firstMessage });
   const secondSignature = await account.signMessage({ message: secondMessage });
 
