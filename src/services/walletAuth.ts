@@ -30,9 +30,10 @@ export async function initializeWalletAuth(): Promise<void> {
 
   await database.query(`
     CREATE TABLE IF NOT EXISTS wallet_auth_nonces (
-      address TEXT PRIMARY KEY,
+      address TEXT NOT NULL,
       nonce TEXT NOT NULL,
-      "expiresAt" TIMESTAMPTZ NOT NULL
+      "expiresAt" TIMESTAMPTZ NOT NULL,
+      PRIMARY KEY (address, nonce)
     )
   `);
 }
@@ -44,12 +45,13 @@ export async function createWalletNonce(
   const nonce = randomBytes(32).toString("hex");
 
   await database.query(
+    `DELETE FROM wallet_auth_nonces
+     WHERE address = $1 AND "expiresAt" <= NOW()`,
+    [normalized],
+  );
+  await database.query(
     `INSERT INTO wallet_auth_nonces (address, nonce, "expiresAt")
-     VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 minute'))
-     ON CONFLICT (address)
-     DO UPDATE SET
-       nonce = EXCLUDED.nonce,
-       "expiresAt" = EXCLUDED."expiresAt"`,
+     VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 minute'))`,
     [normalized, nonce, NONCE_TTL_MINUTES],
   );
 
@@ -63,30 +65,30 @@ export async function verifyWalletSignature(
 ): Promise<boolean> {
   const normalized = address.toLowerCase();
 
+  const messagePrefix = `Asset Oracle wallet verification\nAddress: ${address}\nNonce: `;
+  if (!message.startsWith(messagePrefix)) return false;
+  const nonce = message.slice(messagePrefix.length);
+  if (!/^[0-9a-f]{64}$/.test(nonce)) return false;
+
   const result = await database.query<{
     nonce: string;
     expiresAt: string | Date;
   }>(
     `SELECT nonce, "expiresAt"
      FROM wallet_auth_nonces
-     WHERE address = $1`,
-    [normalized],
+     WHERE address = $1 AND nonce = $2`,
+    [normalized, nonce],
   );
 
   const record = result.rows[0];
-
-  if (!record || new Date(record.expiresAt).getTime() <= Date.now()) {
-    return false;
-  }
+  if (!record || new Date(record.expiresAt).getTime() <= Date.now()) return false;
 
   const expectedMessage =
     `Asset Oracle wallet verification\n` +
     `Address: ${address}\n` +
     `Nonce: ${record.nonce}`;
 
-  if (message !== expectedMessage) {
-    return false;
-  }
+  if (message !== expectedMessage) return false;
 
   let valid = false;
 
@@ -107,7 +109,7 @@ export async function verifyWalletSignature(
   // Consume only the nonce that was actually verified.
   const consumed = await database.query(
     `DELETE FROM wallet_auth_nonces
-     WHERE address = $1 AND nonce = $2`,
+     WHERE address = $1 AND nonce = $2 AND "expiresAt" > NOW()`,
     [normalized, record.nonce],
   );
 
