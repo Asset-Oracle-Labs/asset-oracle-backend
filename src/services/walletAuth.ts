@@ -20,8 +20,9 @@ export async function initializeWalletAuth(): Promise<void> {
 
   // Wallet sessions are persistent until explicitly revoked. Migrate existing 12-hour
   // sessions so users are not forced to sign again after this deployment.
-  await database.query("ALTER TABLE wallet_sessions ALTER COLUMN expires_at DROP NOT NULL");
-  await database.query("UPDATE wallet_sessions SET expires_at = NULL WHERE expires_at IS NOT NULL");
+  await database.query("UPDATE wallet_sessions SET expires_at = NOW() + INTERVAL '30 days' WHERE expires_at IS NULL");
+  await database.query("ALTER TABLE wallet_sessions ALTER COLUMN expires_at SET DEFAULT (NOW() + INTERVAL '30 days')");
+  await database.query("ALTER TABLE wallet_sessions ALTER COLUMN expires_at SET NOT NULL");
 
   await database.query(`
     CREATE INDEX IF NOT EXISTS wallet_sessions_address_idx ON wallet_sessions (address)
@@ -114,23 +115,28 @@ export async function verifyWalletSignature(
 }
 
 /** Issue an opaque persistent session after a one-time wallet signature. */
-export async function createWalletSession(address: string): Promise<{ token: string; expiresAt: null }> {
+export async function createWalletSession(address: string): Promise<{ token: string; expiresAt: string }> {
   const normalized = address.toLowerCase();
   const token = randomBytes(32).toString("base64url");
   await database.query(
     `INSERT INTO wallet_sessions (token_hash, address, expires_at)
-     VALUES ($1, $2, NULL)`,
+     VALUES ($1, $2, NOW() + INTERVAL '30 days')`,
     [hashSessionToken(token), normalized],
   );
-  return { token, expiresAt: null };
+  const expiry = await database.query<{ expires_at: string }>(
+    "SELECT expires_at FROM wallet_sessions WHERE token_hash = $1",
+    [hashSessionToken(token)],
+  );
+  return { token, expiresAt: expiry.rows[0].expires_at };
 }
 
 /** Verify a session against both its token and the currently connected wallet. */
 export async function verifyWalletSession(token: string, address: string): Promise<boolean> {
   if (!token || !address) return false;
   const result = await database.query(
-    `SELECT 1 FROM wallet_sessions
-     WHERE token_hash = $1 AND address = $2 AND (expires_at IS NULL OR expires_at > NOW())`,
+    `UPDATE wallet_sessions SET expires_at = NOW() + INTERVAL '30 days'
+     WHERE token_hash = $1 AND address = $2 AND expires_at > NOW()
+     RETURNING 1`,
     [hashSessionToken(token), address.toLowerCase()],
   );
   return (result.rowCount ?? 0) === 1;
