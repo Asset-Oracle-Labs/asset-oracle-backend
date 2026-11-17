@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
+import { time } from "@nomicfoundation/hardhat-network-helpers";
 
 describe("ProposalFeeEscrow", function () {
   async function deployFixture(decimals: number) {
@@ -76,5 +77,30 @@ describe("ProposalFeeEscrow", function () {
     // A contract without decimals(): use the escrow itself as the "token".
     await expect(Escrow.deploy(admin.address, await noDecimals.getAddress(), treasury.address)).to.be.revertedWithCustomError(Escrow, "InvalidToken");
     await expect(Escrow.deploy(ethers.ZeroAddress, await noDecimals.getAddress(), treasury.address)).to.be.revertedWithCustomError(Escrow, "InvalidAddress");
+  });
+
+  it("lets the payer reclaim the fee only after 14 days without a decision", async function () {
+    const f = await deployFixture(6);
+    const id = proposalId("forgotten");
+    await f.escrow.connect(f.payer).submitProposalFee(id);
+    await expect(f.escrow.connect(f.payer).reclaimAfterTimeout(id)).to.be.revertedWithCustomError(f.escrow, "ReviewWindowActive");
+    await time.increase(14 * 24 * 3600);
+    await expect(f.escrow.connect(f.other).reclaimAfterTimeout(id)).to.be.revertedWithCustomError(f.escrow, "NotPayer");
+    const before = await f.token.balanceOf(f.payer.address);
+    await expect(f.escrow.connect(f.payer).reclaimAfterTimeout(id))
+      .to.emit(f.escrow, "ProposalFeeReclaimed").withArgs(id, f.payer.address, f.fee);
+    expect(await f.token.balanceOf(f.payer.address)).to.equal(before + f.fee);
+    expect((await f.escrow.proposalPayments(id)).decision).to.equal(4n); // RECLAIMED
+    await expect(f.escrow.connect(f.payer).reclaimAfterTimeout(id)).to.be.revertedWithCustomError(f.escrow, "ProposalNotPending");
+    await expect(f.escrow.connect(f.reviewer).approveAndRelease(id)).to.be.revertedWithCustomError(f.escrow, "ProposalNotPending");
+  });
+
+  it("does not allow reclaiming a decided fee", async function () {
+    const f = await deployFixture(6);
+    const id = proposalId("decided");
+    await f.escrow.connect(f.payer).submitProposalFee(id);
+    await f.escrow.connect(f.reviewer).approveAndRelease(id);
+    await time.increase(15 * 24 * 3600);
+    await expect(f.escrow.connect(f.payer).reclaimAfterTimeout(id)).to.be.revertedWithCustomError(f.escrow, "ProposalNotPending");
   });
 });
