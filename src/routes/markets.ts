@@ -23,9 +23,6 @@ import {
   verifyWalletSession,
   verifyWalletSignature,
   revokeWalletSession,
-  readWalletSessionCookie,
-  WALLET_SESSION_COOKIE,
-  WALLET_SESSION_TTL_MS,
 } from "../services/walletAuth.js";
 import { verifyPublicationEvidence } from "../services/publicationVerification.js";
 import { createPaidSubmissionQuote } from "../services/paidSubmissionQuote.js";
@@ -81,8 +78,7 @@ marketsRouter.post("/auth/session", async (req, res, next) => {
     const { address, message, signature } = result.data;
     if (!await verifyWalletSignature(address, signature as `0x${string}`, message)) return res.status(401).json({ error: "Wallet verification failed. Request a new nonce and sign again." });
     const session = await createWalletSession(address);
-    res.cookie(WALLET_SESSION_COOKIE, session.token, { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: WALLET_SESSION_TTL_MS });
-    return res.status(201).json({ address, expiresAt: session.expiresAt, role: getWalletRole(address) });
+    return res.status(201).json({ address, token: session.token, expiresAt: session.expiresAt, role: getWalletRole(address) });
   } catch (error) { return next(error); }
 });
 
@@ -90,18 +86,18 @@ marketsRouter.post("/auth/revoke", async (req, res, next) => {
   try {
     const parsed = z.object({ address: z.string().refine(isAddress, "Invalid wallet address") }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "A valid wallet address is required" });
-    const token = readWalletSessionCookie(req.headers.cookie);
+    const token = req.header("authorization")?.replace(/^Bearer\\s+/i, "").trim() ?? "";
     if (!token || !await verifyWalletSession(token, parsed.data.address)) {
       return res.status(401).json({ error: "Wallet session is not valid." });
     }
     await revokeWalletSession(token);
-    res.clearCookie(WALLET_SESSION_COOKIE, { httpOnly: true, secure: true, sameSite: "lax", path: "/" });
     return res.status(200).json({ message: "Wallet session revoked." });
   } catch (error) { return next(error); }
 });
 
 function sessionToken(req: import("express").Request): string {
-  return readWalletSessionCookie(req.headers.cookie);
+  const header = req.header("authorization") ?? "";
+  return header.startsWith("Bearer ") ? header.slice(7).trim() : "";
 }
 
 
