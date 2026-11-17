@@ -19,6 +19,9 @@ import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IER
  *      unchanged because the live Enugu testnet escrow is verified against it.
  *      No owner withdrawal or rescue function: pending fees cannot be swept.
  *      Deploy a new instance for each network.
+ *
+ *      Version 2 (November 2026 audit): if no reviewer decides within REVIEW_TIMEOUT, the payer
+ *      can take the full fee back with `reclaimAfterTimeout`, so a fee can never be stuck.
  */
 contract ProposalFeeEscrow is AccessControl, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -28,12 +31,15 @@ contract ProposalFeeEscrow is AccessControl, ReentrancyGuard {
     uint256 public constant FEE_WHOLE_TOKENS = 10;
     /// @notice Upper bound on supported token decimals.
     uint8 public constant MAX_TOKEN_DECIMALS = 30;
+    /// @notice After this long without a decision, the payer may reclaim the fee.
+    uint64 public constant REVIEW_TIMEOUT = 14 days;
 
     enum Decision {
         NONE,
         PENDING,
         APPROVED,
-        REJECTED
+        REJECTED,
+        RECLAIMED
     }
 
     struct ProposalPayment {
@@ -47,11 +53,14 @@ contract ProposalFeeEscrow is AccessControl, ReentrancyGuard {
     uint256 public immutable PROPOSAL_FEE;
     address public treasury;
     mapping(bytes32 => ProposalPayment) public proposalPayments;
+    /// @notice When each fee was paid. Kept outside ProposalPayment so its getter keeps its shape.
+    mapping(bytes32 => uint64) public paidAt;
 
     event ProposalFeeEscrowed(bytes32 indexed proposalId, address indexed payer, uint256 amount);
     event ProposalFeeReleased(bytes32 indexed proposalId, address indexed payer, address indexed treasury, uint256 amount, address reviewer);
     event ProposalFeeRefunded(bytes32 indexed proposalId, address indexed payer, uint256 amount, address reviewer);
     event ReviewerUpdated(address indexed reviewer, bool enabled);
+    event ProposalFeeReclaimed(bytes32 indexed proposalId, address indexed payer, uint256 amount);
 
     error InvalidAddress();
     error InvalidToken();
@@ -59,6 +68,8 @@ contract ProposalFeeEscrow is AccessControl, ReentrancyGuard {
     error ProposalAlreadyExists();
     error ProposalNotPending();
     error ExactTransferRequired();
+    error NotPayer();
+    error ReviewWindowActive();
 
     constructor(address initialAdmin, address token_, address treasury_) {
         if (initialAdmin == address(0) || treasury_ == address(0)) revert InvalidAddress();
@@ -108,6 +119,7 @@ contract ProposalFeeEscrow is AccessControl, ReentrancyGuard {
             payer: msg.sender,
             decision: Decision.PENDING
         });
+        paidAt[proposalId] = uint64(block.timestamp);
         emit ProposalFeeEscrowed(proposalId, msg.sender, PROPOSAL_FEE);
     }
 
@@ -138,5 +150,20 @@ contract ProposalFeeEscrow is AccessControl, ReentrancyGuard {
         if (token.balanceOf(payer) - beforeBalance != PROPOSAL_FEE) revert ExactTransferRequired();
 
         emit ProposalFeeRefunded(proposalId, payer, PROPOSAL_FEE, msg.sender);
+    }
+
+    /// @notice The payer takes the full fee back when no reviewer decided within REVIEW_TIMEOUT.
+    function reclaimAfterTimeout(bytes32 proposalId) external nonReentrant {
+        ProposalPayment storage payment = proposalPayments[proposalId];
+        if (payment.decision != Decision.PENDING) revert ProposalNotPending();
+        if (msg.sender != payment.payer) revert NotPayer();
+        if (block.timestamp < uint256(paidAt[proposalId]) + REVIEW_TIMEOUT) revert ReviewWindowActive();
+
+        payment.decision = Decision.RECLAIMED;
+        uint256 beforeBalance = token.balanceOf(msg.sender);
+        token.safeTransfer(msg.sender, PROPOSAL_FEE);
+        if (token.balanceOf(msg.sender) - beforeBalance != PROPOSAL_FEE) revert ExactTransferRequired();
+
+        emit ProposalFeeReclaimed(proposalId, msg.sender, PROPOSAL_FEE);
     }
 }
