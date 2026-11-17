@@ -20,8 +20,9 @@ export async function initializeWalletAuth(): Promise<void> {
 
   // Wallet sessions are persistent until explicitly revoked. Migrate existing 12-hour
   // sessions so users are not forced to sign again after this deployment.
-  await database.query("ALTER TABLE wallet_sessions ALTER COLUMN expires_at DROP NOT NULL");
-  await database.query("UPDATE wallet_sessions SET expires_at = NULL WHERE expires_at IS NOT NULL");
+  await database.query("UPDATE wallet_sessions SET expires_at = NOW() + INTERVAL '30 days' WHERE expires_at IS NULL");
+  await database.query("ALTER TABLE wallet_sessions ALTER COLUMN expires_at SET DEFAULT (NOW() + INTERVAL '30 days')");
+  await database.query("ALTER TABLE wallet_sessions ALTER COLUMN expires_at SET NOT NULL");
 
   await database.query(`
     CREATE INDEX IF NOT EXISTS wallet_sessions_address_idx ON wallet_sessions (address)
