@@ -659,19 +659,29 @@ marketsRouter.get("/public", async (_req, res, next) => {
 marketsRouter.get("/proposals/:id", async (req, res, next) => {
   try {
     const idResult = z.string().uuid().safeParse(req.params.id);
+    const addressResult = z.string().refine(isAddress, "Invalid wallet address").safeParse(req.query.address);
 
     if (!idResult.success) {
-      return res.status(400).json({
-        error: "Invalid proposal ID",
-      });
+      return res.status(400).json({ error: "Invalid proposal ID" });
+    }
+    if (!addressResult.success) {
+      return res.status(400).json({ error: "A valid wallet address is required." });
+    }
+
+    const address = addressResult.data;
+    if (!await verifyWalletSession(sessionToken(req), address)) {
+      return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
     }
 
     const proposal = await getMarketProposal(idResult.data);
-
     if (!proposal) {
-      return res.status(404).json({
-        error: "Market proposal not found",
-      });
+      return res.status(404).json({ error: "Market proposal not found" });
+    }
+
+    const isOwner = proposal.walletAddress?.toLowerCase() === address.toLowerCase();
+    const canReview = isAdminWallet(address) || isMarketCreatorWallet(address);
+    if (!isOwner && !canReview) {
+      return res.status(403).json({ error: "You are not authorized to view this proposal." });
     }
 
     return res.status(200).json({ proposal });
