@@ -163,7 +163,7 @@ const APPROVAL_COLUMNS: TableColumn[] = [
   { header: "#", width: 2 },
   { header: "Step", width: 7 },
   { header: "Approve before", width: 14 },
-  { header: "Market", width: 26 },
+  { header: "Market", width: 24 },
 ];
 
 function approvalRows(items: ApprovalItem[]): string[][] {
