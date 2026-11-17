@@ -22,6 +22,7 @@ import {
   createWalletSession,
   verifyWalletSession,
   verifyWalletSignature,
+  revokeWalletSession,
 } from "../services/walletAuth.js";
 import { verifyPublicationEvidence } from "../services/publicationVerification.js";
 import { createPaidSubmissionQuote } from "../services/paidSubmissionQuote.js";
@@ -78,6 +79,19 @@ marketsRouter.post("/auth/session", async (req, res, next) => {
     if (!await verifyWalletSignature(address, signature as `0x${string}`, message)) return res.status(401).json({ error: "Wallet verification failed. Request a new nonce and sign again." });
     const session = await createWalletSession(address);
     return res.status(201).json({ address, ...session, role: getWalletRole(address) });
+  } catch (error) { return next(error); }
+});
+
+marketsRouter.post("/auth/revoke", async (req, res, next) => {
+  try {
+    const parsed = z.object({ address: z.string().refine(isAddress, "Invalid wallet address") }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "A valid wallet address is required" });
+    const token = req.header("authorization")?.replace(/^Bearer\\s+/i, "").trim() ?? "";
+    if (!token || !await verifyWalletSession(token, parsed.data.address)) {
+      return res.status(401).json({ error: "Wallet session is not valid." });
+    }
+    await revokeWalletSession(token);
+    return res.status(200).json({ message: "Wallet session revoked." });
   } catch (error) { return next(error); }
 });
 
