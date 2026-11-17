@@ -45,10 +45,10 @@ test("with nobody to tag, the messages are unchanged", () => {
   }
 });
 
-test("the repository file lists two creators and two validators", () => {
+test("the repository file lists three creators and three validators", () => {
   setMentionGroups(undefined);
   const groups = getMentionGroups();
-  assert.equal(groups.creators.length, 2);
-  assert.equal(groups.validators.length, 2);
+  assert.equal(groups.creators.length, 3);
+  assert.equal(groups.validators.length, 3);
   assert.ok([...groups.creators, ...groups.validators].every((person) => person.name && person.id > 0));
 });
