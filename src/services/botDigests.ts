@@ -4,7 +4,57 @@
  * The messages use Telegram's HTML mode. Tables are real HTML tables, sent as a rich message first; if Telegram does not accept that, each one is drawn as a monospace grid (+, -, |) so every column and row is separate.
  */
 
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 const HOUR_MS = 3_600_000;
+
+export type Mention = { name: string; id: number };
+export type MentionGroups = { creators: Mention[]; validators: Mention[] };
+
+const MENTIONS_FILE = "config/telegram-mentions.json";
+let mentionGroups: MentionGroups | undefined;
+
+function cleanMentions(value: unknown): Mention[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((entry): entry is Mention => typeof entry?.name === "string" && Number.isSafeInteger(entry?.id) && entry.id > 0)
+    .map((entry) => ({ name: entry.name.trim(), id: entry.id }))
+    .filter((entry) => entry.name);
+}
+
+/** Who gets tagged: market creators on approval messages, validators on vote messages. Read once from config/telegram-mentions.json. */
+export function getMentionGroups(): MentionGroups {
+  if (mentionGroups) return mentionGroups;
+  mentionGroups = { creators: [], validators: [] };
+  try {
+    const file = resolve(process.cwd(), MENTIONS_FILE);
+    if (existsSync(file)) {
+      const parsed = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+      mentionGroups = { creators: cleanMentions(parsed.creators), validators: cleanMentions(parsed.validators) };
+    }
+  } catch {
+    // A bad file must never stop the digests: send them without tags.
+  }
+  return mentionGroups;
+}
+
+/** For tests. */
+export function setMentionGroups(groups: MentionGroups | undefined): void {
+  mentionGroups = groups;
+}
+
+/** A tappable name that notifies the person, with no @username shown. */
+function mentionLine(label: string, people: Mention[]): string {
+  if (people.length === 0) return "";
+  const tags = people.map((person) => `<a href="tg://user?id=${person.id}">${escapeHtml(person.name)}</a>`).join(", ");
+  return `${label}: ${tags}`;
+}
+
+function withMentions(lines: string[], label: string, people: Mention[]): string {
+  const tag = mentionLine(label, people);
+  return (tag ? [...lines, tag] : lines).join("\n");
+}
 
 /** Market creators should approve at least this long before a market closes, so people have time to stake. */
 export const APPROVAL_LEAD_MS = 3 * HOUR_MS;
@@ -184,22 +234,22 @@ export function digestReady(items: Array<{ createdMs: number }>, now: number): b
 }
 
 export function buildApprovalDigest(items: ApprovalItem[]): string {
-  return [
+  return withMentions([
     `<b>📋 ${items.length} new ${plural(items.length, "market needs", "markets need")} your action</b>`,
     "Please act now. At the latest, act before the time shown, so people have at least 3 hours to stake.",
     "",
     tableBlock(APPROVAL_COLUMNS, approvalRows(items)),
     "Open Admin to review and approve. Times are Lagos time.",
-  ].join("\n");
+  ], "Market creators", getMentionGroups().creators);
 }
 
 export function buildApprovalReminder(items: ApprovalItem[]): string {
-  return [
+  return withMentions([
     `<b>⏰ ${items.length} ${plural(items.length, "market is", "markets are")} still waiting, and the deadline is under an hour away</b>`,
     "",
     tableBlock(APPROVAL_COLUMNS, approvalRows(items)),
     "Open Admin to review and approve. Times are Lagos time.",
-  ].join("\n");
+  ], "Market creators", getMentionGroups().creators);
 }
 
 // --------------------------------------------------------------- validators
@@ -237,14 +287,14 @@ export function buildVoteDigest(items: VoteItem[]): string {
     item.question,
   ]);
   const sources = [...new Set(items.map((item) => item.provider).filter(Boolean))];
-  return [
+  return withMentions([
     `<b>🗳️ ${items.length} ${plural(items.length, "market needs", "markets need")} your vote</b>`,
     "Open the Validators page now, check the evidence and approve the outcome shown. At the latest, vote before the time shown.",
     "",
     tableBlock(columns, rows),
     sources.length ? `Sources: ${escapeHtml(sources.join(", "))}.` : "",
     "Two validators must agree before the deadline, or the market becomes refundable. Times are Lagos time.",
-  ].filter((line, index, all) => line !== "" || index < all.length - 1).join("\n");
+  ].filter((line, index, all) => line !== "" || index < all.length - 1), "Validators", getMentionGroups().validators);
 }
 
 export type VoteReminderItem = { marketId: string; question: string; voteByMs: number };
@@ -256,12 +306,12 @@ export function buildVoteReminder(items: VoteReminderItem[]): string {
     { header: "Market", width: 30 },
   ];
   const rows = items.map((item) => [`#${item.marketId}`, formatShortLagos(item.voteByMs), item.question]);
-  return [
+  return withMentions([
     `<b>⏰ ${items.length} ${plural(items.length, "market still needs", "markets still need")} votes, and the deadline is under an hour away</b>`,
     "",
     tableBlock(columns, rows),
     "Two validators must agree, or the market becomes refundable. Times are Lagos time.",
-  ].join("\n");
+  ], "Validators", getMentionGroups().validators);
 }
 
 // ------------------------------------------------------------ lifecycle log
