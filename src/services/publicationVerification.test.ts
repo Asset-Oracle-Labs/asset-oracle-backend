@@ -20,7 +20,7 @@ const validEvidence: PublicationEvidence = {
   eventStablecoin: 0,
   eventCloseTime: 1_800_000_000n,
   expectedCloseTime: 1_800_000_000n,
-  marketChallengePeriod: 3600,
+  marketChallengePeriod: 10800,
   eventCreator: wallet,
 };
 
@@ -70,12 +70,12 @@ test("rejects a creator address that differs only by identity", () => {
   );
 });
 
-test("rejects a market with a challenge period other than 1 hour (or the earlier 3 hours)", () => {
-  assert.match(verifyPublicationEvidence({ ...validEvidence, marketChallengePeriod: 7200 }) ?? "", /challenge period.*3600 seconds/i);
-  assert.match(verifyPublicationEvidence({ ...validEvidence, marketChallengePeriod: 86400 }) ?? "", /challenge period.*3600 seconds/i);
-  assert.match(verifyPublicationEvidence({ ...validEvidence, marketChallengePeriod: 0 }) ?? "", /challenge period.*3600 seconds/i);
+test("rejects a market with a challenge period other than 3 hours (or the earlier 1-hour trial)", () => {
+  assert.match(verifyPublicationEvidence({ ...validEvidence, marketChallengePeriod: 7200 }) ?? "", /challenge period.*10800 seconds/i);
+  assert.match(verifyPublicationEvidence({ ...validEvidence, marketChallengePeriod: 86400 }) ?? "", /challenge period.*10800 seconds/i);
+  assert.match(verifyPublicationEvidence({ ...validEvidence, marketChallengePeriod: 0 }) ?? "", /challenge period.*10800 seconds/i);
 });
 
-test("accepts the earlier 3-hour period for markets published before the change", () => {
-  assert.equal(verifyPublicationEvidence({ ...validEvidence, marketChallengePeriod: 10800 }), null);
+test("accepts the 1-hour trial period for markets published during it", () => {
+  assert.equal(verifyPublicationEvidence({ ...validEvidence, marketChallengePeriod: 3600 }), null);
 });

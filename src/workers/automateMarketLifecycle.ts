@@ -46,10 +46,10 @@ const STABLECOIN_INDEX = NETWORK.feeToken.stablecoinIndex;
 const EXPLORER = process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl;
 const WORKER_KEY = NETWORK.workerKey;
 // How long validators have to vote after close, and the dispute window after a result. New markets use
-// 1 hour, the shortest the contract allows (1 hour to 7 days); markets published earlier keep their 3 hours.
+// 3 hours; markets published in the short 1-hour trial (3600) are still accepted when a market is recovered.
 // Keep in sync with publicationVerification.ts and the frontend publisher.
-const CHALLENGE_PERIOD_SECONDS = 3600n;
-const LEGACY_CHALLENGE_PERIOD_SECONDS = 10800n;
+const CHALLENGE_PERIOD_SECONDS = 10800n;
+const LEGACY_CHALLENGE_PERIOD_SECONDS = 3600n;
 const MAX_MARKETS_PER_RUN = 500;
 const MAX_PAYOUT_BATCHES_PER_RUN = 10;
 const PAYOUT_BATCH_SIZE = 50n;

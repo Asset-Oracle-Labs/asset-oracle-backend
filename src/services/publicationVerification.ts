@@ -1,12 +1,12 @@
 import { NETWORK } from "../config/network.js";
 
 /**
- * Challenge period every newly published market uses: 1 hour, the shortest the contract allows (1 hour to 7 days).
+ * Challenge period every newly published market uses: 3 hours (the contract allows 1 hour to 7 days).
  * It is both the validators' voting window after close and the dispute window after a result.
  */
-export const REQUIRED_CHALLENGE_PERIOD_SECONDS = 3600;
-/** Markets published earlier used 3 hours; they stay valid and keep their own period on-chain. */
-export const LEGACY_CHALLENGE_PERIOD_SECONDS = 10800;
+export const REQUIRED_CHALLENGE_PERIOD_SECONDS = 10800;
+/** Markets published during the short 1-hour trial stay valid and keep their own period on-chain. */
+export const LEGACY_CHALLENGE_PERIOD_SECONDS = 3600;
 
 export type PublicationEvidence = {
   expectedChainId: number;
