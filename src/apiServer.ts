@@ -10,7 +10,7 @@ import { errorHandler } from "./middleware/errorHandler.js";
 import { requireApiKey } from "./middleware/apiKeyAuth.js";
 import { initializeMarketStore, listPublishedMarkets } from "./services/marketStore.js";
 import { initializeMarketResolutionVerificationStore } from "./services/marketResolutionVerification.js";
-import { initializeWalletAuth, createWalletNonce, createWalletSession, verifyWalletSession, verifyWalletSignature, readWalletSessionCookie, revokeWalletSession, WALLET_SESSION_COOKIE, WALLET_SESSION_TTL_MS } from "./services/walletAuth.js";
+import { initializeWalletAuth, createWalletNonce, createWalletSession, verifyWalletSession, verifyWalletSignature, revokeWalletSession } from "./services/walletAuth.js";
 import { FREE_PLAN, createApiKey, initializeApiKeyStore, listApiKeys, revokeApiKey } from "./services/apiKeys.js";
 
 /**
@@ -65,8 +65,7 @@ app.post("/keys/session", keyAuth, async (req, res, next) => {
       return res.status(401).json({ error: "Wallet verification failed. Request a new nonce and sign again." });
     }
     const session = await createWalletSession(r.data.address);
-    res.cookie(WALLET_SESSION_COOKIE, session.token, { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: WALLET_SESSION_TTL_MS });
-    return res.status(201).json({ address: r.data.address, expiresAt: session.expiresAt });
+    return res.status(201).json({ address: r.data.address, token: session.token, expiresAt: session.expiresAt });
   } catch (e) { return next(e); }
 });
 
@@ -85,12 +84,11 @@ const walletSession: express.RequestHandler = async (req, res, next) => {
 app.post("/keys/session/revoke", keyAuth, async (req, res, next) => {
   try {
     const address = String(req.header("x-wallet-address") ?? "").trim();
-    const token = readWalletSessionCookie(req.headers.cookie);
+    const token = (req.header("authorization") ?? "").replace(/^Bearer\\s+/i, "").trim();
     if (!isAddress(address) || !token || !await verifyWalletSession(token, address)) {
       return res.status(401).json({ error: "Wallet session is not valid." });
     }
     await revokeWalletSession(token);
-    res.clearCookie(WALLET_SESSION_COOKIE, { httpOnly: true, secure: true, sameSite: "lax", path: "/" });
     return res.json({ revoked: true });
   } catch (e) { return next(e); }
 });
