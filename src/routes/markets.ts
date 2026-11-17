@@ -350,14 +350,30 @@ marketsRouter.post("/paid-submissions/quote", async (req, res, next) => {
   try {
     const parsed = z.object({
       token: z.enum(["USDC", "USDT"]),
-      address: z.string().refine(isAddress, "Invalid wallet address"),
+      address: z.string().refine(isAddress, "Invalid wallet address").optional(),
+      walletAuth: walletAuthSchema.optional(),
+    }).refine((value) => Boolean(value.address || value.walletAuth), {
+      message: "A wallet address or legacy wallet signature is required.",
     }).safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: "A supported token and valid wallet address are required." });
+      return res.status(400).json({ error: "A supported token and wallet authentication are required." });
     }
-    const { token, address } = parsed.data;
-    if (!await verifyWalletSession(sessionToken(req), address)) {
-      return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    const { token, walletAuth } = parsed.data;
+    const address = parsed.data.address ?? walletAuth?.address;
+    if (!address) return res.status(400).json({ error: "A valid wallet address is required." });
+    if (walletAuth && walletAuth.address.toLowerCase() !== address.toLowerCase()) {
+      return res.status(400).json({ error: "Wallet address does not match the signed authentication." });
+    }
+    const sessionValid = await verifyWalletSession(sessionToken(req), address);
+    const legacySignatureValid = !sessionValid && walletAuth
+      ? await verifyWalletSignature(address, walletAuth.signature as `0x${string}`, walletAuth.message)
+      : false;
+    if (!sessionValid && !legacySignatureValid) {
+      return res.status(401).json({
+        error: walletAuth
+          ? "Wallet verification failed. Request a new nonce and sign again."
+          : "Wallet session expired. Verify your wallet again.",
+      });
     }
     if (isMarketCreatorWallet(address)) {
       return res.status(403).json({ error: "Market makers submit proposals for free and do not need a paid submission quote." });
