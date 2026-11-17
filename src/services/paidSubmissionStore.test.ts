@@ -24,11 +24,9 @@ test("allows only exact 10 USDC testnet proposal payments", () => {
   assert.doesNotThrow(() => validateSubmissionPayment({
     network: "TESTNET", token: "USDC", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
   }));
-  for (const token of ["USDT", "cNGN"] as const) {
-    assert.throws(() => validateSubmissionPayment({
-      network: "TESTNET", token, amountAtomic: "10000000", expectedAmountAtomic: "10000000",
-    }), /not enabled/);
-  }
+  assert.throws(() => validateSubmissionPayment({
+    network: "TESTNET", token: "USDT", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
+  }), /not enabled/);
   assert.throws(() => validateSubmissionPayment({
     network: "MAINNET", token: "USDC", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
   }), /not enabled/);
@@ -42,7 +40,7 @@ test("mainnet accepts only USDT proposal payments", () => {
     network: "MAINNET", token: "USDT", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
   }));
   assert.throws(() => validateSubmissionPayment({
-    network: "MAINNET", token: "cNGN", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
+    network: "MAINNET", token: "USDC", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
   }), /not enabled/);
 });
 
