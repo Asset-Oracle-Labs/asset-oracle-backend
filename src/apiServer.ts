@@ -31,7 +31,6 @@ app.use(cors({
   },
   methods: ["GET", "POST", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization", "X-API-Key", "X-Wallet-Address"],
-  credentials: true,
 }));
 app.use(express.json({ limit: "20kb" }));
 app.use(createRateLimiter({ windowMs: 60_000, max: 300 }));
@@ -84,7 +83,7 @@ const walletSession: express.RequestHandler = async (req, res, next) => {
 app.post("/keys/session/revoke", keyAuth, async (req, res, next) => {
   try {
     const address = String(req.header("x-wallet-address") ?? "").trim();
-    const token = (req.header("authorization") ?? "").replace(/^Bearer\\s+/i, "").trim();
+    const token = (req.header("authorization") ?? "").toLowerCase().startsWith("bearer ") ? (req.header("authorization") ?? "").slice(7).trim() : "";
     if (!isAddress(address) || !token || !await verifyWalletSession(token, address)) {
       return res.status(401).json({ error: "Wallet session is not valid." });
     }
