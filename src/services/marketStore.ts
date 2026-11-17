@@ -447,22 +447,69 @@ export async function getMarketProposal(
   );
 
   return result.rows[0] ? mapProposal(result.rows[0]) : undefined;
-}export async function listPublishedMarkets(): Promise<
+}
+
+export async function listPublishedMarkets(options: { limit?: number; category?: string } = {}): Promise<
   StoredMarketProposal[]
+> {
+  const filters = [
+    "status = 'APPROVED'",
+    "onchain_market_id ~ '^[1-9][0-9]*$'",
+    "onchain_tx_hash ~ '^0x[0-9a-fA-F]{64}$'",
+    "onchain_manager_address ~ '^0x[0-9a-fA-F]{40}$'",
+    `onchain_chain_id = ${NETWORK.chainId}`,
+    "visibility = 'PUBLIC'",
+  ];
+  const values: unknown[] = [];
+  const category = options.category?.trim().toLowerCase();
+  if (category) {
+    values.push(category);
+    const parameter = `$${values.length}`;
+    filters.push(category === "digital assets" || category === "crypto"
+      ? `(LOWER(category) = ${parameter} OR LOWER(category) = 'crypto' OR LOWER(category) = 'digital assets')`
+      : `LOWER(category) = ${parameter}`);
+  }
+
+  let limitClause = "";
+  if (options.limit !== undefined) {
+    const requested = Number(options.limit);
+    const limit = Number.isFinite(requested)
+      ? Math.min(100, Math.max(1, Math.trunc(requested)))
+      : 100;
+    values.push(limit);
+    limitClause = `LIMIT $${values.length}`;
+  }
+
+  const result = await database.query<MarketProposalRow>(
+    `SELECT * FROM market_proposals
+     WHERE ${filters.join("\n       AND ")}
+     ORDER BY "submittedAt" DESC
+     ${limitClause}`,
+    values,
+  );
+
+  // Public listings never carry a reviewer's private note.
+  return result.rows.map((row) => mapProposal(row, { includeReview: false }));
+}
+
+/** Fetch one already-published market without loading the complete public catalogue. */
+export async function getPublishedMarketByOnchainId(marketId: string): Promise<
+  StoredMarketProposal | undefined
 > {
   const result = await database.query<MarketProposalRow>(
     `SELECT * FROM market_proposals
      WHERE status = 'APPROVED'
+       AND onchain_market_id = $1
        AND onchain_market_id ~ '^[1-9][0-9]*$'
        AND onchain_tx_hash ~ '^0x[0-9a-fA-F]{64}$'
        AND onchain_manager_address ~ '^0x[0-9a-fA-F]{40}$'
        AND onchain_chain_id = ${NETWORK.chainId}
        AND visibility = 'PUBLIC'
-     ORDER BY "submittedAt" DESC`,
+     ORDER BY "submittedAt" DESC
+     LIMIT 1`,
+    [marketId],
   );
-
-  // Public listings never carry a reviewer's private note.
-  return result.rows.map((row) => mapProposal(row, { includeReview: false }));
+  return result.rows[0] ? mapProposal(result.rows[0], { includeReview: false }) : undefined;
 }
 
 export async function recordOnchainPublication(input: {

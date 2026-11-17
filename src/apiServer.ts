@@ -8,7 +8,7 @@ import { NETWORK, getAllowedOrigins } from "./config/network.js";
 import { createRateLimiter } from "./middleware/rateLimit.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { requireApiKey } from "./middleware/apiKeyAuth.js";
-import { initializeMarketStore, listPublishedMarkets } from "./services/marketStore.js";
+import { initializeMarketStore, listPublishedMarkets, getPublishedMarketByOnchainId } from "./services/marketStore.js";
 import { initializeMarketResolutionVerificationStore } from "./services/marketResolutionVerification.js";
 import { initializeWalletAuth, createWalletNonce, createWalletSession, verifyWalletSession, verifyWalletSignature, revokeWalletSession } from "./services/walletAuth.js";
 import { FREE_PLAN, createApiKey, initializeApiKeyStore, listApiKeys, revokeApiKey } from "./services/apiKeys.js";
@@ -22,7 +22,7 @@ export const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
 app.use(helmet());
-// Keys are sent as headers by developers' own servers or apps, so any origin may read the v1 data.
+// Browser origins use the configured frontend and network-profile allow-list. Server-to-server clients are not subject to browser CORS; v1 data still requires an API key.
 const allowedOrigins = getAllowedOrigins();
 app.use(cors({
   origin(origin, callback) {
@@ -126,8 +126,7 @@ v1.get("/markets", async (req, res, next) => {
   try {
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
     const category = typeof req.query.category === "string" ? req.query.category.toLowerCase() : "";
-    const all = await listPublishedMarkets();
-    const rows = all.filter((m) => !category || m.category.toLowerCase() === category).slice(0, limit);
+    const rows = await listPublishedMarkets({ limit, ...(category ? { category } : {}) });
     res.json({ count: rows.length, markets: rows.map(publicMarket) });
   } catch (e) { next(e); }
 });
@@ -135,8 +134,8 @@ v1.get("/markets", async (req, res, next) => {
 v1.get("/markets/:id", async (req, res, next) => {
   try {
     if (!/^[1-9][0-9]{0,77}$/.test(req.params.id)) return res.status(400).json({ error: "Invalid market ID." });
-    const m = (await listPublishedMarkets()).find((x) => x.onchainMarketId === req.params.id);
-    return m ? res.json(publicMarket(m)) : res.status(404).json({ error: "Market not found." });
+    const market = await getPublishedMarketByOnchainId(req.params.id);
+    return market ? res.json(publicMarket(market)) : res.status(404).json({ error: "Market not found." });
   } catch (e) { return next(e); }
 });
 
