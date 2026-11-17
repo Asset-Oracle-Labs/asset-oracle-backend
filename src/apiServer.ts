@@ -4,13 +4,13 @@ import helmet from "helmet";
 import { z } from "zod";
 import { isAddress } from "viem";
 import { database } from "./config/database.js";
-import { NETWORK } from "./config/network.js";
+import { NETWORK, getAllowedOrigins } from "./config/network.js";
 import { createRateLimiter } from "./middleware/rateLimit.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { requireApiKey } from "./middleware/apiKeyAuth.js";
 import { initializeMarketStore, listPublishedMarkets } from "./services/marketStore.js";
 import { initializeMarketResolutionVerificationStore } from "./services/marketResolutionVerification.js";
-import { initializeWalletAuth, createWalletNonce, createWalletSession, verifyWalletSession, verifyWalletSignature } from "./services/walletAuth.js";
+import { initializeWalletAuth, createWalletNonce, createWalletSession, verifyWalletSession, verifyWalletSignature, readWalletSessionCookie, revokeWalletSession, WALLET_SESSION_COOKIE, WALLET_SESSION_TTL_MS } from "./services/walletAuth.js";
 import { FREE_PLAN, createApiKey, initializeApiKeyStore, listApiKeys, revokeApiKey } from "./services/apiKeys.js";
 
 /**
@@ -23,7 +23,16 @@ app.disable("x-powered-by");
 app.set("trust proxy", 1);
 app.use(helmet());
 // Keys are sent as headers by developers' own servers or apps, so any origin may read the v1 data.
-app.use(cors({ origin: true, methods: ["GET", "POST", "DELETE", "OPTIONS"], allowedHeaders: ["Content-Type", "Authorization", "X-API-Key", "X-Wallet-Address"] }));
+const allowedOrigins = getAllowedOrigins();
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.has(origin.replace(/\\/$/, ""))) return callback(null, true);
+    return callback(Object.assign(new Error("Origin not allowed by CORS"), { status: 403 }));
+  },
+  methods: ["GET", "POST", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-API-Key", "X-Wallet-Address"],
+  credentials: true,
+}));
 app.use(express.json({ limit: "20kb" }));
 app.use(createRateLimiter({ windowMs: 60_000, max: 300 }));
 
@@ -55,7 +64,9 @@ app.post("/keys/session", keyAuth, async (req, res, next) => {
     if (!await verifyWalletSignature(r.data.address, r.data.signature as `0x${string}`, r.data.message)) {
       return res.status(401).json({ error: "Wallet verification failed. Request a new nonce and sign again." });
     }
-    return res.status(201).json({ address: r.data.address, ...(await createWalletSession(r.data.address)) });
+    const session = await createWalletSession(r.data.address);
+    res.cookie(WALLET_SESSION_COOKIE, session.token, { httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: WALLET_SESSION_TTL_MS });
+    return res.status(201).json({ address: r.data.address, expiresAt: session.expiresAt });
   } catch (e) { return next(e); }
 });
 
@@ -70,6 +81,19 @@ const walletSession: express.RequestHandler = async (req, res, next) => {
     return next();
   } catch (e) { return next(e); }
 };
+
+app.post("/keys/session/revoke", keyAuth, async (req, res, next) => {
+  try {
+    const address = String(req.header("x-wallet-address") ?? "").trim();
+    const token = readWalletSessionCookie(req.headers.cookie);
+    if (!isAddress(address) || !token || !await verifyWalletSession(token, address)) {
+      return res.status(401).json({ error: "Wallet session is not valid." });
+    }
+    await revokeWalletSession(token);
+    res.clearCookie(WALLET_SESSION_COOKIE, { httpOnly: true, secure: true, sameSite: "lax", path: "/" });
+    return res.json({ revoked: true });
+  } catch (e) { return next(e); }
+});
 
 app.get("/keys", keyAuth, walletSession, async (_req, res, next) => {
   try { res.json({ plan: FREE_PLAN, keys: await listApiKeys(res.locals.wallet) }); } catch (e) { next(e); }
