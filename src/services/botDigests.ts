@@ -10,7 +10,7 @@ import { resolve } from "node:path";
 const HOUR_MS = 3_600_000;
 
 export type Mention = { name: string; id: number };
-export type MentionGroups = { creators: Mention[]; validators: Mention[] };
+export type MentionGroups = { owners: Mention[]; creators: Mention[]; validators: Mention[] };
 
 const MENTIONS_FILE = "config/telegram-mentions.json";
 let mentionGroups: MentionGroups | undefined;
@@ -23,15 +23,15 @@ function cleanMentions(value: unknown): Mention[] {
     .filter((entry) => entry.name);
 }
 
-/** Who gets tagged: market creators on approval messages, validators on vote messages. Read once from config/telegram-mentions.json. */
+/** Who gets tagged: the owner on review steps, market creators on approve steps, validators on vote messages. Read once from config/telegram-mentions.json. */
 export function getMentionGroups(): MentionGroups {
   if (mentionGroups) return mentionGroups;
-  mentionGroups = { creators: [], validators: [] };
+  mentionGroups = { owners: [], creators: [], validators: [] };
   try {
     const file = resolve(process.cwd(), MENTIONS_FILE);
     if (existsSync(file)) {
       const parsed = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-      mentionGroups = { creators: cleanMentions(parsed.creators), validators: cleanMentions(parsed.validators) };
+      mentionGroups = { owners: cleanMentions(parsed.owners), creators: cleanMentions(parsed.creators), validators: cleanMentions(parsed.validators) };
     }
   } catch {
     // A bad file must never stop the digests: send them without tags.
@@ -54,6 +54,15 @@ function mentionLine(label: string, people: Mention[]): string {
 function withMentions(lines: string[], label: string, people: Mention[]): string {
   const tag = mentionLine(label, people);
   return (tag ? [...lines, tag] : lines).join("\n");
+}
+
+/** Review steps are for the owner alone; approve steps are for the market creators. */
+function approvalTagLines(items: Array<{ stage: "review" | "approve" }>): string[] {
+  const groups = getMentionGroups();
+  return [
+    items.some((item) => item.stage === "review") ? mentionLine("Owner (review)", groups.owners) : "",
+    items.some((item) => item.stage === "approve") ? mentionLine("Market creators (approve)", groups.creators) : "",
+  ].filter(Boolean);
 }
 
 /** Market creators should approve at least this long before a market closes, so people have time to stake. */
@@ -234,22 +243,24 @@ export function digestReady(items: Array<{ createdMs: number }>, now: number): b
 }
 
 export function buildApprovalDigest(items: ApprovalItem[]): string {
-  return withMentions([
+  return [
     `<b>📋 ${items.length} new ${plural(items.length, "market needs", "markets need")} your action</b>`,
     "Please act now. At the latest, act before the time shown, so people have at least 3 hours to stake.",
     "",
     tableBlock(APPROVAL_COLUMNS, approvalRows(items)),
     "Open Admin to review and approve. Times are Lagos time.",
-  ], "Market creators", getMentionGroups().creators);
+    ...approvalTagLines(items),
+  ].join("\n");
 }
 
 export function buildApprovalReminder(items: ApprovalItem[]): string {
-  return withMentions([
+  return [
     `<b>⏰ ${items.length} ${plural(items.length, "market is", "markets are")} still waiting, and the deadline is under an hour away</b>`,
     "",
     tableBlock(APPROVAL_COLUMNS, approvalRows(items)),
     "Open Admin to review and approve. Times are Lagos time.",
-  ], "Market creators", getMentionGroups().creators);
+    ...approvalTagLines(items),
+  ].join("\n");
 }
 
 // --------------------------------------------------------------- validators
