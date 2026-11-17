@@ -447,7 +447,9 @@ export async function getMarketProposal(
   );
 
   return result.rows[0] ? mapProposal(result.rows[0]) : undefined;
-}export async function listPublishedMarkets(options: { limit?: number; category?: string } = {}): Promise<
+}
+
+export async function listPublishedMarkets(options: { limit?: number; category?: string } = {}): Promise<
   StoredMarketProposal[]
 > {
   const filters = [
