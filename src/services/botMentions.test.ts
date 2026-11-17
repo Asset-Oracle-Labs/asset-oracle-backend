@@ -14,10 +14,10 @@ const CLOSE = Date.parse("2025-11-22T12:00:00.000Z");
 const approvalItem = { id: "a1", question: "Will A beat B?", closesAtMs: CLOSE, stage: "approve" as const, createdMs: 0 };
 
 test("approval messages tag market creators and vote messages tag validators, by name", () => {
-  setMentionGroups({ creators: [{ name: "Ada", id: 11 }], validators: [{ name: "Bayo <x>", id: 22 }] });
+  setMentionGroups({ owners: [{ name: "Olu", id: 33 }], creators: [{ name: "Ada", id: 11 }], validators: [{ name: "Bayo <x>", id: 22 }] });
   try {
     const approval = buildApprovalDigest([approvalItem]);
-    assert.match(approval, /Market creators: <a href="tg:\/\/user\?id=11">Ada<\/a>/);
+    assert.match(approval, /Market creators \(approve\): <a href="tg:\/\/user\?id=11">Ada<\/a>/);
     assert.doesNotMatch(approval, /Bayo/);
     assert.match(buildApprovalReminder([approvalItem]), /id=11/);
 
@@ -37,9 +37,26 @@ test("approval messages tag market creators and vote messages tag validators, by
 });
 
 test("with nobody to tag, the messages are unchanged", () => {
-  setMentionGroups({ creators: [], validators: [] });
+  setMentionGroups({ owners: [], creators: [], validators: [] });
   try {
-    assert.doesNotMatch(buildApprovalDigest([approvalItem]), /Market creators:/);
+    assert.doesNotMatch(buildApprovalDigest([approvalItem]), /Market creators/);
+  } finally {
+    setMentionGroups(undefined);
+  }
+});
+
+test("review steps tag only the owner and approve steps tag only the market creators", () => {
+  setMentionGroups({ owners: [{ name: "Olu", id: 33 }], creators: [{ name: "Ada", id: 11 }], validators: [] });
+  try {
+    const review = buildApprovalDigest([{ ...approvalItem, stage: "review" }]);
+    assert.match(review, /Owner \(review\): <a href="tg:\/\/user\?id=33">Olu<\/a>/);
+    assert.doesNotMatch(review, /Ada/);
+    const approve = buildApprovalReminder([approvalItem]);
+    assert.match(approve, /id=11/);
+    assert.doesNotMatch(approve, /Olu/);
+    const both = buildApprovalDigest([{ ...approvalItem, stage: "review" }, approvalItem]);
+    assert.match(both, /id=33/);
+    assert.match(both, /id=11/);
   } finally {
     setMentionGroups(undefined);
   }
@@ -48,7 +65,8 @@ test("with nobody to tag, the messages are unchanged", () => {
 test("the repository file lists three creators and three validators", () => {
   setMentionGroups(undefined);
   const groups = getMentionGroups();
+  assert.equal(groups.owners.length, 1);
   assert.equal(groups.creators.length, 3);
   assert.equal(groups.validators.length, 3);
-  assert.ok([...groups.creators, ...groups.validators].every((person) => person.name && person.id > 0));
+  assert.ok([...groups.owners, ...groups.creators, ...groups.validators].every((person) => person.name && person.id > 0));
 });
