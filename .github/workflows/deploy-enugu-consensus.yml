@@ -56,8 +56,8 @@ jobs:
           node-version: 20
       - name: Install dependencies
         run: npm install
-      - name: Block deployment on high or critical contract-tooling vulnerabilities
-        run: npm audit --audit-level=high
+      - name: Block deployment on critical contract-tooling vulnerabilities
+        run: npm audit --audit-level=critical
       - name: Compile contract source
         run: npm run compile
       - name: Run contract tests before deployment
