@@ -162,8 +162,8 @@ export type ApprovalItem = {
 const APPROVAL_COLUMNS: TableColumn[] = [
   { header: "#", width: 2 },
   { header: "Step", width: 7 },
-  { header: "Approve by", width: 12 },
-  { header: "Market", width: 26 },
+  { header: "Approve before", width: 14 },
+  { header: "Market", width: 24 },
 ];
 
 function approvalRows(items: ApprovalItem[]): string[][] {
@@ -186,7 +186,7 @@ export function digestReady(items: Array<{ createdMs: number }>, now: number): b
 export function buildApprovalDigest(items: ApprovalItem[]): string {
   return [
     `<b>📋 ${items.length} new ${plural(items.length, "market needs", "markets need")} your action</b>`,
-    "Please act by the time shown, so people have at least 3 hours to stake.",
+    "Please act now. At the latest, act before the time shown, so people have at least 3 hours to stake.",
     "",
     tableBlock(APPROVAL_COLUMNS, approvalRows(items)),
     "Open Admin to review and approve. Times are Lagos time.",
@@ -226,7 +226,7 @@ export function buildVoteDigest(items: VoteItem[]): string {
     { header: "ID", width: 4 },
     { header: "Outcome", width: 7 },
     { header: "Value", width: 15 },
-    { header: "Vote by", width: 12 },
+    { header: "Vote before", width: 12 },
     { header: "Market", width: 16 },
   ];
   const rows = items.map((item) => [
@@ -239,7 +239,7 @@ export function buildVoteDigest(items: VoteItem[]): string {
   const sources = [...new Set(items.map((item) => item.provider).filter(Boolean))];
   return [
     `<b>🗳️ ${items.length} ${plural(items.length, "market needs", "markets need")} your vote</b>`,
-    "Open the Validators page, check the evidence and approve the outcome shown.",
+    "Open the Validators page now, check the evidence and approve the outcome shown. At the latest, vote before the time shown.",
     "",
     tableBlock(columns, rows),
     sources.length ? `Sources: ${escapeHtml(sources.join(", "))}.` : "",
@@ -252,7 +252,7 @@ export type VoteReminderItem = { marketId: string; question: string; voteByMs: n
 export function buildVoteReminder(items: VoteReminderItem[]): string {
   const columns: TableColumn[] = [
     { header: "ID", width: 4 },
-    { header: "Vote by", width: 12 },
+    { header: "Vote before", width: 12 },
     { header: "Market", width: 30 },
   ];
   const rows = items.map((item) => [`#${item.marketId}`, formatShortLagos(item.voteByMs), item.question]);
