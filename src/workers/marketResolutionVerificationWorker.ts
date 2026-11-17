@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { NETWORK } from "../config/network.js";
 import { database } from "../config/database.js";
 import { initializeMarketStore, listPublishedMarkets } from "../services/marketStore.js";
 import { getMarketDataProviderCooldown, initializeMarketEvidenceStore, setMarketDataProviderCooldown } from "../services/marketEvidenceStore.js";
@@ -15,7 +16,8 @@ import { buildManualCheckDigest } from "../services/evidenceAlerts.js";
 import { VALIDATOR_WINDOW_MS, isResolutionStillUseful, shouldAskForManualCheck } from "./resolutionPolicy.js";
 import { sendDigestOnce } from "../services/botAlerts.js";
 
-const LOCK_ID = 4242183;
+// Testnet keeps its historical lock number; mainnet gets its own so the two never block each other on a shared database.
+const LOCK_ID = NETWORK.name === "testnet" ? 4242183 : 4242183 + 100_000;
 const MAX_MARKETS_PER_RUN = Math.max(1, Math.min(100, Number(process.env.MARKET_RESOLUTION_MAX_PER_RUN) || 30));
 const MAX_EVIDENCE_AGE_MS = Math.max(60_000, Number(process.env.MARKET_RESOLUTION_MAX_EVIDENCE_AGE_MS) || 15 * 60_000);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

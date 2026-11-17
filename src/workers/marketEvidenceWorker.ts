@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { NETWORK } from "../config/network.js";
 import { database } from "../config/database.js";
 import { initializeMarketStore, listApprovedMarketProposalsForEvidence } from "../services/marketStore.js";
 import { selectEvidenceEligibleProposals, selectEvidenceMissedProposals } from "./marketEvidencePolicy.js";
@@ -19,7 +20,8 @@ import {
 } from "../services/marketEvidenceStore.js";
 import { collectMarketEvidence } from "../services/marketEvidenceCollector.js";
 
-const LOCK_ID = 4242182;
+// Testnet keeps its historical lock number; mainnet gets its own so the two never block each other on a shared database.
+const LOCK_ID = NETWORK.name === "testnet" ? 4242182 : 4242182 + 100_000;
 /** Every ready market is handled in one run; this is only a safety ceiling. */
 const MAX_MARKETS_PER_RUN = Math.max(1, Math.min(300, Number(process.env.MARKET_EVIDENCE_MAX_PER_RUN) || 100));
 /** A run stops starting new markets after this long, so the next run can pick up the rest. */

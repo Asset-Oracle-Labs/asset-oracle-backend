@@ -75,6 +75,8 @@ app.use("/api/validator-evidence", createRateLimiter({ windowMs: 60_000, max: 30
 app.use("/api/markets/public", createRateLimiter({ windowMs: 60_000, max: 60 }));
 app.use("/api/markets/public", createPublicMarketsCache({ ttlMs: 15_000 }));
 app.use("/api/stats/wallet", createRateLimiter({ windowMs: 60_000, max: 6 }));
+// The home page statistics make several chain reads; every visitor can share one answer for 30 seconds.
+app.use("/api/stats/dashboard", createPublicMarketsCache({ ttlMs: 30_000 }));
 // Approving and publishing a market are owner-only; this runs before the markets router.
 app.use("/api/markets", ownerOnlyActionGuard);
 app.use("/api/markets", marketsRouter);

@@ -1,5 +1,23 @@
 import { database } from "../config/database.js";
 
+let decisionColumnReady: Promise<void> | null = null;
+
+/**
+ * Additive migration for existing installations, run once per process instead of on every
+ * decision (DDL takes table locks). The unique index prevents one escrow decision receipt from
+ * being attached to multiple proposals.
+ */
+export function ensureDecisionColumn(): Promise<void> {
+  decisionColumnReady ??= (async () => {
+    await database.query("ALTER TABLE paid_market_submissions ADD COLUMN IF NOT EXISTS decision_tx_hash TEXT");
+    await database.query("CREATE UNIQUE INDEX IF NOT EXISTS paid_market_submissions_decision_tx_hash_unique ON paid_market_submissions (decision_tx_hash) WHERE decision_tx_hash IS NOT NULL");
+  })().catch((error) => {
+    decisionColumnReady = null;
+    throw error;
+  });
+  return decisionColumnReady;
+}
+
 export async function decidePaidMarketProposalAtomically(input: {
   proposalId: string;
   decision: "APPROVED" | "REJECTED";
@@ -15,10 +33,7 @@ export async function decidePaidMarketProposalAtomically(input: {
     ? ["PENDING_APPROVAL", "CHANGES_REQUESTED"]
     : ["PENDING_APPROVAL"];
 
-  // Additive migration for existing installations. The unique index prevents
-  // one escrow decision receipt from being attached to multiple proposals.
-  await database.query("ALTER TABLE paid_market_submissions ADD COLUMN IF NOT EXISTS decision_tx_hash TEXT");
-  await database.query("CREATE UNIQUE INDEX IF NOT EXISTS paid_market_submissions_decision_tx_hash_unique ON paid_market_submissions (decision_tx_hash) WHERE decision_tx_hash IS NOT NULL");
+  await ensureDecisionColumn();
 
   const client = await database.connect();
   try {

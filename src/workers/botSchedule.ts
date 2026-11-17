@@ -1,4 +1,5 @@
 /** Timing helpers for the always-on bot (botSupervisor.ts). Pure, so they can be tested. */
+import { NETWORK } from "../config/network.js";
 
 export type BotJob = {
   name: string;
@@ -30,10 +31,12 @@ export const BOT_JOBS: readonly BotJob[] = [
     defaultSeconds: 60,
     minSeconds: 30,
     timeoutSeconds: 540,
+    // Defaults follow the selected network (NETWORK=testnet or mainnet), so a mainnet bot never
+    // inherits the testnet RPC or chain ID.
     env: {
-      ASSET_CHAIN_RPC_URL: "https://enugu-rpc.assetchain.org",
-      ASSET_CHAIN_ID: "42421",
-      ASSET_CHAIN_EXPLORER_URL: "https://scan-testnet.assetchain.org",
+      ASSET_CHAIN_RPC_URL: NETWORK.defaultRpcUrl,
+      ASSET_CHAIN_ID: String(NETWORK.chainId),
+      ASSET_CHAIN_EXPLORER_URL: NETWORK.explorerUrl,
     },
   },
   {
