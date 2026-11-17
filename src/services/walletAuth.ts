@@ -142,16 +142,20 @@ export async function verifyWalletSession(token: string, address: string): Promi
   return (result.rowCount ?? 0) === 1;
 }
 
-export async function revokeWalletSession(token: string, address?: string): Promise<void> {
-  if (!token) return;
+export async function revokeWalletSession(token: string, address?: string): Promise<boolean> {
+  if (!token) return false;
   if (address) {
-    // Logout must work even if the session has expired; the unguessable bearer token
-    // proves possession, and the address binds deletion to the owning wallet.
-    await database.query(
-      "DELETE FROM wallet_sessions WHERE token_hash = $1 AND LOWER(address) = LOWER($2)",
+    // Logout works after expiry; the bearer token proves possession and the
+    // address binds deletion to the owning wallet. Return whether a row was removed.
+    const result = await database.query(
+      "DELETE FROM wallet_sessions WHERE token_hash = $1 AND LOWER(address) = LOWER($2) RETURNING 1",
       [hashSessionToken(token), address],
     );
-    return;
+    return (result.rowCount ?? 0) === 1;
   }
-  await database.query("DELETE FROM wallet_sessions WHERE token_hash = $1", [hashSessionToken(token)]);
+  const result = await database.query(
+    "DELETE FROM wallet_sessions WHERE token_hash = $1 RETURNING 1",
+    [hashSessionToken(token)],
+  );
+  return (result.rowCount ?? 0) === 1;
 }
