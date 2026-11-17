@@ -109,7 +109,7 @@ test("the approval table has one row per market with its approve-by time", () =>
   ]);
   assert.match(text, /2 new markets need your action/);
   assert.match(text, /<table/);
-  assert.match(text, /Approve by/);
+  assert.match(text, /Approve before/);
   // 13:00 close minus 3 hours.
   assert.match(text, /Sat 22 10:00/);
   assert.match(text, /Sat 22 12:00/);
