@@ -22,7 +22,7 @@ export const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
 app.use(helmet());
-// Keys are sent as headers by developers' own servers or apps, so any origin may read the v1 data.
+// Browser origins use the configured frontend and network-profile allow-list. Server-to-server clients are not subject to browser CORS; v1 data still requires an API key.
 const allowedOrigins = getAllowedOrigins();
 app.use(cors({
   origin(origin, callback) {
