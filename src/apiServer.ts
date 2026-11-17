@@ -26,7 +26,7 @@ app.use(helmet());
 const allowedOrigins = getAllowedOrigins();
 app.use(cors({
   origin(origin, callback) {
-    if (!origin || allowedOrigins.has(origin.replace(/\\/$/, ""))) return callback(null, true);
+    if (!origin || allowedOrigins.has(origin.replace(/\/$/, ""))) return callback(null, true);
     return callback(Object.assign(new Error("Origin not allowed by CORS"), { status: 403 }));
   },
   methods: ["GET", "POST", "DELETE", "OPTIONS"],
