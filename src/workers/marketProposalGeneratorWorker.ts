@@ -1,4 +1,6 @@
 import "dotenv/config";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { database } from "../config/database.js";
 import { initializeMarketGenerationStore } from "../services/marketGenerationStore.js";
 import { generateNextMarketCandidate } from "../services/marketProposalGenerator.js";
@@ -7,11 +9,23 @@ import { generateNextMarketCandidate } from "../services/marketProposalGenerator
 // lifecycle = 42421001. Sharing an ID makes one worker silently skip its run.
 const LOCK_ID = 4242184;
 
+// The approved templates live in the repository (they hold market wording only, no credentials).
+// When this file exists it is the source of truth and replaces the MARKET_GENERATION_TEMPLATES_JSON secret.
+const TEMPLATES_FILE = "config/market-generation-templates.json";
+
+function loadRepositoryTemplates(): void {
+  const file = resolve(process.cwd(), TEMPLATES_FILE);
+  if (!existsSync(file)) return;
+  process.env.MARKET_GENERATION_TEMPLATES_JSON = readFileSync(file, "utf8");
+  console.log(`Using market templates from ${TEMPLATES_FILE}.`);
+}
+
 async function main(): Promise<void> {
   if (process.env.MARKET_PROPOSAL_GENERATOR_ENABLED !== "true") {
     console.log("Market proposal generator is disabled.");
     return;
   }
+  loadRepositoryTemplates();
   await initializeMarketGenerationStore();
   const client = await database.connect();
   const lock = await client.query("SELECT pg_try_advisory_lock($1) AS locked", [LOCK_ID]);
