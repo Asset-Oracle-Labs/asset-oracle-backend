@@ -272,11 +272,12 @@ async function main(): Promise<void> {
     // Every on-chain market, read at most once per run and only if a proposal needs reconciling.
     // Previously each stuck proposal re-read every market, so a few stuck proposals multiplied
     // the RPC calls of every run.
-    let scannedMarkets: Array<{ id: number; question: string; resolutionRules: string; marketType: number; challengePeriod: bigint }> | null = null;
+    type ScannedMarket = { id: number; question: string; resolutionRules: string; marketType: number; challengePeriod: bigint };
+    let scannedMarkets: ScannedMarket[] | null = null;
     const scanAllMarkets = async () => {
       if (scannedMarkets) return scannedMarkets;
       const count = Number(await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "marketCount" }));
-      const rows: NonNullable<typeof scannedMarkets> = [];
+      const rows: ScannedMarket[] = [];
       for (let id = 1; id <= count; id++) {
         const existing = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "getMarket", args: [BigInt(id)] });
         rows.push({ id, question: existing.question, resolutionRules: existing.resolutionRules, marketType: Number(existing.marketType), challengePeriod: existing.challengePeriod });
