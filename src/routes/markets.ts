@@ -86,7 +86,7 @@ marketsRouter.post("/auth/revoke", async (req, res, next) => {
   try {
     const parsed = z.object({ address: z.string().refine(isAddress, "Invalid wallet address") }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "A valid wallet address is required" });
-    const token = req.header("authorization")?.replace(/^Bearer\\s+/i, "").trim() ?? "";
+    const token = (req.header("authorization") ?? "").toLowerCase().startsWith("bearer ") ? (req.header("authorization") ?? "").slice(7).trim() : "";
     if (!token || !await verifyWalletSession(token, parsed.data.address)) {
       return res.status(401).json({ error: "Wallet session is not valid." });
     }
