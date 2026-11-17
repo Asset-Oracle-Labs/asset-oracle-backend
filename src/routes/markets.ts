@@ -350,21 +350,32 @@ marketsRouter.post("/paid-submissions/quote", async (req, res, next) => {
   try {
     const parsed = z.object({
       token: z.enum(["USDC", "USDT"]),
-      walletAuth: walletAuthSchema,
+      address: z.string().refine(isAddress, "Invalid wallet address").optional(),
+      walletAuth: walletAuthSchema.optional(),
+    }).refine((value) => Boolean(value.address || value.walletAuth), {
+      message: "A wallet address or legacy wallet signature is required.",
     }).safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: "A supported token and valid wallet authentication are required." });
+      return res.status(400).json({ error: "A supported token and wallet authentication are required." });
     }
     const { token, walletAuth } = parsed.data;
-    const verified = await verifyWalletSignature(
-      walletAuth.address,
-      walletAuth.signature as `0x${string}`,
-      walletAuth.message,
-    );
-    if (!verified) {
-      return res.status(401).json({ error: "Wallet verification failed. Request a new nonce and sign again." });
+    const address = parsed.data.address ?? walletAuth?.address;
+    if (!address) return res.status(400).json({ error: "A valid wallet address is required." });
+    if (walletAuth && walletAuth.address.toLowerCase() !== address.toLowerCase()) {
+      return res.status(400).json({ error: "Wallet address does not match the signed authentication." });
     }
-    if (isMarketCreatorWallet(walletAuth.address)) {
+    const sessionValid = await verifyWalletSession(sessionToken(req), address);
+    const legacySignatureValid = !sessionValid && walletAuth
+      ? await verifyWalletSignature(address, walletAuth.signature as `0x${string}`, walletAuth.message)
+      : false;
+    if (!sessionValid && !legacySignatureValid) {
+      return res.status(401).json({
+        error: walletAuth
+          ? "Wallet verification failed. Request a new nonce and sign again."
+          : "Wallet session expired. Verify your wallet again.",
+      });
+    }
+    if (isMarketCreatorWallet(address)) {
       return res.status(403).json({ error: "Market makers submit proposals for free and do not need a paid submission quote." });
     }
     const config = getPaidSubmissionConfig();
@@ -388,7 +399,7 @@ marketsRouter.post("/paid-submissions/quote", async (req, res, next) => {
       return res.status(400).json({ error: `Only ${config.token.symbol} is accepted for proposal fees on ${NETWORK.label}.` });
     }
     const quote = createPaidSubmissionQuote({ token, config });
-    const quoteId = await persistSubmissionQuote({ walletAddress: walletAuth.address, quote });
+    const quoteId = await persistSubmissionQuote({ walletAddress: address, quote });
     return res.status(201).json({
       quoteId,
       network: quote.network,

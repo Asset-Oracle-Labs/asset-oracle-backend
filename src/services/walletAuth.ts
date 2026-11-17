@@ -30,10 +30,40 @@ export async function initializeWalletAuth(): Promise<void> {
 
   await database.query(`
     CREATE TABLE IF NOT EXISTS wallet_auth_nonces (
-      address TEXT PRIMARY KEY,
+      address TEXT NOT NULL,
       nonce TEXT NOT NULL,
-      "expiresAt" TIMESTAMPTZ NOT NULL
+      "expiresAt" TIMESTAMPTZ NOT NULL,
+      PRIMARY KEY (address, nonce)
     )
+  `);
+
+  // Upgrade databases created with the previous address-only primary key.
+  // The transaction-scoped advisory lock prevents the production and testnet
+  // services from racing this idempotent migration if they share a database.
+  await database.query(`
+    DO $
+    DECLARE
+      current_pk_name TEXT;
+      current_pk_definition TEXT;
+    BEGIN
+      PERFORM pg_advisory_xact_lock(hashtext('asset_oracle_wallet_auth_nonces_pk_migration'));
+
+      SELECT constraint_row.conname, pg_get_constraintdef(constraint_row.oid)
+      INTO current_pk_name, current_pk_definition
+      FROM pg_constraint AS constraint_row
+      WHERE constraint_row.conrelid = 'wallet_auth_nonces'::regclass
+        AND constraint_row.contype = 'p';
+
+      IF current_pk_definition IS DISTINCT FROM 'PRIMARY KEY (address, nonce)' THEN
+        IF current_pk_name IS NOT NULL THEN
+          EXECUTE format('ALTER TABLE wallet_auth_nonces DROP CONSTRAINT %I', current_pk_name);
+        END IF;
+
+        ALTER TABLE wallet_auth_nonces
+          ADD CONSTRAINT wallet_auth_nonces_pkey PRIMARY KEY (address, nonce);
+      END IF;
+    END
+    $;
   `);
 }
 
@@ -44,12 +74,13 @@ export async function createWalletNonce(
   const nonce = randomBytes(32).toString("hex");
 
   await database.query(
+    `DELETE FROM wallet_auth_nonces
+     WHERE address = $1 AND "expiresAt" <= NOW()`,
+    [normalized],
+  );
+  await database.query(
     `INSERT INTO wallet_auth_nonces (address, nonce, "expiresAt")
-     VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 minute'))
-     ON CONFLICT (address)
-     DO UPDATE SET
-       nonce = EXCLUDED.nonce,
-       "expiresAt" = EXCLUDED."expiresAt"`,
+     VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 minute'))`,
     [normalized, nonce, NONCE_TTL_MINUTES],
   );
 
@@ -63,30 +94,30 @@ export async function verifyWalletSignature(
 ): Promise<boolean> {
   const normalized = address.toLowerCase();
 
+  const messagePrefix = `Asset Oracle wallet verification\nAddress: ${address}\nNonce: `;
+  if (!message.startsWith(messagePrefix)) return false;
+  const nonce = message.slice(messagePrefix.length);
+  if (!/^[0-9a-f]{64}$/.test(nonce)) return false;
+
   const result = await database.query<{
     nonce: string;
     expiresAt: string | Date;
   }>(
     `SELECT nonce, "expiresAt"
      FROM wallet_auth_nonces
-     WHERE address = $1`,
-    [normalized],
+     WHERE address = $1 AND nonce = $2`,
+    [normalized, nonce],
   );
 
   const record = result.rows[0];
-
-  if (!record || new Date(record.expiresAt).getTime() <= Date.now()) {
-    return false;
-  }
+  if (!record || new Date(record.expiresAt).getTime() <= Date.now()) return false;
 
   const expectedMessage =
     `Asset Oracle wallet verification\n` +
     `Address: ${address}\n` +
     `Nonce: ${record.nonce}`;
 
-  if (message !== expectedMessage) {
-    return false;
-  }
+  if (message !== expectedMessage) return false;
 
   let valid = false;
 
@@ -107,7 +138,7 @@ export async function verifyWalletSignature(
   // Consume only the nonce that was actually verified.
   const consumed = await database.query(
     `DELETE FROM wallet_auth_nonces
-     WHERE address = $1 AND nonce = $2`,
+     WHERE address = $1 AND nonce = $2 AND "expiresAt" > NOW()`,
     [normalized, record.nonce],
   );
 

@@ -2,7 +2,7 @@ import { Router } from "express";
 import { isAddress } from "viem";
 import { z } from "zod";
 import { marketProposalSchema } from "../services/marketValidation.js";
-import { verifyWalletSignature } from "../services/walletAuth.js";
+
 import { getPaidSubmissionConfig } from "../services/paidSubmissionConfig.js";
 import { getPaymentConfirmations } from "../config/network.js";
 import { isMarketCreatorWallet } from "../services/adminAuth.js";
@@ -14,30 +14,60 @@ import {
   recordConfirmedSubmissionPayment,
 } from "../services/paidSubmissionStore.js";
 import { isAdminWallet } from "../services/adminAuth.js";
-import { verifyWalletSession } from "../services/walletAuth.js";
+import { verifyWalletSession, verifyWalletSignature } from "../services/walletAuth.js";
 
 
 const router = Router();
+function sessionToken(req: import("express").Request): string {
+  const header = req.header("authorization") ?? "";
+  return /^Bearer\s+/i.test(header) ? header.replace(/^Bearer\s+/i, "").trim() : "";
+}
+
 const walletAuthSchema = z.object({
-  address: z.string().refine(isAddress),
+  address: z.string().refine(isAddress, "Invalid wallet address"),
   message: z.string().min(1),
   signature: z.string().regex(/^0x[0-9a-fA-F]+$/),
 });
+
+async function authenticatePaidSubmissionWallet(
+  req: import("express").Request,
+  address: string,
+  walletAuth?: z.infer<typeof walletAuthSchema>,
+): Promise<"session" | "signature" | "invalid"> {
+  if (await verifyWalletSession(sessionToken(req), address)) return "session";
+  if (!walletAuth || walletAuth.address.toLowerCase() !== address.toLowerCase()) return "invalid";
+  return await verifyWalletSignature(
+    address,
+    walletAuth.signature as `0x${string}`,
+    walletAuth.message,
+  ) ? "signature" : "invalid";
+}
 
 router.post("/intent", async (req, res, next) => {
   try {
     const parsed = z.object({
       proposal: marketProposalSchema,
       quoteId: z.string().uuid(),
-      walletAuth: walletAuthSchema,
-    }).safeParse(req.body);
+      address: z.string().refine(isAddress, "Invalid wallet address").optional(),
+      walletAuth: walletAuthSchema.optional(),
+    }).refine((value) => Boolean(value.address || value.walletAuth)).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "A valid proposal, quote ID, and wallet authentication are required." });
 
     const { proposal, quoteId, walletAuth } = parsed.data;
-    if (!await verifyWalletSignature(walletAuth.address, walletAuth.signature as `0x${string}`, walletAuth.message)) {
-      return res.status(401).json({ error: "Wallet verification failed. Request a new nonce and sign again." });
+    const address = parsed.data.address ?? walletAuth?.address;
+    if (!address) return res.status(400).json({ error: "A valid wallet address is required." });
+    if (walletAuth && walletAuth.address.toLowerCase() !== address.toLowerCase()) {
+      return res.status(400).json({ error: "Wallet address does not match the signed authentication." });
     }
-    if (isMarketCreatorWallet(walletAuth.address) || isAdminWallet(walletAuth.address)) {
+    const authentication = await authenticatePaidSubmissionWallet(req, address, walletAuth);
+    if (authentication === "invalid") {
+      return res.status(401).json({
+        error: walletAuth
+          ? "Wallet verification failed. Request a new nonce and sign again."
+          : "Wallet session expired. Verify your wallet again.",
+      });
+    }
+    if (isMarketCreatorWallet(address) || isAdminWallet(address)) {
       return res.status(403).json({ error: "Market makers submit proposals for free and cannot create paid submission intents." });
     }
 
@@ -51,7 +81,7 @@ router.post("/intent", async (req, res, next) => {
       rpcUrl: config.rpcUrl, chainId: config.chainId, escrowAddress: config.escrowAddress!,
       usdcAddress: config.token.address, treasuryAddress: config.treasuryAddress!, adminAddress,
     });
-    const quote = await getActiveSubmissionQuote({ quoteId, walletAddress: walletAuth.address });
+    const quote = await getActiveSubmissionQuote({ quoteId, walletAddress: address });
     if (!quote) return res.status(409).json({ error: "Quote is missing, expired, already used, or belongs to another wallet. Request a new quote." });
     const tokenConfig = quote.token === config.token.symbol ? config.token : null;
     if (!tokenConfig || tokenConfig.address.toLowerCase() !== quote.tokenAddress.toLowerCase() ||
@@ -60,7 +90,7 @@ router.post("/intent", async (req, res, next) => {
     }
     const result = await createPaidSubmissionIntent({
       proposal,
-      walletAddress: walletAuth.address,
+      walletAddress: address,
       quoteId,
       escrowAddress: config.escrowAddress,
     });
@@ -83,18 +113,29 @@ router.post("/verify-payment", async (req, res, next) => {
     const parsed = z.object({
       submissionId: z.string().uuid(),
       transactionHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
-      walletAuth: walletAuthSchema,
-    }).safeParse(req.body);
+      address: z.string().refine(isAddress, "Invalid wallet address").optional(),
+      walletAuth: walletAuthSchema.optional(),
+    }).refine((value) => Boolean(value.address || value.walletAuth)).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "A valid submission ID, transaction hash, and wallet authentication are required." });
 
     const { submissionId, transactionHash, walletAuth } = parsed.data;
-    if (!await verifyWalletSignature(walletAuth.address, walletAuth.signature as `0x${string}`, walletAuth.message)) {
-      return res.status(401).json({ error: "Wallet verification failed. Request a new nonce and sign again." });
+    const address = parsed.data.address ?? walletAuth?.address;
+    if (!address) return res.status(400).json({ error: "A valid wallet address is required." });
+    if (walletAuth && walletAuth.address.toLowerCase() !== address.toLowerCase()) {
+      return res.status(400).json({ error: "Wallet address does not match the signed authentication." });
     }
-    if (isMarketCreatorWallet(walletAuth.address) || isAdminWallet(walletAuth.address)) {
+    const authentication = await authenticatePaidSubmissionWallet(req, address, walletAuth);
+    if (authentication === "invalid") {
+      return res.status(401).json({
+        error: walletAuth
+          ? "Wallet verification failed. Request a new nonce and sign again."
+          : "Wallet session expired. Verify your wallet again.",
+      });
+    }
+    if (isMarketCreatorWallet(address) || isAdminWallet(address)) {
       return res.status(403).json({ error: "Market makers do not pay proposal fees." });
     }
-    const context = await getPaidSubmissionPaymentContext({ submissionId, walletAddress: walletAuth.address });
+    const context = await getPaidSubmissionPaymentContext({ submissionId, walletAddress: address });
     if (!context) return res.status(404).json({ error: "Paid submission not found for this wallet." });
     if (context.status === "PAID_PENDING_REVIEW" && context.paymentTxHash?.toLowerCase() === transactionHash.toLowerCase()) {
       return res.status(200).json({ status: context.status, message: "Payment was already verified." });
@@ -127,7 +168,7 @@ router.post("/verify-payment", async (req, res, next) => {
       expectedChainId: chainId,
       minimumConfirmations: confirmations,
       transactionHash,
-      authenticatedWallet: walletAuth.address,
+      authenticatedWallet: address,
       escrowAddress: config.escrowAddress,
       expectedProposalIdHash: context.proposalIdHash,
       quote: context.quote,
