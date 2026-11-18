@@ -14,9 +14,14 @@ import { fetchDefiLlamaSpots } from "./rwaDataProviders.js";
 import { fetchAssetChainSpots } from "./assetChainTokens.js";
 import { fetchFredSpots } from "./fredSpot.js";
 import { fetchExchangeRateSpots } from "./exchangeRateProvider.js";
+import { CMC_RWA_METRICS, fetchCmcCoinQuotes, fetchCmcRwaQuotes } from "./coinmarketcapRwa.js";
+import { fetchRwaPipeFunds } from "./rwaPipe.js";
+import { ASSET_CHAIN_POOL_METRICS, readPoolMarketAt, viemPoolReader } from "./assetChainPool.js";
+import { BLS_MEASURES, BLS_RELEASES, fetchBlsLatest, fetchBlsSchedule, monthName, referenceMonthFor, type BlsMeasure, type BlsRelease } from "./blsData.js";
+import { viemChainReader } from "./assetChainTokens.js";
 import { footballDataMatchesBetween } from "./footballDataProvider.js";
-import { nbaGamesOnDate } from "./nbaProvider.js";
-import { parseNbaGame, selectFeaturedGames, type NbaGame } from "./nbaGames.js";
+import { nbaGamesOnDate, nbaTeamSeasonStats } from "./nbaProvider.js";
+import { nbaSeasonFor, parseNbaGame, parseTeamPointsPerGame, selectFeaturedGames, totalPointsLine, type NbaGame } from "./nbaGames.js";
 import { findActiveMatches } from "./footballCandidateStore.js";
 import {
   FOOTBALL_DATA_COMPETITION_CODES,
@@ -123,7 +128,8 @@ const generationTemplateSchema = z.object({
   comparison: z.enum(["ABOVE", "AT_LEAST", "BELOW", "EQUALS"]),
   // A fixed target, or (with targetMode "percent_from_spot") a target worked out from the live value.
   targetValue: z.number().finite().optional(),
-  targetMode: z.enum(["fixed", "percent_from_spot"]).optional(),
+  // "team_average" (NBA points markets only): each game's line is both teams' season scoring averages added up.
+  targetMode: z.enum(["fixed", "percent_from_spot", "team_average"]).optional(),
   targetOffsetPercent: z.number().finite().min(-50).max(50).optional(),
   targetRounding: z.number().finite().positive().optional(),
   currency: z.string().trim().min(1).max(12).optional(),
@@ -138,9 +144,28 @@ const generationTemplateSchema = z.object({
   // Makes this a football match template. The question and description may use {{homeTeam}}, {{awayTeam}},
   // {{competition}} and {{kickoff}}.
   fixtures: fixtureSettingsSchema.optional(),
+  // Makes this an official-release template (US BLS reports): one market per scheduled release, closing just before it
+  // and settling just after it on the figure for the month the release covers. The question may use {{period}}.
+  release: z.object({
+    calendar: z.literal("bls"),
+    event: z.enum(BLS_RELEASES),
+    /** How far ahead a market opens before its release. */
+    lookaheadDays: z.number().int().min(1).max(31).optional(),
+  }).strict().optional(),
 }).strict().superRefine((template, context) => {
   const isSports = template.category === "Sports";
   const isFixture = template.fixtures !== undefined;
+  if (template.release !== undefined) {
+    if (template.sourceId.trim().toLowerCase() !== "bls") {
+      context.addIssue({ code: "custom", path: ["release"], message: "Release templates read the BLS source." });
+    }
+    if (isFixture || template.closeAtUtc !== undefined) {
+      context.addIssue({ code: "custom", path: ["release"], message: "A release template takes its times from the release calendar; omit fixtures and closeAtUtc." });
+    }
+    if (!template.question.includes("{{period}}")) {
+      context.addIssue({ code: "custom", path: ["question"], message: "A release question must include {{period}} (the month it reports on)." });
+    }
+  }
   const templateSource = template.sourceId.trim().toLowerCase();
   if (isSports && template.sport !== "football" && !(isFixture && templateSource === "api-nba" && template.sport === "basketball")) {
     context.addIssue({ code: "custom", path: ["sport"], message: "Sports templates support football, and NBA game templates (basketball with the api-nba source)." });
@@ -219,9 +244,19 @@ const generationTemplateSchema = z.object({
         context.addIssue({ code: "custom", path: ["metric"], message: `The metric is quoted in ${metricCurrency.toUpperCase()} but query.vsCurrency is ${quoteCurrencyOf(template.query).toUpperCase()}. They must match.` });
       }
     }
+  } else if (template.targetMode === "team_average") {
+    if (!isFixture || templateSource !== "api-nba" || template.metric.trim() !== "total_points") {
+      context.addIssue({ code: "custom", path: ["targetMode"], message: "team_average is only for NBA total_points match templates (api-nba with fixtures)." });
+    }
+    if (template.targetValue !== undefined || template.targetOffsetPercent !== undefined || template.targetRounding !== undefined) {
+      context.addIssue({ code: "custom", path: ["targetValue"], message: "Omit targetValue, targetOffsetPercent and targetRounding with team_average; each game's line comes from the API." });
+    }
+    if (!template.question.includes(TARGET_PLACEHOLDER)) {
+      context.addIssue({ code: "custom", path: ["question"], message: `The question must include ${TARGET_PLACEHOLDER} so it states each game's line.` });
+    }
   } else {
     if (template.targetValue === undefined) {
-      context.addIssue({ code: "custom", path: ["targetValue"], message: "targetValue is required unless targetMode is percent_from_spot." });
+      context.addIssue({ code: "custom", path: ["targetValue"], message: "targetValue is required unless targetMode is percent_from_spot or team_average." });
     }
     if (template.targetOffsetPercent !== undefined || template.targetRounding !== undefined) {
       context.addIssue({ code: "custom", path: ["targetMode"], message: "targetOffsetPercent and targetRounding are only valid with targetMode percent_from_spot." });
@@ -246,7 +281,23 @@ function supportsDynamicTarget(template: { sourceId: string; metric: string; que
   // The target is a percentage of the latest raw value, so a FRED unit transformation would mix scales.
   if (source === "fred") return typeof template.query.seriesId === "string" && template.query.units === undefined;
   if (source === "exchangerate") return typeof template.query.base === "string" && typeof template.query.quote === "string";
-  if (source === "assetchain") return typeof template.query.tokenAddress === "string" && (metric === "transfers_24h" || metric === "total_supply");
+  if (source === "coinmarketcap-rwa") {
+    if (metric === "market_cap") return typeof template.query.cmcSlug === "string";
+    return typeof template.query.rwaSlug === "string" && (CMC_RWA_METRICS as readonly string[]).includes(metric);
+  }
+  // BLS release markets: the target is the newest published figure for the same measure.
+  if (source === "bls") {
+    return typeof template.query.seriesId === "string" && (BLS_MEASURES as readonly string[]).includes(String(template.query.blsMeasure));
+  }
+  // RWA Pipe: the yield and total value are set from the live value; the 24-hour change uses a fixed target (above 0 = growth).
+  if (source === "rwapipe") return typeof template.query.fundSymbol === "string" && (metric === "apy" || metric === "total_tvl");
+  if (source === "assetchain") {
+    if ((ASSET_CHAIN_POOL_METRICS as readonly string[]).includes(metric)) {
+      return typeof template.query.tokenAddress === "string" && typeof template.query.poolAddress === "string" &&
+        typeof template.query.quoteCoinId === "string";
+    }
+    return typeof template.query.tokenAddress === "string" && (metric === "transfers_24h" || metric === "total_supply");
+  }
   return false;
 }
 
@@ -365,6 +416,35 @@ const SAMPLE_MATCH: Pick<FootballMatch, "home" | "away" | "competitionName" | "k
   kickoff: "2026-01-01T15:00:00.000Z",
 };
 
+/**
+ * Most categories may have 20 templates. Digital Assets covers three groups (major coins, stablecoins and regional
+ * tokens, each with two markets a coin) and RWA combines DeFiLlama with CoinMarketCap, so they may have more.
+ * Every CoinGecko coin, and every CoinMarketCap RWA asset, still shares one request per run.
+ */
+const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 50, RWA: 30 };
+
+/** A typical NBA points line, used only to check a team_average template's wording. */
+const SAMPLE_POINTS_LINE = 224.5;
+
+/**
+ * Each team's average points per game this season, looked up once per team per run (one request each), so a team
+ * playing several games in the look-ahead window costs a single lookup. Null when the API has no usable number.
+ */
+async function nbaPointsPerGame(teamId: number, season: number, cache: Map<string, Promise<number | null>>): Promise<number | null> {
+  const key = `${season}:${teamId}`;
+  let pending = cache.get(key);
+  if (!pending) {
+    pending = nbaTeamSeasonStats(teamId, season)
+      .then((response) => parseTeamPointsPerGame(response.data))
+      .catch((error) => {
+        console.error(`Could not read NBA team ${teamId} season stats:`, error instanceof Error ? error.message : "Unknown error");
+        return null;
+      });
+    cache.set(key, pending);
+  }
+  return pending;
+}
+
 /** Parse the secret as untrusted configuration before any database writes occur. */
 export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
   let parsed: unknown;
@@ -386,16 +466,23 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
     selectProvidersForMarket({ category: template.category, sourceId: template.sourceId });
     const count = (categoryCounts.get(template.category) ?? 0) + 1;
     categoryCounts.set(template.category, count);
-    if (count > 20) throw new Error(`A maximum of 20 templates is allowed for ${template.category} per rotation.`);
+    const limit = MAX_TEMPLATES_PER_CATEGORY[template.category] ?? 20;
+    if (count > limit) throw new Error(`A maximum of ${limit} templates is allowed for ${template.category} per rotation.`);
     if (ids.has(template.id)) throw new Error(`Duplicate market generation template ID: ${template.id}`);
     ids.add(template.id);
     // Dynamic templates are validated with a placeholder target; the real number is set at generation time.
     const validationTarget: ResolvedTarget = template.fixtures
-      ? {
-          value: template.targetValue ?? 0,
-          question: fillMatchText(template.question, SAMPLE_MATCH),
-          description: fillMatchText(template.description, SAMPLE_MATCH),
-        }
+      ? template.targetMode === "team_average"
+        ? {
+            value: SAMPLE_POINTS_LINE,
+            question: applyTargetToText(fillMatchText(template.question, SAMPLE_MATCH), SAMPLE_POINTS_LINE),
+            description: applyTargetToText(fillMatchText(template.description, SAMPLE_MATCH), SAMPLE_POINTS_LINE),
+          }
+        : {
+            value: template.targetValue ?? 0,
+            question: fillMatchText(template.question, SAMPLE_MATCH),
+            description: fillMatchText(template.description, SAMPLE_MATCH),
+          }
       : isDynamicTemplate(template)
         ? { value: 1, question: applyTargetToText(template.question, 1), description: applyTargetToText(template.description, 1) }
         : { value: template.targetValue ?? 0, question: template.question, description: template.description };
@@ -406,7 +493,9 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
           closesAt: now + template.closeAfterMinutes * 60_000,
           resolvesAt: now + template.resolveAfterMinutes * 60_000,
         };
-    const validationTemplate: GenerationTemplate = template.fixtures
+    const validationTemplate: GenerationTemplate = template.release
+      ? { ...template, query: { ...template.query, periodYear: 2026, periodMonth: 1 } as GenerationTemplate["query"] }
+      : template.fixtures
       ? { ...template, query: { ...template.query, matchId: 1, homeTeam: "Home FC", awayTeam: "Away FC" } as GenerationTemplate["query"] }
       : template;
     const proposal = marketProposalSchema.safeParse(buildProposalInput(validationTemplate, validationTimes, validationTarget));
@@ -479,7 +568,8 @@ export async function generateNextMarketCandidate(): Promise<{
       throw new Error(`No approved generation templates are configured for ${category}.`);
     }
     const fixtureTemplates = selected.filter((template) => template.fixtures !== undefined);
-    const standardTemplates = selected.filter((template) => template.fixtures === undefined);
+    const releaseTemplates = selected.filter((template) => template.release !== undefined);
+    const standardTemplates = selected.filter((template) => template.fixtures === undefined && template.release === undefined);
     let inserted = 0, duplicates = 0, invalid = 0, priceUnavailable = 0, tooLate = 0, fixturesUnavailable = 0;
     const now = Date.now();
 
@@ -585,6 +675,48 @@ export async function generateNextMarketCandidate(): Promise<{
         );
       }
     }
+    // CoinMarketCap RWA: one request for every tokenized-asset template (1 credit for up to 250 assets).
+    const cmcTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "coinmarketcap-rwa");
+    const cmcRwaTemplates = cmcTemplates.filter((template) => template.metric.trim() !== "market_cap");
+    const cmcCoinTemplates = cmcTemplates.filter((template) => template.metric.trim() === "market_cap");
+    if (cmcCoinTemplates.length > 0) {
+      try {
+        const quotes = await fetchCmcCoinQuotes(cmcCoinTemplates.map((template) => String(template.query.cmcSlug ?? "")));
+        for (const template of cmcCoinTemplates) {
+          const value = quotes.get(String(template.query.cmcSlug ?? "").toLowerCase())?.market_cap;
+          if (typeof value === "number" && Number.isFinite(value) && value > 0) spotByTemplate.set(template.id, value);
+        }
+      } catch (error) {
+        console.error(
+          "Could not read CoinMarketCap coin quotes; CoinMarketCap treasury templates are skipped this run:",
+          error instanceof Error ? error.message : "Unknown error",
+        );
+      }
+    }
+    const rwaPipeTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "rwapipe");
+    if (rwaPipeTemplates.length > 0) {
+      const funds = await fetchRwaPipeFunds(rwaPipeTemplates.map((template) => String(template.query.fundSymbol ?? "")));
+      for (const template of rwaPipeTemplates) {
+        const fund = funds.get(String(template.query.fundSymbol ?? "").toUpperCase());
+        const value = template.metric.trim() === "total_tvl" ? fund?.total_tvl : fund?.apy;
+        if (typeof value === "number" && Number.isFinite(value) && value > 0) spotByTemplate.set(template.id, value);
+      }
+    }
+    if (cmcRwaTemplates.length > 0) {
+      try {
+        const quotes = await fetchCmcRwaQuotes(cmcRwaTemplates.map((template) => String(template.query.rwaSlug ?? "")));
+        for (const template of cmcRwaTemplates) {
+          const quote = quotes.get(String(template.query.rwaSlug ?? "").toLowerCase());
+          const value = quote ? quote[template.metric.trim() as typeof CMC_RWA_METRICS[number]] : null;
+          if (typeof value === "number" && Number.isFinite(value) && value > 0) spotByTemplate.set(template.id, value);
+        }
+      } catch (error) {
+        console.error(
+          "Could not read CoinMarketCap RWA quotes; CoinMarketCap RWA templates are skipped this run:",
+          error instanceof Error ? error.message : "Unknown error",
+        );
+      }
+    }
     const exchangeRateTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "exchangerate");
     if (exchangeRateTemplates.length > 0) {
       try {
@@ -601,7 +733,42 @@ export async function generateNextMarketCandidate(): Promise<{
         );
       }
     }
-    const assetChainTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "assetchain");
+    const allAssetChainTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "assetchain");
+    const isPoolTemplate = (template: GenerationTemplate) => (ASSET_CHAIN_POOL_METRICS as readonly string[]).includes(template.metric.trim());
+    const poolTemplates = allAssetChainTemplates.filter(isPoolTemplate);
+    const assetChainTemplates = allAssetChainTemplates.filter((template) => !isPoolTemplate(template));
+    if (poolTemplates.length > 0) {
+      // Market cap and volume of tokens priced by their Asset Chain pool. The quote tokens' USD prices share one
+      // CoinGecko request; each pool is read once, a minute in the past so the block is confirmed.
+      try {
+        const quoteIds = [...new Set(poolTemplates.map((template) => String(template.query.quoteCoinId ?? "")))];
+        const quotes = await fetchCoinMarketsByIds(quoteIds);
+        const chain = await viemChainReader();
+        const pools = await viemPoolReader();
+        const readings = new Map<string, Awaited<ReturnType<typeof readPoolMarketAt>> | null>();
+        for (const template of poolTemplates) {
+          const key = `${template.query.tokenAddress}|${template.query.poolAddress}|${template.query.quoteCoinId}`;
+          if (!readings.has(key)) {
+            const quoteUsd = quotes.get(String(template.query.quoteCoinId))?.currentPrice;
+            try {
+              readings.set(key, quoteUsd ? await readPoolMarketAt(chain, pools, {
+                tokenAddress: String(template.query.tokenAddress), poolAddress: String(template.query.poolAddress),
+                tokenSymbol: typeof template.query.tokenSymbol === "string" ? template.query.tokenSymbol : undefined,
+                quoteUsd, observationMs: now - 60_000,
+              }) : null);
+            } catch (error) {
+              console.error(`Could not read Asset Chain pool ${template.query.poolAddress}:`, error instanceof Error ? error.message : "Unknown error");
+              readings.set(key, null);
+            }
+          }
+          const reading = readings.get(key);
+          const value = reading ? reading[template.metric.trim() as typeof ASSET_CHAIN_POOL_METRICS[number]] : null;
+          if (typeof value === "number" && Number.isFinite(value) && value > 0) spotByTemplate.set(template.id, value);
+        }
+      } catch (error) {
+        console.error("Could not read Asset Chain pool markets; they are skipped this run:", error instanceof Error ? error.message : "Unknown error");
+      }
+    }
     if (assetChainTemplates.length > 0) {
       try {
         const spots = await fetchAssetChainSpots(assetChainTemplates.map((template) => ({
@@ -673,6 +840,7 @@ export async function generateNextMarketCandidate(): Promise<{
     // for the same competitions (football) or the same look-ahead (NBA) share their requests.
     const matchCache = new Map<string, FootballMatch[] | null>();
     const gameCache = new Map<string, NbaGame[] | null>();
+    const teamPointsCache = new Map<string, Promise<number | null>>();
     for (const template of fixtureTemplates) {
       const isNba = template.sourceId.trim().toLowerCase() === "api-nba";
       const settings = normalizeFixtureSettings(template.fixtures!, template.metric.trim(), template.sourceId);
@@ -748,16 +916,85 @@ export async function generateNextMarketCandidate(): Promise<{
           ...(match.away.crest ? { awayCrest: match.away.crest } : {}),
           ...(match.competitionName ? { competition: match.competitionName.slice(0, 80) } : {}),
         } as GenerationTemplate["query"];
-        const target: ResolvedTarget = {
+        let target: ResolvedTarget = {
           value: template.targetValue ?? 0,
           question: fillMatchText(template.question, match),
           description: fillMatchText(template.description, match),
         };
+        if (template.targetMode === "team_average") {
+          // The points line comes from the API for this game. Without both teams' averages there is no line,
+          // so this game gets no points market this run rather than a made-up number.
+          const game = match as NbaGame;
+          const season = nbaSeasonFor(Date.parse(game.kickoff));
+          const [homePpg, awayPpg] = game.homeId && game.awayId
+            ? await Promise.all([
+                nbaPointsPerGame(game.homeId, season, teamPointsCache),
+                nbaPointsPerGame(game.awayId, season, teamPointsCache),
+              ])
+            : [null, null];
+          const line = homePpg !== null && awayPpg !== null ? totalPointsLine(homePpg, awayPpg) : null;
+          if (line === null) {
+            priceUnavailable++;
+            continue;
+          }
+          target = { value: line, question: applyTargetToText(target.question, line), description: applyTargetToText(target.description, line) };
+        }
         const proposal = marketProposalSchema.safeParse(buildProposalInput({ ...template, query: matchQuery }, times, target));
         if (!proposal.success) {
           invalid++;
           continue;
         }
+        const saved = await saveMarketCandidate({
+          templateId: template.id,
+          proposal: proposal.data,
+          closeAfterMinutes: template.closeAfterMinutes,
+          resolveAfterMinutes: template.resolveAfterMinutes,
+        }, client);
+        if (saved.inserted) inserted++; else duplicates++;
+      }
+    }
+
+    // Official-release templates (BLS): one market for the next scheduled release of each report, opened up to
+    // lookaheadDays before it. It closes 10 minutes before the 8:30am Eastern release, reads the figure 5 minutes after,
+    // and resolves 30 minutes after, well inside the validators' window. The target is the newest published figure.
+    if (releaseTemplates.length > 0) {
+      let schedule: BlsRelease[] | null = null;
+      try { schedule = await fetchBlsSchedule(); } catch (error) {
+        console.error("Could not read the BLS release calendar; release templates are skipped this run:", error instanceof Error ? error.message : "Unknown error");
+      }
+      // BLS allows about 25 requests a day, so a series is only read for a release that has no market yet.
+      const due: Array<{ template: GenerationTemplate; next: BlsRelease }> = [];
+      for (const template of releaseTemplates) {
+        if (!schedule) { fixturesUnavailable++; continue; }
+        const lookahead = (template.release!.lookaheadDays ?? 7) * 86_400_000;
+        const next = schedule.find((release) => release.name === template.release!.event && release.at - 60 * 60_000 > now && release.at - now <= lookahead);
+        if (!next) continue;
+        const existing = await client.query(
+          `SELECT 1 FROM market_generation_candidates WHERE template_id = $1 AND proposal->>'closesAt' = $2 LIMIT 1`,
+          [template.id, new Date(next.at - 10 * 60_000).toISOString()],
+        );
+        if ((existing.rowCount ?? existing.rows.length) > 0) { duplicates++; continue; }
+        due.push({ template, next });
+      }
+      const latest = due.length > 0 ? await fetchBlsLatest(due.map(({ template }) => ({
+        seriesId: String(template.query.seriesId), measure: String(template.query.blsMeasure) as BlsMeasure,
+      }))) : new Map();
+      for (const { template, next } of due) {
+        const period = referenceMonthFor(next.at);
+        const reading = latest.get(`${template.query.seriesId}|${template.query.blsMeasure}`);
+        // The newest published month must be the month before this release's month, or the target would be stale.
+        if (!reading || reading.year * 12 + reading.month !== period.year * 12 + period.month - 1) { priceUnavailable++; continue; }
+        const value = template.targetRounding
+          ? Number((Math.round(reading.value / template.targetRounding) * template.targetRounding).toFixed(4))
+          : reading.value;
+        const label = monthName(period.year, period.month);
+        const fill = (text: string) => applyTargetToText(text.replaceAll("{{period}}", label), value);
+        const times: MarketTimes = { closesAt: next.at - 10 * 60_000, observationAt: next.at + 5 * 60_000, resolvesAt: next.at + 30 * 60_000 };
+        const query = { ...template.query, periodYear: period.year, periodMonth: period.month } as GenerationTemplate["query"];
+        const proposal = marketProposalSchema.safeParse(buildProposalInput({ ...template, query }, times, {
+          value, question: fill(template.question), description: fill(template.description),
+        }));
+        if (!proposal.success) { invalid++; continue; }
         const saved = await saveMarketCandidate({
           templateId: template.id,
           proposal: proposal.data,

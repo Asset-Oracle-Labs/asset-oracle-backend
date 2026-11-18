@@ -129,3 +129,13 @@ export function nbaGame(gameId: number) {
   url.searchParams.set("id", String(gameId));
   return nbaGet<{ response?: unknown[] }>(url);
 }
+
+/** One team's season totals (games played and points scored), used to set a game's points line. */
+export function nbaTeamSeasonStats(teamId: number, season: number) {
+  if (!Number.isInteger(teamId) || teamId < 1) throw new Error("Invalid api-nba team ID.");
+  if (!Number.isInteger(season) || season < 2015 || season > 2100) throw new Error("Invalid api-nba season.");
+  const url = new URL(`${BASE_URL}/teams/statistics`);
+  url.searchParams.set("id", String(teamId));
+  url.searchParams.set("season", String(season));
+  return nbaGet<unknown>(url);
+}

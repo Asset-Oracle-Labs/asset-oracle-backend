@@ -123,9 +123,10 @@ test("template parser rejects duplicate IDs and unsafe time offsets", () => {
   assert.throws(() => parseGenerationTemplates(JSON.stringify([{ ...validTemplate, resolveAfterMinutes: 30 }])), /resolution time must be after the closing time/i);
 });
 
-test("template parser rejects more than twenty templates in one enabled category", () => {
-  const tooMany = Array.from({ length: 21 }, (_, index) => ({ ...validTemplate, id: `digital-${index}` }));
-  assert.throws(() => parseGenerationTemplates(JSON.stringify(tooMany)), /maximum of 20 templates/i);
+test("template parser allows up to 50 Digital Assets templates", () => {
+  const digital = (length: number) => Array.from({ length }, (_, index) => ({ ...validTemplate, category: "Digital Assets", id: `digital-${index}` }));
+  assert.doesNotThrow(() => parseGenerationTemplates(JSON.stringify(digital(42))));
+  assert.throws(() => parseGenerationTemplates(JSON.stringify(digital(51))), /maximum of 50 templates/i);
 });
 
 test("template parser accepts football match templates for the top leagues", () => {

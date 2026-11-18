@@ -508,7 +508,7 @@ marketsRouter.get("/public", async (_req, res, next) => {
     const acceptedTeamIdentity = await listAcceptedFootballTeamIdentity(markets.map((market) => market.id));
     const marketsWithLifecycle = await mapWithConcurrency(markets, 10, async (market) => {
       const rule = market.resolutionRule as typeof market.resolutionRule & {
-        query?: { coinId?: string; protocol?: string; search?: string };
+        query?: { coinId?: string; protocol?: string; rwaSlug?: string; cmcSlug?: string; search?: string };
       };
       // Economics markets use FRED and exchange-rate data, never DeFiLlama protocols or coins,
       // so they get no protocol or coin logo; the app draws its own icon for them.
@@ -516,6 +516,8 @@ marketsRouter.get("/public", async (_req, res, next) => {
       const assetIdentity = isEconomics ? null : await getMarketAssetIdentity({
         coinId: rule.query?.coinId,
         protocol: rule.query?.protocol,
+        rwaSlug: rule.query?.rwaSlug,
+        cmcSlug: rule.query?.cmcSlug,
         marketText: `${market.question} ${market.description ?? ""} ${rule.query?.search ?? ""}`,
       });
       // Keep publication approval separate from the live contract lifecycle.

@@ -1,3 +1,6 @@
+import { CMC_COIN_METRICS, CMC_RWA_METRICS } from "./coinmarketcapRwa.js";
+import { RWAPIPE_METRICS } from "./rwaPipe.js";
+import { ASSET_CHAIN_POOL_METRICS } from "./assetChainPool.js";
 import { FOOTBALL_MATCH_METRICS, footballDataMetricValue } from "./footballDataMatches.js";
 import { NBA_GAME_METRICS, nbaMetricValue } from "./nbaGames.js";
 
@@ -36,16 +39,23 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
   const fixed: Record<string, string[]> = {
     coingecko: ["price_usd", "BTC/USD"],
     // Asset Chain tokens: transfers in the 24 hours before the observation time, and total supply.
-    assetchain: ["transfers_24h", "total_supply"],
+    // Asset Chain: transfers and supply from the token; market cap, price and volume in USD from its Uniswap V3 pool.
+    assetchain: ["transfers_24h", "total_supply", ...ASSET_CHAIN_POOL_METRICS],
     defillama: [...DEFILLAMA_METRICS],
     gdelt: ["articles.length"],
     fred: ["observations.0.value"],
     // ExchangeRate-API: the rate for one base/quote pair, prepared by the exchange-rate provider.
     exchangerate: ["rate"],
+    // BLS: the figure for the market's month (inflation, unemployment, jobs, producer prices), prepared by the BLS provider.
+    bls: ["value"],
     // football-data.org: the result of one finished match, worked out from its regular-time score.
     "football-data": [...FOOTBALL_MATCH_METRICS],
     // API-Sports NBA: the result of one finished game, from its final score (overtime included).
     "api-nba": [...NBA_GAME_METRICS],
+    // CoinMarketCap RWA: one tokenized asset's latest quote, prepared by the CoinMarketCap RWA provider.
+    "coinmarketcap-rwa": [...CMC_RWA_METRICS, ...CMC_COIN_METRICS],
+    // RWA Pipe: one treasury fund across its chains (24-hour value change, total value, yield).
+    rwapipe: [...RWAPIPE_METRICS],
     "world-bank": ["1.0.value"],
     "api-football": ["response.length"],
     sportmonks: ["data.length"],

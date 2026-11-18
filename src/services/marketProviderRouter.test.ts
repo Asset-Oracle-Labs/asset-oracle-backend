@@ -7,7 +7,7 @@ test("selects only digital asset providers for Digital Assets markets", () => {
 });
 
 test("selects only RWA providers for RWA markets", () => {
-  assert.deepEqual(selectProvidersForMarket({ category: "RWA" }), ["defillama", "dexscreener"]);
+  assert.deepEqual(selectProvidersForMarket({ category: "RWA" }), ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe"]);
 });
 
 test("selects football-data and api-nba for Sports markets", () => {
@@ -17,7 +17,7 @@ test("selects football-data and api-nba for Sports markets", () => {
 });
 
 test("selects only economic providers for Economics markets", () => {
-  assert.deepEqual(selectProvidersForMarket({ category: "Economics" }), ["world-bank", "fred", "exchangerate"]);
+  assert.deepEqual(selectProvidersForMarket({ category: "Economics" }), ["world-bank", "fred", "exchangerate", "bls"]);
 });
 
 test("selects only regional providers for Regional markets", () => {
