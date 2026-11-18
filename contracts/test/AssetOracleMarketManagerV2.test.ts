@@ -90,17 +90,25 @@ describe("AssetOracleMarketManager v2 fixes", function () {
     await f.manager.connect(f.alice).claim(id);
 
     const treasuryOwed = await f.manager.withdrawable(f.treasury.address, f.token);
-    const poolOwed = await f.manager.withdrawable(f.validatorPool.address, f.token);
     expect(treasuryOwed).to.be.greaterThan(0n);
-    expect(poolOwed).to.be.greaterThan(0n);
     expect(await f.usdc.balanceOf(f.treasury.address)).to.equal(0n);
+    // The 3 USDC validator share (15% of the 20 USDC settlement fee) is split between the two
+    // validators whose votes decided the result; the pool receives nothing.
+    expect(await f.manager.getDecidingValidators(id)).to.deep.equal([f.owner.address, f.resolver.address]);
+    expect(await f.manager.withdrawable(f.owner.address, f.token)).to.equal(1_500_000n);
+    expect(await f.manager.withdrawable(f.resolver.address, f.token)).to.equal(1_500_000n);
+    expect(await f.manager.withdrawable(f.validator3.address, f.token)).to.equal(0n);
+    expect(await f.manager.withdrawable(f.validatorPool.address, f.token)).to.equal(0n);
 
     await expect(f.manager.connect(f.treasury).withdraw(f.token))
       .to.emit(f.manager, "Withdrawn").withArgs(f.treasury.address, f.token, treasuryOwed);
     expect(await f.usdc.balanceOf(f.treasury.address)).to.equal(treasuryOwed);
     await expect(f.manager.connect(f.treasury).withdraw(f.token)).to.be.revertedWithCustomError(f.manager, "NothingToClaim");
-    await f.manager.connect(f.validatorPool).withdraw(f.token);
-    expect(await f.usdc.balanceOf(f.validatorPool.address)).to.equal(poolOwed);
+    // Anyone (for example the bot) can send credited funds on, but only to their owner.
+    const ownerBefore = await f.usdc.balanceOf(f.owner.address);
+    await f.manager.connect(f.carol).withdrawFor(f.owner.address, f.token);
+    expect((await f.usdc.balanceOf(f.owner.address)) - ownerBefore).to.equal(1_500_000n);
+    await f.manager.connect(f.carol).withdrawFor(f.resolver.address, f.token);
     // Everything is accounted for: the contract is empty.
     expect(await f.usdc.balanceOf(await f.manager.getAddress())).to.equal(0n);
   });

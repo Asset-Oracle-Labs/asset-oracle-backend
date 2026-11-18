@@ -175,29 +175,37 @@ async function main() {
     }
   }
 
+  // Two-step ownership (version 3). Give the owner every role now, drop all of the deployer's
+  // roles, then offer ownership. The owner completes it with acceptOwnership(); until then the
+  // deployer is only the Ownable owner, with no roles.
+  const adminRole = ethers.ZeroHash;
+  await (await manager.setMarketCreator(owner, true)).wait();
+  await (await manager.setAutomatedMarketCreator(owner, true)).wait();
+  await (await manager.grantRole(adminRole, owner)).wait();
+  for (const role of [creatorRole, resolverRole, automatedCreatorRole, adminRole]) {
+    if (await manager.hasRole(role, deployer.address)) await (await manager.renounceRole(role, deployer.address)).wait();
+  }
   const ownershipTx = await manager.transferOwnership(owner);
   const ownershipReceipt = await ownershipTx.wait();
   if (!ownershipReceipt) throw new Error("Ownership transfer receipt was not available.");
 
-  // Verify final ownership and permissions before reporting success.
-  const finalOwner = ethers.getAddress(await manager.owner());
-  if (finalOwner.toLowerCase() !== owner.toLowerCase()) {
-    throw new Error(`CRITICAL: final owner mismatch. Expected ${owner}, received ${finalOwner}.`);
+  // Verify the hand-over before reporting success.
+  const pendingOwner = ethers.getAddress(await manager.pendingOwner());
+  if (pendingOwner.toLowerCase() !== owner.toLowerCase()) {
+    throw new Error(`CRITICAL: pending owner mismatch. Expected ${owner}, received ${pendingOwner}.`);
   }
   if (!(await manager.hasRole(creatorRole, automationWallet)) || !(await manager.hasRole(automatedCreatorRole, automationWallet))) {
-    throw new Error("CRITICAL: dedicated automation wallet lost a required publication role after ownership transfer.");
+    throw new Error("CRITICAL: dedicated automation wallet lost a required publication role.");
   }
-  const adminRole = ethers.ZeroHash;
   for (const [label, role] of [["admin", adminRole], ["market creator", creatorRole], ["oracle resolver", resolverRole], ["automated market creator", automatedCreatorRole]] as const) {
     if (!(await manager.hasRole(role, owner))) {
-      throw new Error(`CRITICAL: final owner lacks the ${label} role after ownership transfer.`);
+      throw new Error(`CRITICAL: final owner lacks the ${label} role.`);
     }
-  }
-  for (const [label, role] of [["admin", adminRole], ["market creator", creatorRole], ["oracle resolver", resolverRole], ["automated market creator", automatedCreatorRole]] as const) {
     if (await manager.hasRole(role, deployer.address)) {
-      throw new Error(`CRITICAL: temporary deployer still has the ${label} role after ownership transfer.`);
+      throw new Error(`CRITICAL: temporary deployer still has the ${label} role.`);
     }
   }
+  const finalOwner = pendingOwner;
 
   // Proposal fee escrow (version 2, with payer reclaim after 14 days). The deployer configures it,
   // then hands admin to the owner and gives up every role it held.
@@ -243,9 +251,9 @@ async function main() {
   for (const receipt of creatorReceipts) {
     console.log(`Creator configuration for ${receipt.address}: ${receipt.hash} (block ${receipt.blockNumber})`);
   }
-  console.log("Ownership transfer transaction:", ownershipTx.hash);
-  console.log("Ownership transfer block:", ownershipReceipt.blockNumber);
-  console.log("Final owner:", finalOwner);
+  console.log("Ownership offer transaction:", ownershipTx.hash);
+  console.log("Ownership offer block:", ownershipReceipt.blockNumber);
+  console.log("Pending owner (must call acceptOwnership):", finalOwner);
   console.log("Treasury:", treasury);
   console.log("Validator reward pool:", validatorPool);
   console.log("Oracle resolver:", resolver);
@@ -254,7 +262,8 @@ async function main() {
   console.log("ProposalFeeEscrow:", await escrow.getAddress());
   console.log("ProposalFeeEscrow deployment block:", escrowDeployReceipt?.blockNumber);
   console.log("Escrow reviewers: owner and automation wallet; admin: owner");
-  console.log("PASS: final owner roles verified; temporary deployer privileges revoked.");
+  console.log("PASS: owner roles verified; temporary deployer roles revoked.");
+  console.log("NEXT STEP: the owner wallet must call acceptOwnership() on the market contract.");
   console.log("Run the read-only Enugu preflight against this contract before market activity.");
 }
 
