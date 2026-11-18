@@ -166,7 +166,7 @@ test("the vote table shows outcome, value against target, source and the vote-by
   // Close 13:00 Lagos + 3 hours - 15 minutes = 15:45.
   assert.match(text, /Sat 22 15:45/);
   assert.match(text, /Sources: fred, api-nba\./);
-  assert.match(text, /Two validators must agree/);
+  assert.match(text, /Automated markets need one validator vote; manual markets need two that agree/);
 });
 
 test("the vote reminder lists the markets still waiting", () => {
@@ -199,4 +199,25 @@ test("a table becomes a real HTML table for rich messages and the monospace grid
   assert.match(plain, /<pre>\+/);
   assert.doesNotMatch(plain, /<table/);
   assert.match(plain, /A &lt; B &amp; C cost \$5\?/);
+});
+
+test("dispute digest tags validators with the 7-day deadline", async () => {
+  const { buildDisputeDigest, setMentionGroups } = await import("./botDigests.js");
+  setMentionGroups({ owners: [], creators: [], validators: [{ name: "Val", id: 1 }] });
+  const text = buildDisputeDigest([{ marketId: "4", question: "Q?", decideByMs: Date.UTC(2026, 10, 25, 12) }]);
+  assert.match(text, /1 result was disputed/);
+  assert.match(text, /#4/);
+  assert.match(text, /Two validators must agree/);
+  assert.match(text, /Validators: <a href="tg:\/\/user\?id=1">Val<\/a>/);
+  setMentionGroups(undefined);
+});
+
+test("low gas message tags the owner and names the wallet", async () => {
+  const { buildLowGasMessage, setMentionGroups } = await import("./botDigests.js");
+  setMentionGroups({ owners: [{ name: "Boss", id: 2 }], creators: [], validators: [] });
+  const text = buildLowGasMessage("0.1", "RWA", "0xabc");
+  assert.match(text, /low on gas: 0\.1 RWA/);
+  assert.match(text, /0xabc/);
+  assert.match(text, /Owner: <a href="tg:\/\/user\?id=2">Boss<\/a>/);
+  setMentionGroups(undefined);
 });

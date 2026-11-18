@@ -1,4 +1,4 @@
-import { tableBlock, type TableColumn } from "./botDigests.js";
+import { ownerTagLine, tableBlock, type TableColumn } from "./botDigests.js";
 
 export type ClosedItem = { marketId: string; question: string };
 export type CouldNotItem = { action: "close" | "finalize"; marketId: string; question: string };
@@ -32,8 +32,9 @@ export function buildCouldNotDigest(items: CouldNotItem[]): string {
     `<b>⚠️ The bot could not ${verb} ${items.length} ${noun(items.length, "market", "markets")}</b>`,
     "",
     block(items),
-    `Validators: please ${verb} ${noun(items.length, "this market", "these markets")} from the Validator page. The bot will also keep trying.`,
-  ].join("\n");
+    `Anyone can ${verb} ${noun(items.length, "it", "them")} from the Validator page, and the bot will keep trying. Owner: please check the bot wallet's gas and the RPC.`,
+    ownerTagLine(),
+  ].filter(Boolean).join("\n");
 }
 
 /** One plain message when unanswered change requests were closed. */

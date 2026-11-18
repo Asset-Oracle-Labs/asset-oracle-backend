@@ -1,8 +1,7 @@
 name: Market Resolution Verification
 
 on:
-  schedule:
-    - cron: "*/5 * * * *"
+  # No schedule: the always-on bot (botSupervisor) runs this worker. Manual runs only.
   workflow_dispatch:
     inputs:
       market_ids:

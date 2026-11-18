@@ -57,7 +57,7 @@ export function buildReminderMessage(input: { marketId: string; question: string
     `⏰ One hour left to vote: Market #${input.marketId}`,
     input.question,
     "",
-    `Two validators must vote the same outcome before ${formatLagosTime(input.deadlineMs)}, otherwise the market becomes refundable.`,
+    `Vote before ${formatLagosTime(input.deadlineMs)} (automated markets need one validator, manual markets two that agree), otherwise the market becomes refundable.`,
   ].join("\n");
 }
 

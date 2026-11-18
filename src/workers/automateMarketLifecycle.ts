@@ -3,6 +3,7 @@ import {
   createPublicClient,
   createWalletClient,
   defineChain,
+  formatEther,
   getAddress,
   http,
   keccak256,
@@ -22,6 +23,7 @@ import { loadFeeTokenDecimals } from "../services/feeToken.js";
 import { createMarketPublicationAttempt, getLatestMarketPublicationAttempt, initializeMarketStore, listMarketProposals, listAutomatedMarketProposals, recordOnchainPublication, seedLegacyMarketPublicationAttempts, updateMarketPublicationAttempt } from "../services/marketStore.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
 import { processExpiredChangeRequests } from "../services/proposalChangeExpiry.js";
+import { syncReclaimedProposalFees } from "../services/reclaimedProposalFees.js";
 import { buildPublicationFailureMessage, outcomeLabel } from "../services/notificationMessages.js";
 import {
   REMINDER_LEAD_MS,
@@ -29,8 +31,11 @@ import {
   buildFinalizedDigest,
   buildPublishedDigest,
   buildRefundableDigest,
+  buildDisputeDigest,
+  buildLowGasMessage,
   buildVoteReminder,
   voteByMs,
+  type DisputeItem,
   type ExpiredItem,
   type FinalizedItem,
   type PublishedItem,
@@ -54,6 +59,12 @@ const MAX_MARKETS_PER_RUN = 500;
 const MAX_PAYOUT_BATCHES_PER_RUN = 10;
 const PAYOUT_BATCH_SIZE = 50n;
 const DISPUTE_RESOLUTION_TIMEOUT_SECONDS = 7n * 24n * 60n * 60n;
+// Largest batch the contract accepts for closeMarkets / finalizeMarkets.
+const MAX_BATCH = 50;
+// Warn the owner when the bot wallet holds less gas than this (in RWA). Override with BOT_LOW_GAS_RWA.
+const LOW_GAS_WEI = BigInt(Math.round(Number(process.env.BOT_LOW_GAS_RWA || "0.5") * 1e6)) * 10n ** 12n;
+// Send credited fees on once they reach this many whole tokens, at most once an hour.
+const FEE_SWEEP_MIN_WHOLE_TOKENS = BigInt(Math.max(1, Math.trunc(Number(process.env.BOT_FEE_SWEEP_MIN_TOKENS || "1"))));
 // One lock per network: testnet keeps its historical key (42421001), mainnet gets its own, so a
 // testnet run can never block mainnet settlement when both share one database.
 const LIFECYCLE_LOCK_KEY = NETWORK.chainId * 1000 + 1;
@@ -127,6 +138,14 @@ const managerAbi = [
   ] },
   { type: "event", name: "MarketClosed", anonymous: false, inputs: [{ indexed: true, name: "marketId", type: "uint256" }] },
   { type: "event", name: "MarketFinalized", anonymous: false, inputs: [{ indexed: true, name: "marketId", type: "uint256" }, { indexed: false, name: "outcome", type: "uint8" }] },
+  // Keep new entries last: earlier entries are referenced by index (for example managerAbi[16]).
+  // Version 3: batches, and sending credited fees on to their owners.
+  { type: "function", name: "closeMarkets", stateMutability: "nonpayable", inputs: [{ name: "marketIds", type: "uint256[]" }], outputs: [] },
+  { type: "function", name: "finalizeMarkets", stateMutability: "nonpayable", inputs: [{ name: "marketIds", type: "uint256[]" }], outputs: [] },
+  { type: "function", name: "withdrawFor", stateMutability: "nonpayable", inputs: [{ name: "account", type: "address" }, { name: "token", type: "address" }], outputs: [] },
+  { type: "function", name: "withdrawable", stateMutability: "view", inputs: [{ name: "account", type: "address" }, { name: "token", type: "address" }], outputs: [{ type: "uint256" }] },
+  { type: "function", name: "treasury", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
+  { type: "function", name: "validatorRewardPool", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
 ] as const;
 
 function requiredPrivateKey(): Hex {
@@ -210,12 +229,25 @@ async function main(): Promise<void> {
 
   try {
     await initializeMarketStore();
+    // Tell the owner, at most every 6 hours, when the bot wallet is running out of gas.
+    try {
+      const balance = await publicClient.getBalance({ address: account.address });
+      if (balance < LOW_GAS_WEI) {
+        await notifyOnce(`low-gas:${Math.floor(Date.now() / 21_600_000)}`, buildLowGasMessage(Number(formatEther(balance)).toFixed(3), "RWA", account.address));
+      }
+    } catch (error) {
+      console.warn("Could not check the bot wallet balance:", error instanceof Error ? error.message : "Unknown error");
+    }
     // Legacy reconciliation only applies to markets broadcast on testnet before attempts were tracked.
     const legacyAttemptsSeeded = NETWORK.name === "testnet"
       ? await seedLegacyMarketPublicationAttempts({ chainId: actualChainId, managerAddress: manager })
       : 0;
     if (legacyAttemptsSeeded > 0) console.warn(`Seeded ${legacyAttemptsSeeded} legacy publication attempts for one-time on-chain reconciliation.`);
-    await database.query(`CREATE TABLE IF NOT EXISTS market_lifecycle_transactions (id BIGSERIAL PRIMARY KEY, chain_id INTEGER NOT NULL CHECK (chain_id = ${NETWORK.chainId}), manager_address TEXT NOT NULL, market_id TEXT NOT NULL, transaction_type TEXT NOT NULL, transaction_hash TEXT NOT NULL UNIQUE, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+    await database.query(`CREATE TABLE IF NOT EXISTS market_lifecycle_transactions (id BIGSERIAL PRIMARY KEY, chain_id INTEGER NOT NULL CHECK (chain_id = ${NETWORK.chainId}), manager_address TEXT NOT NULL, market_id TEXT NOT NULL, transaction_type TEXT NOT NULL, transaction_hash TEXT NOT NULL, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+    // One batch transaction can finalise many markets, so a hash is unique per market, not overall.
+    await database.query("ALTER TABLE market_lifecycle_transactions DROP CONSTRAINT IF EXISTS market_lifecycle_transactions_transaction_hash_key");
+    await database.query("CREATE UNIQUE INDEX IF NOT EXISTS market_lifecycle_transactions_hash_market_idx ON market_lifecycle_transactions (transaction_hash, market_id)");
+    await database.query("CREATE TABLE IF NOT EXISTS bot_periodic_tasks (task_key TEXT PRIMARY KEY, ran_at TIMESTAMPTZ NOT NULL DEFAULT NOW())");
 
     await database.query(`
       CREATE TABLE IF NOT EXISTS market_lifecycle_payout_progress (
@@ -269,6 +301,9 @@ async function main(): Promise<void> {
     const closedThisRun: ClosedItem[] = [];
     const couldNotThisRun: CouldNotItem[] = [];
     const reminderRows: VoteReminderItem[] = [];
+    const disputeRows: DisputeItem[] = [];
+    const closeQueue: Array<CouldNotItem & { outcome?: number }> = [];
+    const finalizeQueue: Array<CouldNotItem & { outcome?: number }> = [];
     // Every on-chain market, read at most once per run and only if a proposal needs reconciling.
     // Previously each stuck proposal re-read every market, so a few stuck proposals multiplied
     // the RPC calls of every run.
@@ -450,8 +485,8 @@ async function main(): Promise<void> {
       }
     }
 
-    // Settlement automation never chooses an outcome. The 2-of-3 human validator
-    // consensus and the contract's challenge window remain authoritative.
+    // Settlement automation never chooses an outcome. Validator votes (1 for automated markets,
+    // 2 of 3 for manual markets and disputes) and the challenge window remain authoritative.
     marketCount = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "marketCount" });
     const currentCount = Number(marketCount);
     const now = BigInt(Math.floor(Date.now() / 1000));
@@ -459,8 +494,6 @@ async function main(): Promise<void> {
     const scanIds = buildMarketScanIds(currentCount, Number(workerState.rows[0]?.next_market_id ?? 1), MAX_MARKETS_PER_RUN);
     const orderedMarketIds = orderMarketIdsFromCursor(scanIds, nextPayoutMarketId, currentCount);
     for (const id of orderedMarketIds) {
-      // The action being tried, so a failure can be announced to the group.
-      let attempt: CouldNotItem | null = null;
       try {
         const market = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "getMarket", args: [BigInt(id)] });
       // Validators must reach consensus within the challenge period after close. Remind the group
@@ -471,18 +504,17 @@ async function main(): Promise<void> {
           reminderRows.push({ marketId: String(id), question: market.question.replace(/[<>&]/g, ""), voteByMs: voteBy });
         }
       }
+      // A staker disputed the result: validators have 7 days to review it.
+      if (market.status === 6) {
+        disputeRows.push({
+          marketId: String(id),
+          question: market.question.replace(/[<>&]/g, ""),
+          decideByMs: Number(market.resolvedAt + DISPUTE_RESOLUTION_TIMEOUT_SECONDS) * 1000,
+        });
+      }
       if (isMarketClosable(market.status, market.closeTime, now)) {
-        attempt = { action: "close", marketId: String(id), question: market.question.replace(/[<>&]/g, "") };
-        const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "closeMarket", args: [BigInt(id)] });
-        const receipt = await waitForReceipt(hash);
-        if (receipt.status === "success") {
-          console.log(`Closed expired market ${id}: ${EXPLORER}/tx/${hash}`);
-          closedThisRun.push({ marketId: attempt.marketId, question: attempt.question });
-        } else {
-          console.error(`closeMarket failed for market ${id}: ${hash}`);
-          couldNotThisRun.push(attempt);
-        }
-        attempt = null;
+        // Closed together after the scan, in one transaction where the contract supports it.
+        closeQueue.push({ action: "close", marketId: String(id), question: market.question.replace(/[<>&]/g, "") });
       } else if (isUnresolvedRefundDue(market.status, market.closeTime, market.challengePeriod, now)) {
         const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "refundTimedOutMarket", args: [BigInt(id)] });
         const receipt = await waitForReceipt(hash);
@@ -492,19 +524,7 @@ async function main(): Promise<void> {
         }
         else console.error(`refundTimedOutMarket failed for market ${id}: ${hash}`);
       } else if (isMarketFinalizable(market.status, market.resolvedAt, market.challengePeriod, now)) {
-        attempt = { action: "finalize", marketId: String(id), question: market.question.replace(/[<>&]/g, "") };
-        const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "finalizeMarket", args: [BigInt(id)] });
-        const receipt = await waitForReceipt(hash);
-        if (receipt.status === "success") {
-          await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (transaction_hash) DO NOTHING`, [manager, String(id), "FINALIZATION", hash]);
-          console.log(`Finalized validator-resolved market ${id}: ${EXPLORER}/tx/${hash}`);
-          finalizedThisRun.push({ marketId: String(id), question: market.question.replace(/[<>&]/g, ""), outcome: outcomeLabel(Number(market.outcome)) });
-        }
-        else {
-          console.error(`finalizeMarket failed for market ${id}: ${hash}`);
-          couldNotThisRun.push(attempt);
-        }
-        attempt = null;
+        finalizeQueue.push({ action: "finalize", marketId: String(id), question: market.question.replace(/[<>&]/g, ""), outcome: Number(market.outcome) });
       } else if (isDisputeRefundDue(market.status, market.resolvedAt, DISPUTE_RESOLUTION_TIMEOUT_SECONDS, now)) {
         const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "refundDisputedTimeout", args: [BigInt(id)] });
         const receipt = await waitForReceipt(hash);
@@ -542,7 +562,7 @@ async function main(): Promise<void> {
         });
         const receipt = await waitForReceipt(hash);
         if (receipt.status !== "success") throw new Error(`distributePayouts failed for market ${id}: ${hash}`);
-        await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (transaction_hash) DO NOTHING`, [manager, String(id), "PAYOUT", hash]);
+        await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (transaction_hash, market_id) DO NOTHING`, [manager, String(id), "PAYOUT", hash]);
         await database.query(
           "UPDATE market_lifecycle_payout_progress SET next_index = $2, updated_at = NOW() WHERE market_id = $1",
           [String(id), startIndex + Number(batchSize)],
@@ -556,10 +576,92 @@ async function main(): Promise<void> {
         console.log(`Processed payout batch for market ${id} (participants ${startIndex}-${startIndex + Number(batchSize) - 1}): ${EXPLORER}/tx/${hash}`);
         }
       } catch (error) {
-        if (attempt) couldNotThisRun.push(attempt);
         console.error(`Lifecycle processing failed for market ${id}; continuing with the next market:`, error instanceof Error ? error.message : "Unknown error");
       }
     }
+    // Close and finalise everything that is due, in batches. A batch skips any market that is not
+    // ready; each market's status is read back so only real changes are announced. If the contract
+    // has no batch functions (an older deployment), each market is sent on its own.
+    const applyQueue = async (
+      queue: Array<CouldNotItem & { outcome?: number }>,
+      batchFunction: "closeMarkets" | "finalizeMarkets",
+      singleFunction: "closeMarket" | "finalizeMarket",
+      doneStatus: number,
+      onDone: (item: CouldNotItem & { outcome?: number }, hash: Hex) => Promise<void>,
+    ) => {
+      for (let start = 0; start < queue.length; start += MAX_BATCH) {
+        const group = queue.slice(start, start + MAX_BATCH);
+        let hashes = new Map<string, Hex>();
+        try {
+          const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: batchFunction, args: [group.map((item) => BigInt(item.marketId))] });
+          const receipt = await waitForReceipt(hash);
+          if (receipt.status !== "success") throw new Error(`${batchFunction} reverted: ${hash}`);
+          hashes = new Map(group.map((item) => [item.marketId, hash]));
+        } catch (error) {
+          console.warn(`${batchFunction} unavailable or failed; sending one transaction per market:`, error instanceof Error ? error.message : "Unknown error");
+          for (const item of group) {
+            try {
+              const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: singleFunction, args: [BigInt(item.marketId)] });
+              const receipt = await waitForReceipt(hash);
+              if (receipt.status === "success") hashes.set(item.marketId, hash);
+            } catch (singleError) {
+              console.error(`${singleFunction} failed for market ${item.marketId}:`, singleError instanceof Error ? singleError.message : "Unknown error");
+            }
+          }
+        }
+        for (const item of group) {
+          const hash = hashes.get(item.marketId);
+          try {
+            const after = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "getMarket", args: [BigInt(item.marketId)] });
+            if (hash && after.status === doneStatus) await onDone(item, hash);
+            else couldNotThisRun.push({ action: item.action, marketId: item.marketId, question: item.question });
+          } catch (readError) {
+            console.error(`Could not confirm market ${item.marketId} after ${singleFunction}:`, readError instanceof Error ? readError.message : "Unknown error");
+          }
+        }
+      }
+    };
+    await applyQueue(closeQueue, "closeMarkets", "closeMarket", 1, async (item, hash) => {
+      console.log(`Closed expired market ${item.marketId}: ${EXPLORER}/tx/${hash}`);
+      closedThisRun.push({ marketId: item.marketId, question: item.question });
+    });
+    await applyQueue(finalizeQueue, "finalizeMarkets", "finalizeMarket", 3, async (item, hash) => {
+      await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (transaction_hash, market_id) DO NOTHING`, [manager, item.marketId, "FINALIZATION", hash]);
+      console.log(`Finalized validator-resolved market ${item.marketId}: ${EXPLORER}/tx/${hash}`);
+      finalizedThisRun.push({ marketId: item.marketId, question: item.question, outcome: outcomeLabel(Number(item.outcome)) });
+    });
+
+    // Send credited fees on to the treasury, the validator pool and the validators, at most once an
+    // hour and only above a small minimum so gas is not wasted. Older contracts have no withdrawFor;
+    // then this quietly does nothing.
+    try {
+      const hourKey = `fee-sweep:${Math.floor(Date.now() / 3_600_000)}`;
+      const claimed = await database.query("INSERT INTO bot_periodic_tasks (task_key) VALUES ($1) ON CONFLICT (task_key) DO NOTHING", [hourKey]);
+      if (claimed.rowCount === 1) {
+        const [treasury, pool] = await Promise.all([
+          publicClient.readContract({ address: manager, abi: managerAbi, functionName: "treasury" }),
+          publicClient.readContract({ address: manager, abi: managerAbi, functionName: "validatorRewardPool" }),
+        ]);
+        const minimum = FEE_SWEEP_MIN_WHOLE_TOKENS * 10n ** BigInt(feeTokenDecimals);
+        const recipients = [...new Set([treasury, pool, ...HUMAN_VALIDATOR_ADDRESSES].map((value) => getAddress(value)))];
+        for (const recipient of recipients) {
+          const owed = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "withdrawable", args: [recipient, FEE_TOKEN] });
+          if (owed < minimum) continue;
+          try {
+            const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "withdrawFor", args: [recipient, FEE_TOKEN] });
+            const receipt = await waitForReceipt(hash);
+            console.log(`${receipt.status === "success" ? "Sent" : "Could not send"} ${owed} credited fee units to ${recipient}: ${EXPLORER}/tx/${hash}`);
+          } catch (error) {
+            // A blocked recipient keeps its balance in the contract; it never affects anyone else.
+            console.warn(`Could not send credited fees to ${recipient}:`, error instanceof Error ? error.message : "Unknown error");
+          }
+        }
+        await database.query("DELETE FROM bot_periodic_tasks WHERE task_key LIKE 'fee-sweep:%' AND task_key <> $1", [hourKey]);
+      }
+    } catch (error) {
+      console.log("Fee sending skipped:", error instanceof Error ? error.message : "Unknown error");
+    }
+
     if (scanIds.length > 0) {
       const nextMarketId = nextMarketCursor(scanIds[scanIds.length - 1], currentCount);
       await database.query(
@@ -579,6 +681,7 @@ async function main(): Promise<void> {
       await sendDigestOnce(couldNotThisRun.filter((item) => item.action === "finalize"), (item) => `could-not-finalize:${item.marketId}`, buildCouldNotDigest);
       await sendDigestOnce(expiredThisRun, (item) => `expired-unpublished:${item.id}`, buildExpiredDigest);
       await sendDigestOnce(reminderRows, (item) => `reminder:${item.marketId}`, buildVoteReminder);
+      await sendDigestOnce(disputeRows, (item) => `dispute:${item.marketId}`, buildDisputeDigest);
     } catch (error) {
       console.error("Could not send lifecycle digests:", error instanceof Error ? error.message : "Unknown error");
     }
@@ -598,6 +701,17 @@ async function main(): Promise<void> {
       }
     } catch (error) {
       console.error("Could not process expired proposal change requests:", error instanceof Error ? error.message : "Unknown error");
+    }
+
+    // Close proposals whose fee the payer took back after 14 days without a review.
+    try {
+      const reclaimed = await syncReclaimedProposalFees({ publicClient });
+      if (reclaimed > 0) {
+        console.log(`Closed ${reclaimed} proposal(s) whose fee was reclaimed by the payer.`);
+        await notifyOnce(`fee-reclaimed:${Date.now()}`, `↩️ ${reclaimed} paid ${reclaimed === 1 ? "proposal was" : "proposals were"} closed because the proposer took the fee back after 14 days without a review. Market creators: please review paid proposals sooner.`);
+      }
+    } catch (error) {
+      console.error("Could not check for reclaimed proposal fees:", error instanceof Error ? error.message : "Unknown error");
     }
 
     // Fail the run only after settlement has finished, so GitHub Actions alerts you

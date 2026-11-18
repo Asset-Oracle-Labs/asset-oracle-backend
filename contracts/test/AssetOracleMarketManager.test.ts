@@ -28,10 +28,18 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     return f.manager.withdrawable(account.address, await f.usdc.getAddress());
   }
 
+  /** The validator fee goes to the validators whose votes decided the result (version 3), with the
+   *  pool receiving any remainder: total everything credited to validators and the pool. */
+  async function validatorShare(f: Fixture) {
+    let total = await owed(f, f.validatorPool);
+    for (const v of [f.owner, f.resolver, f.validator3]) total += await owed(f, v);
+    return total;
+  }
+
   /** Tokens the contract holds for participants: its balance minus everything credited for withdrawal. */
   async function heldForUsers(f: Fixture) {
     const balance = await f.usdc.balanceOf(await f.manager.getAddress());
-    return balance - (await owed(f, f.treasury)) - (await owed(f, f.validatorPool));
+    return balance - (await owed(f, f.treasury)) - (await validatorShare(f));
   }
 
 
@@ -103,7 +111,7 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     expect(await f.manager.marketSettlementFeeBps(2)).to.equal(400n);
   });
 
-  it("requires two matching validator votes for automated markets", async function () {
+  it("resolves automated markets on one validator vote (version 3)", async function () {
     const f = await deployFixture();
     const closeTime = (await time.latest()) + 3600;
     await expect(f.manager.connect(f.creator).createAutomatedMarket(
@@ -118,21 +126,27 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     await f.manager.connect(f.creator).closeMarket(1);
     const evidence = ethers.keccak256(ethers.toUtf8Bytes("automated evidence"));
     await f.manager.connect(f.owner).resolveMarket(1, 1, evidence);
-    expect((await f.manager.getMarket(1)).status).to.equal(1); // One vote is insufficient.
-    await f.manager.connect(f.resolver).resolveMarket(1, 1, evidence);
-    expect((await f.manager.getMarket(1)).status).to.equal(2); // Two matching votes start challenge period.
+    expect((await f.manager.getMarket(1)).status).to.equal(2); // One vote starts the challenge period.
     expect((await f.manager.getMarket(1)).outcome).to.equal(1);
+    // The first vote decided it; later votes cannot change the result.
+    await expect(f.manager.connect(f.resolver).resolveMarket(1, 2, evidence)).to.be.revertedWithCustomError(f.manager, "InvalidStatus");
   });
 
   it("transfers role administration with contract ownership", async function () {
     const f = await deployFixture();
     // A no-op ownership transfer must not accidentally revoke the current owner's roles.
     await f.manager.transferOwnership(f.owner.address);
+    await f.manager.connect(f.owner).acceptOwnership();
     expect(await f.manager.hasRole(await f.manager.DEFAULT_ADMIN_ROLE(), f.owner.address)).to.equal(true);
     expect(await f.manager.hasRole(await f.manager.MARKET_CREATOR_ROLE(), f.owner.address)).to.equal(true);
     expect(await f.manager.hasRole(await f.manager.ORACLE_RESOLVER_ROLE(), f.owner.address)).to.equal(true);
 
     await f.manager.transferOwnership(f.creator.address);
+    // Two-step: nothing moves until the new owner accepts.
+    expect(await f.manager.owner()).to.equal(f.owner.address);
+    expect(await f.manager.pendingOwner()).to.equal(f.creator.address);
+    await expect(f.manager.connect(f.alice).acceptOwnership()).to.be.reverted;
+    await f.manager.connect(f.creator).acceptOwnership();
 
     expect(await f.manager.owner()).to.equal(f.creator.address);
     expect(await f.manager.hasRole(await f.manager.DEFAULT_ADMIN_ROLE(), f.creator.address)).to.equal(true);
@@ -227,7 +241,7 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     const before = await f.usdc.balanceOf(f.alice.address);
     await f.manager.connect(f.alice).claim(1);
     expect((await f.usdc.balanceOf(f.alice.address)) - before).to.equal(1_800_000n);
-    expect(await owed(f, f.validatorPool)).to.equal(30_000n); // 15% of the 200,000 settlement fee.
+    expect(await validatorShare(f)).to.equal(30_000n); // 15% of the 200,000 settlement fee.
     expect(await owed(f, f.treasury)).to.equal(190_000n); // 85% of settlement fee plus 20,000 in separate transaction fees.
     await expect(f.manager.connect(f.alice).claim(1)).to.be.reverted;
   });
@@ -270,7 +284,7 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     expect((await f.usdc.balanceOf(f.alice.address)) - before).to.equal(750_000n);
     // Treasury receives the separate trading fee and 25% of net stake under the no-winner policy.
     expect(await owed(f, f.treasury)).to.equal(260_000n);
-    expect(await owed(f, f.validatorPool)).to.equal(0n);
+    expect(await validatorShare(f)).to.equal(0n);
   });
 
   it("applies the confirmed no-winner policy and sweeps residual rounding dust to Treasury after all claims", async function () {
@@ -298,7 +312,7 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     expect((await f.usdc.balanceOf(f.bob.address)) - bobBefore).to.equal(1n);
     expect((await f.usdc.balanceOf(f.creator.address)) - creatorBefore).to.equal(1n);
     expect(await owed(f, f.treasury)).to.equal(6n); // 3 trading fees + 1 retained + 2 rounding dust
-    expect(await owed(f, f.validatorPool)).to.equal(0n);
+    expect(await validatorShare(f)).to.equal(0n);
     expect(await heldForUsers(f)).to.equal(0n);
   });
 
@@ -415,7 +429,7 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     expect((await f.usdc.balanceOf(f.alice.address)) - aliceBefore).to.equal(1_000_000n);
     expect((await f.usdc.balanceOf(f.bob.address)) - bobBefore).to.equal(2_000_000n);
     expect(await owed(f, f.treasury)).to.equal(30_000n); // 1% transaction fee on the full 3,000,000 USDC stake; no settlement fee.
-    expect(await owed(f, f.validatorPool)).to.equal(0n);
+    expect(await validatorShare(f)).to.equal(0n);
     expect(await heldForUsers(f)).to.equal(0n);
   });
 
@@ -549,7 +563,7 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     for (const user of [f.alice, f.bob, f.creator]) await f.manager.connect(user).claim(1);
     const after = await Promise.all([f.alice, f.bob, f.creator].map(user => f.usdc.balanceOf(user.address)));
     expect(after.reduce((sum, value, i) => sum + value - before[i], 0n)).to.equal(27_003n);
-    expect(await owed(f, f.validatorPool)).to.equal(450n);
+    expect(await validatorShare(f)).to.equal(450n);
     expect(await owed(f, f.treasury)).to.equal(2_853n); // 85% settlement share plus 303 in rounded-up transaction fees.
     expect(await heldForUsers(f)).to.equal(0n);
     for (const user of [f.alice, f.bob, f.creator]) {
