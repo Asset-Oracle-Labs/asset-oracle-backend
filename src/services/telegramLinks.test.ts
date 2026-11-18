@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseBotCommand } from "./telegramLinks.js";
-import { personalAlertText } from "./personalMarketAlerts.js";
-import { readFaucetConfig } from "./testUsdcFaucet.js";
+import { parseBotCommand } from "./telegramCommands.js";
+import { personalAlertText } from "./personalAlertText.js";
+import { readFaucetConfig } from "./faucetConfig.js";
 
 test("bot commands: Start with a code links, Start alone or Help explains, Stop unlinks", () => {
   assert.deepEqual(parseBotCommand("/start abcDEF123_-xyz"), { kind: "link", code: "abcDEF123_-xyz" });

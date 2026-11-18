@@ -1,6 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { getAddress } from "viem";
 import { database } from "../config/database.js";
+import { parseBotCommand } from "./telegramCommands.js";
+
+export { parseBotCommand };
 
 /**
  * Personal Telegram alerts through the existing Asset Oracle bot.
@@ -124,16 +127,6 @@ async function sendToChat(chatId: string | number, text: string): Promise<boolea
 }
 
 type Update = { update_id: number; message?: { chat?: { id: number; type?: string }; text?: string } };
-
-/** Reply text for a private message. Pure, so it can be tested. */
-export function parseBotCommand(text: string | undefined): { kind: "link"; code: string } | { kind: "stop" } | { kind: "help" } | null {
-  const value = (text ?? "").trim();
-  const start = /^\/start(?:@\w+)?(?:\s+([A-Za-z0-9_-]{8,64}))?$/.exec(value);
-  if (start) return start[1] ? { kind: "link", code: start[1] } : { kind: "help" };
-  if (/^\/stop(?:@\w+)?$/.test(value)) return { kind: "stop" };
-  if (/^\/help(?:@\w+)?$/.test(value)) return { kind: "help" };
-  return null;
-}
 
 const HELP_TEXT = "👋 This is the Asset Oracle bot. To get alerts about your predictions, open the website, go to Portfolio and tap <b>Connect Telegram</b>. Send /stop at any time to turn alerts off.";
 

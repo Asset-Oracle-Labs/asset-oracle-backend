@@ -3,6 +3,9 @@ import { createPublicClient, createWalletClient, defineChain, getAddress, http, 
 import { privateKeyToAccount } from "viem/accounts";
 import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
+import { readFaucetConfig } from "./faucetConfig.js";
+
+export { readFaucetConfig };
 
 /**
  * Test USDC faucet (testnet only). A dedicated faucet wallet, funded by the owner, sends a small
@@ -22,23 +25,6 @@ export const FAUCET_COOLDOWN_HOURS = 24;
 const MAX_WALLETS_PER_IP_PER_DAY = 3;
 // Wallets need a little RWA to pay gas; 0.001 RWA is far below one transaction's worth on Enugu.
 const MIN_GAS_WEI = 10n ** 15n;
-
-export type FaucetConfig = {
-  enabled: boolean;
-  amountWhole: number;
-  privateKey: Hex | null;
-  reason: string | null;
-};
-
-/** Reads the faucet settings. Pure, so it can be tested. */
-export function readFaucetConfig(env: NodeJS.ProcessEnv = process.env, isTestnet = NETWORK.name === "testnet"): FaucetConfig {
-  const amountWhole = Math.min(100, Math.max(1, Math.trunc(Number(env.TEST_USDC_FAUCET_AMOUNT || "20")) || 20));
-  const raw = env.TEST_USDC_FAUCET_PRIVATE_KEY?.trim();
-  const privateKey = raw && /^0x[0-9a-fA-F]{64}$/.test(raw) ? (raw as Hex) : null;
-  if (!isTestnet) return { enabled: false, amountWhole, privateKey: null, reason: "The faucet exists only on testnet." };
-  if (!privateKey) return { enabled: false, amountWhole, privateKey: null, reason: "The faucet wallet is not set up yet." };
-  return { enabled: true, amountWhole, privateKey, reason: null };
-}
 
 function ipFingerprint(ip: string | undefined): string {
   const salt = process.env.IP_HASH_SALT?.trim() || "asset-oracle-faucet";
