@@ -3,7 +3,8 @@ import type { PoolClient } from "pg";
 import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
 import type { MarketProposalInput } from "./marketValidation.js";
-import { currentContractCondition } from "./currentContract.js";
+import { currentContractCondition, managerScope } from "./currentContract.js";
+import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 
 export type ProposalStatus = "PENDING_APPROVAL" | "CHANGES_REQUESTED" | "APPROVED" | "REJECTED";
 
@@ -500,6 +501,8 @@ export async function listPublishedMarkets(options: { limit?: number; category?:
 export async function getPublishedMarketByOnchainId(marketId: string): Promise<
   StoredMarketProposal | undefined
 > {
+  // Market numbers restart on each new contract, so only the current contract's market with this number is returned.
+  const scope = managerScope(undefined, CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS, 2);
   const result = await database.query<MarketProposalRow>(
     `SELECT * FROM market_proposals
      WHERE status = 'APPROVED'
@@ -508,10 +511,10 @@ export async function getPublishedMarketByOnchainId(marketId: string): Promise<
        AND onchain_tx_hash ~ '^0x[0-9a-fA-F]{64}$'
        AND onchain_manager_address ~ '^0x[0-9a-fA-F]{40}$'
        AND onchain_chain_id = ${NETWORK.chainId}
-       AND visibility = 'PUBLIC'
+       AND visibility = 'PUBLIC'${scope.sql}
      ORDER BY "submittedAt" DESC
      LIMIT 1`,
-    [marketId],
+    [marketId, ...scope.values],
   );
   return result.rows[0] ? mapProposal(result.rows[0], { includeReview: false }) : undefined;
 }

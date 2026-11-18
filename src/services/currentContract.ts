@@ -20,3 +20,13 @@ export function currentContractCondition(alias = "", options: { includeStale?: b
   if (options.includeStale) return `(${column} IS NULL OR lower(${column}) = '${manager}')`;
   return `(lower(${column}) = '${manager}' OR (${column} IS NULL AND (${prefix}status IN ('PENDING_APPROVAL', 'CHANGES_REQUESTED') OR ${prefix}"closesAt" > NOW())))`;
 }
+
+/**
+ * Market numbers restart at 1 on every new market contract, so a number alone can match an old contract's market.
+ * The SQL condition and value that pick the right contract: the one the caller names (the app sends the contract it
+ * reads), otherwise the current contract, otherwise none (newest proposal wins through the ORDER BY).
+ */
+export function managerScope(requested: unknown, current: string | undefined, parameterIndex: number): { sql: string; values: string[] } {
+  const pick = [requested, current].find((value): value is string => typeof value === "string" && /^0x[0-9a-fA-F]{40}$/.test(value.trim()));
+  return pick ? { sql: ` AND lower(onchain_manager_address) = lower($${parameterIndex})`, values: [pick.trim()] } : { sql: "", values: [] };
+}
