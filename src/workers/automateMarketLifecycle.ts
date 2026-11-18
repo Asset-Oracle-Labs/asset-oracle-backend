@@ -130,13 +130,6 @@ const managerAbi = [
     { name: "evidenceSource", type: "string" }, { name: "closeTime", type: "uint64" }, { name: "challengePeriod", type: "uint64" },
   ], outputs: [{ name: "marketId", type: "uint256" }] },
   { type: "function", name: "closeMarket", stateMutability: "nonpayable", inputs: [{ name: "marketId", type: "uint256" }], outputs: [] },
-  // Version 3: batches, and sending credited fees on to their owners.
-  { type: "function", name: "closeMarkets", stateMutability: "nonpayable", inputs: [{ name: "marketIds", type: "uint256[]" }], outputs: [] },
-  { type: "function", name: "finalizeMarkets", stateMutability: "nonpayable", inputs: [{ name: "marketIds", type: "uint256[]" }], outputs: [] },
-  { type: "function", name: "withdrawFor", stateMutability: "nonpayable", inputs: [{ name: "account", type: "address" }, { name: "token", type: "address" }], outputs: [] },
-  { type: "function", name: "withdrawable", stateMutability: "view", inputs: [{ name: "account", type: "address" }, { name: "token", type: "address" }], outputs: [{ type: "uint256" }] },
-  { type: "function", name: "treasury", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
-  { type: "function", name: "validatorRewardPool", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
   { type: "function", name: "finalizeMarket", stateMutability: "nonpayable", inputs: [{ name: "marketId", type: "uint256" }], outputs: [] },
   { type: "event", name: "MarketCreated", anonymous: false, inputs: [
     { indexed: true, name: "marketId", type: "uint256" }, { indexed: true, name: "creator", type: "address" },
@@ -145,6 +138,14 @@ const managerAbi = [
   ] },
   { type: "event", name: "MarketClosed", anonymous: false, inputs: [{ indexed: true, name: "marketId", type: "uint256" }] },
   { type: "event", name: "MarketFinalized", anonymous: false, inputs: [{ indexed: true, name: "marketId", type: "uint256" }, { indexed: false, name: "outcome", type: "uint8" }] },
+  // Keep new entries last: earlier entries are referenced by index (for example managerAbi[16]).
+  // Version 3: batches, and sending credited fees on to their owners.
+  { type: "function", name: "closeMarkets", stateMutability: "nonpayable", inputs: [{ name: "marketIds", type: "uint256[]" }], outputs: [] },
+  { type: "function", name: "finalizeMarkets", stateMutability: "nonpayable", inputs: [{ name: "marketIds", type: "uint256[]" }], outputs: [] },
+  { type: "function", name: "withdrawFor", stateMutability: "nonpayable", inputs: [{ name: "account", type: "address" }, { name: "token", type: "address" }], outputs: [] },
+  { type: "function", name: "withdrawable", stateMutability: "view", inputs: [{ name: "account", type: "address" }, { name: "token", type: "address" }], outputs: [{ type: "uint256" }] },
+  { type: "function", name: "treasury", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
+  { type: "function", name: "validatorRewardPool", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
 ] as const;
 
 function requiredPrivateKey(): Hex {
