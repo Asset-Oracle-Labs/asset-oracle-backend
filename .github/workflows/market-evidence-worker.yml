@@ -1,8 +1,7 @@
 name: Market Evidence Worker
 
 on:
-  schedule:
-    - cron: "*/15 * * * *"
+  # No schedule: the always-on bot (botSupervisor) runs this worker. Manual runs only.
   workflow_dispatch:
 
 permissions:

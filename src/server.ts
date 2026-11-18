@@ -110,10 +110,12 @@ async function startServer(): Promise<void> {
         manager_address TEXT NOT NULL,
         market_id TEXT NOT NULL,
         transaction_type TEXT NOT NULL,
-        transaction_hash TEXT NOT NULL UNIQUE,
+        transaction_hash TEXT NOT NULL,
         recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
+    // A batch transaction can finalise many markets: the hash is unique per market.
+    await database.query("CREATE UNIQUE INDEX IF NOT EXISTS market_lifecycle_transactions_hash_market_idx ON market_lifecycle_transactions (transaction_hash, market_id)");
     await initializeMarketGenerationStore();
     await initializeWalletAuth();
     await initializeReferralStore();
