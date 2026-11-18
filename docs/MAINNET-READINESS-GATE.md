@@ -12,10 +12,11 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 | Owner | A new MPCVault wallet with 2-of-3 approvals, separate from the validators and the treasury |
 | Deployer | A new, dedicated wallet, used once and then emptied |
 | Bot wallet | A new, dedicated wallet; the bot is off on mainnet until `BOT_ENABLED=true` |
-| Validators | 3 seats. Automated markets resolve on **1** vote; manual markets on **2 matching** votes; disputes always on **2 matching** votes |
+| Validators | 3 seats. Every market (automated or manual) resolves on **2 matching** votes; disputes always on **2 matching** votes (mainnet audit: one validator can never decide alone) |
 | Validator replacement | Announced by the owner, applied after 48 hours; rewards follow the wallet that actually voted |
-| Both sides | A market pays out only if YES and NO each have at least one stake (per-side minimum 0, owner-adjustable). Otherwise it is refunded in full, trading fee included; a market nobody joined just closes |
-| Fees | 1% trading fee (held until the market closes with both sides), 10% settlement fee, 15% of it to the deciding validators |
+| Both sides | A market pays out only if YES and NO each have at least **5 USDT** staked (owner-adjustable for new markets). Otherwise it is refunded in full, trading fee included; a market nobody joined just closes |
+| Fees | 1% trading fee (held until the market closes with both sides), 10% settlement fee capped at the losing side's pool (winners never get back less than they staked), 15% of it to the deciding validators |
+| Staking cutoff | Mainnet markets stop taking stakes 60 minutes before the price or result is read (`MAINNET_STAKING_CUTOFF_MINUTES`), so late stakers cannot see the answer |
 | Evidence | Validators using the prepared evidence commit a fingerprint of the data (provider, value, time, raw-response hash); the text is published on the verification page |
 | Dependencies | Mainnet deploys run `scripts/audit-gate.mjs`: high and critical advisories block unless accepted in `audit-exceptions.json` with a reason and review date |
 
@@ -28,11 +29,13 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 - [x] High/critical dependency gate with reviewed exceptions (AO-06).
 - [x] Preflight compares the deployed bytecode with the compiled source and prints the source commit.
 - [x] Tests for every rule above (`contracts/test/AssetOracleMarketManagerV4.test.ts`).
+- [x] Mainnet audit: 2 matching votes on every market, settlement fee capped at the losing pool, 5 USDT per side.
+- [x] Mainnet audit: staking closes before the observation time; the bot alerts when an on-chain result differs from the evidence.
 
 ## Before deployment (owner)
 
-- [ ] Pin the MPCVault owner address in `contracts/scripts/mainnet-config.ts` (scripts refuse until then).
-- [ ] Create the deployer and bot wallets; fund the deployer, bot and validators with RWA for gas.
+- [x] Pin the mainnet wallets in `contracts/scripts/mainnet-config.ts`: MPCVault owner `0x6b55…dCCf`, deployer `0xe8b5…f736`, bot `0xe422…e012`, validator reward pool `0x327c…4CDD` (new); treasury, validators and market makers reused from testnet.
+- [ ] Run `npm run preflight:mainnet` and read the "network gas price" line. If it is above 0, fund the deployer, bot and validators with a little RWA for gas; if it is 0, no RWA is needed. No script requires an RWA balance.
 - [ ] Decide the staking token(s): USDT, USDC or both.
 - [ ] Paid hosting for the backend and bot, a paid database with backups, Sentry, Cloudflare.
 - [ ] A separate Telegram bot and production data-provider keys for mainnet.

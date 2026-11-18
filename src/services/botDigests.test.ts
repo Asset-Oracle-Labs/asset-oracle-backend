@@ -10,6 +10,9 @@ import {
   buildApprovalReminder,
   buildExpiredDigest,
   buildFinalizedDigest,
+  votesRule,
+  onchainResultMismatch,
+  buildResultMismatchDigest,
   buildPublishedDigest,
   buildRefundableDigest,
   buildVoteDigest,
@@ -169,6 +172,11 @@ test("the vote table shows outcome, value against target, source and the vote-by
   assert.match(text, /Automated markets need one validator vote; manual markets need two that agree/);
 });
 
+test("validators are told the vote rule of their network", () => {
+  assert.equal(votesRule("mainnet"), "Every market needs two validator votes that agree.");
+  assert.match(votesRule("testnet"), /Automated markets need one validator vote/);
+});
+
 test("the vote reminder lists the markets still waiting", () => {
   const text = buildVoteReminder([{ marketId: "12", question: "Will it rain?", voteByMs: CLOSE }]);
   assert.match(text, /1 market still needs votes/);
@@ -220,4 +228,22 @@ test("low gas message tags the owner and names the wallet", async () => {
   assert.match(text, /0xabc/);
   assert.match(text, /Owner: <a href="tg:\/\/user\?id=2">Boss<\/a>/);
   setMentionGroups(undefined);
+});
+
+test("an on-chain result is compared with the evidence", () => {
+  assert.equal(onchainResultMismatch(1, "YES"), null);
+  assert.equal(onchainResultMismatch(2, "NO"), null);
+  assert.equal(onchainResultMismatch(1, "NO"), "YES");
+  assert.equal(onchainResultMismatch(2, "YES"), "NO");
+  assert.equal(onchainResultMismatch(3, "YES"), "INVALID");
+  assert.equal(onchainResultMismatch(0, "YES"), null);
+});
+
+test("the result-mismatch alert names both outcomes and the dispute deadline", () => {
+  const text = buildResultMismatchDigest([{ marketId: "7", question: "Will BTC trade above 100000 USD?", onchainOutcome: "YES", evidenceOutcome: "NO", disputeByMs: CLOSE }]);
+  assert.match(text, /1 on-chain result disagrees with the evidence/);
+  assert.match(text, /#7/);
+  assert.match(text, /YES/);
+  assert.match(text, /NO/);
+  assert.match(text, /dispute it before the time shown/);
 });

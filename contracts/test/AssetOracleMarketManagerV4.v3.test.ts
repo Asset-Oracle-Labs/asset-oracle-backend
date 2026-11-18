@@ -3,7 +3,7 @@ import { expect } from "chai";
 import { ethers } from "hardhat";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
 
-/** Version 3: pause, validator replacement, 1-of-3 automated markets, validator rewards, batches. */
+/** Version 3: pause, validator replacement, validator votes and rewards, batches. Since the mainnet audit, automated markets need 2 of 3 too. */
 describe("[v4] AssetOracleMarketManager v3", function () {
   const ONE = 1_000_000n;
   const ev = (v: string) => ethers.keccak256(ethers.toUtf8Bytes(v));
@@ -60,20 +60,24 @@ describe("[v4] AssetOracleMarketManager v3", function () {
       expect(await f.manager.hasVoted(id, f.v3.address)).to.equal(false);
     });
 
-    it("needs 1 vote on automated markets, and that validator alone earns the validator fee", async function () {
+    it("needs 2 matching votes on automated markets too, and those two share the validator fee", async function () {
       const f = await deployFixture();
       const { id, closeTime } = await automated(f);
       await stakeBoth(f, id);
       await close(f, id, closeTime);
       await f.manager.connect(f.v3).resolveMarket(id, 1, ev("price"));
+      expect((await f.manager.getMarket(id)).status).to.equal(1); // one validator alone decides nothing
+      await f.manager.connect(f.owner).resolveMarket(id, 1, ev("price"));
       const m = await f.manager.getMarket(id);
       expect(m.status).to.equal(2);
-      expect(await f.manager.getDecidingValidators(id)).to.deep.equal([f.v3.address]);
+      expect(await f.manager.getDecidingValidators(id)).to.deep.equal([f.owner.address, f.v3.address]);
       await time.increaseTo(Number(m.resolvedAt + m.challengePeriod));
       await f.manager.finalizeMarket(id);
       await f.manager.connect(f.alice).claim(id);
-      // 10% of 20 USDC = 2 USDC fee; 15% = 0.3 USDC to the deciding validator.
-      expect(await f.manager.withdrawable(f.v3.address, f.token)).to.equal(300_000n);
+      // 10% of 20 USDC = 2 USDC fee; 15% = 0.3 USDC, split between the two deciding validators.
+      expect(await f.manager.withdrawable(f.v3.address, f.token)).to.equal(150_000n);
+      expect(await f.manager.withdrawable(f.owner.address, f.token)).to.equal(150_000n);
+      expect(await f.manager.withdrawable(f.v2.address, f.token)).to.equal(0n);
       expect(await f.manager.withdrawable(f.pool.address, f.token)).to.equal(0n);
     });
 
@@ -83,6 +87,7 @@ describe("[v4] AssetOracleMarketManager v3", function () {
       await stakeBoth(f, id);
       await close(f, id, closeTime);
       await f.manager.connect(f.owner).resolveMarket(id, 1, ev("wrong"));
+      await f.manager.connect(f.v2).resolveMarket(id, 1, ev("wrong"));
       await f.manager.connect(f.bob).disputeResolution(id, ev("challenge"));
       await f.manager.connect(f.v2).resolveDispute(id, 2, ev("right"));
       expect((await f.manager.getMarket(id)).status).to.equal(6); // one dispute vote is not enough

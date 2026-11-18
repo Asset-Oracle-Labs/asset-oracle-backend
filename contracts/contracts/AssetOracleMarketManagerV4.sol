@@ -51,6 +51,12 @@ import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IER
  *        still holds the role and can grant it with `grantRole`.
  *      - The validator fee goes to the wallets that actually cast the deciding votes, even if a
  *        seat is replaced between votes; `hasVoted` stays true for the wallet that voted.
+ *
+ *      Mainnet audit (November 2026):
+ *      - Every market, automated or manual, needs 2 matching validator votes, so one validator
+ *        (or one stolen validator key) can never decide a result alone.
+ *      - The settlement fee is capped at the losing side's pool, so a winning stake is never paid
+ *        back less than it put in.
  */
 contract AssetOracleMarketManagerV4 is Ownable2Step, AccessControl, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -140,8 +146,7 @@ contract AssetOracleMarketManagerV4 is Ownable2Step, AccessControl, ReentrancyGu
     address public validatorRewardPool;
 
     // Three validator seats, set before the first market (a seat can later be replaced after a
-    // 48-hour notice). Automated markets resolve on 1 vote, manual markets on 2 matching votes,
-    // disputes always on 2 matching votes.
+    // 48-hour notice). Every market and every dispute resolves on 2 matching votes.
     address[3] public validators;
     mapping(address => bool) public isValidator;
     /// @notice Each validator's seat, 1 to 3 (0 = not a validator).
@@ -461,7 +466,7 @@ contract AssetOracleMarketManagerV4 is Ownable2Step, AccessControl, ReentrancyGu
     }
 
     /// @notice Create an automated market only through the trusted automation role or owner.
-    ///         Automated markets need 1 validator vote; a dispute still needs 2 of 3.
+    ///         Like manual markets, automated markets need 2 matching validator votes.
     function createAutomatedMarket(
         Stablecoin stablecoin,
         string calldata question,
@@ -607,8 +612,8 @@ contract AssetOracleMarketManagerV4 is Ownable2Step, AccessControl, ReentrancyGu
         emit TradingFeesReleased(marketId, amount);
     }
 
-    /// @notice Each validator seat may vote once. Automated markets resolve on 1 vote, manual
-    ///         markets on 2 matching votes. The result then waits out the challenge period.
+    /// @notice Each validator seat may vote once. Every market resolves on 2 matching votes.
+    ///         The result then waits out the challenge period.
     function resolveMarket(uint256 marketId, Outcome outcome, bytes32 evidenceHash) external {
         Market storage market = markets[marketId];
         if (market.id == 0) revert MarketNotFound();
@@ -625,8 +630,7 @@ contract AssetOracleMarketManagerV4 is Ownable2Step, AccessControl, ReentrancyGu
         uint8 matchingVotes = ++voteCountByKey[marketId][voteKey];
         emit ValidatorVoteSubmitted(marketId, msg.sender, outcome, evidenceHash, matchingVotes);
 
-        uint8 requiredVotes = market.marketType == MarketType.AUTOMATED ? 1 : 2;
-        if (matchingVotes < requiredVotes) return;
+        if (matchingVotes < 2) return; // 2 of 3 for every market type.
         _recordDecidingValidators(marketId, voteKey, false);
         market.outcome = outcome;
         market.evidenceHash = evidenceHash;
@@ -843,7 +847,7 @@ contract AssetOracleMarketManagerV4 is Ownable2Step, AccessControl, ReentrancyGu
         // winning side is never empty.
         uint256 winningPool = market.outcome == Outcome.YES ? market.totalYes : market.totalNo;
 
-        uint256 fee = (market.totalStaked * marketSettlementFeeBps[marketId]) / BPS;
+        uint256 fee = _settlementFee(marketId, market);
         uint256 validatorFee = (fee * VALIDATOR_SHARE_OF_SETTLEMENT_FEE_BPS) / BPS;
         uint256 treasuryFee = fee - validatorFee;
         uint256 userWinningStake = market.outcome == Outcome.YES ? position.yes : position.no;
@@ -868,6 +872,14 @@ contract AssetOracleMarketManagerV4 is Ownable2Step, AccessControl, ReentrancyGu
         _recordSettlementClaim(marketId, market, token);
     }
 
+    /// @dev The settlement fee for a YES or NO result, capped at the losing side's pool so the
+    ///      winners always get back at least what they staked.
+    function _settlementFee(uint256 marketId, Market storage market) internal view returns (uint256 fee) {
+        fee = (market.totalStaked * marketSettlementFeeBps[marketId]) / BPS;
+        uint256 losingPool = market.outcome == Outcome.YES ? market.totalNo : market.totalYes;
+        if (fee > losingPool) fee = losingPool;
+    }
+
     /// @dev Split the validator fee equally between the deciding validators; any remainder, or the
     ///      whole fee if none were recorded, goes to the validator reward pool.
     function _creditValidatorFee(uint256 marketId, IERC20 token, uint256 validatorFee) internal {
@@ -887,7 +899,7 @@ contract AssetOracleMarketManagerV4 is Ownable2Step, AccessControl, ReentrancyGu
         if (claimCountByMarket[marketId] != participantCountByMarket[marketId]) return;
         if (market.outcome == Outcome.INVALID) return;
 
-        uint256 accounted = claimedPayoutsByMarket[marketId] + (market.totalStaked * marketSettlementFeeBps[marketId]) / BPS;
+        uint256 accounted = claimedPayoutsByMarket[marketId] + _settlementFee(marketId, market);
         if (accounted > market.totalStaked) revert InvalidMarketParameters();
         uint256 dust = market.totalStaked - accounted;
         if (dust > 0) {

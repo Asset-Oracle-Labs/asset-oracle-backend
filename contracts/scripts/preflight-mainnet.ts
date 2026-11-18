@@ -3,6 +3,8 @@ import { artifacts, ethers } from "hardhat";
 import {
   MAINNET_CHAIN_ID,
   MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS,
+  MAINNET_AUTOMATION_WALLET,
+  MAINNET_DEPLOYER,
   MAINNET_OWNER,
   MAINNET_TREASURY,
   MAINNET_USDT,
@@ -76,8 +78,12 @@ async function main() {
   const [deployer] = await ethers.getSigners();
   if (deployer) {
     if (deployer.address.toLowerCase() === MAINNET_OWNER.toLowerCase()) throw new Error("DEPLOYER_PRIVATE_KEY must be a dedicated deployment wallet, not the owner.");
+    if (deployer.address.toLowerCase() !== MAINNET_DEPLOYER.toLowerCase()) throw new Error(`DEPLOYER_PRIVATE_KEY must belong to the pinned deployer ${MAINNET_DEPLOYER}.`);
     const balance = await ethers.provider.getBalance(deployer.address);
+    const fees = await ethers.provider.getFeeData();
     console.log(`INFO deployer ${deployer.address} balance: ${ethers.formatEther(balance)} RWA`);
+    // Information only: nothing here requires RWA. If the gas price is 0, the deploy costs nothing.
+    console.log(`INFO network gas price: ${fees.gasPrice ?? "unknown"} wei${fees.gasPrice === 0n ? " (zero: transactions are free, no RWA needed)" : " (each transaction pays gas in RWA)"}`);
   }
 
   const managerAddress = process.env.ASSET_ORACLE_MARKET_MANAGER_ADDRESS?.trim();
@@ -133,6 +139,7 @@ async function main() {
 
   const automationRaw = process.env.MAINNET_AUTOMATION_WALLET_ADDRESS?.trim();
   if (!automationRaw || !ethers.isAddress(automationRaw)) throw new Error("MAINNET_AUTOMATION_WALLET_ADDRESS is missing or invalid.");
+  if (automationRaw.toLowerCase() !== MAINNET_AUTOMATION_WALLET.toLowerCase()) throw new Error(`MAINNET_AUTOMATION_WALLET_ADDRESS must be ${MAINNET_AUTOMATION_WALLET}.`);
   const automationWallet = ethers.getAddress(automationRaw);
   if (!(await manager.hasRole(creatorRole, automationWallet)) || !(await manager.hasRole(automatedCreatorRole, automationWallet))) {
     throw new Error("Automation wallet lacks a publication role.");

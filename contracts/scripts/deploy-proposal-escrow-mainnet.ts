@@ -2,6 +2,7 @@ import "dotenv/config";
 import { ethers } from "hardhat";
 import {
   MAINNET_CHAIN_ID,
+  MAINNET_DEPLOYER,
   MAINNET_OWNER,
   assertOwnerPinned,
   MAINNET_TREASURY,
@@ -22,6 +23,7 @@ async function main() {
 
   const [deployer] = await ethers.getSigners();
   if (!deployer) throw new Error("No deployer configured. Set DEPLOYER_PRIVATE_KEY in contracts/.env.");
+  if (deployer.address.toLowerCase() !== MAINNET_DEPLOYER.toLowerCase()) throw new Error(`Refusing escrow deployment: DEPLOYER_PRIVATE_KEY must belong to the pinned deployer ${MAINNET_DEPLOYER}.`);
   const admin = ethers.getAddress(required("OWNER_WALLET_ADDRESS"));
   const treasury = ethers.getAddress(required("TREASURY_ADDRESS"));
   const usdtAddress = ethers.getAddress(required("USDT_TOKEN_ADDRESS"));

@@ -1,7 +1,10 @@
 import "dotenv/config";
 import { ethers } from "hardhat";
 import {
+  MAINNET_AUTOMATION_WALLET,
   MAINNET_CHAIN_ID,
+  MAINNET_DEPLOYER,
+  MAINNET_MARKET_CREATORS,
   MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS,
   MAINNET_OWNER,
   MAINNET_TREASURY,
@@ -46,6 +49,8 @@ async function main() {
 
   if (owner.toLowerCase() !== MAINNET_OWNER.toLowerCase()) throw new Error(`Refusing deployment: OWNER_WALLET_ADDRESS must be ${MAINNET_OWNER}.`);
   if (deployer.address.toLowerCase() === owner.toLowerCase()) throw new Error("Refusing deployment: use a dedicated deployment wallet, not the owner wallet, as DEPLOYER_PRIVATE_KEY.");
+  if (deployer.address.toLowerCase() !== MAINNET_DEPLOYER.toLowerCase()) throw new Error(`Refusing deployment: DEPLOYER_PRIVATE_KEY must belong to the pinned deployer ${MAINNET_DEPLOYER}.`);
+  if (automationWallet.toLowerCase() !== MAINNET_AUTOMATION_WALLET.toLowerCase()) throw new Error(`Refusing deployment: MAINNET_AUTOMATION_WALLET_ADDRESS must be ${MAINNET_AUTOMATION_WALLET}.`);
   if (treasury.toLowerCase() !== MAINNET_TREASURY.toLowerCase()) throw new Error(`Refusing deployment: TREASURY_ADDRESS must be ${MAINNET_TREASURY}.`);
   if (validatorPool.toLowerCase() !== MAINNET_VALIDATOR_POOL.toLowerCase()) throw new Error(`Refusing deployment: VALIDATOR_REWARD_POOL_ADDRESS must be ${MAINNET_VALIDATOR_POOL}.`);
   if (usdtAddress.toLowerCase() !== MAINNET_USDT.toLowerCase()) throw new Error(`Refusing deployment: mainnet must use USDT ${MAINNET_USDT}.`);
@@ -70,6 +75,10 @@ async function main() {
     .map(value => ethers.getAddress(value));
   if (extraCreators.some(address => address === ethers.ZeroAddress)) throw new Error("Refusing deployment: MAINNET_MARKET_CREATOR_WALLET_ADDRESSES cannot contain the zero address.");
   if (extraCreators.some(address => address.toLowerCase() === deployer.address.toLowerCase())) throw new Error("Refusing deployment: the deployment wallet must not be a market creator.");
+  const pinnedCreators = new Set(MAINNET_MARKET_CREATORS.map(address => address.toLowerCase()));
+  if (extraCreators.length !== pinnedCreators.size || extraCreators.some(address => !pinnedCreators.has(address.toLowerCase()))) {
+    throw new Error(`Refusing deployment: MAINNET_MARKET_CREATOR_WALLET_ADDRESSES must be exactly ${MAINNET_MARKET_CREATORS.join(",")}.`);
+  }
 
   // USDT decimals are read on-chain, never assumed.
   const tokenCode = await ethers.provider.getCode(usdtAddress);
@@ -146,7 +155,7 @@ async function main() {
   if ((await manager.minimumStake(STABLECOIN_USDT)) !== 2n * unit || (await manager.disputeBond(STABLECOIN_USDT)) !== 5n * unit) {
     throw new Error("Refusing ownership transfer: minimum stake or dispute deposit did not verify.");
   }
-  // Version 4: both sides need stakes. 0 per side = at least one stake on YES and one on NO.
+  // Both sides need stakes: at least MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS each (mainnet audit).
   const minimumPerSide = MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS * unit;
   if (minimumPerSide > 0n) await (await manager.setMinimumPerSide(STABLECOIN_USDT, minimumPerSide)).wait();
   if ((await manager.minimumPerSide(STABLECOIN_USDT)) !== minimumPerSide) {

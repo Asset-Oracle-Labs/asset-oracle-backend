@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NETWORK } from "../config/network.js";
 import { marketProposalSchema, type MarketProposalInput } from "./marketValidation.js";
 import {
   createDynamicCandidateHash,
@@ -279,6 +280,23 @@ export function resolveMarketTimes(
   return { closesAt, resolvesAt: closesAt + (schedule.resolveAfterMinutes - schedule.closeAfterMinutes) * 60_000 };
 }
 
+/** Mainnet audit: staking stops this long before the value is read, so late stakers cannot see the answer. */
+export const MAINNET_STAKING_CUTOFF_MINUTES = 60;
+
+/**
+ * On mainnet, a scheduled market reads its value at the scheduled time but stops taking stakes
+ * MAINNET_STAKING_CUTOFF_MINUTES earlier. Match markets already close before kickoff and are
+ * unchanged, and so is testnet.
+ */
+export function withStakingCutoff(
+  times: MarketTimes,
+  network: string = NETWORK.name,
+  cutoffMinutes: number = MAINNET_STAKING_CUTOFF_MINUTES,
+): MarketTimes {
+  if (network !== "mainnet" || times.observationAt !== undefined) return times;
+  return { ...times, observationAt: times.closesAt, closesAt: times.closesAt - cutoffMinutes * 60_000 };
+}
+
 /** A match market closes just before kickoff, reads the result once the match is over, and resolves shortly after. */
 export function resolveFixtureTimes(kickoffMs: number, settings: FixtureSettings): MarketTimes {
   return {
@@ -473,7 +491,7 @@ export async function generateNextMarketCandidate(): Promise<{
         tooLate++;
         continue;
       }
-      due.push({ template, times });
+      due.push({ template, times: withStakingCutoff(times) });
     }
 
     // A price-relative template that already has a live candidate needs no price lookup.
