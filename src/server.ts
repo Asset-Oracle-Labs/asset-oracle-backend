@@ -17,6 +17,8 @@ import statsRouter from "./routes/stats.js";
 import dataSourcesRouter from "./routes/dataSources.js";
 import faucetRouter from "./routes/faucet.js";
 import telegramRouter from "./routes/telegram.js";
+import { developerRouter } from "./apiServer.js";
+import { initializeApiKeyStore } from "./services/apiKeys.js";
 import { initializeFaucetStore } from "./services/testUsdcFaucet.js";
 import { initializeTelegramLinkStore } from "./services/telegramLinks.js";
 import { database } from "./config/database.js";
@@ -64,7 +66,7 @@ app.use(cors({
     callback(Object.assign(new Error("Origin not allowed by CORS"), { status: 403 }));
   },
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-API-Key", "X-Wallet-Address"],
 }));
 app.use(express.json({ limit: "100kb" }));
 
@@ -102,6 +104,8 @@ app.use("/api/stats", statsRouter);
 app.use("/api/data-sources", dataSourcesRouter);
 app.use("/api/faucet", faucetRouter);
 app.use("/api/telegram", telegramRouter);
+// The developer API (keys and /v1 data) also runs here, so the website needs no second server.
+app.use("/api/developer", developerRouter);
 
 app.get("/", (_req, res) => {
   res.json({ name: "Asset Oracle API", status: "online", message: "Real-world truth, on-chain." });
@@ -138,6 +142,7 @@ async function startServer(): Promise<void> {
     await initializeSubmissionQuoteStore();
     await initializeFaucetStore();
     await initializeTelegramLinkStore();
+    await initializeApiKeyStore();
 
     try {
       const decimals = await loadFeeTokenDecimals();
