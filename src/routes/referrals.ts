@@ -4,6 +4,7 @@ import { z } from "zod";
 import { database } from "../config/database.js";
 import { bearerToken, verifyWalletSession } from "../services/walletAuth.js";
 import { isAdminWallet } from "../services/adminAuth.js";
+import { referralExclusion } from "../services/referralEligibility.js";
 import { createReferralCodeValue, fingerprintIp } from "../services/referralStore.js";
 import { awardLeaderboardPoints, getPointsLeaderboard } from "../services/pointsStore.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
@@ -22,6 +23,8 @@ async function awardQualifiedReferralPoints(invitedWallet: string, transactionHa
   );
   const attribution = result.rows[0];
   if (!attribution || attribution.status !== "QUALIFIED") return;
+  // Team wallets never earn referral points, even from a link made before they joined the team.
+  if (referralExclusion(attribution.referrer_wallet)) return;
   await awardLeaderboardPoints({
     walletAddress: attribution.referrer_wallet,
     eventType: "QUALIFIED_REFERRAL",
@@ -35,12 +38,29 @@ function sessionToken(req: import("express").Request): string {
   return bearerToken(req.header("authorization"));
 }
 
+/**
+ * Public: a wallet's existing referral link code, so it shows on any device without signing.
+ * The code is meant to be shared, so it is not secret. Never creates one.
+ */
+referralsRouter.get("/code/:address", async (req, res, next) => {
+  try {
+    const address = String(req.params.address ?? "");
+    if (!isAddress(address)) return res.status(400).json({ error: "A valid wallet address is required" });
+    if (referralExclusion(address)) return res.status(404).json({ error: "No referral link." });
+    const existing = await database.query<{ code: string }>("SELECT code FROM referral_codes WHERE owner_wallet = $1", [address.toLowerCase()]);
+    if (!existing.rows[0]) return res.status(404).json({ error: "No referral link yet." });
+    return res.json({ code: existing.rows[0].code });
+  } catch (error) { return next(error); }
+});
+
 referralsRouter.post("/code/session", async (req, res, next) => {
   try {
     const parsed = z.object({ address: z.string().refine(isAddress, "Invalid wallet address") }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "A valid wallet address is required" });
     const { address } = parsed.data;
     if (!await verifyWalletSession(sessionToken(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    const excluded = referralExclusion(address);
+    if (excluded) return res.status(403).json({ error: excluded });
     const wallet = address.toLowerCase();
     const existing = await database.query<{ code: string }>("SELECT code FROM referral_codes WHERE owner_wallet = $1", [wallet]);
     if (existing.rows[0]) return res.json({ code: existing.rows[0].code });
@@ -94,6 +114,8 @@ referralsRouter.post("/attribute", async (req, res, next) => {
     if (!result.rows[0]) return res.status(404).json({ error: "Referral code not found" });
     const referrer = result.rows[0].owner_wallet.toLowerCase();
     if (invited === referrer) return res.status(400).json({ error: "Self-referrals are not allowed" });
+    if (referralExclusion(referrer)) return res.status(400).json({ error: "This referral link is not active." });
+    if (referralExclusion(invited)) return res.status(400).json({ error: "Team wallets can't be counted as referrals." });
 
     const ipHash = fingerprintIp(req.ip);
     const sharedIp = ipHash ? await database.query(
