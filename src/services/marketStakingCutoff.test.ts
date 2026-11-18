@@ -1,6 +1,19 @@
 import { strict as assert } from "node:assert";
-import test from "node:test";
-import { MAINNET_STAKING_CUTOFF_MINUTES, resolveFixtureTimes, resolveMarketTimes, withStakingCutoff } from "./marketProposalGenerator.js";
+import test, { before } from "node:test";
+
+type Generator = typeof import("./marketProposalGenerator.js");
+let MAINNET_STAKING_CUTOFF_MINUTES: Generator["MAINNET_STAKING_CUTOFF_MINUTES"];
+let resolveFixtureTimes: Generator["resolveFixtureTimes"];
+let resolveMarketTimes: Generator["resolveMarketTimes"];
+let withStakingCutoff: Generator["withStakingCutoff"];
+
+before(async () => {
+  // The generator imports the database module, but these tests never connect to it.
+  const original = process.env.DATABASE_URL;
+  process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
+  ({ MAINNET_STAKING_CUTOFF_MINUTES, resolveFixtureTimes, resolveMarketTimes, withStakingCutoff } = await import("./marketProposalGenerator.js"));
+  if (original === undefined) delete process.env.DATABASE_URL;
+});
 
 const NOW = Date.UTC(2026, 10, 20, 5, 0, 0);
 
