@@ -24,6 +24,7 @@ import { createMarketPublicationAttempt, getLatestMarketPublicationAttempt, init
 import { notifyOnce } from "../services/telegramNotifier.js";
 import { processExpiredChangeRequests } from "../services/proposalChangeExpiry.js";
 import { syncReclaimedProposalFees } from "../services/reclaimedProposalFees.js";
+import { notifyStakers, type MarketEvent } from "../services/personalMarketAlerts.js";
 import { buildPublicationFailureMessage, outcomeLabel } from "../services/notificationMessages.js";
 import {
   REMINDER_LEAD_MS,
@@ -302,6 +303,8 @@ async function main(): Promise<void> {
     const couldNotThisRun: CouldNotItem[] = [];
     const reminderRows: VoteReminderItem[] = [];
     const disputeRows: DisputeItem[] = [];
+    // Personal Telegram alerts for people who staked and connected Telegram.
+    const personalEvents: MarketEvent[] = [];
     const closeQueue: Array<CouldNotItem & { outcome?: number }> = [];
     const finalizeQueue: Array<CouldNotItem & { outcome?: number }> = [];
     // Every on-chain market, read at most once per run and only if a proposal needs reconciling.
@@ -521,6 +524,7 @@ async function main(): Promise<void> {
         if (receipt.status === "success") {
           console.log(`Marked unresolved market ${id} refundable after its timeout: ${EXPLORER}/tx/${hash}`);
           refundableThisRun.push({ marketId: String(id), question: market.question.replace(/[<>&]/g, "") });
+          personalEvents.push({ marketId: String(id), question: market.question, kind: "refundable" });
         }
         else console.error(`refundTimedOutMarket failed for market ${id}: ${hash}`);
       } else if (isMarketFinalizable(market.status, market.resolvedAt, market.challengePeriod, now)) {
@@ -528,7 +532,10 @@ async function main(): Promise<void> {
       } else if (isDisputeRefundDue(market.status, market.resolvedAt, DISPUTE_RESOLUTION_TIMEOUT_SECONDS, now)) {
         const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "refundDisputedTimeout", args: [BigInt(id)] });
         const receipt = await waitForReceipt(hash);
-        if (receipt.status === "success") console.log(`Marked unresolved arbitration market ${id} refundable after timeout: ${EXPLORER}/tx/${hash}`);
+        if (receipt.status === "success") {
+          console.log(`Marked unresolved arbitration market ${id} refundable after timeout: ${EXPLORER}/tx/${hash}`);
+          personalEvents.push({ marketId: String(id), question: market.question, kind: "refundable" });
+        }
         else console.error(`refundDisputedTimeout failed for market ${id}: ${hash}`);
       } else if (canProcessPayoutBatch(market.status, payoutBatchesProcessed, MAX_PAYOUT_BATCHES_PER_RUN)) {
         const participantCount = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "participantCountByMarket", args: [BigInt(id)] });
@@ -624,11 +631,13 @@ async function main(): Promise<void> {
     await applyQueue(closeQueue, "closeMarkets", "closeMarket", 1, async (item, hash) => {
       console.log(`Closed expired market ${item.marketId}: ${EXPLORER}/tx/${hash}`);
       closedThisRun.push({ marketId: item.marketId, question: item.question });
+      personalEvents.push({ marketId: item.marketId, question: item.question, kind: "closed" });
     });
     await applyQueue(finalizeQueue, "finalizeMarkets", "finalizeMarket", 3, async (item, hash) => {
       await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (transaction_hash, market_id) DO NOTHING`, [manager, item.marketId, "FINALIZATION", hash]);
       console.log(`Finalized validator-resolved market ${item.marketId}: ${EXPLORER}/tx/${hash}`);
       finalizedThisRun.push({ marketId: item.marketId, question: item.question, outcome: outcomeLabel(Number(item.outcome)) });
+      personalEvents.push({ marketId: item.marketId, question: item.question, kind: "finalized", outcome: Number(item.outcome) });
     });
 
     // Send credited fees on to the treasury, the validator pool and the validators, at most once an
@@ -702,6 +711,10 @@ async function main(): Promise<void> {
     } catch (error) {
       console.error("Could not process expired proposal change requests:", error instanceof Error ? error.message : "Unknown error");
     }
+
+    // Personal alerts never affect settlement: every failure is contained inside notifyStakers.
+    const personalSent = await notifyStakers(publicClient, manager, personalEvents, process.env.PUBLIC_SITE_URL?.trim() || NETWORK.corsOrigins[0] || "");
+    if (personalSent > 0) console.log(`Sent ${personalSent} personal Telegram alert(s).`);
 
     // Close proposals whose fee the payer took back after 14 days without a review.
     try {
