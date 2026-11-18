@@ -15,7 +15,7 @@ describe("AssetOracleMarketManager v4", function () {
     const [owner, creator, v2, treasury, pool, alice, bob, carol, v3, outsider] = await ethers.getSigners();
     const Token = await ethers.getContractFactory("MockStablecoin");
     const usdc = await Token.deploy("USD Coin Test", "USDC", 6);
-    const Manager = await ethers.getContractFactory("AssetOracleMarketManager");
+    const Manager = await ethers.getContractFactory("AssetOracleMarketManagerV4");
     const manager = await Manager.deploy(owner.address, treasury.address, pool.address);
     await manager.configureStablecoin(0, await usdc.getAddress(), 6);
     await manager.configureValidators([owner.address, v2.address, v3.address]);

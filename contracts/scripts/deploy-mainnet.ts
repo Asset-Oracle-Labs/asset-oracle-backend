@@ -88,7 +88,7 @@ async function main() {
   console.log("Final owner:", owner);
   console.log(`USDT: ${usdtAddress} (${usdtSymbol}, ${usdtDecimals} decimals, read on-chain)`);
 
-  const Factory = await ethers.getContractFactory("AssetOracleMarketManager");
+  const Factory = await ethers.getContractFactory("AssetOracleMarketManagerV4");
   const manager = await Factory.deploy(deployer.address, treasury, validatorPool);
   await manager.waitForDeployment();
   const deploymentTx = manager.deploymentTransaction();

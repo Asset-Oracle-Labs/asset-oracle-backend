@@ -90,11 +90,11 @@ async function main() {
   const normalizedManager = ethers.getAddress(managerAddress);
   const managerCode = await ethers.provider.getCode(normalizedManager);
   if (managerCode === "0x") throw new Error("No contract code at ASSET_ORACLE_MARKET_MANAGER_ADDRESS.");
-  const artifact = await artifacts.readArtifact("AssetOracleMarketManager");
+  const artifact = await artifacts.readArtifact("AssetOracleMarketManagerV4");
   const deployedRuntimeHash = ethers.keccak256(managerCode);
   const expectedRuntimeHash = ethers.keccak256(artifact.deployedBytecode);
   if (deployedRuntimeHash !== expectedRuntimeHash) {
-    throw new Error(`Manager runtime bytecode does not match the current AssetOracleMarketManager artifact. Expected ${expectedRuntimeHash}, received ${deployedRuntimeHash}.`);
+    throw new Error(`Manager runtime bytecode does not match the current AssetOracleMarketManagerV4 artifact. Expected ${expectedRuntimeHash}, received ${deployedRuntimeHash}.`);
   }
   console.log(`PASS manager runtime bytecode matches current source artifact: ${expectedRuntimeHash}`);
   const sourceCommit = process.env.GITHUB_SHA?.trim() || process.env.SOURCE_COMMIT?.trim();

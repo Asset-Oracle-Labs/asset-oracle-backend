@@ -7,7 +7,7 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 
 | Topic | Mainnet policy |
 |---|---|
-| Contract | `AssetOracleMarketManager` version 4 (fresh deployment; testnet stays on version 3) |
+| Contract | `AssetOracleMarketManagerV4.sol` (fresh deployment). The live testnet runs version 3, `AssetOracleMarketManager.sol`, kept byte-for-byte so its bytecode still verifies |
 | Staking token | USDT only (`contracts/scripts/mainnet-config.ts`). USDC/cNGN stay disabled unless the owner decides otherwise before deployment |
 | Owner | A new MPCVault wallet with 2-of-3 approvals, separate from the validators and the treasury |
 | Deployer | A new, dedicated wallet, used once and then emptied |

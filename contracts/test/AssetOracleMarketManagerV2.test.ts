@@ -75,8 +75,7 @@ describe("AssetOracleMarketManager v2 fixes", function () {
     const f = await deployFixture();
     const { id } = await createMarket(f);
     await f.manager.connect(f.alice).stake(id, true, 1n);
-    expect(await f.manager.tradingFeePaid(id, f.alice.address)).to.equal(1n);
-    expect(await f.manager.heldTradingFeeByMarket(id)).to.equal(1n);
+    expect(await f.manager.withdrawable(f.treasury.address, f.token)).to.equal(1n);
   });
 
   it("credits fees for withdrawal and lets each recipient withdraw once", async function () {
