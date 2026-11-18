@@ -64,6 +64,16 @@ export const BOT_JOBS: readonly BotJob[] = [
       MARKET_EVIDENCE_MAX_PER_RUN: "100",
     },
   },
+  {
+    // Reads Start / Stop messages sent to the bot so people can connect Telegram alerts.
+    name: "telegram",
+    script: "dist/workers/telegramUpdatesWorker.js",
+    intervalEnv: "BOT_TELEGRAM_INTERVAL_SECONDS",
+    defaultSeconds: 10,
+    minSeconds: 5,
+    timeoutSeconds: 60,
+    env: {},
+  },
 ];
 
 /** The interval for a job in seconds: the owner's setting, never below the job's safe minimum. */
