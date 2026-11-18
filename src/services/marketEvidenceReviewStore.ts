@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { database } from "../config/database.js";
 import { resolveEvidenceConsensus } from "./marketEvidenceConsensus.js";
+import { currentContractCondition } from "./currentContract.js";
 
 export type EvidenceReviewDecision = "ACCEPTED" | "REJECTED";
 export type EvidenceReview = {
@@ -121,7 +122,7 @@ export async function listEvidenceReviewQueue(validatorAddress: string) {
      FROM market_data_evidence e
      INNER JOIN market_proposals p ON p.id = e.proposal_id
      LEFT JOIN market_data_evidence_reviews r ON r.evidence_id = e.id
-     WHERE p.status = 'APPROVED' AND e.verification_status = 'UNREVIEWED'
+     WHERE p.status = 'APPROVED' AND e.verification_status = 'UNREVIEWED' AND ${currentContractCondition("p")}
      GROUP BY e.id, p.question, p.category
      ORDER BY e.retrieved_at DESC
      LIMIT 100`,

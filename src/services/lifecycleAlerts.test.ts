@@ -6,13 +6,14 @@ test("closed digest announces the markets the bot closed", () => {
   assert.match(buildClosedDigest([{ marketId: "7", question: "Q?" }]), /1 market was closed by the bot/);
 });
 
-test("could-not digest tells validators which action to take", () => {
+test("could-not digest says who can act and asks the owner to check the bot", () => {
   const close = buildCouldNotDigest([{ action: "close", marketId: "7", question: "Q?" }]);
   assert.match(close, /could not close 1 market/);
-  assert.match(close, /Validators: please close this market/);
+  assert.match(close, /Anyone can close it from the Validator page/);
+  assert.match(close, /Owner: please check the bot wallet/);
   const finalize = buildCouldNotDigest([{ action: "finalize", marketId: "8", question: "A?" }, { action: "finalize", marketId: "9", question: "B?" }]);
   assert.match(finalize, /could not finalize 2 markets/);
-  assert.match(finalize, /please finalize these markets/);
+  assert.match(finalize, /Anyone can finalize them/);
 });
 
 test("change expiry message counts closed and refunded proposals", () => {

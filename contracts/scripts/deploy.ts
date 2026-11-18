@@ -133,6 +133,17 @@ async function main() {
 
   }
 
+  // Version 2 market settings: 2 USDC minimum stake and a 5 USDC refundable dispute deposit.
+  const minimumStake = 2n * 10n ** BigInt(usdcDecimals);
+  const disputeBond = 5n * 10n ** BigInt(usdcDecimals);
+  const minimumStakeTx = await manager.setMinimumStake(0, minimumStake);
+  if (!(await minimumStakeTx.wait())) throw new Error("Minimum stake receipt was not available.");
+  const disputeBondTx = await manager.setDisputeBond(0, disputeBond);
+  if (!(await disputeBondTx.wait())) throw new Error("Dispute deposit receipt was not available.");
+  if ((await manager.minimumStake(0)) !== minimumStake || (await manager.disputeBond(0)) !== disputeBond) {
+    throw new Error("Refusing ownership transfer: minimum stake or dispute deposit did not verify.");
+  }
+
   // Check configuration before handing control to the main owner.
   const configuredToken = await manager.stablecoins(0);
   if (
@@ -164,29 +175,64 @@ async function main() {
     }
   }
 
+  // Two-step ownership (version 3). Give the owner every role now, drop all of the deployer's
+  // roles, then offer ownership. The owner completes it with acceptOwnership(); until then the
+  // deployer is only the Ownable owner, with no roles.
+  const adminRole = ethers.ZeroHash;
+  await (await manager.setMarketCreator(owner, true)).wait();
+  await (await manager.setAutomatedMarketCreator(owner, true)).wait();
+  await (await manager.grantRole(adminRole, owner)).wait();
+  for (const role of [creatorRole, resolverRole, automatedCreatorRole, adminRole]) {
+    if (await manager.hasRole(role, deployer.address)) await (await manager.renounceRole(role, deployer.address)).wait();
+  }
   const ownershipTx = await manager.transferOwnership(owner);
   const ownershipReceipt = await ownershipTx.wait();
   if (!ownershipReceipt) throw new Error("Ownership transfer receipt was not available.");
 
-  // Verify final ownership and permissions before reporting success.
-  const finalOwner = ethers.getAddress(await manager.owner());
-  if (finalOwner.toLowerCase() !== owner.toLowerCase()) {
-    throw new Error(`CRITICAL: final owner mismatch. Expected ${owner}, received ${finalOwner}.`);
+  // Verify the hand-over before reporting success.
+  const pendingOwner = ethers.getAddress(await manager.pendingOwner());
+  if (pendingOwner.toLowerCase() !== owner.toLowerCase()) {
+    throw new Error(`CRITICAL: pending owner mismatch. Expected ${owner}, received ${pendingOwner}.`);
   }
   if (!(await manager.hasRole(creatorRole, automationWallet)) || !(await manager.hasRole(automatedCreatorRole, automationWallet))) {
-    throw new Error("CRITICAL: dedicated automation wallet lost a required publication role after ownership transfer.");
+    throw new Error("CRITICAL: dedicated automation wallet lost a required publication role.");
   }
-  const adminRole = ethers.ZeroHash;
   for (const [label, role] of [["admin", adminRole], ["market creator", creatorRole], ["oracle resolver", resolverRole], ["automated market creator", automatedCreatorRole]] as const) {
     if (!(await manager.hasRole(role, owner))) {
-      throw new Error(`CRITICAL: final owner lacks the ${label} role after ownership transfer.`);
+      throw new Error(`CRITICAL: final owner lacks the ${label} role.`);
     }
-  }
-  for (const [label, role] of [["admin", adminRole], ["market creator", creatorRole], ["oracle resolver", resolverRole], ["automated market creator", automatedCreatorRole]] as const) {
     if (await manager.hasRole(role, deployer.address)) {
-      throw new Error(`CRITICAL: temporary deployer still has the ${label} role after ownership transfer.`);
+      throw new Error(`CRITICAL: temporary deployer still has the ${label} role.`);
     }
   }
+  const finalOwner = pendingOwner;
+
+  // Proposal fee escrow (version 2, with payer reclaim after 14 days). The deployer configures it,
+  // then hands admin to the owner and gives up every role it held.
+  const EscrowFactory = await ethers.getContractFactory("ProposalFeeEscrow");
+  const escrow = await EscrowFactory.deploy(deployer.address, usdcAddress, treasury);
+  await escrow.waitForDeployment();
+  const escrowDeployTx = escrow.deploymentTransaction();
+  if (!escrowDeployTx || !(await escrowDeployTx.wait())) throw new Error("Escrow deployment receipt was not available.");
+  for (const reviewer of [owner, automationWallet]) {
+    await (await escrow.setReviewer(reviewer, true)).wait();
+  }
+  const escrowAdminRole = await escrow.DEFAULT_ADMIN_ROLE();
+  const reviewerRole = await escrow.REVIEWER_ROLE();
+  await (await escrow.grantRole(escrowAdminRole, owner)).wait();
+  await (await escrow.renounceRole(reviewerRole, deployer.address)).wait();
+  await (await escrow.renounceRole(escrowAdminRole, deployer.address)).wait();
+  if (
+    !(await escrow.hasRole(escrowAdminRole, owner)) ||
+    !(await escrow.hasRole(reviewerRole, owner)) ||
+    !(await escrow.hasRole(reviewerRole, automationWallet)) ||
+    (await escrow.hasRole(escrowAdminRole, deployer.address)) ||
+    (await escrow.hasRole(reviewerRole, deployer.address)) ||
+    (await escrow.treasury()).toLowerCase() !== treasury.toLowerCase() ||
+    (await escrow.usdc()).toLowerCase() !== usdcAddress.toLowerCase() ||
+    (await escrow.PROPOSAL_FEE()) !== 10n * 10n ** BigInt(usdcDecimals)
+  ) throw new Error("CRITICAL: proposal escrow configuration did not verify.");
+  const escrowDeployReceipt = await escrowDeployTx.wait();
 
   console.log("AssetOracleMarketManager deployed and configured on Enugu testnet");
   console.log("Contract:", await manager.getAddress());
@@ -205,14 +251,19 @@ async function main() {
   for (const receipt of creatorReceipts) {
     console.log(`Creator configuration for ${receipt.address}: ${receipt.hash} (block ${receipt.blockNumber})`);
   }
-  console.log("Ownership transfer transaction:", ownershipTx.hash);
-  console.log("Ownership transfer block:", ownershipReceipt.blockNumber);
-  console.log("Final owner:", finalOwner);
+  console.log("Ownership offer transaction:", ownershipTx.hash);
+  console.log("Ownership offer block:", ownershipReceipt.blockNumber);
+  console.log("Pending owner (must call acceptOwnership):", finalOwner);
   console.log("Treasury:", treasury);
   console.log("Validator reward pool:", validatorPool);
   console.log("Oracle resolver:", resolver);
   console.log("Configured testnet token: USDC", usdcAddress, "decimals:", usdcDecimals);
-  console.log("PASS: final owner roles verified; temporary deployer privileges revoked.");
+  console.log("Minimum stake (atomic):", minimumStake.toString(), "Dispute deposit (atomic):", disputeBond.toString());
+  console.log("ProposalFeeEscrow:", await escrow.getAddress());
+  console.log("ProposalFeeEscrow deployment block:", escrowDeployReceipt?.blockNumber);
+  console.log("Escrow reviewers: owner and automation wallet; admin: owner");
+  console.log("PASS: owner roles verified; temporary deployer roles revoked.");
+  console.log("NEXT STEP: the owner wallet must call acceptOwnership() on the market contract.");
   console.log("Run the read-only Enugu preflight against this contract before market activity.");
 }
 

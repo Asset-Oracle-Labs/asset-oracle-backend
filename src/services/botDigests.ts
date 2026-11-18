@@ -304,7 +304,7 @@ export function buildVoteDigest(items: VoteItem[]): string {
     "",
     tableBlock(columns, rows),
     sources.length ? `Sources: ${escapeHtml(sources.join(", "))}.` : "",
-    "Two validators must agree before the deadline, or the market becomes refundable. Times are Lagos time.",
+    "Automated markets need one validator vote; manual markets need two that agree. Vote before the deadline, or the market becomes refundable. Times are Lagos time.",
   ].filter((line, index, all) => line !== "" || index < all.length - 1), "Validators", getMentionGroups().validators);
 }
 
@@ -321,8 +321,43 @@ export function buildVoteReminder(items: VoteReminderItem[]): string {
     `<b>⏰ ${items.length} ${plural(items.length, "market still needs", "markets still need")} votes, and the deadline is under an hour away</b>`,
     "",
     tableBlock(columns, rows),
-    "Two validators must agree, or the market becomes refundable. Times are Lagos time.",
+    "Automated markets need one vote; manual markets need two that agree. Otherwise the market becomes refundable. Times are Lagos time.",
   ], "Validators", getMentionGroups().validators);
+}
+
+// -------------------------------------------------------------- disputes
+
+export type DisputeItem = { marketId: string; question: string; decideByMs: number };
+
+/** A staker disputed a result: two validators must review it before the 7-day deadline. */
+export function buildDisputeDigest(items: DisputeItem[]): string {
+  const columns: TableColumn[] = [
+    { header: "ID", width: 4 },
+    { header: "Decide by", width: 12 },
+    { header: "Market", width: 30 },
+  ];
+  const rows = items.map((item) => [`#${item.marketId}`, formatShortLagos(item.decideByMs), item.question]);
+  return withMentions([
+    `<b>⚖️ ${items.length} ${plural(items.length, "result was", "results were")} disputed</b>`,
+    "",
+    tableBlock(columns, rows),
+    "Open the Validators page, check the staker's evidence and vote again. Two validators must agree before the deadline, or every staker is refunded. Times are Lagos time.",
+  ], "Validators", getMentionGroups().validators);
+}
+
+// ----------------------------------------------------------------- owner
+
+/** The bot wallet is running out of gas. */
+export function buildLowGasMessage(balance: string, symbol: string, wallet: string): string {
+  return withMentions([
+    `<b>⛽ The bot wallet is low on gas: ${escapeHtml(balance)} ${escapeHtml(symbol)} left</b>`,
+    `Send ${escapeHtml(symbol)} to <code>${escapeHtml(wallet)}</code> so it can keep closing, finalising and paying out markets.`,
+  ], "Owner", getMentionGroups().owners);
+}
+
+/** Owner tag line for messages built elsewhere. */
+export function ownerTagLine(): string {
+  return mentionLine("Owner", getMentionGroups().owners);
 }
 
 // ------------------------------------------------------------ lifecycle log

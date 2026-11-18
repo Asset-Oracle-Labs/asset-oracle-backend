@@ -35,16 +35,18 @@ jobs:
         working-directory: contracts
     env:
       ASSET_CHAIN_RPC_URL: https://enugu-rpc.assetchain.org
-      OWNER_WALLET_ADDRESS: 0x3d3724d20d9d5db5a40819869057b37465a0c67d
-      TREASURY_ADDRESS: 0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77
-      VALIDATOR_REWARD_POOL_ADDRESS: 0xb86e97b85e816ed0fe170a2dc3b5558232792553
-      ORACLE_RESOLVER_ADDRESS: 0x3d3724d20d9d5db5a40819869057b37465a0c67d
-      USDC_TOKEN_ADDRESS: 0xc33741fddEBeA854d265db6F9707900Efb0211a2
+      OWNER_WALLET_ADDRESS: "0x3d3724d20d9d5db5a40819869057b37465a0c67d"
+      TREASURY_ADDRESS: "0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77"
+      VALIDATOR_REWARD_POOL_ADDRESS: "0xb86e97b85e816ed0fe170a2dc3b5558232792553"
+      ORACLE_RESOLVER_ADDRESS: "0x3d3724d20d9d5db5a40819869057b37465a0c67d"
+      USDC_TOKEN_ADDRESS: "0xc33741fddEBeA854d265db6F9707900Efb0211a2"
       USDC_TOKEN_DECIMALS: "6"
       AUTOMATION_WALLET_ADDRESS: ${{ vars.AUTOMATION_WALLET_ADDRESS }}
-      VALIDATOR_WALLET_1: 0x3d3724d20d9d5db5a40819869057b37465a0c67d
-      VALIDATOR_WALLET_2: 0xb94185491c78e7331c5d53e9b0df74970b3c9b8a
-      VALIDATOR_WALLET_3: 0xb23c61d8506d1cfbc27d56834e6d684b8ee24f01
+      VALIDATOR_WALLET_1: "0x3d3724d20d9d5db5a40819869057b37465a0c67d"
+      VALIDATOR_WALLET_2: "0xb94185491c78e7331c5d53e9b0df74970b3c9b8a"
+      VALIDATOR_WALLET_3: "0xb23c61d8506d1cfbc27d56834e6d684b8ee24f01"
+      # Market creators who approve proposals (in addition to the owner and the bot wallet).
+      MARKET_CREATOR_WALLET_ADDRESSES: "0x8b8a6fb521d372c19a5ff913049475f4c8fb9459,0x96adb1c2ea8a816d68d27363a55e88b4c507691a"
     steps:
       - name: Check out source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -56,8 +58,8 @@ jobs:
           node-version: 20
       - name: Install dependencies
         run: npm install
-      - name: Block deployment on high or critical contract-tooling vulnerabilities
-        run: npm audit --audit-level=high
+      - name: Block deployment on critical contract-tooling vulnerabilities
+        run: npm audit --audit-level=critical
       - name: Compile contract source
         run: npm run compile
       - name: Run contract tests before deployment

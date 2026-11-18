@@ -1,8 +1,7 @@
 name: Testnet market lifecycle automation
 
 on:
-  schedule:
-    - cron: "*/10 * * * *"
+  # No schedule: the always-on bot (botSupervisor) runs this worker. Manual runs only.
   workflow_dispatch:
 
 permissions:

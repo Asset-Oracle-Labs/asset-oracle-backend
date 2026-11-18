@@ -2,6 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
@@ -13,8 +14,31 @@ import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IER
  * @notice Testnet-first binary market escrow for Asset Oracle.
  * @dev Do not deploy with real funds before independent review and full test coverage.
  *      Token addresses are configured before the first market and cannot be changed later.
+ *
+ *      Version 2 (November 2026 audit):
+ *      - Fees, the no-winner share, rounding dust and forfeited dispute deposits are credited to
+ *        their recipient and withdrawn with `withdraw` (pull), so a recipient that a stablecoin
+ *        blacklists can never freeze staking or claims.
+ *      - Disputes need a refundable deposit, set per market at creation: returned when the
+ *        validators change the result or fail to decide, forfeited to the treasury otherwise.
+ *      - Optional minimum stake per market; the trading fee rounds up, so tiny stakes pay it too.
+ *      - Validators cannot stake, `distributePayouts` skips a participant whose transfer fails
+ *        instead of stopping the batch, and ownership cannot be renounced.
+ *
+ *      Version 3:
+ *      - Two-step ownership: the new owner must accept, so a wrong address cannot take control.
+ *      - Emergency pause for new markets and new stakes only; claims and refunds never pause.
+ *      - The owner can replace a validator, effective 48 hours after it is announced. Votes are
+ *        counted per validator seat, so a replacement can never add a second vote for one seat,
+ *        and a validator can never vote on a market where it holds a position.
+ *      - Automated markets need 1 validator vote; manual markets need 2 of 3. Disputes always
+ *        need 2 of 3.
+ *      - The validator share of the settlement fee goes to the validators whose votes decided
+ *        the final result.
+ *      - Anyone may send credited funds on to their owner (`withdrawFor`), and markets can be
+ *        closed or finalised in batches.
  */
-contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
+contract AssetOracleMarketManager is Ownable2Step, AccessControl, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     bytes32 public constant MARKET_CREATOR_ROLE = keccak256("MARKET_CREATOR_ROLE");
@@ -26,6 +50,12 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
     uint256 public constant MAX_SETTLEMENT_FEE_BPS = 1_000; // hard cap: 10%
     uint256 public constant VALIDATOR_SHARE_OF_SETTLEMENT_FEE_BPS = 1_500; // 15% of settlement fee; treasury receives the remaining 85%
     uint64 public constant DISPUTE_RESOLUTION_TIMEOUT = 7 days;
+    /// @notice Upper bound for the minimum stake and the dispute deposit, in whole tokens.
+    uint256 public constant MAX_STAKE_OR_BOND_WHOLE_TOKENS = 1_000;
+    /// @notice Delay between announcing and applying a validator replacement.
+    uint64 public constant VALIDATOR_REPLACEMENT_DELAY = 48 hours;
+    /// @notice Largest batch for closeMarkets / finalizeMarkets.
+    uint256 public constant MAX_BATCH = 50;
     uint256 public constant tradingFeeBps = 100; // immutable 1%, charged in addition to stake
     uint256 public settlementFeeBps = 1_000; // 10%
     enum Stablecoin { USDC, USDT, CNGN }
@@ -70,33 +100,53 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
     // cannot alter the economics of an existing market.
     mapping(uint256 => uint256) public marketSettlementFeeBps;
     mapping(uint256 => mapping(address => Position)) public positions;
-    mapping(uint256 => mapping(address => uint256)) public refunds;
     mapping(uint256 => mapping(address => bool)) public participantRegistered;
     mapping(uint256 => uint256) public participantCountByMarket;
     mapping(uint256 => address[]) private participantsByMarket;
     mapping(uint256 => uint256) public claimCountByMarket;
     mapping(uint256 => uint256) public claimedPayoutsByMarket;
     mapping(uint256 => uint256) public retainedNoWinnerByMarket;
-    mapping(address => bool) public hasCreatedMarket;
+
+    /// @notice Settings applied to markets created from now on (atomic token units; 0 = none).
+    mapping(Stablecoin => uint256) public minimumStake;
+    mapping(Stablecoin => uint256) public disputeBond;
+    /// @notice The values each market was created with; later setting changes never affect it.
+    mapping(uint256 => uint256) public marketMinimumStake;
+    mapping(uint256 => uint256) public marketDisputeBond;
+    /// @notice The open dispute's deposit, who paid it, and which result it challenged.
+    mapping(uint256 => address) public disputantByMarket;
+    mapping(uint256 => uint256) public heldDisputeBondByMarket;
+    mapping(uint256 => Outcome) public challengedOutcomeByMarket;
+    /// @notice Amounts an account can withdraw, per token (fees, deposits returned or forfeited).
+    mapping(address => mapping(address => uint256)) public withdrawable;
 
     uint256 public marketCount;
-    uint256 public totalMarketsCreated;
     bool public marketCreationStarted;
 
     address public treasury;
     address public validatorRewardPool;
-    uint64 public defaultChallengePeriod = 1 days;
 
     // The validator roster is fixed before the first market. Resolution requires
     // two of these three wallets to submit the same outcome and evidence hash.
     address[3] public validators;
     mapping(address => bool) public isValidator;
-    mapping(uint256 => mapping(address => bool)) public hasVoted;
+    /// @notice Each validator's seat, 1 to 3 (0 = not a validator).
+    mapping(address => uint8) public validatorSeat;
+    mapping(uint256 => mapping(uint8 => bytes32)) public resolutionVoteBySeat;
     mapping(uint256 => mapping(bytes32 => uint8)) public voteCountByKey;
-    mapping(uint256 => mapping(address => bool)) public hasVotedOnDispute;
+    mapping(uint256 => mapping(uint8 => bytes32)) public disputeVoteBySeat;
     mapping(uint256 => mapping(bytes32 => uint8)) public disputeVoteCountByKey;
     mapping(uint256 => bool) public disputeConsensusReached;
+    /// @notice The validator wallets whose votes decided each market's current result.
+    mapping(uint256 => address[]) private decidingValidators;
     bool public validatorRosterConfigured;
+
+    /// @notice Announced validator replacements, per seat index (0 to 2).
+    mapping(uint256 => address) public pendingValidator;
+    mapping(uint256 => uint64) public pendingValidatorEffectiveAt;
+
+    /// @notice When true, no new markets or stakes. Claims, refunds and resolution continue.
+    bool public paused;
 
     event ValidatorRosterConfigured(address validator1, address validator2, address validator3);
     event ValidatorVoteSubmitted(uint256 indexed marketId, address indexed validator, Outcome outcome, bytes32 evidenceHash, uint8 matchingVotes);
@@ -120,6 +170,20 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
     event PayoutBatchProcessed(uint256 indexed marketId, uint256 startIndex, uint256 endIndex, uint256 participantCount);
     event FeesDistributed(uint256 indexed marketId, uint256 validatorAmount, uint256 treasuryAmount);
     event MarketCancelled(uint256 indexed marketId, bytes32 reasonHash);
+    event MinimumStakeUpdated(Stablecoin indexed kind, uint256 amount);
+    event DisputeBondUpdated(Stablecoin indexed kind, uint256 amount);
+    event FeeRecipientsUpdated(address treasury, address validatorRewardPool);
+    event Credited(address indexed account, address indexed token, uint256 amount);
+    event Withdrawn(address indexed account, address indexed token, uint256 amount);
+    event DisputeBondPaid(uint256 indexed marketId, address indexed disputant, uint256 amount);
+    event DisputeBondReturned(uint256 indexed marketId, address indexed disputant, uint256 amount);
+    event DisputeBondForfeited(uint256 indexed marketId, address indexed disputant, uint256 amount);
+    event PayoutSkipped(uint256 indexed marketId, address indexed participant);
+    event PausedSet(bool paused);
+    event ValidatorReplacementAnnounced(uint256 indexed seatIndex, address indexed current, address indexed replacement, uint64 effectiveAt);
+    event ValidatorReplacementCancelled(uint256 indexed seatIndex);
+    event ValidatorReplaced(uint256 indexed seatIndex, address indexed previous, address indexed replacement);
+    event BatchItemSkipped(uint256 indexed marketId);
 
     error InvalidAddress();
     error InvalidToken();
@@ -129,7 +193,6 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
     error InvalidMarketParameters();
     error MarketNotOpen();
     error MarketNotClosable();
-    error UnauthorizedResolver();
     error InvalidOutcome();
     error ChallengeWindowActive();
     error ChallengeWindowClosed();
@@ -145,6 +208,15 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
     error DuplicateValidator();
     error DuplicateVote();
     error FeeOutOfRange();
+    error ValidatorCannotStake();
+    error StakeBelowMinimum();
+    error AmountOutOfRange();
+    error OnlySelf();
+    error OwnershipCannotBeRenounced();
+    error Paused();
+    error ValidatorHasPosition();
+    error NoPendingReplacement();
+    error ReplacementNotReady();
 
     constructor(address initialOwner, address treasury_, address validatorRewardPool_)
         Ownable(initialOwner)
@@ -160,11 +232,18 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
         _grantRole(AUTOMATED_MARKET_CREATOR_ROLE, initialOwner);
     }
 
-    /// @notice Keep AccessControl administration aligned with Ownable after ownership transfer.
-    function transferOwnership(address newOwner) public override onlyOwner {
+    /// @notice Ownership can only be transferred: renouncing would leave the AccessControl admin
+    ///         role with the old owner and no owner for configuration.
+    function renounceOwnership() public view override onlyOwner {
+        revert OwnershipCannotBeRenounced();
+    }
+
+    /// @notice Keep AccessControl administration aligned with ownership. Runs when the new owner
+    ///         accepts (two-step), not when the transfer is offered.
+    function _transferOwnership(address newOwner) internal override {
         address previousOwner = owner();
-        super.transferOwnership(newOwner);
-        if (newOwner != previousOwner) {
+        super._transferOwnership(newOwner);
+        if (previousOwner != address(0) && newOwner != previousOwner) {
             _grantRole(DEFAULT_ADMIN_ROLE, newOwner);
             _revokeRole(DEFAULT_ADMIN_ROLE, previousOwner);
 
@@ -190,9 +269,54 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
         for (uint256 i = 0; i < 3; i++) {
             validators[i] = accounts[i];
             isValidator[accounts[i]] = true;
+            validatorSeat[accounts[i]] = uint8(i + 1);
         }
         validatorRosterConfigured = true;
         emit ValidatorRosterConfigured(accounts[0], accounts[1], accounts[2]);
+    }
+
+    /// @notice Announce a validator replacement. It can be applied after VALIDATOR_REPLACEMENT_DELAY,
+    ///         giving everyone time to see it coming.
+    function announceValidatorReplacement(uint256 seatIndex, address replacement) external onlyOwner {
+        if (!validatorRosterConfigured) revert ValidatorRosterNotConfigured();
+        if (seatIndex > 2) revert InvalidMarketParameters();
+        if (replacement == address(0)) revert InvalidAddress();
+        if (isValidator[replacement]) revert DuplicateValidator();
+        uint64 effectiveAt = uint64(block.timestamp) + VALIDATOR_REPLACEMENT_DELAY;
+        pendingValidator[seatIndex] = replacement;
+        pendingValidatorEffectiveAt[seatIndex] = effectiveAt;
+        emit ValidatorReplacementAnnounced(seatIndex, validators[seatIndex], replacement, effectiveAt);
+    }
+
+    function cancelValidatorReplacement(uint256 seatIndex) external onlyOwner {
+        if (seatIndex > 2 || pendingValidator[seatIndex] == address(0)) revert NoPendingReplacement();
+        delete pendingValidator[seatIndex];
+        delete pendingValidatorEffectiveAt[seatIndex];
+        emit ValidatorReplacementCancelled(seatIndex);
+    }
+
+    /// @notice Apply an announced replacement once its delay has passed. Anyone may call it.
+    function applyValidatorReplacement(uint256 seatIndex) external {
+        if (seatIndex > 2) revert NoPendingReplacement();
+        address replacement = pendingValidator[seatIndex];
+        if (replacement == address(0)) revert NoPendingReplacement();
+        if (block.timestamp < pendingValidatorEffectiveAt[seatIndex]) revert ReplacementNotReady();
+        if (isValidator[replacement]) revert DuplicateValidator();
+        address previous = validators[seatIndex];
+        isValidator[previous] = false;
+        validatorSeat[previous] = 0;
+        validators[seatIndex] = replacement;
+        isValidator[replacement] = true;
+        validatorSeat[replacement] = uint8(seatIndex + 1);
+        delete pendingValidator[seatIndex];
+        delete pendingValidatorEffectiveAt[seatIndex];
+        emit ValidatorReplaced(seatIndex, previous, replacement);
+    }
+
+    /// @notice Stop or allow new markets and new stakes. Never affects claims or refunds.
+    function setPaused(bool paused_) external onlyOwner {
+        paused = paused_;
+        emit PausedSet(paused_);
     }
 
     function configureStablecoin(Stablecoin kind, address token, uint8 expectedDecimals) external onlyOwner {
@@ -230,11 +354,57 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
         emit AutomatedMarketCreatorUpdated(account, enabled);
     }
 
+    /// @notice Where future fees are credited. Amounts already credited stay with their account.
     function setFeeRecipients(address treasury_, address validatorPool_) external onlyOwner {
-        if (marketCreationStarted) revert StablecoinConfigurationLocked();
         if (treasury_ == address(0) || validatorPool_ == address(0)) revert InvalidAddress();
         treasury = treasury_;
         validatorRewardPool = validatorPool_;
+        emit FeeRecipientsUpdated(treasury_, validatorPool_);
+    }
+
+    /// @notice Minimum stake for markets created from now on, in atomic units (0 = none).
+    function setMinimumStake(Stablecoin kind, uint256 amount) external onlyOwner {
+        _checkStakeOrBondAmount(kind, amount);
+        minimumStake[kind] = amount;
+        emit MinimumStakeUpdated(kind, amount);
+    }
+
+    /// @notice Dispute deposit for markets created from now on, in atomic units (0 = none).
+    function setDisputeBond(Stablecoin kind, uint256 amount) external onlyOwner {
+        _checkStakeOrBondAmount(kind, amount);
+        disputeBond[kind] = amount;
+        emit DisputeBondUpdated(kind, amount);
+    }
+
+    function _checkStakeOrBondAmount(Stablecoin kind, uint256 amount) internal view {
+        StablecoinConfig memory tokenConfig = stablecoins[kind];
+        if (!tokenConfig.enabled) revert InvalidToken();
+        if (amount > MAX_STAKE_OR_BOND_WHOLE_TOKENS * (10 ** uint256(tokenConfig.decimals))) revert AmountOutOfRange();
+    }
+
+    /// @notice Withdraw everything credited to the caller in `token`.
+    function withdraw(address token) external nonReentrant {
+        _withdraw(msg.sender, token);
+    }
+
+    /// @notice Send everything credited to `account` in `token` to that account. Anyone may call
+    ///         it (for example the bot); the funds can only ever go to their owner.
+    function withdrawFor(address account, address token) external nonReentrant {
+        _withdraw(account, token);
+    }
+
+    function _withdraw(address account, address token) internal {
+        uint256 amount = withdrawable[account][token];
+        if (amount == 0) revert NothingToClaim();
+        withdrawable[account][token] = 0;
+        IERC20(token).safeTransfer(account, amount);
+        emit Withdrawn(account, token, amount);
+    }
+
+    function _credit(address account, IERC20 token, uint256 amount) internal {
+        if (amount == 0) return;
+        withdrawable[account][address(token)] += amount;
+        emit Credited(account, address(token), amount);
     }
 
     function setSettlementFeeBps(uint256 newFeeBps) external onlyOwner {
@@ -244,12 +414,7 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
         emit SettlementFeeUpdated(oldFeeBps, newFeeBps);
     }
 
-    function setDefaultChallengePeriod(uint64 seconds_) external onlyOwner {
-        if (seconds_ < 1 hours || seconds_ > 7 days) revert InvalidMarketParameters();
-        defaultChallengePeriod = seconds_;
-    }
-
-    /// @notice Create a manually proposed market. Manual markets require 2-of-3 validator consensus.
+    /// @notice Create a manually proposed market. Manual markets need 2 of 3 validator votes.
     function createMarket(
         Stablecoin stablecoin,
         string calldata question,
@@ -262,7 +427,7 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
     }
 
     /// @notice Create an automated market only through the trusted automation role or owner.
-    /// All automated markets require the same 2-of-3 validator consensus as manual markets.
+    ///         Automated markets need 1 validator vote; a dispute still needs 2 of 3.
     function createAutomatedMarket(
         Stablecoin stablecoin,
         string calldata question,
@@ -283,6 +448,7 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
         uint64 closeTime,
         uint64 challengePeriod
     ) internal returns (uint256 marketId) {
+        if (paused) revert Paused();
         if (!validatorRosterConfigured) revert ValidatorRosterNotConfigured();
         StablecoinConfig memory tokenConfig = stablecoins[stablecoin];
         if (!tokenConfig.enabled) revert InvalidToken();
@@ -313,8 +479,8 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
             evidenceHash: bytes32(0)
         });
         marketSettlementFeeBps[marketId] = settlementFeeBps;
-        totalMarketsCreated++;
-        hasCreatedMarket[msg.sender] = true;
+        marketMinimumStake[marketId] = minimumStake[stablecoin];
+        marketDisputeBond[marketId] = disputeBond[stablecoin];
         emit MarketCreated(marketId, msg.sender, stablecoin, closeTime, question);
     }
 
@@ -323,12 +489,17 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
     function stake(uint256 marketId, bool yesSide, uint256 stakeAmount) external nonReentrant {
         Market storage market = markets[marketId];
         if (market.id == 0) revert MarketNotFound();
+        if (paused) revert Paused();
         if (market.status != Status.OPEN || block.timestamp >= market.closeTime) revert MarketNotOpen();
         if (stakeAmount == 0) revert InvalidMarketParameters();
+        // Validators decide outcomes, so they may not hold positions.
+        if (isValidator[msg.sender]) revert ValidatorCannotStake();
+        if (stakeAmount < marketMinimumStake[marketId]) revert StakeBelowMinimum();
 
         StablecoinConfig memory tokenConfig = stablecoins[market.stablecoin];
         IERC20 token = IERC20(tokenConfig.token);
-        uint256 tradingFee = (stakeAmount * tradingFeeBps) / BPS;
+        // Rounded up, so splitting a stake into tiny pieces cannot avoid the fee.
+        uint256 tradingFee = (stakeAmount * tradingFeeBps + BPS - 1) / BPS;
         uint256 totalDue = stakeAmount + tradingFee;
         uint256 beforeBalance = token.balanceOf(address(this));
         token.safeTransferFrom(msg.sender, address(this), totalDue);
@@ -350,8 +521,24 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
         }
         market.totalStaked += stakeAmount;
 
-        if (tradingFee > 0) token.safeTransfer(treasury, tradingFee);
+        _credit(treasury, token, tradingFee);
         emit Staked(marketId, msg.sender, yesSide, stakeAmount, tradingFee, stakeAmount);
+    }
+
+    /// @notice Close several markets in one transaction; a market that cannot be closed is skipped.
+    function closeMarkets(uint256[] calldata marketIds) external {
+        if (marketIds.length == 0 || marketIds.length > MAX_BATCH) revert InvalidMarketParameters();
+        for (uint256 i = 0; i < marketIds.length; i++) {
+            try this.closeMarket(marketIds[i]) {} catch { emit BatchItemSkipped(marketIds[i]); }
+        }
+    }
+
+    /// @notice Finalise several markets in one transaction; a market that is not ready is skipped.
+    function finalizeMarkets(uint256[] calldata marketIds) external {
+        if (marketIds.length == 0 || marketIds.length > MAX_BATCH) revert InvalidMarketParameters();
+        for (uint256 i = 0; i < marketIds.length; i++) {
+            try this.finalizeMarket(marketIds[i]) {} catch { emit BatchItemSkipped(marketIds[i]); }
+        }
     }
 
     function closeMarket(uint256 marketId) external {
@@ -365,23 +552,25 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
         emit MarketClosed(marketId);
     }
 
-    /// @notice Each configured validator may vote once; matching 2-of-3 votes resolve the market.
+    /// @notice Each validator seat may vote once. Automated markets resolve on 1 vote, manual
+    ///         markets on 2 matching votes. The result then waits out the challenge period.
     function resolveMarket(uint256 marketId, Outcome outcome, bytes32 evidenceHash) external {
         Market storage market = markets[marketId];
         if (market.id == 0) revert MarketNotFound();
-        if (!isValidator[msg.sender]) revert UnauthorizedValidator();
         if (market.status != Status.CLOSED) revert InvalidStatus();
+        uint8 seat = _voterSeat(marketId);
         if (outcome != Outcome.YES && outcome != Outcome.NO && outcome != Outcome.INVALID) revert InvalidOutcome();
         if (evidenceHash == bytes32(0)) revert InvalidMarketParameters();
-        if (hasVoted[marketId][msg.sender]) revert DuplicateVote();
+        if (resolutionVoteBySeat[marketId][seat] != bytes32(0)) revert DuplicateVote();
 
-        hasVoted[marketId][msg.sender] = true;
         bytes32 voteKey = keccak256(abi.encode(outcome, evidenceHash));
+        resolutionVoteBySeat[marketId][seat] = voteKey;
         uint8 matchingVotes = ++voteCountByKey[marketId][voteKey];
         emit ValidatorVoteSubmitted(marketId, msg.sender, outcome, evidenceHash, matchingVotes);
 
-        uint8 requiredVotes = 2; // All markets require 2-of-3 validator consensus.
+        uint8 requiredVotes = market.marketType == MarketType.AUTOMATED ? 1 : 2;
         if (matchingVotes < requiredVotes) return;
+        _recordDecidingValidators(marketId, voteKey, false);
         market.outcome = outcome;
         market.evidenceHash = evidenceHash;
         market.resolvedAt = uint64(block.timestamp);
@@ -391,7 +580,7 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
         emit MarketResolved(marketId, outcome, evidenceHash, msg.sender);
     }
 
-    function disputeResolution(uint256 marketId, bytes32 evidenceHash) external {
+    function disputeResolution(uint256 marketId, bytes32 evidenceHash) external nonReentrant {
         Market storage market = markets[marketId];
         if (market.id == 0) revert MarketNotFound();
         if (market.status != Status.DISPUTED) revert InvalidStatus();
@@ -401,6 +590,17 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
         if (position.yes == 0 && position.no == 0) revert DisputeRequiresParticipant();
         if (evidenceHash == bytes32(0)) revert InvalidMarketParameters();
         disputeFiledByMarket[marketId] = true;
+        uint256 bond = marketDisputeBond[marketId];
+        if (bond > 0) {
+            IERC20 token = IERC20(stablecoins[market.stablecoin].token);
+            uint256 beforeBalance = token.balanceOf(address(this));
+            token.safeTransferFrom(msg.sender, address(this), bond);
+            if (token.balanceOf(address(this)) - beforeBalance != bond) revert ExactTransferRequired();
+            heldDisputeBondByMarket[marketId] = bond;
+            emit DisputeBondPaid(marketId, msg.sender, bond);
+        }
+        disputantByMarket[marketId] = msg.sender;
+        challengedOutcomeByMarket[marketId] = market.outcome;
         market.status = Status.ARBITRATION;
         market.resolvedAt = uint64(block.timestamp); // Start the seven-day arbitration timeout when the dispute is filed.
         market.evidenceHash = evidenceHash;
@@ -411,19 +611,23 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
     function resolveDispute(uint256 marketId, Outcome outcome, bytes32 evidenceHash) external {
         Market storage market = markets[marketId];
         if (market.id == 0) revert MarketNotFound();
-        if (!isValidator[msg.sender]) revert UnauthorizedValidator();
         if (market.status != Status.ARBITRATION) revert InvalidStatus();
+        uint8 seat = _voterSeat(marketId);
         if (outcome != Outcome.YES && outcome != Outcome.NO && outcome != Outcome.INVALID) revert InvalidOutcome();
         if (evidenceHash == bytes32(0)) revert InvalidMarketParameters();
-        if (hasVotedOnDispute[marketId][msg.sender]) revert DuplicateVote();
+        if (disputeVoteBySeat[marketId][seat] != bytes32(0)) revert DuplicateVote();
 
-        hasVotedOnDispute[marketId][msg.sender] = true;
         bytes32 voteKey = keccak256(abi.encode(outcome, evidenceHash));
+        disputeVoteBySeat[marketId][seat] = voteKey;
         uint8 matchingVotes = ++disputeVoteCountByKey[marketId][voteKey];
         emit DisputeVoteSubmitted(marketId, msg.sender, outcome, evidenceHash, matchingVotes);
-        if (matchingVotes < 2) return;
+        if (matchingVotes < 2) return; // Disputes always need 2 of 3.
 
         disputeConsensusReached[marketId] = true;
+        _recordDecidingValidators(marketId, voteKey, true);
+        // The deposit comes back when the validators change the result, and goes to the treasury
+        // when they confirm the result that was challenged.
+        _settleDisputeBond(marketId, market, outcome != challengedOutcomeByMarket[marketId]);
         market.outcome = outcome;
         market.evidenceHash = evidenceHash;
         market.resolvedAt = uint64(block.timestamp);
@@ -439,7 +643,57 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
         if (block.timestamp < uint256(market.resolvedAt) + DISPUTE_RESOLUTION_TIMEOUT) revert ChallengeWindowActive();
         if (disputeConsensusReached[marketId]) revert InvalidStatus();
         market.status = Status.REFUNDABLE;
+        // The validators did not decide in time; the disputant is not penalised.
+        _settleDisputeBond(marketId, market, true);
         emit DisputeTimedOut(marketId);
+    }
+
+    /// @dev The caller's validator seat. A validator may not vote on a market it has a stake in.
+    function _voterSeat(uint256 marketId) internal view returns (uint8 seat) {
+        seat = validatorSeat[msg.sender];
+        if (seat == 0) revert UnauthorizedValidator();
+        Position memory position = positions[marketId][msg.sender];
+        if (position.yes != 0 || position.no != 0) revert ValidatorHasPosition();
+    }
+
+    /// @dev Remember which validators' votes decided the result; they share the validator fee.
+    function _recordDecidingValidators(uint256 marketId, bytes32 voteKey, bool disputeRound) internal {
+        delete decidingValidators[marketId];
+        for (uint8 seat = 1; seat <= 3; seat++) {
+            bytes32 vote = disputeRound ? disputeVoteBySeat[marketId][seat] : resolutionVoteBySeat[marketId][seat];
+            if (vote == voteKey) decidingValidators[marketId].push(validators[seat - 1]);
+        }
+    }
+
+    /// @notice Whether `account`'s validator seat has voted on the market's result.
+    function hasVoted(uint256 marketId, address account) external view returns (bool) {
+        uint8 seat = validatorSeat[account];
+        return seat != 0 && resolutionVoteBySeat[marketId][seat] != bytes32(0);
+    }
+
+    /// @notice Whether `account`'s validator seat has voted on the market's dispute.
+    function hasVotedOnDispute(uint256 marketId, address account) external view returns (bool) {
+        uint8 seat = validatorSeat[account];
+        return seat != 0 && disputeVoteBySeat[marketId][seat] != bytes32(0);
+    }
+
+    function getDecidingValidators(uint256 marketId) external view returns (address[] memory) {
+        return decidingValidators[marketId];
+    }
+
+    function _settleDisputeBond(uint256 marketId, Market storage market, bool returnToDisputant) internal {
+        uint256 bond = heldDisputeBondByMarket[marketId];
+        if (bond == 0) return;
+        heldDisputeBondByMarket[marketId] = 0;
+        IERC20 token = IERC20(stablecoins[market.stablecoin].token);
+        address disputant = disputantByMarket[marketId];
+        if (returnToDisputant) {
+            _credit(disputant, token, bond);
+            emit DisputeBondReturned(marketId, disputant, bond);
+        } else {
+            _credit(treasury, token, bond);
+            emit DisputeBondForfeited(marketId, disputant, bond);
+        }
     }
 
     function finalizeMarket(uint256 marketId) external {
@@ -472,10 +726,22 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
         for (uint256 i = startIndex; i < endIndex; i++) {
             address participant = participants[i];
             if (!positions[marketId][participant].claimed) {
-                _claimFor(marketId, participant);
+                // A participant whose transfer fails (for example a blacklisted address) is
+                // skipped and can claim later; it never stops payouts to everyone else.
+                try this.claimForParticipant(marketId, participant) {
+                } catch {
+                    emit PayoutSkipped(marketId, participant);
+                }
             }
         }
         emit PayoutBatchProcessed(marketId, startIndex, endIndex, count);
+    }
+
+    /// @dev Only callable by this contract, from `distributePayouts` (which holds the reentrancy
+    ///      lock), so a failing payout can be caught and rolled back on its own.
+    function claimForParticipant(uint256 marketId, address participant) external {
+        if (msg.sender != address(this)) revert OnlySelf();
+        _claimFor(marketId, participant);
     }
 
     function getParticipantAt(uint256 marketId, uint256 index) external view returns (address) {
@@ -518,7 +784,7 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
                 feesPaid[marketId] = true;
                 uint256 retainedAmount = (market.totalStaked * 2_500) / BPS;
                 retainedNoWinnerByMarket[marketId] = retainedAmount;
-                if (retainedAmount > 0) token.safeTransfer(treasury, retainedAmount);
+                _credit(treasury, token, retainedAmount);
                 emit FeesDistributed(marketId, 0, retainedAmount);
             }
             if (amount > 0) token.safeTransfer(user, amount);
@@ -543,13 +809,27 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
         // Fees are disbursed once, on the first winning claim; no arbitrary admin withdrawal exists.
         if (market.totalStaked > 0 && !feesPaid[marketId]) {
             feesPaid[marketId] = true;
-            token.safeTransfer(validatorRewardPool, validatorFee);
-            token.safeTransfer(treasury, treasuryFee);
+            _creditValidatorFee(marketId, token, validatorFee);
+            _credit(treasury, token, treasuryFee);
             emit FeesDistributed(marketId, validatorFee, treasuryFee);
         }
         token.safeTransfer(user, amount);
         emit Claimed(marketId, user, amount);
         _recordSettlementClaim(marketId, market, token);
+    }
+
+    /// @dev Split the validator fee equally between the deciding validators; any remainder, or the
+    ///      whole fee if none were recorded, goes to the validator reward pool.
+    function _creditValidatorFee(uint256 marketId, IERC20 token, uint256 validatorFee) internal {
+        address[] storage deciders = decidingValidators[marketId];
+        uint256 count = deciders.length;
+        if (count == 0) {
+            _credit(validatorRewardPool, token, validatorFee);
+            return;
+        }
+        uint256 share = validatorFee / count;
+        for (uint256 i = 0; i < count; i++) _credit(deciders[i], token, share);
+        _credit(validatorRewardPool, token, validatorFee - share * count);
     }
 
     function _recordSettlementClaim(uint256 marketId, Market storage market, IERC20 token) internal {
@@ -570,7 +850,7 @@ contract AssetOracleMarketManager is Ownable, AccessControl, ReentrancyGuard {
         if (accounted > market.totalStaked) revert InvalidMarketParameters();
         uint256 dust = market.totalStaked - accounted;
         if (dust > 0) {
-            token.safeTransfer(treasury, dust);
+            _credit(treasury, token, dust);
             emit SettlementDustSwept(marketId, dust);
         }
     }

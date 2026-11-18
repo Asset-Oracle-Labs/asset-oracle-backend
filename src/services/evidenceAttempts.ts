@@ -1,6 +1,7 @@
 import { database } from "../config/database.js";
 import { initializeMarketEvidenceStore } from "./marketEvidenceStore.js";
 import { evidenceWindowEndsAt } from "../workers/marketEvidencePolicy.js";
+import { currentContractCondition } from "./currentContract.js";
 
 let columnReady: Promise<void> | null = null;
 
@@ -57,6 +58,7 @@ export async function listEvidenceStatuses(): Promise<EvidenceStatus[]> {
        LEFT JOIN market_data_collection_state s
          ON s.proposal_id = p.id AND s.provider = lower(p."resolutionRule"->>'sourceId')
       WHERE p.status = 'APPROVED'
+        AND ${currentContractCondition("p")}
         AND lower(p."resolutionRule"->>'sourceId') <> 'human-validation'
         AND p."resolvesAt" > NOW() - INTERVAL '7 days'
       ORDER BY p."resolvesAt" ASC

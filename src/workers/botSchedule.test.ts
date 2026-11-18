@@ -7,7 +7,7 @@ const job = (name: string) => BOT_JOBS.find((item) => item.name === name)!;
 test("jobs use their default interval and never go below the safe minimum", () => {
   assert.equal(intervalSeconds(job("lifecycle"), {}), 60);
   assert.equal(intervalSeconds(job("resolution"), {}), 300);
-  assert.equal(intervalSeconds(job("evidence"), {}), 60);
+  assert.equal(intervalSeconds(job("evidence"), {}), 120);
   assert.equal(intervalSeconds(job("lifecycle"), { BOT_LIFECYCLE_INTERVAL_SECONDS: "10" }), 30);
   assert.equal(intervalSeconds(job("resolution"), { BOT_RESOLUTION_INTERVAL_SECONDS: "30" }), 120);
   assert.equal(intervalSeconds(job("lifecycle"), { BOT_LIFECYCLE_INTERVAL_SECONDS: "45" }), 45);

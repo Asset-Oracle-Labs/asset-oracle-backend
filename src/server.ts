@@ -15,6 +15,10 @@ import validatorEvidenceRouter from "./routes/validatorEvidence.js";
 import referralsRouter from "./routes/referrals.js";
 import statsRouter from "./routes/stats.js";
 import dataSourcesRouter from "./routes/dataSources.js";
+import faucetRouter from "./routes/faucet.js";
+import telegramRouter from "./routes/telegram.js";
+import { initializeFaucetStore } from "./services/testUsdcFaucet.js";
+import { initializeTelegramLinkStore } from "./services/telegramLinks.js";
 import { database } from "./config/database.js";
 import { initializeReferralStore } from "./services/referralStore.js";
 import { initializeMarketStore } from "./services/marketStore.js";
@@ -80,6 +84,8 @@ app.use("/api/validator-evidence", createRateLimiter({ windowMs: 60_000, max: 30
 app.use("/api/markets/public", createRateLimiter({ windowMs: 60_000, max: 60 }));
 app.use("/api/markets/public", createPublicMarketsCache({ ttlMs: 15_000 }));
 app.use("/api/stats/wallet", createRateLimiter({ windowMs: 60_000, max: 6 }));
+app.use("/api/faucet/claim", createRateLimiter({ windowMs: 60_000, max: 5, message: "Too many faucet requests. Wait a minute and try again." }));
+app.use("/api/telegram", createRateLimiter({ windowMs: 60_000, max: 20, message: "Too many requests. Wait a minute and try again." }));
 // The home page statistics make several chain reads; every visitor can share one answer for 30 seconds.
 app.use("/api/stats/dashboard", createPublicMarketsCache({ ttlMs: 30_000 }));
 // Approving and publishing a market are owner-only; this runs before the markets router.
@@ -93,6 +99,8 @@ app.use("/api/market-candidates", marketCandidatesRouter);
 app.use("/api/referrals", referralsRouter);
 app.use("/api/stats", statsRouter);
 app.use("/api/data-sources", dataSourcesRouter);
+app.use("/api/faucet", faucetRouter);
+app.use("/api/telegram", telegramRouter);
 
 app.get("/", (_req, res) => {
   res.json({ name: "Asset Oracle API", status: "online", message: "Real-world truth, on-chain." });
@@ -115,16 +123,20 @@ async function startServer(): Promise<void> {
         manager_address TEXT NOT NULL,
         market_id TEXT NOT NULL,
         transaction_type TEXT NOT NULL,
-        transaction_hash TEXT NOT NULL UNIQUE,
+        transaction_hash TEXT NOT NULL,
         recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
+    // A batch transaction can finalise many markets: the hash is unique per market.
+    await database.query("CREATE UNIQUE INDEX IF NOT EXISTS market_lifecycle_transactions_hash_market_idx ON market_lifecycle_transactions (transaction_hash, market_id)");
     await initializeMarketGenerationStore();
     await initializeWalletAuth();
     await initializeReferralStore();
     await initializePointsStore();
     await initializePaidSubmissionStore();
     await initializeSubmissionQuoteStore();
+    await initializeFaucetStore();
+    await initializeTelegramLinkStore();
 
     try {
       const decimals = await loadFeeTokenDecimals();
