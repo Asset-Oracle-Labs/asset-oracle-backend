@@ -13,6 +13,10 @@ import { exchangeRateLatest } from "./exchangeRateProvider.js";
 import { footballDataMatch } from "./footballDataProvider.js";
 import { nbaGame } from "./nbaProvider.js";
 import { assetChainTokenEvidence } from "./assetChainTokens.js";
+import { cmcCoinQuoteEvidence, cmcRwaQuoteEvidence } from "./coinmarketcapRwa.js";
+import { rwaPipeFundEvidence } from "./rwaPipe.js";
+import { ASSET_CHAIN_POOL_METRICS, assetChainPoolEvidence } from "./assetChainPool.js";
+import { blsEvidence, type BlsMeasure } from "./blsData.js";
 
 type QueryParams = {
   vsCurrency?: string; page?: number; perPage?: number; search?: string; timespan?: string; maxRecords?: number;
@@ -21,8 +25,13 @@ type QueryParams = {
   seriesId?: string; start?: string; end?: string; units?: string;
   country?: string; indicator?: string; dateRange?: string; requiredTerms?: string[];
   latitude?: number; longitude?: number; startDate?: string; endDate?: string;
-  base?: string; quote?: string; matchId?: number;
+  base?: string; quote?: string; matchId?: number; rwaSlug?: string; cmcSlug?: string; fundSymbol?: string;
+  poolAddress?: string; quoteCoinId?: string;
+  blsMeasure?: string; periodYear?: number; periodMonth?: number;
 };
+
+/** DeFiLlama refreshes TVL about hourly; a latest-only reading must be taken within this time of the observation. */
+export const DEFILLAMA_LATEST_MAX_DELAY_MS = 90 * 60_000;
 
 export async function collectMarketEvidence(proposalId: string): Promise<{
   evidence: StoredMarketEvidence;
@@ -76,9 +85,35 @@ export async function collectMarketEvidence(proposalId: string): Promise<{
       if (!query.matchId) throw new Error("api-nba evidence requires query.matchId.");
       result = await nbaGame(query.matchId);
       break;
+    case "coinmarketcap-rwa":
+      // Both check that the quote is fresh for the observation time; a stale or late quote is refused.
+      if (rule.metric.trim() === "market_cap") {
+        if (!query.cmcSlug) throw new Error("CoinMarketCap coin evidence requires query.cmcSlug.");
+        result = await cmcCoinQuoteEvidence(query.cmcSlug, observationTime);
+      } else {
+        if (!query.rwaSlug) throw new Error("CoinMarketCap RWA evidence requires query.rwaSlug.");
+        result = await cmcRwaQuoteEvidence(query.rwaSlug, observationTime);
+      }
+      break;
+    case "rwapipe":
+      if (!query.fundSymbol) throw new Error("RWA Pipe evidence requires query.fundSymbol.");
+      // Refused when read too long after the observation time: RWA Pipe has no timestamps or history.
+      result = await rwaPipeFundEvidence(query.fundSymbol, observationTime);
+      break;
     case "assetchain":
       if (!query.tokenAddress) throw new Error("Asset Chain evidence requires query.tokenAddress.");
-      result = await assetChainTokenEvidence(query.tokenAddress, observationTime, query.tokenSymbol);
+      if ((ASSET_CHAIN_POOL_METRICS as readonly string[]).includes(rule.metric.trim())) {
+        if (!query.poolAddress || !query.quoteCoinId) throw new Error("Asset Chain pool evidence requires query.poolAddress and query.quoteCoinId.");
+        // The quote token's USD price at the same observation time, from CoinGecko's history.
+        const quote = await coingeckoHistoricalPrice(query.quoteCoinId, "usd", rule.observationTime);
+        const quoteUsd = Number((quote.data as { market_data?: { current_price?: { usd?: unknown } } }).market_data?.current_price?.usd);
+        result = await assetChainPoolEvidence({
+          tokenAddress: query.tokenAddress, poolAddress: query.poolAddress, tokenSymbol: query.tokenSymbol, quoteUsd, observationMs: observationTime,
+        });
+        result = { ...result, data: { ...result.data, quote_price_source: quote.sourceUrl } };
+      } else {
+        result = await assetChainTokenEvidence(query.tokenAddress, observationTime, query.tokenSymbol);
+      }
       break;
     case "sportmonks":
       if (!query.date) throw new Error("Sportmonks evidence requires query.date.");
@@ -91,6 +126,13 @@ export async function collectMarketEvidence(proposalId: string): Promise<{
     case "fred":
       if (!query.seriesId) throw new Error("FRED evidence requires query.seriesId.");
       result = await fredObservations(query.seriesId, query.start, query.end, query.units);
+      break;
+    case "bls":
+      if (!query.seriesId || !query.blsMeasure || !query.periodYear || !query.periodMonth) {
+        throw new Error("BLS evidence requires query.seriesId, query.blsMeasure, query.periodYear and query.periodMonth.");
+      }
+      // Throws (no evidence, market waits) until BLS has published the market's month.
+      result = await blsEvidence(query.seriesId, query.blsMeasure as BlsMeasure, query.periodYear, query.periodMonth);
       break;
     case "exchangerate":
       if (!query.base || !query.quote) throw new Error("ExchangeRate-API evidence requires query.base and query.quote.");
@@ -151,6 +193,24 @@ export async function collectMarketEvidence(proposalId: string): Promise<{
       throw new Error("No collector is implemented for this provider.");
   }
 
+  // DeFiLlama TVL figures (protocol TVL, its 1- and 7-day change, and total RWA TVL) are latest-only and refresh about
+  // hourly. Reading one long after the observation time would settle the market on a later value, so such a reading
+  // is refused; the market is retried and, if still late, raised for manual review. (Prices use history and are exempt.)
+  if (selected === "defillama" && rule.metric.trim() !== "price" &&
+      Date.now() - observationTime > DEFILLAMA_LATEST_MAX_DELAY_MS) {
+    throw new Error("Too late to read DeFiLlama's latest TVL for this observation time (no history on this endpoint); manual review needed.");
+  }
+
+  // ExchangeRate-API's free plan publishes one rate a day (just after 00:00 UTC). A currency market that closes late in
+  // the UTC day (the "next daily rate" markets close at 23:30) settles on the first update published after it closed,
+  // never on the rate that was already known while it was open. Older markets closing at other hours keep their rule.
+  if (selected === "exchangerate" && new Date(observationTime).getUTCHours() >= 22) {
+    const published = Date.parse(String((result.data as { provider_last_update?: unknown }).provider_last_update ?? ""));
+    if (!Number.isFinite(published) || published < observationTime) {
+      throw new Error("ExchangeRate-API has not published the next daily rate yet; waiting for it.");
+    }
+  }
+
   const normalizedValue = extractMetricValue(selected, result.data, rule.metric);
   // A match that is still being played, postponed, or decided only after extra time has no regular-time
   // result yet. Record nothing, so no recommendation is built; the verification worker tries again.
@@ -159,6 +219,12 @@ export async function collectMarketEvidence(proposalId: string): Promise<{
   }
   if (selected === "api-nba" && normalizedValue === null) {
     throw new Error("The NBA game has no final result yet; no evidence was recorded.");
+  }
+  if (selected === "rwapipe" && normalizedValue === null) {
+    throw new Error("RWA Pipe has no value for this fund and metric right now; no evidence was recorded.");
+  }
+  if (selected === "coinmarketcap-rwa" && normalizedValue === null) {
+    throw new Error("CoinMarketCap has no value for this metric right now; no evidence was recorded.");
   }
   if (selected === "assetchain" && normalizedValue === null) {
     throw new Error("The token has no readable on-chain value for this metric; no evidence was recorded.");

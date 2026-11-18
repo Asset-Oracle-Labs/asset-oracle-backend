@@ -1,6 +1,7 @@
 import { database } from "../config/database.js";
 import { defiLlamaProtocols } from "./dataProviders.js";
 import { fetchCoinMarketsByIds } from "./coingeckoBulk.js";
+import { fetchCmcCoinQuotes, fetchCmcRwaLogos } from "./coinmarketcapRwa.js";
 
 export type MarketAssetIdentity = { name: string; logoUrl: string } | null;
 
@@ -19,7 +20,11 @@ const PROTOCOL_TTL_MS = 6 * 60 * 60 * 1000;
 /** Lookups requested in the same moment (one page of markets) are sent to CoinGecko as one request. */
 const BATCH_DELAY_MS = 10;
 const WARN_INTERVAL_MS = 60_000;
-const IMAGE_HOSTS = ["assets.coingecko.com", "coin-images.coingecko.com", "icons.llamao.fi", "icons.llama.fi"];
+const IMAGE_HOSTS = [
+  "assets.coingecko.com", "coin-images.coingecko.com", "icons.llamao.fi", "icons.llama.fi",
+  // CoinMarketCap RWA logos (tokenized stocks, ETFs and treasuries).
+  "s1.coinmarketcap.com", "s2.coinmarketcap.com", "s3.coinmarketcap.com",
+];
 
 const coinCache = new Map<string, CacheEntry>();
 const inflightCoins = new Map<string, Promise<MarketAssetIdentity>>();
@@ -149,6 +154,44 @@ async function getCoinIdentity(key: string): Promise<MarketAssetIdentity> {
   return requestCoin(key);
 }
 
+// ---- CoinMarketCap RWA assets: logos change rarely, so one lookup a day per asset, kept in the database too. ----
+
+const rwaCache = new Map<string, CacheEntry>();
+const inflightRwa = new Map<string, Promise<MarketAssetIdentity>>();
+
+async function getRwaIdentity(slug: string, kind: "rwa" | "coin" = "rwa"): Promise<MarketAssetIdentity> {
+  const key = `${kind}:${slug}`;
+  const cached = rwaCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
+  const existing = inflightRwa.get(key);
+  if (existing) return existing;
+  const promise = (async () => {
+    let value: MarketAssetIdentity = null;
+    let ttl = FAILURE_TTL_MS;
+    try {
+      const row = kind === "rwa"
+        ? (await fetchCmcRwaLogos([slug])).get(slug)
+        : undefined;
+      const coin = kind === "coin" ? (await fetchCmcCoinQuotes([slug])).get(slug) : undefined;
+      const name = row?.name ?? coin?.name;
+      const logoUrl = safeHttpsImage(row?.logoUrl ?? coin?.logo);
+      if (name && logoUrl) {
+        value = { name, logoUrl };
+        ttl = COIN_TTL_MS;
+        void writeStored(`cmc-${key}`, value);
+      }
+    } catch (error) {
+      warnThrottled("coinmarketcap", `CoinMarketCap RWA logo lookup failed for ${slug}; using the stored logo.`, error);
+    }
+    if (!value) value = rwaCache.get(key)?.value ?? await readStored(`cmc-${key}`).catch(() => null);
+    rwaCache.set(key, { value, expiresAt: Date.now() + ttl });
+    inflightRwa.delete(key);
+    return value;
+  })();
+  inflightRwa.set(key, promise);
+  return promise;
+}
+
 // ---- DeFiLlama protocols ----
 
 async function buildProtocolIndex(): Promise<ProtocolIndex> {
@@ -218,9 +261,17 @@ function appearsAsExactPhrase(haystack: string, phrase: string): boolean {
 export async function getMarketAssetIdentity(input: {
   coinId?: string;
   protocol?: string;
+  rwaSlug?: string;
+  cmcSlug?: string;
   marketText?: string;
 }): Promise<MarketAssetIdentity> {
   try {
+    if (input.rwaSlug && /^[a-z0-9-]{1,100}$/.test(input.rwaSlug)) {
+      return await getRwaIdentity(input.rwaSlug);
+    }
+    if (input.cmcSlug && /^[a-z0-9-]{1,100}$/.test(input.cmcSlug)) {
+      return await getRwaIdentity(input.cmcSlug, "coin");
+    }
     if (input.coinId && /^[a-z0-9-]{1,100}$/i.test(input.coinId)) {
       return await getCoinIdentity(input.coinId.toLowerCase());
     }

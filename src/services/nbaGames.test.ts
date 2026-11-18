@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { bigNbaTeamCount, nbaMetricValue, parseNbaGame, safeNbaLogoUrl, selectFeaturedGames, type NbaGame } from "./nbaGames.js";
+import { bigNbaTeamCount, nbaMetricValue, nbaSeasonFor, parseNbaGame, parseTeamPointsPerGame, safeNbaLogoUrl, selectFeaturedGames, totalPointsLine, type NbaGame } from "./nbaGames.js";
 
 const apiGame = (overrides: Record<string, unknown> = {}) => ({
   id: 9001,
@@ -111,4 +111,25 @@ test("a stricter big-team rule, quotas already used, lead time and non-scheduled
   assert.deepEqual(selectFeaturedGames(games, { ...base, perDay: 10 }).map((g) => g.id), [2, 1]);
   assert.deepEqual(selectFeaturedGames(games, { ...base, existingPerDay: new Map([["2026-11-17", 1]]) }).map((g) => g.id), [2]);
   assert.deepEqual(selectFeaturedGames(games, { ...base, perDay: 10, excludeIds: new Set([2]) }).map((g) => g.id), [1]);
+});
+
+test("the NBA season is named by its starting year", () => {
+  assert.equal(nbaSeasonFor(Date.parse("2026-11-18T00:00:00Z")), 2026);
+  assert.equal(nbaSeasonFor(Date.parse("2027-03-01T00:00:00Z")), 2026);
+  assert.equal(nbaSeasonFor(Date.parse("2026-10-02T00:00:00Z")), 2026);
+});
+
+test("a team's points per game comes from its season totals", () => {
+  assert.equal(parseTeamPointsPerGame({ response: [{ games: 10, points: 1182 }] }), 118.2);
+  assert.equal(parseTeamPointsPerGame({ response: [{ games: 2, points: 230 }] }), null, "too few games");
+  assert.equal(parseTeamPointsPerGame({ response: [] }), null);
+  assert.equal(parseTeamPointsPerGame({ response: [{ games: 10, points: "1182" }] }), null);
+  assert.equal(parseTeamPointsPerGame(null), null);
+});
+
+test("each game's points line is both averages added, on the nearest half point", () => {
+  assert.equal(totalPointsLine(118.2, 113.6), 231.5);
+  assert.equal(totalPointsLine(115.1, 116.0), 231.5);
+  assert.equal(totalPointsLine(110, 110), 220.5);
+  assert.equal(totalPointsLine(40, 50), null);
 });

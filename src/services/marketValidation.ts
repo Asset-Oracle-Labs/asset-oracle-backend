@@ -60,6 +60,20 @@ const resolutionRuleSchema = z.object({
     // The picture a person attached to a non-sports proposal. Shown on the card, never used to resolve the market.
     image: z.string().max(30_000).refine((value) => safeUploadedImage(value) !== null, "The image must be a small PNG, JPEG or WebP picture.").optional(),
     competition: z.string().trim().min(1).max(80).optional(),
+    // CoinMarketCap RWA markets: the asset's CoinMarketCap RWA slug, such as "tesla".
+    rwaSlug: z.string().regex(/^[a-z0-9-]{1,100}$/).optional(),
+    // Asset Chain pool markets: the Uniswap V3 pool the token trades in, and the CoinGecko id of the pool's other token
+    // (its USD price turns the pool price into dollars).
+    // BLS release markets: the measure taken from the series, and the month the release reports on.
+    blsMeasure: z.enum(["yoy_percent", "level", "monthly_change", "mom_percent"]).optional(),
+    periodYear: z.number().int().min(2000).max(2100).optional(),
+    periodMonth: z.number().int().min(1).max(12).optional(),
+    poolAddress: z.string().regex(/^0x[0-9a-fA-F]{40}$/).optional(),
+    quoteCoinId: z.string().regex(/^[a-z0-9-]{1,100}$/).optional(),
+    // CoinMarketCap coin slug (treasury funds listed as coins, such as "hashnote-usyc"); also used for their logos.
+    cmcSlug: z.string().regex(/^[a-z0-9-]{1,100}$/).optional(),
+    // RWA Pipe markets: the fund symbol, such as "BUIDL", read across all of its chains.
+    fundSymbol: z.string().regex(/^[A-Z0-9]{2,12}$/).optional(),
     // What the market's data looked like when it was generated: shown on the card, never used to resolve the market.
     snapshot: z.object({
       value: z.number().finite(),
@@ -113,9 +127,15 @@ export const marketProposalSchema = z.object({
     sportmonks: ["date"],
     "api-football": ["date"], fred: ["seriesId"], "world-bank": ["country", "indicator"],
     exchangerate: ["base", "quote"],
+    bls: ["seriesId", "blsMeasure", "periodYear", "periodMonth"],
     "football-data": ["matchId"],
     "api-nba": ["matchId"],
-    assetchain: ["chain", "tokenAddress"],
+    // Tokenized stocks use the RWA slug; treasury funds listed as coins use the coin slug.
+    "coinmarketcap-rwa": market.resolutionRule.metric.trim() === "market_cap" ? ["cmcSlug"] : ["rwaSlug"],
+    rwapipe: ["fundSymbol"],
+    assetchain: ["market_cap_usd", "volume_24h_usd", "price_usd"].includes(market.resolutionRule.metric.trim())
+      ? ["chain", "tokenAddress", "poolAddress", "quoteCoinId"]
+      : ["chain", "tokenAddress"],
     gdelt: ["search", "timespan"], "open-meteo": ["latitude", "longitude", "startDate", "endDate"],
   };
   const missing = (requiredQueryFields[sourceId] ?? []).filter((field) => !query || query[field as keyof typeof query] === undefined);

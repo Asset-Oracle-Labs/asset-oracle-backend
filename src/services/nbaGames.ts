@@ -38,6 +38,9 @@ export type NbaGame = {
   competitionName: string;
   home: FootballTeam;
   away: FootballTeam;
+  /** API-Sports team IDs, used to look up each team's season scoring for the points line. */
+  homeId?: number;
+  awayId?: number;
 };
 
 /** Teams whose games people most want to predict. Matched against the team's nickname or full name. */
@@ -81,6 +84,8 @@ export function parseNbaGame(raw: unknown): NbaGame | null {
   const away = parseTeam(teams?.visitors);
   if (!home || !away) return null;
   const status = asRecord(game.status);
+  const homeId = teamId(teams?.home);
+  const awayId = teamId(teams?.visitors);
   return {
     id,
     kickoff: new Date(start).toISOString(),
@@ -88,7 +93,48 @@ export function parseNbaGame(raw: unknown): NbaGame | null {
     competitionName: "NBA",
     home,
     away,
+    ...(homeId !== null ? { homeId } : {}),
+    ...(awayId !== null ? { awayId } : {}),
   };
+}
+
+function teamId(value: unknown): number | null {
+  const id = asRecord(value)?.id;
+  return typeof id === "number" && Number.isInteger(id) && id > 0 ? id : null;
+}
+
+/** The NBA season a date belongs to, named by its starting year: November 2026 is season 2026 (2026-27). */
+export function nbaSeasonFor(ms: number): number {
+  const date = new Date(ms);
+  return date.getUTCMonth() >= 8 ? date.getUTCFullYear() : date.getUTCFullYear() - 1;
+}
+
+/** A team needs this many games played before its average is trusted to set a points line. */
+export const MIN_GAMES_FOR_POINTS_LINE = 3;
+
+/**
+ * A team's average points per game this season, from API-Sports /teams/statistics. Null when the reply is
+ * missing the numbers or the team has played fewer than MIN_GAMES_FOR_POINTS_LINE games.
+ */
+export function parseTeamPointsPerGame(raw: unknown): number | null {
+  const root = asRecord(raw);
+  const stats = Array.isArray(root?.response) ? asRecord(root!.response[0]) : asRecord(root?.response) ?? root;
+  const games = stats?.games;
+  const total = stats?.points;
+  if (typeof games !== "number" || typeof total !== "number" || !Number.isFinite(games) || !Number.isFinite(total)) return null;
+  if (games < MIN_GAMES_FOR_POINTS_LINE || total <= 0) return null;
+  const average = total / games;
+  return average >= 70 && average <= 160 ? average : null;
+}
+
+/**
+ * The over/under line for one game: both teams' season scoring averages added together and set on the nearest
+ * half point (231.2 and 231.8 both give 231.5), so the result is never a push.
+ */
+export function totalPointsLine(homePointsPerGame: number, awayPointsPerGame: number): number | null {
+  const sum = homePointsPerGame + awayPointsPerGame;
+  if (!Number.isFinite(sum) || sum < 150 || sum > 300) return null;
+  return Math.round(sum - 0.5) + 0.5;
 }
 
 function points(value: unknown): number | null {
