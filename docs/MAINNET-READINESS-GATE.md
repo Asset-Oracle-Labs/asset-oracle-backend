@@ -34,7 +34,7 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 
 ## Before deployment (owner)
 
-- [ ] Pin the MPCVault owner address in `contracts/scripts/mainnet-config.ts` (scripts refuse until then).
+- [x] Pin the mainnet wallets in `contracts/scripts/mainnet-config.ts`: MPCVault owner `0x6b55…dCCf`, deployer `0xe8b5…f736`, bot `0xe422…e012`, validator reward pool `0x327c…4CDD` (new); treasury, validators and market makers reused from testnet.
 - [ ] Create the deployer and bot wallets; fund the deployer, bot and validators with RWA for gas.
 - [ ] Decide the staking token(s): USDT, USDC or both.
 - [ ] Paid hosting for the backend and bot, a paid database with backups, Sentry, Cloudflare.
