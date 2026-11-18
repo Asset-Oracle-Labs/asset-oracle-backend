@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { NETWORK } from "../config/network.js";
 import { database } from "../config/database.js";
-import { initializeMarketStore, listPublishedMarkets } from "../services/marketStore.js";
+import { MAX_PUBLISHED_MARKETS, initializeMarketStore, listPublishedMarkets } from "../services/marketStore.js";
 import { getMarketDataProviderCooldown, initializeMarketEvidenceStore, setMarketDataProviderCooldown } from "../services/marketEvidenceStore.js";
 import { ProviderRateLimitError } from "../services/dataProviders.js";
 import { collectMarketEvidence } from "../services/marketEvidenceCollector.js";
@@ -60,7 +60,8 @@ async function main(): Promise<void> {
 
   try {
     const now = Date.now();
-    const allDueMarkets = (await listPublishedMarkets())
+    // Every published market, not only the newest 100, so older markets past their deadline are still checked.
+    const allDueMarkets = (await listPublishedMarkets({ limit: MAX_PUBLISHED_MARKETS }))
       .filter((market) => Date.parse(market.resolvesAt) <= now && market.onchainMarketId && market.onchainTxHash)
       // Markets long past their vote deadline are left alone, so they never crowd out current ones.
       .filter((market) => targetIds !== null || isResolutionStillUseful(Date.parse(market.closesAt), now))

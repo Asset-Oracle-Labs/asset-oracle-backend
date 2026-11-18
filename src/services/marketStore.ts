@@ -450,6 +450,9 @@ export async function getMarketProposal(
   return result.rows[0] ? mapProposal(result.rows[0]) : undefined;
 }
 
+/** Safety ceiling for one read of the published markets. */
+export const MAX_PUBLISHED_MARKETS = 5000;
+
 export async function listPublishedMarkets(options: { limit?: number; category?: string } = {}): Promise<
   StoredMarketProposal[]
 > {
@@ -472,10 +475,11 @@ export async function listPublishedMarkets(options: { limit?: number; category?:
       : `LOWER(category) = ${parameter}`);
   }
 
-  // Always bounded: the public endpoint reads on-chain state for every returned market.
+  // Always bounded. Callers ask for what they need: the developer API pages 100 at a time, the
+  // website's list and the workers read every published market (up to a high safety ceiling).
   const requested = Number(options.limit ?? 100);
   const limit = Number.isFinite(requested)
-    ? Math.min(100, Math.max(1, Math.trunc(requested)))
+    ? Math.min(MAX_PUBLISHED_MARKETS, Math.max(1, Math.trunc(requested)))
     : 100;
   values.push(limit);
   const limitClause = `LIMIT $${values.length}`;

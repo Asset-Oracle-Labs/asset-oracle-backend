@@ -9,7 +9,7 @@ import {
   createMarketProposal,
   updateOwnedMarketProposal,
   getMarketProposal,
-  listPublishedMarkets,
+  MAX_PUBLISHED_MARKETS, listPublishedMarkets,
   listMarketProposals,
   listApprovedMarketProposalsForEvidence,
   listMarketProposalsByWallet,
@@ -474,10 +474,28 @@ marketsRouter.post("/automated/:id/decision/session", async (req, res, next) => 
   }
 });
 
+// A market that is settled or cancelled never changes again, so its status is read once per process.
+const FINAL_LIFECYCLE_CACHE = new Map<string, string>();
+
+/** Runs `work` over `items` with at most `limit` at a time, keeping the order of the results. */
+async function mapWithConcurrency<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await work(items[index]);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
 marketsRouter.get("/public", async (_req, res, next) => {
   try {
-    // The store applies a hard 100-row cap to keep this public query bounded.
-    const markets = await listPublishedMarkets();
+    // Every published market (up to the store's safety ceiling). On-chain reads stay light: a market
+    // in a final state is read once and remembered, and the rest are read 10 at a time.
+    const markets = await listPublishedMarkets({ limit: MAX_PUBLISHED_MARKETS });
     const rpcUrl = getRpcUrl();
     const client = createPublicClient({ transport: http(rpcUrl) });
     const chainId = await client.getChainId();
@@ -487,7 +505,7 @@ marketsRouter.get("/public", async (_req, res, next) => {
 
     const lifecycleNames = ["OPEN", "CLOSED", "DISPUTED", "SETTLED", "REFUNDABLE", "CANCELLED", "ARBITRATION"] as const;
     const acceptedTeamIdentity = await listAcceptedFootballTeamIdentity(markets.map((market) => market.id));
-    const marketsWithLifecycle = await Promise.all(markets.map(async (market) => {
+    const marketsWithLifecycle = await mapWithConcurrency(markets, 10, async (market) => {
       const rule = market.resolutionRule as typeof market.resolutionRule & {
         query?: { coinId?: string; protocol?: string; search?: string };
       };
@@ -506,6 +524,11 @@ marketsRouter.get("/public", async (_req, res, next) => {
           getAddress(market.onchainManagerAddress) !== getAddress(CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS)) {
         return { ...market, onchainLifecycleStatus: null, teamIdentity: acceptedTeamIdentity.get(market.id) ?? null, assetIdentity };
       }
+      const finalKey = `${market.onchainManagerAddress.toLowerCase()}:${market.onchainMarketId}`;
+      const knownFinal = FINAL_LIFECYCLE_CACHE.get(finalKey);
+      if (knownFinal) {
+        return { ...market, onchainLifecycleStatus: knownFinal, teamIdentity: acceptedTeamIdentity.get(market.id) ?? null, assetIdentity };
+      }
       try {
         const onchain = await client.readContract({
           address: getAddress(market.onchainManagerAddress),
@@ -513,16 +536,18 @@ marketsRouter.get("/public", async (_req, res, next) => {
           functionName: "getMarket",
           args: [BigInt(market.onchainMarketId)],
         });
+        const status = lifecycleNames[Number(onchain.status)] ?? "UNKNOWN";
+        if (status === "SETTLED" || status === "CANCELLED") FINAL_LIFECYCLE_CACHE.set(finalKey, status);
         return {
           ...market,
-          onchainLifecycleStatus: lifecycleNames[Number(onchain.status)] ?? "UNKNOWN",
+          onchainLifecycleStatus: status,
           teamIdentity: acceptedTeamIdentity.get(market.id) ?? null,
           assetIdentity,
         };
       } catch {
         return { ...market, onchainLifecycleStatus: null, teamIdentity: acceptedTeamIdentity.get(market.id) ?? null, assetIdentity };
       }
-    }));
+    });
 
     return res.status(200).json({
       markets: marketsWithLifecycle,
