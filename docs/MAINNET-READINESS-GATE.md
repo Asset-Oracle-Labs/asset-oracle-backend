@@ -35,7 +35,7 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 ## Before deployment (owner)
 
 - [x] Pin the mainnet wallets in `contracts/scripts/mainnet-config.ts`: MPCVault owner `0x6b55…dCCf`, deployer `0xe8b5…f736`, bot `0xe422…e012`, validator reward pool `0x327c…4CDD` (new); treasury, validators and market makers reused from testnet.
-- [ ] Create the deployer and bot wallets; fund the deployer, bot and validators with RWA for gas.
+- [ ] Run `npm run preflight:mainnet` and read the "network gas price" line. If it is above 0, fund the deployer, bot and validators with a little RWA for gas; if it is 0, no RWA is needed. No script requires an RWA balance.
 - [ ] Decide the staking token(s): USDT, USDC or both.
 - [ ] Paid hosting for the backend and bot, a paid database with backups, Sentry, Cloudflare.
 - [ ] A separate Telegram bot and production data-provider keys for mainnet.

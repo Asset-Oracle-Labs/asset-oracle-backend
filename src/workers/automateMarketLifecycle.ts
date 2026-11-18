@@ -256,10 +256,14 @@ async function main(): Promise<void> {
 
   try {
     await initializeMarketStore();
-    // Tell the owner, at most every 6 hours, when the bot wallet is running out of gas.
+    // Tell the owner, at most every 6 hours, when the bot wallet is running out of gas. Skipped
+    // while the chain's gas price is zero: then the bot needs no RWA at all.
     try {
-      const balance = await publicClient.getBalance({ address: account.address });
-      if (balance < LOW_GAS_WEI) {
+      const [balance, gasPrice] = await Promise.all([
+        publicClient.getBalance({ address: account.address }),
+        publicClient.getGasPrice(),
+      ]);
+      if (gasPrice > 0n && balance < LOW_GAS_WEI) {
         await notifyOnce(`low-gas:${Math.floor(Date.now() / 21_600_000)}`, buildLowGasMessage(Number(formatEther(balance)).toFixed(3), "RWA", account.address));
       }
     } catch (error) {

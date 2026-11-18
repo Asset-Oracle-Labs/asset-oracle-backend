@@ -80,7 +80,10 @@ async function main() {
     if (deployer.address.toLowerCase() === MAINNET_OWNER.toLowerCase()) throw new Error("DEPLOYER_PRIVATE_KEY must be a dedicated deployment wallet, not the owner.");
     if (deployer.address.toLowerCase() !== MAINNET_DEPLOYER.toLowerCase()) throw new Error(`DEPLOYER_PRIVATE_KEY must belong to the pinned deployer ${MAINNET_DEPLOYER}.`);
     const balance = await ethers.provider.getBalance(deployer.address);
+    const fees = await ethers.provider.getFeeData();
     console.log(`INFO deployer ${deployer.address} balance: ${ethers.formatEther(balance)} RWA`);
+    // Information only: nothing here requires RWA. If the gas price is 0, the deploy costs nothing.
+    console.log(`INFO network gas price: ${fees.gasPrice ?? "unknown"} wei${fees.gasPrice === 0n ? " (zero: transactions are free, no RWA needed)" : " (each transaction pays gas in RWA)"}`);
   }
 
   const managerAddress = process.env.ASSET_ORACLE_MARKET_MANAGER_ADDRESS?.trim();
