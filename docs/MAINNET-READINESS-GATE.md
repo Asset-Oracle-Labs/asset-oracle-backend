@@ -38,6 +38,8 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 - [ ] A separate Telegram bot and production data-provider keys for mainnet.
 - [ ] GitHub: branch protection, required checks, approval before deployment workflows.
 - [ ] External smart-contract audit of the exact commit to be deployed; fix and re-review findings.
+- [ ] Upgrade wagmi and vite (major versions) on the site to clear 21 high advisories in the wallet libraries, test wallet connections, then make the site's dependency gate blocking.
+- [ ] Add a lockfile to `contracts/` (`npm install` there once) so contract CI installs reproducibly with `npm ci`.
 
 ## Deployment and launch
 
