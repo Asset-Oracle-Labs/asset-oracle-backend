@@ -19,6 +19,7 @@ import faucetRouter from "./routes/faucet.js";
 import telegramRouter from "./routes/telegram.js";
 import { developerRouter } from "./apiServer.js";
 import { initializeApiKeyStore } from "./services/apiKeys.js";
+import { startEmbeddedBot, startKeepAwake } from "./services/alwaysOn.js";
 import { initializeFaucetStore } from "./services/testUsdcFaucet.js";
 import { initializeTelegramLinkStore } from "./services/telegramLinks.js";
 import { database } from "./config/database.js";
@@ -158,6 +159,9 @@ async function startServer(): Promise<void> {
     });
     server.keepAliveTimeout = 65_000;
     server.headersTimeout = 66_000;
+    // Optional: run the bot here and keep this service awake (see services/alwaysOn.ts).
+    startEmbeddedBot();
+    startKeepAwake();
 
     if (process.env.ONCHAIN_STATS_INDEXER_ENABLED === "true") {
       try {

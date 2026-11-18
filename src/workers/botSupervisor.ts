@@ -37,6 +37,19 @@ function runWorker(job: Pick<BotJob, "name" | "script" | "timeoutSeconds" | "env
   });
 }
 
+/**
+ * BOT_SERIAL=true runs one worker at a time (used when the bot shares the backend's small
+ * instance). Otherwise the jobs run side by side as before.
+ */
+const SERIAL = process.env.BOT_SERIAL === "true";
+let queue: Promise<void> = Promise.resolve();
+function runJob(job: Pick<BotJob, "name" | "script" | "timeoutSeconds" | "env">): Promise<void> {
+  if (!SERIAL) return runWorker(job);
+  const run = queue.then(() => runWorker(job));
+  queue = run.catch(() => undefined);
+  return run;
+}
+
 let stopping = false;
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => {
@@ -50,7 +63,7 @@ async function loop(job: BotJob): Promise<void> {
   log(`${job.name} will run every ${everyMs / 1000}s.`);
   while (!stopping) {
     const startedAt = Date.now();
-    await runWorker(job);
+    await runJob(job);
     const wait = Math.max(1000, everyMs - (Date.now() - startedAt));
     // Sleep in short steps so a shutdown request is noticed quickly.
     for (let waited = 0; waited < wait && !stopping; waited += 1000) {
@@ -69,7 +82,7 @@ async function timedLoop(job: TimedJob): Promise<void> {
     const slot = `${day} ${minute}`;
     if (times.includes(minute) && slot !== lastSlot) {
       lastSlot = slot;
-      await runWorker(job);
+      await runJob(job);
     }
     for (let waited = 0; waited < 15_000 && !stopping; waited += 1000) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -81,13 +94,16 @@ if (!process.env.DATABASE_URL?.trim()) {
   console.error("DATABASE_URL is not set; the bot cannot start.");
   process.exit(1);
 }
-log("Bot started.");
+log(`Bot started${SERIAL ? " (one job at a time)" : ""}.`);
 // Fly.io and similar hosts expect a web port. This page only says the bot is alive; it shows no data and no secrets.
-const port = Number(process.env.PORT) || 8080;
-createServer((_request, response) => {
-  response.writeHead(200, { "content-type": "text/plain" });
-  response.end("asset-oracle bot is running\n");
-}).listen(port, "0.0.0.0", () => log(`Health page listening on port ${port}.`));
+// When the bot runs inside the backend (BOT_EMBEDDED=true) the backend owns the port, so none is opened here.
+if (process.env.BOT_EMBEDDED !== "true") {
+  const port = Number(process.env.PORT) || 8080;
+  createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/plain" });
+    response.end("asset-oracle bot is running\n");
+  }).listen(port, "0.0.0.0", () => log(`Health page listening on port ${port}.`));
+}
 // Stagger the start so the three workers do not all hit the database and providers at the same second.
 const startOffsets = [0, 20_000, 40_000];
 await Promise.all([
