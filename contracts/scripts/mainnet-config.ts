@@ -29,8 +29,12 @@ export const PROPOSAL_FEE_WHOLE_TOKENS = 10n;
 /** Value MAINNET_DEPLOY_CONFIRM must hold before any mainnet transaction is sent. */
 export const MAINNET_DEPLOY_CONFIRMATION = "deploy-to-asset-chain-mainnet-42420";
 
-/** Mainnet starts with 0 per side: a market only needs one stake on YES and one on NO. */
-export const MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS = 0n;
+/**
+ * Each side needs at least 5 USDT by closing time, or the market is refunded in full (mainnet
+ * audit). Without it, one tiny stake on an empty side would turn a full refund into a settled
+ * market. The owner can change it later for new markets with setMinimumPerSide.
+ */
+export const MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS = 5n;
 
 /** Refuse to run until the MPCVault owner address has been pinned above. */
 export function assertOwnerPinned(): void {

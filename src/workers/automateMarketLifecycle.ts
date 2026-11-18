@@ -34,6 +34,8 @@ import {
   buildRefundableDigest,
   buildDisputeDigest,
   buildLowGasMessage,
+  buildResultMismatchDigest,
+  onchainResultMismatch,
   buildVoteReminder,
   voteByMs,
   type DisputeItem,
@@ -41,6 +43,7 @@ import {
   type FinalizedItem,
   type PublishedItem,
   type RefundableItem,
+  type ResultMismatchItem,
   type VoteReminderItem,
 } from "../services/botDigests.js";
 import { buildChangeExpiryMessage, buildClosedDigest, buildCouldNotDigest, type ClosedItem, type CouldNotItem } from "../services/lifecycleAlerts.js";
@@ -94,6 +97,20 @@ const chain = defineChain({
 });
 
 /** True when the API recommendation for this market is ready, so validators have something to vote on. */
+/**
+ * The outcome the prepared evidence points to for a published market, or null when the market has
+ * no proposal ID or no recommendation yet.
+ */
+async function evidenceOutcome(resolutionRules: string): Promise<"YES" | "NO" | null> {
+  try {
+    const proposalId = (JSON.parse(resolutionRules) as { proposalId?: unknown }).proposalId;
+    if (typeof proposalId !== "string") return null;
+    return (await getResolutionRecommendation(proposalId))?.proposedOutcome ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function hasRecommendation(resolutionRules: string): Promise<boolean> {
   try {
     const proposalId = (JSON.parse(resolutionRules) as { proposalId?: unknown }).proposalId;
@@ -319,6 +336,7 @@ async function main(): Promise<void> {
     const couldNotThisRun: CouldNotItem[] = [];
     const reminderRows: VoteReminderItem[] = [];
     const disputeRows: DisputeItem[] = [];
+    const mismatchRows: ResultMismatchItem[] = [];
     // Personal Telegram alerts for people who staked and connected Telegram.
     const personalEvents: MarketEvent[] = [];
     const closeQueue: Array<CouldNotItem & { outcome?: number }> = [];
@@ -504,8 +522,8 @@ async function main(): Promise<void> {
       }
     }
 
-    // Settlement automation never chooses an outcome. Validator votes (1 for automated markets,
-    // 2 of 3 for manual markets and disputes) and the challenge window remain authoritative.
+    // Settlement automation never chooses an outcome. Validator votes (2 of 3 on mainnet; testnet
+    // keeps 1 for automated markets) and the challenge window remain authoritative.
     marketCount = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "marketCount" });
     const currentCount = Number(marketCount);
     const now = BigInt(Math.floor(Date.now() / 1000));
@@ -526,6 +544,21 @@ async function main(): Promise<void> {
         const voteBy = voteByMs(Number(market.closeTime) * 1000, Number(market.challengePeriod) * 1000);
         if (Date.now() >= voteBy - REMINDER_LEAD_MS && Date.now() < voteBy && await hasRecommendation(market.resolutionRules)) {
           reminderRows.push({ marketId: String(id), question: market.question.replace(/[<>&]/g, ""), voteByMs: voteBy });
+        }
+      }
+      // Mainnet audit: a result recorded on-chain that disagrees with the prepared evidence is
+      // flagged to the owner while it can still be disputed (status 2 = in the challenge window).
+      if (NETWORK.name === "mainnet" && market.status === 2) {
+        const expected = await evidenceOutcome(market.resolutionRules);
+        const onchain = expected ? onchainResultMismatch(Number(market.outcome), expected) : null;
+        if (expected && onchain) {
+          mismatchRows.push({
+            marketId: String(id),
+            question: market.question.replace(/[<>&]/g, ""),
+            onchainOutcome: onchain,
+            evidenceOutcome: expected,
+            disputeByMs: Number(market.resolvedAt + market.challengePeriod) * 1000,
+          });
         }
       }
       // A staker disputed the result: validators have 7 days to review it.
@@ -742,6 +775,8 @@ async function main(): Promise<void> {
       await sendDigestOnce(expiredThisRun, (item) => `expired-unpublished:${item.id}`, buildExpiredDigest);
       await sendDigestOnce(reminderRows, (item) => `reminder:${item.marketId}`, buildVoteReminder);
       await sendDigestOnce(disputeRows, (item) => `dispute:${item.marketId}`, buildDisputeDigest);
+      // Keyed by outcome too, so a result changed after a dispute is checked again.
+      await sendDigestOnce(mismatchRows, (item) => `result-mismatch:${item.marketId}:${item.onchainOutcome}`, buildResultMismatchDigest);
     } catch (error) {
       console.error("Could not send lifecycle digests:", error instanceof Error ? error.message : "Unknown error");
     }

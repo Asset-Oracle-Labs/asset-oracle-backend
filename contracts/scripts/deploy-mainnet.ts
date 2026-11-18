@@ -146,7 +146,7 @@ async function main() {
   if ((await manager.minimumStake(STABLECOIN_USDT)) !== 2n * unit || (await manager.disputeBond(STABLECOIN_USDT)) !== 5n * unit) {
     throw new Error("Refusing ownership transfer: minimum stake or dispute deposit did not verify.");
   }
-  // Version 4: both sides need stakes. 0 per side = at least one stake on YES and one on NO.
+  // Both sides need stakes: at least MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS each (mainnet audit).
   const minimumPerSide = MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS * unit;
   if (minimumPerSide > 0n) await (await manager.setMinimumPerSide(STABLECOIN_USDT, minimumPerSide)).wait();
   if ((await manager.minimumPerSide(STABLECOIN_USDT)) !== minimumPerSide) {

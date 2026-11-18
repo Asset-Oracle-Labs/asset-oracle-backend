@@ -115,7 +115,7 @@ describe("[v4] AssetOracleMarketManager (three approved stablecoins; USDC-only t
     expect(await f.manager.marketSettlementFeeBps(2)).to.equal(400n);
   });
 
-  it("resolves automated markets on one validator vote (version 3)", async function () {
+  it("needs 2 matching validator votes on automated markets too (mainnet audit)", async function () {
     const f = await deployFixture();
     const closeTime = (await time.latest()) + 3600;
     await expect(f.manager.connect(f.creator).createAutomatedMarket(
@@ -132,10 +132,12 @@ describe("[v4] AssetOracleMarketManager (three approved stablecoins; USDC-only t
     await f.manager.connect(f.creator).closeMarket(1);
     const evidence = ethers.keccak256(ethers.toUtf8Bytes("automated evidence"));
     await f.manager.connect(f.owner).resolveMarket(1, 1, evidence);
-    expect((await f.manager.getMarket(1)).status).to.equal(2); // One vote starts the challenge period.
+    expect((await f.manager.getMarket(1)).status).to.equal(1); // One vote alone decides nothing.
+    await f.manager.connect(f.resolver).resolveMarket(1, 2, evidence);
+    expect((await f.manager.getMarket(1)).status).to.equal(1); // A conflicting vote does not either.
+    await f.manager.connect(f.validator3).resolveMarket(1, 1, evidence);
+    expect((await f.manager.getMarket(1)).status).to.equal(2); // Two matching votes start the challenge period.
     expect((await f.manager.getMarket(1)).outcome).to.equal(1);
-    // The first vote decided it; later votes cannot change the result.
-    await expect(f.manager.connect(f.resolver).resolveMarket(1, 2, evidence)).to.be.revertedWithCustomError(f.manager, "InvalidStatus");
   });
 
   it("transfers role administration with contract ownership", async function () {

@@ -6,6 +6,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { NETWORK } from "../config/network.js";
 
 const HOUR_MS = 3_600_000;
 
@@ -304,8 +305,15 @@ export function buildVoteDigest(items: VoteItem[]): string {
     "",
     tableBlock(columns, rows),
     sources.length ? `Sources: ${escapeHtml(sources.join(", "))}.` : "",
-    "Automated markets need one validator vote; manual markets need two that agree. Vote before the deadline, or the market becomes refundable. Times are Lagos time.",
+    `${votesRule()} Vote before the deadline, or the market becomes refundable. Times are Lagos time.`,
   ].filter((line, index, all) => line !== "" || index < all.length - 1), "Validators", getMentionGroups().validators);
+}
+
+/** The mainnet contract (version 4) needs 2 matching votes on every market; testnet keeps 1 for automated markets. */
+export function votesRule(network: string = NETWORK.name): string {
+  return network === "mainnet"
+    ? "Every market needs two validator votes that agree."
+    : "Automated markets need one validator vote; manual markets need two that agree.";
 }
 
 export type VoteReminderItem = { marketId: string; question: string; voteByMs: number };
@@ -321,7 +329,7 @@ export function buildVoteReminder(items: VoteReminderItem[]): string {
     `<b>⏰ ${items.length} ${plural(items.length, "market still needs", "markets still need")} votes, and the deadline is under an hour away</b>`,
     "",
     tableBlock(columns, rows),
-    "Automated markets need one vote; manual markets need two that agree. Otherwise the market becomes refundable. Times are Lagos time.",
+    `${votesRule()} Otherwise the market becomes refundable. Times are Lagos time.`,
   ], "Validators", getMentionGroups().validators);
 }
 
@@ -343,6 +351,49 @@ export function buildDisputeDigest(items: DisputeItem[]): string {
     tableBlock(columns, rows),
     "Open the Validators page, check the staker's evidence and vote again. Two validators must agree before the deadline, or every staker is refunded. Times are Lagos time.",
   ], "Validators", getMentionGroups().validators);
+}
+
+// ------------------------------------------------- result vs evidence
+
+export type ResultMismatchItem = {
+  marketId: string;
+  question: string;
+  onchainOutcome: "YES" | "NO" | "INVALID";
+  evidenceOutcome: "YES" | "NO";
+  disputeByMs: number;
+};
+
+const ONCHAIN_OUTCOMES = { 1: "YES", 2: "NO", 3: "INVALID" } as const;
+
+/**
+ * The on-chain result (contract Outcome: 1 YES, 2 NO, 3 INVALID) when it differs from the outcome the
+ * prepared evidence points to, otherwise null. INVALID always counts as different: the evidence
+ * pointed to a real result.
+ */
+export function onchainResultMismatch(onchainOutcome: number, evidenceOutcome: "YES" | "NO"): "YES" | "NO" | "INVALID" | null {
+  const onchain = ONCHAIN_OUTCOMES[onchainOutcome as 1 | 2 | 3];
+  if (!onchain) return null; // UNRESOLVED: nothing to compare yet.
+  return onchain === evidenceOutcome ? null : onchain;
+}
+
+/** A result was recorded on-chain that disagrees with the prepared evidence, while it can still be disputed. */
+export function buildResultMismatchDigest(items: ResultMismatchItem[]): string {
+  const columns: TableColumn[] = [
+    { header: "ID", width: 4 },
+    { header: "On-chain", width: 8 },
+    { header: "Evidence", width: 8 },
+    { header: "Dispute by", width: 12 },
+    { header: "Market", width: 30 },
+  ];
+  const rows = items.map((item) => [
+    `#${item.marketId}`, item.onchainOutcome, item.evidenceOutcome, formatShortLagos(item.disputeByMs), item.question,
+  ]);
+  return withMentions([
+    `<b>🚨 ${items.length} on-chain ${plural(items.length, "result disagrees", "results disagree")} with the evidence</b>`,
+    "",
+    tableBlock(columns, rows),
+    "Check the verification page now. If the result is wrong, a staker must dispute it before the time shown, or it pays out as recorded. If it is right, the evidence needs a look. Times are Lagos time.",
+  ], "Owner", getMentionGroups().owners);
 }
 
 // ----------------------------------------------------------------- owner

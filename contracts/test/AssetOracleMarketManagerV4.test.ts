@@ -188,6 +188,7 @@ describe("AssetOracleMarketManager v4", function () {
       await time.increaseTo(closeTime);
       await f.manager.closeMarket(id);
       await f.manager.connect(f.owner).resolveMarket(id, 1, ev("wrong"));
+      await f.manager.connect(f.v3).resolveMarket(id, 1, ev("wrong"));
       await f.manager.connect(f.bob).disputeResolution(id, ev("challenge"));
       await f.manager.connect(f.v2).resolveDispute(id, 2, ev("right"));
 
@@ -200,6 +201,69 @@ describe("AssetOracleMarketManager v4", function () {
       expect(await f.manager.hasVotedOnDispute(id, f.v2.address)).to.equal(true);
       expect(await f.manager.hasVotedOnDispute(id, f.carol.address)).to.equal(true); // seat 2 already voted
       expect(await f.manager.hasVotedOnDispute(id, f.owner.address)).to.equal(false);
+    });
+  });
+
+  describe("winners never get back less than they staked (mainnet audit)", function () {
+    async function settleYes(f: F, id: bigint, closeTime: number) {
+      await time.increaseTo(closeTime);
+      await f.manager.closeMarket(id);
+      await f.manager.connect(f.owner).resolveMarket(id, 1, ev("a"));
+      await f.manager.connect(f.v2).resolveMarket(id, 1, ev("a"));
+      const m = await f.manager.getMarket(id);
+      await time.increaseTo(Number(m.resolvedAt + m.challengePeriod));
+      await f.manager.finalizeMarket(id);
+    }
+
+    it("caps the settlement fee at the losing side's pool", async function () {
+      const f = await deployFixture();
+      const { id, closeTime } = await market(f);
+      await f.manager.connect(f.alice).stake(id, true, 900n * ONE);
+      await f.manager.connect(f.bob).stake(id, false, 1n * ONE);
+      await settleYes(f, id, closeTime);
+      const before = await f.usdc.balanceOf(f.alice.address);
+      await f.manager.connect(f.alice).claim(id);
+      // 10% of 901 would be 90.1 USDC; the losing pool is only 1 USDC, so that is the whole fee.
+      expect((await f.usdc.balanceOf(f.alice.address)) - before).to.equal(900n * ONE);
+      await f.manager.connect(f.bob).claim(id);
+      // Validators share 15% of the 1 USDC fee; the treasury gets the rest plus the trading fees.
+      expect((await owed(f, f.owner)) + (await owed(f, f.v2)) + (await owed(f, f.pool))).to.equal(150_000n);
+      expect(await owed(f, f.treasury)).to.equal(850_000n + FEE(900n * ONE) + FEE(1n * ONE));
+      for (const who of [f.treasury, f.owner, f.v2]) await f.manager.withdrawFor(who.address, f.token);
+      expect(await contractBalance(f)).to.equal(0n);
+    });
+
+    it("keeps the full 10% fee when the losing side covers it", async function () {
+      const f = await deployFixture();
+      const { id, closeTime } = await market(f);
+      await f.manager.connect(f.alice).stake(id, true, 90n * ONE);
+      await f.manager.connect(f.bob).stake(id, false, 10n * ONE);
+      await settleYes(f, id, closeTime);
+      const before = await f.usdc.balanceOf(f.alice.address);
+      await f.manager.connect(f.alice).claim(id);
+      expect((await f.usdc.balanceOf(f.alice.address)) - before).to.equal(90n * ONE); // 100 - 10% fee
+    });
+
+    it("never pays a winner less than the stake across lopsided pools", async function () {
+      for (const losing of [1n, 3n, 7n, 11n]) {
+        const f = await deployFixture();
+        const { id, closeTime } = await market(f);
+        await f.manager.connect(f.alice).stake(id, true, 60n * ONE + 7n);
+        await f.manager.connect(f.carol).stake(id, true, 40n * ONE + 3n);
+        await f.manager.connect(f.bob).stake(id, false, losing * ONE);
+        await settleYes(f, id, closeTime);
+        for (const [who, staked] of [[f.alice, 60n * ONE + 7n], [f.carol, 40n * ONE + 3n]] as const) {
+          const before = await f.usdc.balanceOf(who.address);
+          await f.manager.connect(who).claim(id);
+          expect((await f.usdc.balanceOf(who.address)) - before).to.be.gte(staked);
+        }
+        await f.manager.connect(f.bob).claim(id);
+        for (const who of [f.treasury, f.owner, f.v2]) {
+          if ((await owed(f, who)) > 0n) await f.manager.withdrawFor(who.address, f.token);
+        }
+        if ((await owed(f, f.pool)) > 0n) await f.manager.withdrawFor(f.pool.address, f.token);
+        expect(await contractBalance(f)).to.equal(0n);
+      }
     });
   });
 
