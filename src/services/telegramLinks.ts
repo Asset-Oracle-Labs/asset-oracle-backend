@@ -104,10 +104,21 @@ export async function createTelegramLink(walletInput: string): Promise<{ link: s
   return { link: `https://t.me/${username}?start=${code}`, expiresAt: expires.rows[0].expires_at.toISOString() };
 }
 
-export async function getTelegramLinkStatus(walletInput: string): Promise<{ available: boolean; linked: boolean }> {
+/** The bot reads Start/Stop every few seconds; it is "listening" if it did so in the last 2 minutes. */
+const LISTENING_WINDOW_MS = 2 * 60_000;
+
+export async function getTelegramLinkStatus(walletInput: string): Promise<{ available: boolean; linked: boolean; botListening: boolean }> {
   const wallet = getAddress(walletInput).toLowerCase();
-  const result = await database.query("SELECT 1 FROM telegram_wallet_links WHERE wallet_address = $1", [wallet]);
-  return { available: telegramAlertsAvailable(), linked: (result.rowCount ?? 0) > 0 };
+  const [result, heartbeat] = await Promise.all([
+    database.query("SELECT 1 FROM telegram_wallet_links WHERE wallet_address = $1", [wallet]),
+    database.query<{ state_value: string }>("SELECT state_value FROM telegram_bot_state WHERE state_key = 'last_poll_at'"),
+  ]);
+  const lastPoll = Date.parse(heartbeat.rows[0]?.state_value ?? "");
+  return {
+    available: telegramAlertsAvailable(),
+    linked: (result.rowCount ?? 0) > 0,
+    botListening: Number.isFinite(lastPoll) && Date.now() - lastPoll < LISTENING_WINDOW_MS,
+  };
 }
 
 export async function unlinkTelegram(walletInput: string): Promise<void> {
@@ -139,8 +150,14 @@ export async function processTelegramUpdates(): Promise<number> {
   const response = await call<Update[]>("getUpdates", { offset, timeout: 0, limit: 100, allowed_updates: ["message"] });
   if (!response.ok) {
     if (response.status === 409) console.warn("Telegram updates are going to a webhook, so Connect Telegram cannot work until it is removed.");
+    else if (response.status === 401) console.warn("Telegram rejected the bot token, so Connect Telegram cannot work.");
     return 0;
   }
+  // Heartbeat: lets the website tell whether the bot is reading Start messages right now.
+  await database.query(
+    "INSERT INTO telegram_bot_state (state_key, state_value) VALUES ('last_poll_at', $1) ON CONFLICT (state_key) DO UPDATE SET state_value = EXCLUDED.state_value",
+    [new Date().toISOString()],
+  );
   const updates = response.result ?? [];
   let handled = 0;
   for (const update of updates) {

@@ -269,9 +269,14 @@ referralsRouter.post("/review/session", async (req, res, next) => {
   } catch (error) { return next(error); }
 });
 
+/** Team wallets (owner, validators, market creators) never appear on leaderboards; ranks close up. */
+function withoutTeamWallets<T extends { wallet: string; rank: number }>(rows: T[]): T[] {
+  return rows.filter((row) => referralExclusion(row.wallet) === null).slice(0, 100).map((row, index) => ({ ...row, rank: index + 1 }));
+}
+
 referralsRouter.get("/points-leaderboard", async (_req, res, next) => {
   try {
-    const leaderboard = await getPointsLeaderboard(100);
+    const leaderboard = withoutTeamWallets(await getPointsLeaderboard(100));
     return res.json({ period: "ALL_TIME", leaderboard });
   } catch (error) { return next(error); }
 });
@@ -289,11 +294,11 @@ referralsRouter.get("/referral-leaderboard", async (_req, res, next) => {
        WHERE a.status = 'QUALIFIED'
        GROUP BY lower(a.referrer_wallet)
        ORDER BY COUNT(*) DESC, COALESCE(SUM(p.points), 0) DESC, lower(a.referrer_wallet) ASC
-       LIMIT 100`
+       LIMIT 150`
     );
-    return res.json({ period: "ALL_TIME", leaderboard: result.rows.map((row, index) => ({
-      rank: index + 1, wallet: row.wallet, referrals: Number(row.referrals), referralPoints: Number(row.points),
-    })) });
+    return res.json({ period: "ALL_TIME", leaderboard: withoutTeamWallets(result.rows.map((row) => ({
+      rank: 0, wallet: row.wallet, referrals: Number(row.referrals), referralPoints: Number(row.points),
+    }))) });
   } catch (error) { return next(error); }
 });
 
@@ -310,12 +315,12 @@ referralsRouter.get("/total-leaderboard", async (_req, res, next) => {
        SELECT w.wallet, COALESCE(r.referrals, '0') AS referrals, COALESCE(p.referral_points, '0') AS referral_points,
               COALESCE(p.activity_points, '0') AS activity_points, COALESCE(p.total_points, '0') AS total_points
        FROM wallets w LEFT JOIN qualified_referrals r ON r.wallet = w.wallet LEFT JOIN points p ON p.wallet = w.wallet
-       ORDER BY COALESCE(p.total_points::bigint, 0) DESC, COALESCE(r.referrals::bigint, 0) DESC, w.wallet ASC LIMIT 100`
+       ORDER BY COALESCE(p.total_points::bigint, 0) DESC, COALESCE(r.referrals::bigint, 0) DESC, w.wallet ASC LIMIT 150`
     );
-    return res.json({ period: "ALL_TIME", leaderboard: result.rows.map((row, index) => ({
-      rank: index + 1, wallet: row.wallet, referrals: Number(row.referrals), referralPoints: Number(row.referral_points),
+    return res.json({ period: "ALL_TIME", leaderboard: withoutTeamWallets(result.rows.map((row) => ({
+      rank: 0, wallet: row.wallet, referrals: Number(row.referrals), referralPoints: Number(row.referral_points),
       activityPoints: Number(row.activity_points), totalPoints: Number(row.total_points),
-    })) });
+    }))) });
   } catch (error) { return next(error); }
 });
 
