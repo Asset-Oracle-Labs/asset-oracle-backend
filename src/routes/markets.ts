@@ -770,7 +770,7 @@ marketsRouter.get("/public/:marketId/verification", async (req, res, next) => {
     if (!/^[1-9][0-9]*$/.test(id) || id.length > 78) return res.status(400).json({ error: "Invalid market ID." });
     // Market numbers restart on each new contract: match the contract the app reads (or the current one), newest first.
     const scope = managerScope(req.query.manager, CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS, 2);
-    const p = await database.query(`SELECT id, onchain_manager_address, origin FROM market_proposals WHERE onchain_market_id=$1 AND onchain_chain_id=${NETWORK.chainId} AND status='APPROVED' AND visibility='PUBLIC'${scope.sql} ORDER BY "submittedAt" DESC LIMIT 1`, [id, ...scope.values]);
+    const p = await database.query(`SELECT id, onchain_manager_address, origin, "resolvesAt" FROM market_proposals WHERE onchain_market_id=$1 AND onchain_chain_id=${NETWORK.chainId} AND status='APPROVED' AND visibility='PUBLIC'${scope.sql} ORDER BY "submittedAt" DESC LIMIT 1`, [id, ...scope.values]);
     if (!p.rows[0]) return res.status(404).json({ error: "Published market not found." });
     const proposal = p.rows[0];
     const results = await Promise.all([
@@ -779,7 +779,8 @@ marketsRouter.get("/public/:marketId/verification", async (req, res, next) => {
       database.query(`SELECT transaction_type, transaction_hash, recorded_at FROM market_lifecycle_transactions WHERE chain_id=${NETWORK.chainId} AND manager_address=lower($1) AND market_id=$2 ORDER BY recorded_at ASC`, [proposal.onchain_manager_address, id])
     ]);
     const rec = results[0].rows[0];
-    if (!rec) return res.status(200).json({ verification: null });
+    // No API result yet: say when the bot is due to prepare it, so validators can tell "still waiting" from "missing".
+    if (!rec) return res.status(200).json({ verification: null, expectedResultBy: proposal.resolvesAt ? new Date(proposal.resolvesAt).toISOString() : null });
     const votes = results[1].rows;
     const txs = results[2].rows;
     const finalTx = txs.find((x: any) => x.transaction_type === "FINALIZATION") || null;
