@@ -11,6 +11,14 @@ const config: HardhatUserConfig = {
     settings: {
       optimizer: { enabled: true, runs: 200 },
       viaIR: true
+    },
+    // Version 4 (mainnet) is optimised for size so it stays under the 24 KB contract limit.
+    // Version 3 keeps the settings above, so the live testnet bytecode still verifies.
+    overrides: {
+      "contracts/AssetOracleMarketManagerV4.sol": {
+        version: "0.8.28",
+        settings: { optimizer: { enabled: true, runs: 1 }, viaIR: true }
+      }
     }
   },
   paths: {

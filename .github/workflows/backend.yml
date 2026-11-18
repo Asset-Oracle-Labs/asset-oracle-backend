@@ -24,10 +24,13 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: npm install --include=dev
+        run: npm ci --include=dev
 
       - name: Build backend
         run: npm run build
 
       - name: Run backend tests
         run: npm test
+
+      - name: Dependency gate (high and critical)
+        run: node scripts/audit-gate.mjs

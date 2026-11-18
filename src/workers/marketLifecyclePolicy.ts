@@ -42,6 +42,19 @@ export function canProcessPayoutBatch(
   return status === 3 && batchesProcessed < maxBatchesPerRun;
 }
 
+/**
+ * A refundable (4) or cancelled (5) market whose refunds the bot can send on in batches. Only
+ * version 4 contracts have `distributeRefunds`; on older ones participants claim it themselves.
+ */
+export function canProcessRefundBatch(
+  status: number,
+  contractSendsRefunds: boolean,
+  batchesProcessed: number,
+  maxBatchesPerRun: number,
+): boolean {
+  return contractSendsRefunds && (status === 4 || status === 5) && batchesProcessed < maxBatchesPerRun;
+}
+
 /** A stale or out-of-range persisted cursor safely restarts at index zero. */
 export function normalizePayoutStartIndex(participantCount: number, persistedNextIndex: number): number {
   if (!Number.isFinite(participantCount) || participantCount <= 0) return 0;

@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { BOT_JOBS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, runTimes, type BotJob, type TimedJob } from "./botSchedule.js";
+import { NETWORK } from "../config/network.js";
+import { botAutomationEnabled, botAutomationStatus } from "./automationSwitch.js";
 
 /**
  * Always-on runner for the bot (for Fly.io, Render or any server). It starts each worker as its own process
@@ -88,6 +90,11 @@ createServer((_request, response) => {
   response.writeHead(200, { "content-type": "text/plain" });
   response.end("asset-oracle bot is running\n");
 }).listen(port, "0.0.0.0", () => log(`Health page listening on port ${port}.`));
+// Master switch: when the bot is off, keep the health page up but run no jobs and send nothing.
+log(botAutomationStatus(process.env, NETWORK.name));
+if (!botAutomationEnabled(process.env, NETWORK.name)) {
+  await new Promise<never>(() => undefined);
+}
 // Stagger the start so the three workers do not all hit the database and providers at the same second.
 const startOffsets = [0, 20_000, 40_000];
 await Promise.all([

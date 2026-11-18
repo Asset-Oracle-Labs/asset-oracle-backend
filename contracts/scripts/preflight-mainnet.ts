@@ -2,6 +2,7 @@ import "dotenv/config";
 import { artifacts, ethers } from "hardhat";
 import {
   MAINNET_CHAIN_ID,
+  MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS,
   MAINNET_OWNER,
   MAINNET_TREASURY,
   MAINNET_USDT,
@@ -11,6 +12,7 @@ import {
   STABLECOIN_CNGN,
   STABLECOIN_USDC,
   STABLECOIN_USDT,
+  assertOwnerPinned,
 } from "./mainnet-config";
 
 // Read-only Asset Chain mainnet preflight (mainnet counterpart of preflight-enugu.ts).
@@ -32,6 +34,8 @@ const MANAGER_ABI = [
   "function MAX_TRADING_FEE_BPS() view returns (uint256)",
   "function settlementFeeBps() view returns (uint256)",
   "function VALIDATOR_SHARE_OF_SETTLEMENT_FEE_BPS() view returns (uint256)",
+  "function minimumPerSide(uint8) view returns (uint256)",
+  "function paused() view returns (bool)",
 ];
 
 function assertAddress(label: string, actual: string, expected: string): void {
@@ -53,6 +57,8 @@ async function main() {
   const network = await ethers.provider.getNetwork();
   if (network.chainId !== MAINNET_CHAIN_ID) throw new Error(`Wrong network: expected chain ID ${MAINNET_CHAIN_ID}, received ${network.chainId}`);
   console.log(`PASS chain ID: ${network.chainId}`);
+  assertOwnerPinned();
+  console.log(`PASS owner pinned (MPCVault): ${MAINNET_OWNER}`);
 
   if ((await ethers.provider.getCode(MAINNET_USDT)) === "0x") throw new Error("No contract code at the approved mainnet USDT address.");
   const usdt = new ethers.Contract(MAINNET_USDT, ["function decimals() view returns (uint8)", "function symbol() view returns (string)"], ethers.provider);
@@ -84,13 +90,15 @@ async function main() {
   const normalizedManager = ethers.getAddress(managerAddress);
   const managerCode = await ethers.provider.getCode(normalizedManager);
   if (managerCode === "0x") throw new Error("No contract code at ASSET_ORACLE_MARKET_MANAGER_ADDRESS.");
-  const artifact = await artifacts.readArtifact("AssetOracleMarketManager");
+  const artifact = await artifacts.readArtifact("AssetOracleMarketManagerV4");
   const deployedRuntimeHash = ethers.keccak256(managerCode);
   const expectedRuntimeHash = ethers.keccak256(artifact.deployedBytecode);
   if (deployedRuntimeHash !== expectedRuntimeHash) {
-    throw new Error(`Manager runtime bytecode does not match the current AssetOracleMarketManager artifact. Expected ${expectedRuntimeHash}, received ${deployedRuntimeHash}.`);
+    throw new Error(`Manager runtime bytecode does not match the current AssetOracleMarketManagerV4 artifact. Expected ${expectedRuntimeHash}, received ${deployedRuntimeHash}.`);
   }
   console.log(`PASS manager runtime bytecode matches current source artifact: ${expectedRuntimeHash}`);
+  const sourceCommit = process.env.GITHUB_SHA?.trim() || process.env.SOURCE_COMMIT?.trim();
+  console.log(`INFO reviewed source commit: ${sourceCommit || "not set (set SOURCE_COMMIT to the audited commit)"}`);
 
   const manager = new ethers.Contract(normalizedManager, MANAGER_ABI, ethers.provider);
   assertAddress("manager owner", await manager.owner(), MAINNET_OWNER);
@@ -138,6 +146,12 @@ async function main() {
   if (tradingFeeBps !== 100 || maxTradingFeeBps !== 100) throw new Error(`Transaction fee policy mismatch: ${tradingFeeBps} bps default, ${maxTradingFeeBps} bps cap.`);
   if (settlementFeeBps !== 1000 || validatorShareBps !== 1500) throw new Error(`Settlement fee policy mismatch: ${settlementFeeBps} bps fee, ${validatorShareBps} bps validator share.`);
   console.log("PASS fee policy: 1% transaction fee, 10% settlement fee, 15% validator share");
+  const minimumPerSide = await manager.minimumPerSide(STABLECOIN_USDT);
+  if (minimumPerSide !== MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS * 10n ** BigInt(decimals)) {
+    throw new Error(`Per-side minimum mismatch: ${minimumPerSide}.`);
+  }
+  console.log(`PASS both-sides rule: minimum per side ${minimumPerSide} (0 = one stake on each side)`);
+  console.log(`INFO paused: ${await manager.paused()}`);
 
   const escrowRaw = process.env.ASSET_ORACLE_MAINNET_PAID_SUBMISSION_ESCROW_ADDRESS?.trim();
   if (!escrowRaw) {

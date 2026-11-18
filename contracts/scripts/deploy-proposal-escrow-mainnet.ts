@@ -3,6 +3,7 @@ import { ethers } from "hardhat";
 import {
   MAINNET_CHAIN_ID,
   MAINNET_OWNER,
+  assertOwnerPinned,
   MAINNET_TREASURY,
   MAINNET_USDT,
   PROPOSAL_FEE_WHOLE_TOKENS,
@@ -24,6 +25,7 @@ async function main() {
   const admin = ethers.getAddress(required("OWNER_WALLET_ADDRESS"));
   const treasury = ethers.getAddress(required("TREASURY_ADDRESS"));
   const usdtAddress = ethers.getAddress(required("USDT_TOKEN_ADDRESS"));
+  assertOwnerPinned();
   if (admin.toLowerCase() !== MAINNET_OWNER.toLowerCase()) throw new Error("Refusing escrow deployment: owner does not match the confirmed admin wallet.");
   if (treasury.toLowerCase() !== MAINNET_TREASURY.toLowerCase()) throw new Error("Refusing escrow deployment: Treasury does not match the confirmed Treasury wallet.");
   if (usdtAddress.toLowerCase() !== MAINNET_USDT.toLowerCase()) throw new Error("Refusing escrow deployment: mainnet escrow must use the approved USDT contract.");

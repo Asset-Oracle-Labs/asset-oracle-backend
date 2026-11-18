@@ -77,3 +77,12 @@ test("expired proposals are blocked from new publication after reconciliation", 
   assert.equal(isProposalExpiredForNewPublication("2026-11-13T12:00:00.000Z", now), false);
   assert.equal(isProposalExpiredForNewPublication("invalid", now), true);
 });
+
+test("refund batches only for refundable or cancelled markets on contracts that support them", async () => {
+  const { canProcessRefundBatch } = await import("./marketLifecyclePolicy.js");
+  assert.equal(canProcessRefundBatch(4, true, 0, 3), true);
+  assert.equal(canProcessRefundBatch(5, true, 2, 3), true);
+  assert.equal(canProcessRefundBatch(4, false, 0, 3), false);
+  assert.equal(canProcessRefundBatch(3, true, 0, 3), false);
+  assert.equal(canProcessRefundBatch(4, true, 3, 3), false);
+});

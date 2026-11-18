@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
-import { keccak256, toBytes } from "viem";
+import { canonicalEvidencePayload, evidenceFingerprint } from "./evidenceFingerprint.js";
 import type { StoredMarketEvidence } from "./marketEvidenceStore.js";
 import { evaluateResolutionRule, isHistoricalObservationAligned, type ResolutionComparison } from "./marketResolutionValidation.js";
 export { evaluateResolutionRule, isHistoricalObservationAligned } from "./marketResolutionValidation.js";
@@ -19,6 +19,8 @@ export type ResolutionRecommendation = {
   proposedOutcome: "YES" | "NO";
   evidenceHash: string;
   contentHash: string;
+  /** The exact text the evidence fingerprint is the hash of (empty for older records). */
+  evidencePayload: string;
   status: "PENDING_VALIDATORS" | "CONFIRMED" | "REJECTED" | "SUPERSEDED";
   createdAt: string;
 };
@@ -93,7 +95,18 @@ export async function saveResolutionRecommendation(input: {
 }): Promise<ResolutionRecommendation> {
   const observedValue = numericValue(input.evidence.normalizedValue);
   const proposedOutcome = evaluateResolutionRule(observedValue, input.comparison, input.targetValue);
-  const evidenceHash = keccak256(toBytes(input.evidence.sourceUrl.trim()));
+  // Fingerprint the data itself, not just the link (pre-mainnet audit AO-05).
+  const evidenceHash = evidenceFingerprint({
+    provider: input.evidence.provider,
+    sourceUrl: input.evidence.sourceUrl,
+    retrievedAt: input.evidence.retrievedAt,
+    metric: input.evidence.metric,
+    observedValue,
+    comparison: input.comparison,
+    targetValue: input.targetValue,
+    proposedOutcome,
+    contentHash: input.evidence.contentHash,
+  });
   const client = await database.connect();
   try {
     await client.query("BEGIN");
@@ -181,6 +194,24 @@ export async function saveResolutionRecommendation(input: {
   }
 }
 
+/** The published evidence text, when this record's fingerprint is the data fingerprint. */
+export function evidencePayloadForRecord(row: any): string {
+  try {
+    const payload = canonicalEvidencePayload({
+      provider: row.provider, sourceUrl: row.source_url, retrievedAt: row.retrieved_at, metric: row.metric,
+      observedValue: Number(row.observed_value), comparison: row.comparison, targetValue: Number(row.target_value),
+      proposedOutcome: row.proposed_outcome, contentHash: row.content_hash ?? "",
+    });
+    return evidenceFingerprint({
+      provider: row.provider, sourceUrl: row.source_url, retrievedAt: row.retrieved_at, metric: row.metric,
+      observedValue: Number(row.observed_value), comparison: row.comparison, targetValue: Number(row.target_value),
+      proposedOutcome: row.proposed_outcome, contentHash: row.content_hash ?? "",
+    }).toLowerCase() === String(row.evidence_hash).toLowerCase() ? payload : "";
+  } catch {
+    return "";
+  }
+}
+
 function mapRecommendation(row: any): ResolutionRecommendation {
   return {
     proposalId: row.proposal_id,
@@ -195,6 +226,7 @@ function mapRecommendation(row: any): ResolutionRecommendation {
     proposedOutcome: row.proposed_outcome,
     evidenceHash: row.evidence_hash,
     contentHash: row.content_hash ?? "",
+    evidencePayload: evidencePayloadForRecord(row),
     status: row.status,
     createdAt: new Date(row.created_at).toISOString(),
   };

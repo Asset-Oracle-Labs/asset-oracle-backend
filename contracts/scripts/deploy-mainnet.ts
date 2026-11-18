@@ -2,6 +2,7 @@ import "dotenv/config";
 import { ethers } from "hardhat";
 import {
   MAINNET_CHAIN_ID,
+  MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS,
   MAINNET_OWNER,
   MAINNET_TREASURY,
   MAINNET_USDT,
@@ -11,6 +12,7 @@ import {
   STABLECOIN_USDC,
   STABLECOIN_USDT,
   assertMainnetDeployConfirmed,
+  assertOwnerPinned,
   required,
 } from "./mainnet-config";
 
@@ -24,6 +26,7 @@ async function main() {
     throw new Error(`Refusing deployment: expected Asset Chain mainnet chain ID ${MAINNET_CHAIN_ID}, got ${network.chainId}.`);
   }
   assertMainnetDeployConfirmed();
+  assertOwnerPinned();
 
   const [deployer] = await ethers.getSigners();
   if (!deployer) throw new Error("No deployer configured. Set DEPLOYER_PRIVATE_KEY in contracts/.env.");
@@ -47,6 +50,9 @@ async function main() {
   if (validatorPool.toLowerCase() !== MAINNET_VALIDATOR_POOL.toLowerCase()) throw new Error(`Refusing deployment: VALIDATOR_REWARD_POOL_ADDRESS must be ${MAINNET_VALIDATOR_POOL}.`);
   if (usdtAddress.toLowerCase() !== MAINNET_USDT.toLowerCase()) throw new Error(`Refusing deployment: mainnet must use USDT ${MAINNET_USDT}.`);
   if (resolver.toLowerCase() !== owner.toLowerCase()) throw new Error("Refusing deployment: the initial oracle resolver must be the owner wallet.");
+  if ((await ethers.provider.getCode(owner)) === "0x") {
+    console.log("NOTE: the owner address has no contract code. An MPCVault MPC wallet is a normal address, so this is expected; a Safe would have code.");
+  }
   if (automationWallet === ethers.ZeroAddress || automationWallet.toLowerCase() === owner.toLowerCase() ||
       automationWallet.toLowerCase() === deployer.address.toLowerCase() ||
       expectedValidators.some(address => address.toLowerCase() === automationWallet.toLowerCase())) {
@@ -82,7 +88,7 @@ async function main() {
   console.log("Final owner:", owner);
   console.log(`USDT: ${usdtAddress} (${usdtSymbol}, ${usdtDecimals} decimals, read on-chain)`);
 
-  const Factory = await ethers.getContractFactory("AssetOracleMarketManager");
+  const Factory = await ethers.getContractFactory("AssetOracleMarketManagerV4");
   const manager = await Factory.deploy(deployer.address, treasury, validatorPool);
   await manager.waitForDeployment();
   const deploymentTx = manager.deploymentTransaction();
@@ -96,7 +102,8 @@ async function main() {
   const validatorsTx = await manager.configureValidators(validators);
   const validatorsReceipt = await validatorsTx.wait();
   if (!validatorsReceipt) throw new Error("Validator roster configuration receipt was not available.");
-  const resolverTx = await manager.setOracleResolver(resolver, true);
+  // Version 4 has no setOracleResolver; the legacy role (it decides nothing) is granted directly.
+  const resolverTx = await manager.grantRole(ethers.keccak256(ethers.toUtf8Bytes("ORACLE_RESOLVER_ROLE")), resolver);
   const resolverReceipt = await resolverTx.wait();
   if (!resolverReceipt) throw new Error("Resolver configuration receipt was not available.");
   const automationMarketCreatorTx = await manager.setMarketCreator(automationWallet, true);
@@ -138,6 +145,12 @@ async function main() {
   await (await manager.setDisputeBond(STABLECOIN_USDT, 5n * unit)).wait();
   if ((await manager.minimumStake(STABLECOIN_USDT)) !== 2n * unit || (await manager.disputeBond(STABLECOIN_USDT)) !== 5n * unit) {
     throw new Error("Refusing ownership transfer: minimum stake or dispute deposit did not verify.");
+  }
+  // Version 4: both sides need stakes. 0 per side = at least one stake on YES and one on NO.
+  const minimumPerSide = MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS * unit;
+  if (minimumPerSide > 0n) await (await manager.setMinimumPerSide(STABLECOIN_USDT, minimumPerSide)).wait();
+  if ((await manager.minimumPerSide(STABLECOIN_USDT)) !== minimumPerSide) {
+    throw new Error("Refusing ownership transfer: the per-side minimum did not verify.");
   }
 
   // Two-step ownership: the owner gets every role now, the deployer drops all of its roles, and
