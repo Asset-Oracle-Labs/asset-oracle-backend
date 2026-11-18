@@ -10,6 +10,7 @@
     "deploy:proposal-escrow:enugu": "hardhat run scripts/deploy-manual-proposal-escrow.ts --network enugu",
     "preflight:enugu": "hardhat run scripts/preflight-enugu.ts --network enugu",
     "preflight:mainnet": "hardhat run scripts/preflight-mainnet.ts --network assetchain",
+    "predeploy:mainnet": "node scripts/audit-gate.mjs",
     "deploy:mainnet": "hardhat run scripts/deploy-mainnet.ts --network assetchain",
     "deploy:proposal-escrow:mainnet": "hardhat run scripts/deploy-proposal-escrow-mainnet.ts --network assetchain"
   },

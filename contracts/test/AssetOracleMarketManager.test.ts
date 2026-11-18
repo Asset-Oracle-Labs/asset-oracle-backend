@@ -76,6 +76,9 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
       closeTime,
       3600
     );
+    // Version 4: a market needs stakes on both sides, or it is refunded at close.
+    await f.manager.connect(f.alice).stake(1, true, 1_000_000n);
+    await f.manager.connect(f.bob).stake(1, false, 1_000_000n);
     await time.increaseTo(closeTime);
     await f.manager.connect(f.creator).closeMarket(1);
   }
@@ -122,6 +125,8 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
       0, "Will the automated test event happen?", "YES if official source confirms it.",
       "https://official.example/result", closeTime, 3600
     );
+    await f.manager.connect(f.alice).stake(1, true, 1_000_000n);
+    await f.manager.connect(f.bob).stake(1, false, 1_000_000n);
     await time.increaseTo(closeTime);
     await f.manager.connect(f.creator).closeMarket(1);
     const evidence = ethers.keccak256(ethers.toUtf8Bytes("automated evidence"));
@@ -196,6 +201,7 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
       0, "Will the test event happen?", "YES if confirmed by official source.", "official source", closeTime, 3600
     );
     await f.manager.connect(f.alice).stake(1, true, 1_000_000n);
+    await f.manager.connect(f.bob).stake(1, false, 1_000_000n);
     await time.increaseTo(closeTime);
     await f.manager.connect(f.creator).closeMarket(1);
 
@@ -226,7 +232,10 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     await f.manager.connect(f.alice).stake(1, true, 1_000_000n);
     const position = await f.manager.getPosition(1, f.alice.address);
     expect(position.yes).to.equal(1_000_000n);
-    expect(await owed(f, f.treasury)).to.equal(10_000n);
+    // Version 4: held until the market closes with both sides.
+    expect(await f.manager.heldTradingFeeByMarket(1)).to.equal(10_000n);
+    expect(await f.manager.tradingFeePaid(1, f.alice.address)).to.equal(10_000n);
+    expect(await owed(f, f.treasury)).to.equal(0n);
   });
 
   it("settles YES and splits the 10% settlement fee 15% to validators and 85% to treasury", async function () {
@@ -246,7 +255,7 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     await expect(f.manager.connect(f.alice).claim(1)).to.be.reverted;
   });
 
-  it("refunds cancelled markets without a settlement fee", async function () {
+  it("refunds cancelled markets in full, trading fee included", async function () {
     const f = await deployFixture();
     const closeTime = (await time.latest()) + 3600;
     await f.manager.connect(f.creator).createMarket(0, "Will the test event happen?", "YES if confirmed by official source.", "official source", closeTime, 3600);
@@ -254,7 +263,8 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     await f.manager.cancelMarket(1, ethers.keccak256(ethers.toUtf8Bytes("cancelled")));
     const before = await f.usdc.balanceOf(f.alice.address);
     await f.manager.connect(f.alice).refundCancelled(1);
-    expect((await f.usdc.balanceOf(f.alice.address)) - before).to.equal(1_000_000n);
+    expect((await f.usdc.balanceOf(f.alice.address)) - before).to.equal(1_010_000n);
+    expect(await owed(f, f.treasury)).to.equal(0n);
   });
 
   it("allows full refunds when a closed market times out unresolved", async function () {
@@ -262,6 +272,7 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     const closeTime = (await time.latest()) + 3600;
     await f.manager.connect(f.creator).createMarket(0, "Will the test event happen?", "YES if confirmed by official source.", "official source", closeTime, 3600);
     await f.manager.connect(f.alice).stake(1, true, 1_000_000n);
+    await f.manager.connect(f.bob).stake(1, false, 1_000_000n);
     await time.increaseTo(closeTime);
     await f.manager.connect(f.creator).closeMarket(1);
     await time.increase(3600);
@@ -271,49 +282,21 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     expect((await f.usdc.balanceOf(f.alice.address)) - before).to.equal(1_000_000n);
   });
 
-  it("refunds 75% and retains 25% to Treasury when a resolved outcome has no winning-side stakes", async function () {
+  it("never reaches the no-winner path: a market with one side is refunded in full at close", async function () {
     const f = await deployFixture();
     const closeTime = (await time.latest()) + 3600;
     await f.manager.connect(f.creator).createMarket(0, "Will the test event happen?", "YES if confirmed by official source.", "official source", closeTime, 3600);
     await f.manager.connect(f.alice).stake(1, false, 1_000_000n);
     await time.increaseTo(closeTime);
-    await f.manager.connect(f.creator).closeMarket(1);
-    await resolveByConsensus(f, 1, 1, ethers.keccak256(ethers.toUtf8Bytes("evidence")));
+    await expect(f.manager.connect(f.creator).closeMarket(1)).to.emit(f.manager, "MarketVoided").withArgs(1, 0, 1_000_000n);
+    expect((await f.manager.getMarket(1)).status).to.equal(4); // REFUNDABLE
+    await expect(f.manager.connect(f.owner).resolveMarket(1, 1, ethers.keccak256(ethers.toUtf8Bytes("evidence"))))
+      .to.be.revertedWithCustomError(f.manager, "InvalidStatus");
     const before = await f.usdc.balanceOf(f.alice.address);
-    await f.manager.connect(f.alice).claim(1);
-    expect((await f.usdc.balanceOf(f.alice.address)) - before).to.equal(750_000n);
-    // Treasury receives the separate trading fee and 25% of net stake under the no-winner policy.
-    expect(await owed(f, f.treasury)).to.equal(260_000n);
-    expect(await validatorShare(f)).to.equal(0n);
-  });
-
-  it("applies the confirmed no-winner policy and sweeps residual rounding dust to Treasury after all claims", async function () {
-    const f = await deployFixture();
-    const closeTime = (await time.latest()) + 3600;
-    await f.manager.connect(f.creator).createMarket(
-      0, "Will the test event happen?", "YES if confirmed by official source.", "official source", closeTime, 3600
-    );
-    await f.manager.connect(f.alice).stake(1, false, 2n);
-    await f.manager.connect(f.bob).stake(1, false, 2n);
-    await f.manager.connect(f.creator).stake(1, false, 2n);
-    await time.increaseTo(closeTime);
-    await f.manager.connect(f.creator).closeMarket(1);
-    await resolveByConsensus(f, 1, 1, ethers.keccak256(ethers.toUtf8Bytes("evidence")));
-
-    const aliceBefore = await f.usdc.balanceOf(f.alice.address);
-    const bobBefore = await f.usdc.balanceOf(f.bob.address);
-    const creatorBefore = await f.usdc.balanceOf(f.creator.address);
-    await f.manager.connect(f.alice).claim(1);
-    await f.manager.connect(f.bob).claim(1);
-    expect(await owed(f, f.treasury)).to.equal(4n); // 3 rounded-up trading fees + 1 retained
-    await f.manager.connect(f.creator).claim(1);
-
-    expect((await f.usdc.balanceOf(f.alice.address)) - aliceBefore).to.equal(1n);
-    expect((await f.usdc.balanceOf(f.bob.address)) - bobBefore).to.equal(1n);
-    expect((await f.usdc.balanceOf(f.creator.address)) - creatorBefore).to.equal(1n);
-    expect(await owed(f, f.treasury)).to.equal(6n); // 3 trading fees + 1 retained + 2 rounding dust
-    expect(await validatorShare(f)).to.equal(0n);
-    expect(await heldForUsers(f)).to.equal(0n);
+    await f.manager.connect(f.alice).refundCancelled(1);
+    expect((await f.usdc.balanceOf(f.alice.address)) - before).to.equal(1_010_000n);
+    expect(await owed(f, f.treasury)).to.equal(0n);
+    expect(await f.usdc.balanceOf(await f.manager.getAddress())).to.equal(0n);
   });
 
   it("prevents non-resolvers from resolving markets", async function () {
@@ -379,6 +362,7 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     const closeTime = (await time.latest()) + 3600;
     await f.manager.connect(f.creator).createMarket(0, "Will the test event happen?", "YES if official evidence confirms it.", "official source", closeTime, 3600);
     await f.manager.connect(f.alice).stake(1, true, 1_000_000n);
+    await f.manager.connect(f.bob).stake(1, false, 1_000_000n);
     await time.increaseTo(closeTime);
     await f.manager.connect(f.creator).closeMarket(1);
     await resolveByConsensus(f, 1, 1, ethers.keccak256(ethers.toUtf8Bytes("initial evidence")));
@@ -388,7 +372,7 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     ).to.be.reverted;
     const before = await f.usdc.balanceOf(f.alice.address);
     await f.manager.connect(f.alice).claim(1);
-    expect((await f.usdc.balanceOf(f.alice.address)) - before).to.equal(900_000n);
+    expect((await f.usdc.balanceOf(f.alice.address)) - before).to.equal(1_800_000n);
   });
 
   it("distributes payouts in bounded batches and skips participants who already claimed", async function () {
@@ -479,6 +463,7 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
       3600
     );
     await f.manager.connect(f.alice).stake(1, true, 1_000_000n);
+    await f.manager.connect(f.bob).stake(1, false, 1_000_000n);
     await expect(f.manager.connect(f.outsider).closeMarket(1)).to.be.revertedWithCustomError(f.manager, "MarketNotClosable");
     await time.increaseTo(closeTime);
     await f.manager.connect(f.outsider).closeMarket(1);
@@ -498,12 +483,14 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
       3600
     );
     await f.manager.connect(f.alice).stake(1, true, 1_000_000n);
+    await f.manager.connect(f.bob).stake(1, false, 1_000_000n);
     await time.increaseTo(closeTime + 3600);
     await f.manager.connect(f.outsider).closeMarket(1);
     await f.manager.connect(f.outsider).refundTimedOutMarket(1);
     const before = await f.usdc.balanceOf(f.alice.address);
     await f.manager.connect(f.alice).refundCancelled(1);
     expect((await f.usdc.balanceOf(f.alice.address)) - before).to.equal(1_000_000n);
+    await f.manager.connect(f.outsider).refundFor(1, f.bob.address);
     expect(await heldForUsers(f)).to.equal(0n);
   });
 
@@ -520,6 +507,8 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     );
     const evidence = ethers.keccak256(ethers.toUtf8Bytes("evidence"));
     await expect(f.manager.connect(f.outsider).resolveMarket(1, 1, evidence)).to.be.reverted;
+    await f.manager.connect(f.alice).stake(1, true, 1_000_000n);
+    await f.manager.connect(f.bob).stake(1, false, 1_000_000n);
     await time.increaseTo(closeTime);
     await f.manager.connect(f.creator).closeMarket(1);
     await expect(f.manager.connect(f.owner).resolveMarket(1, 0, evidence)).to.be.reverted;
@@ -554,7 +543,7 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
       0, "Will the test event happen?", "YES if official evidence confirms it.", "https://official.example/result", closeTime, 3600
     );
     for (const user of [f.alice, f.bob, f.creator]) {
-      await f.manager.connect(user).stake(1, true, 10_001n);
+      await f.manager.connect(user).stake(1, user.address !== f.creator.address, 10_001n);
     }
     await time.increaseTo(closeTime);
     await f.manager.connect(f.creator).closeMarket(1);
@@ -562,9 +551,10 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     const before = await Promise.all([f.alice, f.bob, f.creator].map(user => f.usdc.balanceOf(user.address)));
     for (const user of [f.alice, f.bob, f.creator]) await f.manager.connect(user).claim(1);
     const after = await Promise.all([f.alice, f.bob, f.creator].map(user => f.usdc.balanceOf(user.address)));
-    expect(after.reduce((sum, value, i) => sum + value - before[i], 0n)).to.equal(27_003n);
+    // Two winners share 30,003 - 3,000 fee: 13,501 each, with 1 unit of rounding dust.
+    expect(after.reduce((sum, value, i) => sum + value - before[i], 0n)).to.equal(27_002n);
     expect(await validatorShare(f)).to.equal(450n);
-    expect(await owed(f, f.treasury)).to.equal(2_853n); // 85% settlement share plus 303 in rounded-up transaction fees.
+    expect(await owed(f, f.treasury)).to.equal(2_854n); // 85% settlement share, 303 in rounded-up transaction fees and 1 dust.
     expect(await heldForUsers(f)).to.equal(0n);
     for (const user of [f.alice, f.bob, f.creator]) {
       await expect(f.manager.connect(user).claim(1)).to.be.revertedWithCustomError(f.manager, "AlreadyClaimed");
@@ -578,6 +568,7 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
       0, "Will the test event happen?", "INVALID if official evidence is unavailable.", "https://official.example/result", closeTime, 3600
     );
     await f.manager.connect(f.alice).stake(1, true, 1_000_000n);
+    await f.manager.connect(f.bob).stake(1, false, 1_000_000n);
     await time.increaseTo(closeTime);
     await f.manager.connect(f.creator).closeMarket(1);
     await resolveByConsensus(f, 1, 3, ethers.keccak256(ethers.toUtf8Bytes("invalid evidence")));
@@ -585,6 +576,7 @@ describe("AssetOracleMarketManager (three approved stablecoins; USDC-only testne
     await f.manager.connect(f.alice).claim(1);
     expect((await f.usdc.balanceOf(f.alice.address)) - before).to.equal(1_000_000n);
     await expect(f.manager.connect(f.alice).claim(1)).to.be.revertedWithCustomError(f.manager, "AlreadyClaimed");
+    await f.manager.connect(f.bob).claim(1);
     expect(await heldForUsers(f)).to.equal(0n);
   });
 

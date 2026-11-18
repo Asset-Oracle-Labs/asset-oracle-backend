@@ -6,7 +6,8 @@ import { getHumanValidatorNumber } from "../services/adminAuth.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { listValidatorSourceLinks, recordValidatorSourceLink } from "../services/validatorEvidenceStore.js";
-import { evidenceHashMatchesSourceUrl } from "../services/validatorEvidenceVerification.js";
+import { evidenceHashAccepted } from "../services/validatorEvidenceVerification.js";
+import { database } from "../config/database.js";
 
 const router = Router();
 const managerAddress = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS && isAddress(CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS)
@@ -86,7 +87,15 @@ router.post("/", async (req, res, next) => {
     if (decoded.functionName !== "resolveMarket" || decoded.args[0].toString() !== input.marketId || Number(decoded.args[1]) !== input.outcome) {
       return res.status(400).json({ error: "The transaction market and outcome do not match the submitted source record." });
     }
-    if (!evidenceHashMatchesSourceUrl(decoded.args[2], input.sourceUrl)) {
+    // The market's prepared evidence (if any): its fingerprint is accepted with its own link.
+    const prepared = await database.query<{ source_url: string; evidence_hash: string }>(`
+      SELECT r.source_url, r.evidence_hash FROM market_resolution_recommendations r
+      INNER JOIN market_proposals p ON p.id = r.proposal_id
+      WHERE p.onchain_market_id::text = $1 AND lower(p.onchain_manager_address) = lower($2)
+      LIMIT 1
+    `, [input.marketId, managerAddress]);
+    const preparedEvidence = prepared.rows[0] ? { sourceUrl: prepared.rows[0].source_url, evidenceHash: prepared.rows[0].evidence_hash } : null;
+    if (!evidenceHashAccepted(decoded.args[2], input.sourceUrl, preparedEvidence)) {
       return res.status(400).json({ error: "The on-chain evidence hash does not commit to the submitted source URL." });
     }
     const hasVoted = await client.readContract({

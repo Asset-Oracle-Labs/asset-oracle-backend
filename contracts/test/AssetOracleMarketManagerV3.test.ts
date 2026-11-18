@@ -181,6 +181,8 @@ describe("AssetOracleMarketManager v3", function () {
     const f = await deployFixture();
     const a = await manual(f);
     const b = await manual(f);
+    await stakeBoth(f, a.id);
+    await stakeBoth(f, b.id);
     await time.increaseTo(b.closeTime);
     const c = await manual(f); // still open
     await expect(f.manager.closeMarkets([a.id, b.id, c.id]))

@@ -1,45 +1,53 @@
 # Asset Oracle mainnet readiness gate
 
-This is a pre-deployment checklist, not authorization to deploy or publish markets.
+This is a pre-deployment checklist, not authorization to deploy or publish markets. It is the one
+source of truth for mainnet policy; `contracts/README.md` and the deploy scripts follow it.
 
-## Current known state
+## Policy (decided by the project owner, November 2026)
 
-- The frontend and backend are separate repositories/services. Keep the existing frontend deployment separate.
-- The known Market Manager deployment is on Asset Chain Enugu testnet (chain ID 42421). It is not a mainnet deployment.
-- The current backend database is expected to be configured through Render's private environment settings and Neon. Never put DATABASE_URL or other secrets in source control or chat.
-- CoinGecko price monitoring and SHALOM DEX monitoring are being removed. Outcome verification is intended to be human-validator-led until a future CRE integration is ready.
-- Market proposal documentation is not proof of a created market. A market is published only after a successful on-chain transaction receipt, confirmed market ID, and backend publication record.
+| Topic | Mainnet policy |
+|---|---|
+| Contract | `AssetOracleMarketManager` version 4 (fresh deployment; testnet stays on version 3) |
+| Staking token | USDT only (`contracts/scripts/mainnet-config.ts`). USDC/cNGN stay disabled unless the owner decides otherwise before deployment |
+| Owner | A new MPCVault wallet with 2-of-3 approvals, separate from the validators and the treasury |
+| Deployer | A new, dedicated wallet, used once and then emptied |
+| Bot wallet | A new, dedicated wallet; the bot is off on mainnet until `BOT_ENABLED=true` |
+| Validators | 3 seats. Automated markets resolve on **1** vote; manual markets on **2 matching** votes; disputes always on **2 matching** votes |
+| Validator replacement | Announced by the owner, applied after 48 hours; rewards follow the wallet that actually voted |
+| Both sides | A market pays out only if YES and NO each have at least one stake (per-side minimum 0, owner-adjustable). Otherwise it is refunded in full, trading fee included; a market nobody joined just closes |
+| Fees | 1% trading fee (held until the market closes with both sides), 10% settlement fee, 15% of it to the deciding validators |
+| Evidence | Validators using the prepared evidence commit a fingerprint of the data (provider, value, time, raw-response hash); the text is published on the verification page |
+| Dependencies | Mainnet deploys run `scripts/audit-gate.mjs`: high and critical advisories block unless accepted in `audit-exceptions.json` with a reason and review date |
 
-## Required before any mainnet deployment
+## Code (done in the repository)
 
-- [ ] Identify and review the exact Solidity source for the Market Manager and related contracts. The frontend repository currently contains the ABI/integration code, not the full deployment source.
-- [ ] Confirm source code matches the deployed Enugu contract and record compiler version, optimizer settings, constructor arguments, and deployment bytecode.
-- [ ] Complete independent security review of market creation, token allowlist, escrow, refunds, invalid-market handling, settlement fees, treasury/validator distributions, disputes, and access controls.
-- [ ] Confirm mainnet contract addresses and decimals for the only permitted staking/settlement assets: cNGN, USDT, and USDC. Do not copy Enugu test token addresses to mainnet.
-- [ ] Confirm mainnet owner/resolver, treasury, validator reward pool, and emergency/admin controls with the project owner.
-- [ ] Validate chain ID, RPC, explorer, deployment transaction, verified source, and contract read-back before changing any frontend/backend configuration.
-- [ ] Run tests against a fork or test deployment, including YES, NO, INVALID, cancelled/refunded, no-winner, dispute, and fee-distribution paths.
-- [ ] Prepare rollback and pause procedures, event monitoring, and database backup/restore steps.
+- [x] Bot master switch (`BOT_ENABLED`), off by default on mainnet; stops every job and transaction.
+- [x] Validator rewards and `hasVoted` follow the wallet that actually voted (audit AO-03).
+- [x] Both-sides rule with full refunds, refunds sendable by anyone or the bot (AO-04).
+- [x] Evidence data fingerprint (AO-05).
+- [x] High/critical dependency gate with reviewed exceptions (AO-06).
+- [x] Preflight compares the deployed bytecode with the compiled source and prints the source commit.
+- [x] Tests for every rule above (`contracts/test/AssetOracleMarketManagerV4.test.ts`).
 
-## Human-validator resolution requirements
+## Before deployment (owner)
 
-- [ ] Configure exactly three authorized validator wallets after the project owner confirms all addresses.
-- [ ] Enforce 2-of-3 matching votes in the smart contract; backend-only checks are insufficient.
-- [x] Specify the current vote policy: each validator may vote once per market; conflicting votes do not resolve it; 2-of-3 must match outcome and evidence hash; INVALID is supported; unresolved closed markets and uncompleted disputes use the contract timeout/refund paths.
-- [x] Add tests for unauthorized wallets, duplicate votes, disagreement, consensus, dispute handling, and settlement/refunds.
-- [ ] Add off-chain notifications for markets awaiting validator review; notifications must not themselves authorize settlement.
-- [ ] Design safe validator roster rotation/governance before real-value deployment; the current roster is fixed once configured.
-- [x] Keep CRE integration as a later phase; it is not required for current human-led resolution.
+- [ ] Pin the MPCVault owner address in `contracts/scripts/mainnet-config.ts` (scripts refuse until then).
+- [ ] Create the deployer and bot wallets; fund the deployer, bot and validators with RWA for gas.
+- [ ] Decide the staking token(s): USDT, USDC or both.
+- [ ] Paid hosting for the backend and bot, a paid database with backups, Sentry, Cloudflare.
+- [ ] A separate Telegram bot and production data-provider keys for mainnet.
+- [ ] GitHub: branch protection, required checks, approval before deployment workflows.
+- [ ] External smart-contract audit of the exact commit to be deployed; fix and re-review findings.
 
-## Required before publishing the proposed November markets
+## Deployment and launch
 
-- [ ] Approve exact question wording, deadline, timezone, resolution methodology, and acceptable public evidence for each market.
-- [ ] Define how validators establish BTC, ETH, and BNB prices at the deadline using independent, timestamped public sources; do not rely on the removed CoinGecko polling monitor.
-- [ ] Confirm the exact WKC project/token identity, official contract address, market-cap methodology, and public evidence sources.
-- [ ] Confirm the exact SHALOM token identity and define the price evidence methodology without restoring the removed DEX monitor.
-- [ ] Ensure all three validators can independently access and archive the evidence; document what happens if sources disagree or are unavailable.
-- [ ] Publish each market only after owner authorization, approved contract deployment/configuration, and a confirmed on-chain creation receipt.
+- [ ] Run `npm run preflight:mainnet` (read-only), then `npm run deploy:mainnet` with the confirmation phrase.
+- [ ] Approve `acceptOwnership()` from MPCVault; re-run the preflight against the deployed address.
+- [ ] Set the mainnet backend/bot settings; keep `BOT_ENABLED` unset until the checks pass, then set it to `true`.
+- [ ] One small end-to-end market (stake both sides, vote, finalise, payout) and one one-sided market (refund).
+- [ ] Database restore test and an emergency pause drill (`setPaused(true)` from MPCVault, then `false`).
 
 ## Explicit approval gates
 
-No mainnet deployment, production environment change, monitor enablement, contract transaction, or market publication should be performed merely because this checklist is complete. Each requires the project owner's explicit authorization at that stage.
+No mainnet deployment, production environment change, contract transaction, or market publication
+is performed merely because this checklist is complete. Each needs the project owner's approval.

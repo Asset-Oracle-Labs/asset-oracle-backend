@@ -74,6 +74,7 @@ import { findLogInBlockRanges } from "./marketLifecycleLogRecovery.js";
 import {
   canProcessPayoutBatch,
   getPayoutBatchSize,
+  canProcessRefundBatch,
   isDisputeRefundDue,
   isMarketClosable,
   isMarketFinalizable,
@@ -81,6 +82,7 @@ import {
   normalizePayoutStartIndex,
   isProposalExpiredForNewPublication,
 } from "./marketLifecyclePolicy.js";
+import { botAutomationEnabled, botAutomationStatus } from "./automationSwitch.js";
 
 const chain = defineChain({
   id: NETWORK.chainId,
@@ -147,6 +149,9 @@ const managerAbi = [
   { type: "function", name: "withdrawable", stateMutability: "view", inputs: [{ name: "account", type: "address" }, { name: "token", type: "address" }], outputs: [{ type: "uint256" }] },
   { type: "function", name: "treasury", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
   { type: "function", name: "validatorRewardPool", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
+  // Version 4: refunds sent in batches; held trading fees (also used to detect version 4).
+  { type: "function", name: "distributeRefunds", stateMutability: "nonpayable", inputs: [{ name: "marketId", type: "uint256" }, { name: "startIndex", type: "uint256" }, { name: "batchSize", type: "uint256" }], outputs: [] },
+  { type: "function", name: "heldTradingFeeByMarket", stateMutability: "view", inputs: [{ name: "marketId", type: "uint256" }], outputs: [{ type: "uint256" }] },
 ] as const;
 
 function requiredPrivateKey(): Hex {
@@ -158,6 +163,10 @@ function requiredPrivateKey(): Hex {
 }
 
 async function main(): Promise<void> {
+  if (!botAutomationEnabled(process.env, NETWORK.name)) {
+    console.log(`${botAutomationStatus(process.env, NETWORK.name)} No transaction was submitted.`);
+    return;
+  }
   if (process.env.ASSET_ORACLE_NEW_CONTRACT_VERIFIED !== "true") {
     throw new Error("ASSET_ORACLE_NEW_CONTRACT_VERIFIED must be true after deployment preflight. Lifecycle worker stopped before database access or transactions.");
   }
@@ -250,6 +259,13 @@ async function main(): Promise<void> {
     await database.query("CREATE UNIQUE INDEX IF NOT EXISTS market_lifecycle_transactions_hash_market_idx ON market_lifecycle_transactions (transaction_hash, market_id)");
     await database.query("CREATE TABLE IF NOT EXISTS bot_periodic_tasks (task_key TEXT PRIMARY KEY, ran_at TIMESTAMPTZ NOT NULL DEFAULT NOW())");
 
+    await database.query(`
+      CREATE TABLE IF NOT EXISTS market_lifecycle_refund_progress (
+        market_id TEXT PRIMARY KEY,
+        next_index INTEGER NOT NULL DEFAULT 0,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
     await database.query(`
       CREATE TABLE IF NOT EXISTS market_lifecycle_payout_progress (
         market_id TEXT PRIMARY KEY,
@@ -494,6 +510,11 @@ async function main(): Promise<void> {
     const currentCount = Number(marketCount);
     const now = BigInt(Math.floor(Date.now() / 1000));
     let payoutBatchesProcessed = 0;
+    let refundBatchesProcessed = 0;
+    // Version 4 contracts can send refunds to participants; older ones cannot.
+    const contractSendsRefunds = await publicClient
+      .readContract({ address: manager, abi: managerAbi, functionName: "heldTradingFeeByMarket", args: [0n] })
+      .then(() => true, () => false);
     const scanIds = buildMarketScanIds(currentCount, Number(workerState.rows[0]?.next_market_id ?? 1), MAX_MARKETS_PER_RUN);
     const orderedMarketIds = orderMarketIdsFromCursor(scanIds, nextPayoutMarketId, currentCount);
     for (const id of orderedMarketIds) {
@@ -537,6 +558,36 @@ async function main(): Promise<void> {
           personalEvents.push({ marketId: String(id), question: market.question, kind: "refundable" });
         }
         else console.error(`refundDisputedTimeout failed for market ${id}: ${hash}`);
+      } else if (canProcessRefundBatch(market.status, contractSendsRefunds, refundBatchesProcessed, MAX_PAYOUT_BATCHES_PER_RUN)) {
+        // Send refunds on (stake, plus the trading fee when the market never had both sides).
+        // The money can only go to each participant; anyone skipped can still claim it.
+        const participantCount = Number(await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "participantCountByMarket", args: [BigInt(id)] }));
+        await database.query(
+          "INSERT INTO market_lifecycle_refund_progress (market_id, next_index) VALUES ($1, 0) ON CONFLICT (market_id) DO NOTHING",
+          [String(id)],
+        );
+        const progress = await database.query<{ next_index: number }>(
+          "SELECT next_index FROM market_lifecycle_refund_progress WHERE market_id = $1",
+          [String(id)],
+        );
+        const startIndex = Number(progress.rows[0]?.next_index ?? 0);
+        if (participantCount === 0 || !Number.isInteger(startIndex) || startIndex < 0 || startIndex >= participantCount) continue;
+        const batchSize = getPayoutBatchSize(participantCount, startIndex, Number(PAYOUT_BATCH_SIZE));
+        const hash = await walletClient.writeContract({
+          address: manager,
+          abi: managerAbi,
+          functionName: "distributeRefunds",
+          args: [BigInt(id), BigInt(startIndex), BigInt(batchSize)],
+        });
+        const receipt = await waitForReceipt(hash);
+        if (receipt.status !== "success") throw new Error(`distributeRefunds failed for market ${id}: ${hash}`);
+        await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (transaction_hash, market_id) DO NOTHING`, [manager, String(id), "REFUND", hash]);
+        await database.query(
+          "UPDATE market_lifecycle_refund_progress SET next_index = $2, updated_at = NOW() WHERE market_id = $1",
+          [String(id), startIndex + batchSize],
+        );
+        refundBatchesProcessed++;
+        console.log(`Sent refunds for market ${id} (participants ${startIndex}-${startIndex + batchSize - 1}): ${EXPLORER}/tx/${hash}`);
       } else if (canProcessPayoutBatch(market.status, payoutBatchesProcessed, MAX_PAYOUT_BATCHES_PER_RUN)) {
         const participantCount = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "participantCountByMarket", args: [BigInt(id)] });
         const claimCount = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "claimCountByMarket", args: [BigInt(id)] });

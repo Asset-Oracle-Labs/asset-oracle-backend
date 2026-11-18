@@ -37,6 +37,16 @@ import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IER
  *        the final result.
  *      - Anyone may send credited funds on to their owner (`withdrawFor`), and markets can be
  *        closed or finalised in batches.
+ *
+ *      Version 4 (pre-mainnet audit):
+ *      - Both sides must have stakes: a market that closes with nothing on YES or nothing on NO
+ *        (or less than the per-side minimum the owner may set) becomes refundable, and everyone
+ *        gets back their stake and their trading fee in full. A market nobody joined just closes.
+ *      - Trading fees are held until the market closes with both sides, then go to the treasury.
+ *      - Refunds can be sent to participants by anyone (`refundFor`, `distributeRefunds`); the
+ *        money can only ever go to the participant.
+ *      - The validator fee goes to the wallets that actually cast the deciding votes, even if a
+ *        seat is replaced between votes; `hasVoted` stays true for the wallet that voted.
  */
 contract AssetOracleMarketManager is Ownable2Step, AccessControl, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -126,8 +136,9 @@ contract AssetOracleMarketManager is Ownable2Step, AccessControl, ReentrancyGuar
     address public treasury;
     address public validatorRewardPool;
 
-    // The validator roster is fixed before the first market. Resolution requires
-    // two of these three wallets to submit the same outcome and evidence hash.
+    // Three validator seats, set before the first market (a seat can later be replaced after a
+    // 48-hour notice). Automated markets resolve on 1 vote, manual markets on 2 matching votes,
+    // disputes always on 2 matching votes.
     address[3] public validators;
     mapping(address => bool) public isValidator;
     /// @notice Each validator's seat, 1 to 3 (0 = not a validator).
@@ -147,6 +158,19 @@ contract AssetOracleMarketManager is Ownable2Step, AccessControl, ReentrancyGuar
 
     /// @notice When true, no new markets or stakes. Claims, refunds and resolution continue.
     bool public paused;
+
+    /// @notice Minimum net stake each side needs by closing time, for markets created from now on
+    ///         (atomic units). 0 still requires at least one stake on each side.
+    mapping(Stablecoin => uint256) public minimumPerSide;
+    mapping(uint256 => uint256) public marketMinimumPerSide;
+    /// @notice Trading fees are held per market until it closes with both sides, then go to the
+    ///         treasury; if the market becomes refundable first, each participant gets theirs back.
+    mapping(uint256 => mapping(address => uint256)) public tradingFeePaid;
+    mapping(uint256 => uint256) public heldTradingFeeByMarket;
+    mapping(uint256 => bool) public tradingFeeReleased;
+    /// @notice The wallet that cast each seat's vote, so rewards follow the actual voter.
+    mapping(uint256 => mapping(uint8 => address)) public resolutionVoterBySeat;
+    mapping(uint256 => mapping(uint8 => address)) public disputeVoterBySeat;
 
     event ValidatorRosterConfigured(address validator1, address validator2, address validator3);
     event ValidatorVoteSubmitted(uint256 indexed marketId, address indexed validator, Outcome outcome, bytes32 evidenceHash, uint8 matchingVotes);
@@ -184,6 +208,11 @@ contract AssetOracleMarketManager is Ownable2Step, AccessControl, ReentrancyGuar
     event ValidatorReplacementCancelled(uint256 indexed seatIndex);
     event ValidatorReplaced(uint256 indexed seatIndex, address indexed previous, address indexed replacement);
     event BatchItemSkipped(uint256 indexed marketId);
+    /// @notice The market closed without stakes on both sides (or below the per-side minimum),
+    ///         so it is refundable in full and needs no result.
+    event MarketVoided(uint256 indexed marketId, uint256 totalYes, uint256 totalNo);
+    event MinimumPerSideUpdated(Stablecoin indexed kind, uint256 amount);
+    event TradingFeesReleased(uint256 indexed marketId, uint256 amount);
 
     error InvalidAddress();
     error InvalidToken();
@@ -217,6 +246,7 @@ contract AssetOracleMarketManager is Ownable2Step, AccessControl, ReentrancyGuar
     error ValidatorHasPosition();
     error NoPendingReplacement();
     error ReplacementNotReady();
+    error ParticipantNotFound();
 
     constructor(address initialOwner, address treasury_, address validatorRewardPool_)
         Ownable(initialOwner)
@@ -369,6 +399,14 @@ contract AssetOracleMarketManager is Ownable2Step, AccessControl, ReentrancyGuar
         emit MinimumStakeUpdated(kind, amount);
     }
 
+    /// @notice Minimum each side needs by closing time, for markets created from now on, in
+    ///         atomic units. 0 = at least one stake on each side.
+    function setMinimumPerSide(Stablecoin kind, uint256 amount) external onlyOwner {
+        _checkStakeOrBondAmount(kind, amount);
+        minimumPerSide[kind] = amount;
+        emit MinimumPerSideUpdated(kind, amount);
+    }
+
     /// @notice Dispute deposit for markets created from now on, in atomic units (0 = none).
     function setDisputeBond(Stablecoin kind, uint256 amount) external onlyOwner {
         _checkStakeOrBondAmount(kind, amount);
@@ -481,6 +519,7 @@ contract AssetOracleMarketManager is Ownable2Step, AccessControl, ReentrancyGuar
         marketSettlementFeeBps[marketId] = settlementFeeBps;
         marketMinimumStake[marketId] = minimumStake[stablecoin];
         marketDisputeBond[marketId] = disputeBond[stablecoin];
+        marketMinimumPerSide[marketId] = minimumPerSide[stablecoin];
         emit MarketCreated(marketId, msg.sender, stablecoin, closeTime, question);
     }
 
@@ -521,7 +560,9 @@ contract AssetOracleMarketManager is Ownable2Step, AccessControl, ReentrancyGuar
         }
         market.totalStaked += stakeAmount;
 
-        _credit(treasury, token, tradingFee);
+        // Held until the market closes with both sides; refunded with the stake otherwise.
+        tradingFeePaid[marketId][msg.sender] += tradingFee;
+        heldTradingFeeByMarket[marketId] += tradingFee;
         emit Staked(marketId, msg.sender, yesSide, stakeAmount, tradingFee, stakeAmount);
     }
 
@@ -550,6 +591,24 @@ contract AssetOracleMarketManager is Ownable2Step, AccessControl, ReentrancyGuar
         // markets can enter the unresolved-refund path without creator/owner intervention.
         market.status = Status.CLOSED;
         emit MarketClosed(marketId);
+        uint256 minimumSide = marketMinimumPerSide[marketId];
+        if (market.totalYes == 0 || market.totalNo == 0 || market.totalYes < minimumSide || market.totalNo < minimumSide) {
+            // Not both sides: no result is needed, and everyone is refunded in full.
+            market.status = Status.REFUNDABLE;
+            emit MarketVoided(marketId, market.totalYes, market.totalNo);
+            return;
+        }
+        _releaseTradingFees(marketId, market);
+    }
+
+    /// @dev The market closed with both sides: its held trading fees go to the treasury.
+    function _releaseTradingFees(uint256 marketId, Market storage market) internal {
+        if (tradingFeeReleased[marketId]) return;
+        tradingFeeReleased[marketId] = true;
+        uint256 amount = heldTradingFeeByMarket[marketId];
+        heldTradingFeeByMarket[marketId] = 0;
+        _credit(treasury, IERC20(stablecoins[market.stablecoin].token), amount);
+        emit TradingFeesReleased(marketId, amount);
     }
 
     /// @notice Each validator seat may vote once. Automated markets resolve on 1 vote, manual
@@ -565,6 +624,7 @@ contract AssetOracleMarketManager is Ownable2Step, AccessControl, ReentrancyGuar
 
         bytes32 voteKey = keccak256(abi.encode(outcome, evidenceHash));
         resolutionVoteBySeat[marketId][seat] = voteKey;
+        resolutionVoterBySeat[marketId][seat] = msg.sender;
         uint8 matchingVotes = ++voteCountByKey[marketId][voteKey];
         emit ValidatorVoteSubmitted(marketId, msg.sender, outcome, evidenceHash, matchingVotes);
 
@@ -619,6 +679,7 @@ contract AssetOracleMarketManager is Ownable2Step, AccessControl, ReentrancyGuar
 
         bytes32 voteKey = keccak256(abi.encode(outcome, evidenceHash));
         disputeVoteBySeat[marketId][seat] = voteKey;
+        disputeVoterBySeat[marketId][seat] = msg.sender;
         uint8 matchingVotes = ++disputeVoteCountByKey[marketId][voteKey];
         emit DisputeVoteSubmitted(marketId, msg.sender, outcome, evidenceHash, matchingVotes);
         if (matchingVotes < 2) return; // Disputes always need 2 of 3.
@@ -656,25 +717,41 @@ contract AssetOracleMarketManager is Ownable2Step, AccessControl, ReentrancyGuar
         if (position.yes != 0 || position.no != 0) revert ValidatorHasPosition();
     }
 
-    /// @dev Remember which validators' votes decided the result; they share the validator fee.
+    /// @dev Remember which wallets' votes decided the result; they share the validator fee. The
+    ///      wallet that actually voted is used, even if its seat was replaced since.
     function _recordDecidingValidators(uint256 marketId, bytes32 voteKey, bool disputeRound) internal {
         delete decidingValidators[marketId];
         for (uint8 seat = 1; seat <= 3; seat++) {
             bytes32 vote = disputeRound ? disputeVoteBySeat[marketId][seat] : resolutionVoteBySeat[marketId][seat];
-            if (vote == voteKey) decidingValidators[marketId].push(validators[seat - 1]);
+            if (vote != voteKey) continue;
+            address voter = disputeRound ? disputeVoterBySeat[marketId][seat] : resolutionVoterBySeat[marketId][seat];
+            decidingValidators[marketId].push(voter);
         }
     }
 
-    /// @notice Whether `account`'s validator seat has voted on the market's result.
+    /// @notice True for the wallet that voted on the market's result, and for whoever holds a
+    ///         seat that has already voted (that seat cannot vote again).
     function hasVoted(uint256 marketId, address account) external view returns (bool) {
-        uint8 seat = validatorSeat[account];
-        return seat != 0 && resolutionVoteBySeat[marketId][seat] != bytes32(0);
+        return _hasVoted(marketId, account, false);
     }
 
-    /// @notice Whether `account`'s validator seat has voted on the market's dispute.
+    /// @notice The same, for the market's dispute.
     function hasVotedOnDispute(uint256 marketId, address account) external view returns (bool) {
+        return _hasVoted(marketId, account, true);
+    }
+
+    function _hasVoted(uint256 marketId, address account, bool disputeRound) internal view returns (bool) {
+        if (account == address(0)) return false;
         uint8 seat = validatorSeat[account];
-        return seat != 0 && disputeVoteBySeat[marketId][seat] != bytes32(0);
+        if (seat != 0) {
+            bytes32 vote = disputeRound ? disputeVoteBySeat[marketId][seat] : resolutionVoteBySeat[marketId][seat];
+            if (vote != bytes32(0)) return true;
+        }
+        for (uint8 s = 1; s <= 3; s++) {
+            address voter = disputeRound ? disputeVoterBySeat[marketId][s] : resolutionVoterBySeat[marketId][s];
+            if (voter == account) return true;
+        }
+        return false;
     }
 
     function getDecidingValidators(uint256 marketId) external view returns (address[] memory) {
@@ -877,16 +954,66 @@ contract AssetOracleMarketManager is Ownable2Step, AccessControl, ReentrancyGuar
     }
 
     function refundCancelled(uint256 marketId) external nonReentrant {
+        _refund(marketId, msg.sender);
+    }
+
+    /// @notice Send a participant's refund to them. Anyone may call it (for example the bot); the
+    ///         money can only ever go to the participant.
+    function refundFor(uint256 marketId, address participant) external nonReentrant {
+        _refund(marketId, participant);
+    }
+
+    /// @notice Refund a bounded slice of participants. A participant whose transfer fails is
+    ///         skipped and can still be refunded later.
+    function distributeRefunds(uint256 marketId, uint256 startIndex, uint256 batchSize) external nonReentrant {
         Market storage market = markets[marketId];
         if (market.id == 0) revert MarketNotFound();
         if (market.status != Status.CANCELLED && market.status != Status.REFUNDABLE) revert InvalidStatus();
-        Position storage position = positions[marketId][msg.sender];
+        if (batchSize == 0 || batchSize > 50) revert InvalidMarketParameters();
+        address[] storage participants = participantsByMarket[marketId];
+        uint256 count = participants.length;
+        if (startIndex >= count) revert InvalidMarketParameters();
+        uint256 endIndex = startIndex + batchSize;
+        if (endIndex > count) endIndex = count;
+        for (uint256 i = startIndex; i < endIndex; i++) {
+            address participant = participants[i];
+            if (positions[marketId][participant].claimed) continue;
+            try this.refundForParticipant(marketId, participant) {
+            } catch {
+                emit PayoutSkipped(marketId, participant);
+            }
+        }
+        emit PayoutBatchProcessed(marketId, startIndex, endIndex, count);
+    }
+
+    /// @dev Only callable by this contract, from `distributeRefunds` (which holds the lock).
+    function refundForParticipant(uint256 marketId, address participant) external {
+        if (msg.sender != address(this)) revert OnlySelf();
+        _refund(marketId, participant);
+    }
+
+    /// @dev Stake back, plus the trading fee if it was never released to the treasury (the market
+    ///      was cancelled, or closed without both sides).
+    function _refund(uint256 marketId, address participant) internal {
+        Market storage market = markets[marketId];
+        if (market.id == 0) revert MarketNotFound();
+        if (market.status != Status.CANCELLED && market.status != Status.REFUNDABLE) revert InvalidStatus();
+        if (participant == address(0) || !participantRegistered[marketId][participant]) revert ParticipantNotFound();
+        Position storage position = positions[marketId][participant];
         if (position.claimed) revert AlreadyClaimed();
         uint256 amount = position.yes + position.no;
         if (amount == 0) revert NothingToClaim();
         position.claimed = true;
-        IERC20(stablecoins[market.stablecoin].token).safeTransfer(msg.sender, amount);
-        emit Refunded(marketId, msg.sender, amount);
+        if (!tradingFeeReleased[marketId]) {
+            uint256 fee = tradingFeePaid[marketId][participant];
+            if (fee > 0) {
+                tradingFeePaid[marketId][participant] = 0;
+                heldTradingFeeByMarket[marketId] -= fee;
+                amount += fee;
+            }
+        }
+        IERC20(stablecoins[market.stablecoin].token).safeTransfer(participant, amount);
+        emit Refunded(marketId, participant, amount);
     }
 
     function getMarket(uint256 marketId) external view returns (Market memory) {
