@@ -20,6 +20,12 @@ import { FREE_PLAN, createApiKey, initializeApiKeyStore, listApiKeys, revokeApiK
  * Free on testnet; paid plans start with mainnet.
  */
 export const app = express();
+/**
+ * Every developer route lives on this router. The standalone service mounts it at "/", and the
+ * main backend mounts the same router at "/api/developer", so the website needs no second server
+ * (no second wake-up) and a wallet already signed in on the site does not sign again.
+ */
+export const developerRouter = express.Router();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
 app.use(helmet());
@@ -36,9 +42,9 @@ app.use(cors({
 app.use(express.json({ limit: "20kb" }));
 app.use(createRateLimiter({ windowMs: 60_000, max: 300 }));
 
-app.get("/", (_req, res) => res.json({ name: "Asset Oracle API", version: "v1", network: NETWORK.label, plan: FREE_PLAN.name, docs: "/v1" }));
-app.get("/health", (_req, res) => res.json({ status: "ok", network: NETWORK.label }));
-app.get("/v1", (_req, res) => res.json({
+developerRouter.get("/", (_req, res) => res.json({ name: "Asset Oracle API", version: "v1", network: NETWORK.label, plan: FREE_PLAN.name, docs: "/v1" }));
+developerRouter.get("/health", (_req, res) => res.json({ status: "ok", network: NETWORK.label }));
+developerRouter.get("/v1", (_req, res) => res.json({
   version: "v1", network: NETWORK.label, auth: "Send your key as the X-API-Key header.",
   limits: { perMinute: FREE_PLAN.perMinute, perDay: FREE_PLAN.dailyLimit },
   endpoints: ["GET /v1/markets?category=&limit=", "GET /v1/markets/:id", "GET /v1/markets/:id/result"],
@@ -54,7 +60,7 @@ const keyAuth: express.RequestHandler = (req, res, next) => {
 };
 const addr = z.string().refine(isAddress, "Invalid wallet address");
 
-app.post("/keys/nonce", keyAuth, async (req, res, next) => {
+developerRouter.post("/keys/nonce", keyAuth, async (req, res, next) => {
   try {
     const r = z.object({ address: addr }).safeParse(req.body);
     if (!r.success) return res.status(400).json({ error: "A valid wallet address is required" });
@@ -63,7 +69,7 @@ app.post("/keys/nonce", keyAuth, async (req, res, next) => {
   } catch (e) { return next(e); }
 });
 
-app.post("/keys/session", keyAuth, async (req, res, next) => {
+developerRouter.post("/keys/session", keyAuth, async (req, res, next) => {
   try {
     const r = z.object({ address: addr, message: z.string().min(1), signature: z.string().regex(/^0x[0-9a-fA-F]+$/) }).safeParse(req.body);
     if (!r.success) return res.status(400).json({ error: "Valid wallet authentication is required" });
@@ -87,7 +93,7 @@ const walletSession: express.RequestHandler = async (req, res, next) => {
   } catch (e) { return next(e); }
 };
 
-app.post("/keys/session/revoke", keyAuth, async (req, res, next) => {
+developerRouter.post("/keys/session/revoke", keyAuth, async (req, res, next) => {
   try {
     const address = String(req.header("x-wallet-address") ?? "").trim();
     const token = bearerToken(req.header("authorization"));
@@ -99,10 +105,10 @@ app.post("/keys/session/revoke", keyAuth, async (req, res, next) => {
   } catch (e) { return next(e); }
 });
 
-app.get("/keys", keyAuth, walletSession, async (_req, res, next) => {
+developerRouter.get("/keys", keyAuth, walletSession, async (_req, res, next) => {
   try { res.json({ plan: FREE_PLAN, keys: await listApiKeys(res.locals.wallet) }); } catch (e) { next(e); }
 });
-app.post("/keys", keyAuth, walletSession, async (req, res, next) => {
+developerRouter.post("/keys", keyAuth, walletSession, async (req, res, next) => {
   try {
     const label = typeof req.body?.label === "string" ? req.body.label.trim() : "";
     const made = await createApiKey(res.locals.wallet, label);
@@ -110,7 +116,7 @@ app.post("/keys", keyAuth, walletSession, async (req, res, next) => {
     return res.status(201).json({ key: made.key, note: "Copy this key now. It is shown only once.", ...made.record });
   } catch (e) { return next(e); }
 });
-app.delete("/keys/:id", keyAuth, walletSession, async (req, res, next) => {
+developerRouter.delete("/keys/:id", keyAuth, walletSession, async (req, res, next) => {
   try {
     const ok = await revokeApiKey(res.locals.wallet, String(req.params.id));
     return ok ? res.json({ revoked: true }) : res.status(404).json({ error: "Key not found." });
@@ -175,7 +181,9 @@ v1.get("/markets/:id/result", async (req, res, next) => {
   } catch (e) { return next(e); }
 });
 
-app.use("/v1", v1);
+developerRouter.use("/v1", v1);
+
+app.use(developerRouter);
 app.use((_req, res) => res.status(404).json({ error: "Endpoint not found" }));
 app.use(errorHandler);
 
