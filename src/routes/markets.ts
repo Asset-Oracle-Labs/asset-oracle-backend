@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { managerScope } from "../services/currentContract.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { database } from "../config/database.js";
 import { createPublicClient, getAddress, http, isAddress, parseEventLogs } from "viem";
@@ -767,7 +768,9 @@ marketsRouter.get("/public/:marketId/verification", async (req, res, next) => {
   try {
     const id = req.params.marketId;
     if (!/^[1-9][0-9]*$/.test(id) || id.length > 78) return res.status(400).json({ error: "Invalid market ID." });
-    const p = await database.query(`SELECT id, onchain_manager_address, origin FROM market_proposals WHERE onchain_market_id=$1 AND onchain_chain_id=${NETWORK.chainId} AND status='APPROVED' AND visibility='PUBLIC' LIMIT 1`, [id]);
+    // Market numbers restart on each new contract: match the contract the app reads (or the current one), newest first.
+    const scope = managerScope(req.query.manager, CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS, 2);
+    const p = await database.query(`SELECT id, onchain_manager_address, origin FROM market_proposals WHERE onchain_market_id=$1 AND onchain_chain_id=${NETWORK.chainId} AND status='APPROVED' AND visibility='PUBLIC'${scope.sql} ORDER BY "submittedAt" DESC LIMIT 1`, [id, ...scope.values]);
     if (!p.rows[0]) return res.status(404).json({ error: "Published market not found." });
     const proposal = p.rows[0];
     const results = await Promise.all([
