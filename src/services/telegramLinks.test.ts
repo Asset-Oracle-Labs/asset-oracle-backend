@@ -30,5 +30,5 @@ test("faucet is testnet-only and needs its wallet key; the amount is bounded", (
   assert.equal(readFaucetConfig({ TEST_USDC_FAUCET_PRIVATE_KEY: key }, false).enabled, false);
   assert.equal(readFaucetConfig({}, true).enabled, false);
   assert.equal(readFaucetConfig({ TEST_USDC_FAUCET_PRIVATE_KEY: key, TEST_USDC_FAUCET_AMOUNT: "5000" }, true).amountWhole, 100);
-  assert.equal(readFaucetConfig({ TEST_USDC_FAUCET_PRIVATE_KEY: key }, true).amountWhole, 20);
+  assert.equal(readFaucetConfig({ TEST_USDC_FAUCET_PRIVATE_KEY: key }, true).amountWhole, 10);
 });
