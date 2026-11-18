@@ -256,10 +256,10 @@ export async function decideAutomatedMarketProposal(
   return result.rows[0] ? mapProposal(result.rows[0]) : undefined;
 }
 
-export async function listAutomatedMarketProposals(): Promise<StoredMarketProposal[]> {
+export async function listAutomatedMarketProposals(options: { includeStale?: boolean } = {}): Promise<StoredMarketProposal[]> {
   const result = await database.query<MarketProposalRow>(
     `SELECT * FROM market_proposals
-      WHERE origin = 'AUTOMATED' AND visibility = 'PRIVATE' AND ${currentContractCondition()}
+      WHERE origin = 'AUTOMATED' AND visibility = 'PRIVATE' AND ${currentContractCondition("", options)}
       ORDER BY "submittedAt" DESC`,
   );
   return result.rows.map((row) => mapProposal(row));
@@ -420,9 +420,9 @@ export async function closeExpiredChangeRequest(
   return result.rows[0] ? mapProposal(result.rows[0]) : undefined;
 }
 
-export async function listMarketProposals(): Promise<StoredMarketProposal[]> {
+export async function listMarketProposals(options: { includeStale?: boolean } = {}): Promise<StoredMarketProposal[]> {
   const result = await database.query<MarketProposalRow>(
-    `SELECT * FROM market_proposals WHERE origin = 'MANUAL' AND ${currentContractCondition()} ORDER BY "submittedAt" DESC`,
+    `SELECT * FROM market_proposals WHERE origin = 'MANUAL' AND ${currentContractCondition("", options)} ORDER BY "submittedAt" DESC`,
   );
 
   return result.rows.map((row) => mapProposal(row));
@@ -460,7 +460,7 @@ export async function listPublishedMarkets(options: { limit?: number; category?:
     "onchain_manager_address ~ '^0x[0-9a-fA-F]{40}$'",
     `onchain_chain_id = ${NETWORK.chainId}`,
     "visibility = 'PUBLIC'",
-    currentContractCondition(),
+    currentContractCondition("", { includeStale: true }),
   ];
   const values: unknown[] = [];
   const category = options.category?.trim().toLowerCase();

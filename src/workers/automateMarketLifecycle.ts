@@ -274,7 +274,7 @@ async function main(): Promise<void> {
       [WORKER_KEY],
     );
     let nextPayoutMarketId = Number(workerState.rows[0]?.next_payout_market_id ?? 1);
-    const [manualProposals, automatedProposals] = await Promise.all([listMarketProposals(), listAutomatedMarketProposals()]);
+    const [manualProposals, automatedProposals] = await Promise.all([listMarketProposals({ includeStale: true }), listAutomatedMarketProposals({ includeStale: true })]);
     const proposals = [...manualProposals, ...automatedProposals];
     let marketCount = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "marketCount" });
 

@@ -1,14 +1,22 @@
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 
 /**
- * SQL condition that keeps proposals not yet published, or published on the current market
- * contract, and hides anything published on an older contract. Used by the owner, market creator
- * and evidence dashboards, so a redeploy starts them fresh without deleting any data.
+ * SQL condition for the owner, market creator and evidence dashboards, so a contract redeploy
+ * starts them fresh without deleting any data. It keeps:
+ * - proposals published on the current market contract;
+ * - proposals not published anywhere that can still be acted on: waiting for review or for
+ *   changes, or approved with a closing time still in the future (the bot can still publish them).
+ * It hides proposals published on an older contract, and old approved or rejected proposals whose
+ * closing time has passed without being published (they can never be published now).
+ * The lifecycle bot passes includeStale, so it can still announce approved proposals that expired.
  * The address is checked to be a plain hex address before it is placed in the SQL.
  */
-export function currentContractCondition(alias = ""): string {
+export function currentContractCondition(alias = "", options: { includeStale?: boolean } = {}): string {
   const manager = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS?.trim().toLowerCase() ?? "";
   if (!/^0x[0-9a-f]{40}$/.test(manager)) return "TRUE";
-  const column = `${alias ? `${alias}.` : ""}onchain_manager_address`;
-  return `(${column} IS NULL OR lower(${column}) = '${manager}')`;
+  const prefix = alias ? `${alias}.` : "";
+  const column = `${prefix}onchain_manager_address`;
+  // The lifecycle bot still sees every unpublished proposal, so it can announce ones that expired.
+  if (options.includeStale) return `(${column} IS NULL OR lower(${column}) = '${manager}')`;
+  return `(lower(${column}) = '${manager}' OR (${column} IS NULL AND (${prefix}status IN ('PENDING_APPROVAL', 'CHANGES_REQUESTED') OR ${prefix}"closesAt" > NOW())))`;
 }
