@@ -18,6 +18,7 @@ import dataSourcesRouter from "./routes/dataSources.js";
 import faucetRouter from "./routes/faucet.js";
 import telegramRouter from "./routes/telegram.js";
 import { developerRouter } from "./apiServer.js";
+import { developerApiHosts, isDeveloperApiHost } from "./services/developerHost.js";
 import { initializeApiKeyStore } from "./services/apiKeys.js";
 import { initializeFaucetStore } from "./services/testUsdcFaucet.js";
 import { initializeTelegramLinkStore } from "./services/telegramLinks.js";
@@ -69,6 +70,18 @@ app.use(cors({
   allowedHeaders: ["Content-Type", "Authorization", "X-API-Key", "X-Wallet-Address"],
 }));
 app.use(express.json({ limit: "100kb" }));
+
+// The developer API's own address (api-testnet.assetoracleapp.xyz) points at this service.
+// Requests to it get the developer API at the root, with the same paths and limits as before.
+const DEVELOPER_HOSTS = developerApiHosts();
+const developerHostLimiter = createRateLimiter({ windowMs: 60_000, max: 300 });
+app.use((req, res, next) => {
+  if (!isDeveloperApiHost(req.headers.host, DEVELOPER_HOSTS)) return next();
+  developerHostLimiter(req, res, (error?: unknown) => {
+    if (error) return next(error);
+    developerRouter(req, res, () => res.status(404).json({ error: "Endpoint not found" }));
+  });
+});
 
 // Abuse protection. Limits are per client IP and generous for real people, so they only stop
 // scripts and repeated tapping. Each limiter keeps its own counter.
