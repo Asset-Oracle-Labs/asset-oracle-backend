@@ -6,6 +6,7 @@ import { isAddress } from "viem";
 import { database } from "./config/database.js";
 import { NETWORK, getAllowedOrigins } from "./config/network.js";
 import { createRateLimiter } from "./middleware/rateLimit.js";
+import { createSharedRateLimiter } from "./middleware/sharedRateLimit.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { requireApiKey } from "./middleware/apiKeyAuth.js";
 import { initializeMarketStore, listPublishedMarkets, getPublishedMarketByOnchainId } from "./services/marketStore.js";
@@ -44,7 +45,13 @@ app.get("/v1", (_req, res) => res.json({
 }));
 
 // ---- Key management: the wallet owner signs once, then manages keys with that session ----
-const keyAuth = createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many key requests. Wait a minute and try again." });
+const keyAuthLocal = createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many key requests. Wait a minute and try again." });
+// Also shared across instances through the database, because key and session routes are sensitive.
+const keyAuthShared = createSharedRateLimiter({ name: "developer-keys", windowMs: 60_000, max: 30, message: "Too many key requests. Wait a minute and try again.", db: database });
+// One handler (not an array) so Express keeps inferring the route handlers' types.
+const keyAuth: express.RequestHandler = (req, res, next) => {
+  void keyAuthLocal(req, res, (error?: unknown) => (error ? next(error) : keyAuthShared(req, res, next)));
+};
 const addr = z.string().refine(isAddress, "Invalid wallet address");
 
 app.post("/keys/nonce", keyAuth, async (req, res, next) => {
