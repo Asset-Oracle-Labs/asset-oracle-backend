@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { BOT_JOBS, intervalSeconds, jobEnvironment, type BotJob } from "./botSchedule.js";
+import { BOT_JOBS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, runTimes, type BotJob, type TimedJob } from "./botSchedule.js";
 
 /**
  * Always-on runner for the bot (for Fly.io, Render or any server). It starts each worker as its own process
@@ -12,7 +12,7 @@ function log(message: string): void {
   console.log(`${new Date().toISOString()} [bot] ${message}`);
 }
 
-function runWorker(job: BotJob): Promise<void> {
+function runWorker(job: Pick<BotJob, "name" | "script" | "timeoutSeconds" | "env">): Promise<void> {
   return new Promise((resolve) => {
     const startedAt = Date.now();
     const child = spawn(process.execPath, [job.script], {
@@ -59,6 +59,24 @@ async function loop(job: BotJob): Promise<void> {
   }
 }
 
+/** Runs a timed job once at each of its Lagos times. Checks the clock every 15 seconds. */
+async function timedLoop(job: TimedJob): Promise<void> {
+  const times = runTimes(job, process.env);
+  log(`${job.name} will run at ${times.join(", ")} (Lagos time).`);
+  let lastSlot = "";
+  while (!stopping) {
+    const { day, minute } = lagosClock();
+    const slot = `${day} ${minute}`;
+    if (times.includes(minute) && slot !== lastSlot) {
+      lastSlot = slot;
+      await runWorker(job);
+    }
+    for (let waited = 0; waited < 15_000 && !stopping; waited += 1000) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+}
+
 if (!process.env.DATABASE_URL?.trim()) {
   console.error("DATABASE_URL is not set; the bot cannot start.");
   process.exit(1);
@@ -72,8 +90,11 @@ createServer((_request, response) => {
 }).listen(port, "0.0.0.0", () => log(`Health page listening on port ${port}.`));
 // Stagger the start so the three workers do not all hit the database and providers at the same second.
 const startOffsets = [0, 20_000, 40_000];
-await Promise.all(BOT_JOBS.map(async (job, index) => {
-  await new Promise((resolve) => setTimeout(resolve, startOffsets[index] ?? 0));
-  await loop(job);
-}));
+await Promise.all([
+  ...BOT_JOBS.map(async (job, index) => {
+    await new Promise((resolve) => setTimeout(resolve, startOffsets[index] ?? 0));
+    await loop(job);
+  }),
+  ...TIMED_JOBS.map((job) => timedLoop(job)),
+]);
 log("Bot stopped.");

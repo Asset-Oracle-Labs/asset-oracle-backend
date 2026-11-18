@@ -83,8 +83,49 @@ export function intervalSeconds(job: BotJob, env: NodeJS.ProcessEnv): number {
   return Math.max(job.minSeconds, wanted);
 }
 
+/**
+ * Jobs that run at fixed times of day (Lagos time), not on an interval.
+ * - generator: makes the day's market candidates, one category per run, at 06:00–08:30 every 30
+ *   minutes (BOT_GENERATOR_TIMES overrides, e.g. "06:00,06:30,07:00"). It skips markets that
+ *   already exist, so a repeated run never makes duplicates.
+ */
+export type TimedJob = {
+  name: string;
+  script: string;
+  timesEnv: string;
+  defaultTimes: readonly string[];
+  timeoutSeconds: number;
+  env: Record<string, string>;
+};
+
+export const TIMED_JOBS: readonly TimedJob[] = [
+  {
+    name: "generator",
+    script: "dist/workers/marketProposalGeneratorWorker.js",
+    timesEnv: "BOT_GENERATOR_TIMES",
+    defaultTimes: ["06:00", "06:30", "07:00", "07:30", "08:00", "08:30"],
+    timeoutSeconds: 240,
+    env: { MARKET_PROPOSAL_GENERATOR_ENABLED: "true" },
+  },
+];
+
+/** The job's run times as "HH:MM" (Lagos time): the owner's list if it is valid, else the defaults. */
+export function runTimes(job: TimedJob, env: NodeJS.ProcessEnv): string[] {
+  const configured = (env[job.timesEnv] ?? "").split(",").map((value) => value.trim())
+    .filter((value) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value));
+  return configured.length > 0 ? [...new Set(configured)].sort() : [...job.defaultTimes];
+}
+
+/** The current date and minute in Lagos, e.g. { day: "2026-11-18", minute: "06:30" }. */
+export function lagosClock(now: Date = new Date()): { day: string; minute: string } {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Lagos", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(now).map((part) => [part.type, part.value]));
+  return { day: `${parts.year}-${parts.month}-${parts.day}`, minute: `${parts.hour}:${parts.minute}` };
+}
+
 /** The environment a job's process receives: the job's defaults, overridden by anything the owner has set. */
-export function jobEnvironment(job: BotJob, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function jobEnvironment(job: { env: Record<string, string> }, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const merged: NodeJS.ProcessEnv = { ...env };
   for (const [key, value] of Object.entries(job.env)) {
     if (merged[key] === undefined || merged[key] === "") merged[key] = value;
