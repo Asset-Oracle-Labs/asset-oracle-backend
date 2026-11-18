@@ -1,8 +1,7 @@
 name: Market Proposal Generator
 
 on:
-  schedule:
-    - cron: "0,30 5-7 * * *"
+  # No schedule: the always-on bot runs the generator at 06:00–08:30 Lagos time. Manual runs only.
   workflow_dispatch:
 
 permissions:

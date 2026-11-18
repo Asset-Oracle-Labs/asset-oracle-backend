@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { BOT_JOBS, intervalSeconds, jobEnvironment } from "./botSchedule.js";
+import { BOT_JOBS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, runTimes } from "./botSchedule.js";
 
 const job = (name: string) => BOT_JOBS.find((item) => item.name === name)!;
 
@@ -26,4 +26,17 @@ test("a worker gets its defaults only where the owner set nothing", () => {
 
 test("every job points at a compiled worker", () => {
   for (const item of BOT_JOBS) assert.match(item.script, /^dist\/workers\/[A-Za-z]+\.js$/);
+});
+
+test("the generator runs at 06:00–08:30 Lagos time unless the owner sets valid times", () => {
+  const generator = TIMED_JOBS.find((item) => item.name === "generator")!;
+  assert.deepEqual(runTimes(generator, {}), ["06:00", "06:30", "07:00", "07:30", "08:00", "08:30"]);
+  assert.deepEqual(runTimes(generator, { BOT_GENERATOR_TIMES: "07:00, 06:00,25:00,bad" }), ["06:00", "07:00"]);
+  assert.equal(jobEnvironment(generator, {}).MARKET_PROPOSAL_GENERATOR_ENABLED, "true");
+  assert.match(generator.script, /^dist\/workers\/[A-Za-z]+\.js$/);
+});
+
+test("Lagos clock is one hour ahead of UTC", () => {
+  assert.deepEqual(lagosClock(new Date("2026-11-18T05:30:20Z")), { day: "2026-11-18", minute: "06:30" });
+  assert.deepEqual(lagosClock(new Date("2026-11-18T23:15:00Z")), { day: "2026-11-19", minute: "00:15" });
 });
