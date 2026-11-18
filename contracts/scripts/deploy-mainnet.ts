@@ -132,16 +132,32 @@ async function main() {
     throw new Error("Refusing ownership transfer: automation wallet does not have both publication roles.");
   }
 
+  // Version 3 settings: 2 USDT minimum stake and a 5 USDT refundable dispute deposit.
+  const unit = 10n ** BigInt(usdtDecimals);
+  await (await manager.setMinimumStake(STABLECOIN_USDT, 2n * unit)).wait();
+  await (await manager.setDisputeBond(STABLECOIN_USDT, 5n * unit)).wait();
+  if ((await manager.minimumStake(STABLECOIN_USDT)) !== 2n * unit || (await manager.disputeBond(STABLECOIN_USDT)) !== 5n * unit) {
+    throw new Error("Refusing ownership transfer: minimum stake or dispute deposit did not verify.");
+  }
+
+  // Two-step ownership: the owner gets every role now, the deployer drops all of its roles, and
+  // the owner completes the hand-over with acceptOwnership().
+  const adminRole = ethers.ZeroHash;
+  await (await manager.setMarketCreator(owner, true)).wait();
+  await (await manager.setAutomatedMarketCreator(owner, true)).wait();
+  await (await manager.grantRole(adminRole, owner)).wait();
+  for (const role of [creatorRole, resolverRole, automatedCreatorRole, adminRole]) {
+    if (await manager.hasRole(role, deployer.address)) await (await manager.renounceRole(role, deployer.address)).wait();
+  }
   const ownershipTx = await manager.transferOwnership(owner);
   const ownershipReceipt = await ownershipTx.wait();
   if (!ownershipReceipt) throw new Error("Ownership transfer receipt was not available.");
 
-  const finalOwner = ethers.getAddress(await manager.owner());
-  if (finalOwner.toLowerCase() !== owner.toLowerCase()) throw new Error(`CRITICAL: final owner mismatch. Expected ${owner}, received ${finalOwner}.`);
-  const adminRole = ethers.ZeroHash;
+  const finalOwner = ethers.getAddress(await manager.pendingOwner());
+  if (finalOwner.toLowerCase() !== owner.toLowerCase()) throw new Error(`CRITICAL: pending owner mismatch. Expected ${owner}, received ${finalOwner}.`);
   for (const [label, role] of [["admin", adminRole], ["market creator", creatorRole], ["oracle resolver", resolverRole], ["automated market creator", automatedCreatorRole]] as const) {
-    if (!(await manager.hasRole(role, owner))) throw new Error(`CRITICAL: owner lacks the ${label} role after ownership transfer.`);
-    if (await manager.hasRole(role, deployer.address)) throw new Error(`CRITICAL: deployer still has the ${label} role after ownership transfer.`);
+    if (!(await manager.hasRole(role, owner))) throw new Error(`CRITICAL: owner lacks the ${label} role.`);
+    if (await manager.hasRole(role, deployer.address)) throw new Error(`CRITICAL: deployer still has the ${label} role.`);
   }
 
   console.log("AssetOracleMarketManager deployed and configured on Asset Chain mainnet");
@@ -152,10 +168,11 @@ async function main() {
   console.log("Validator roster transaction:", validatorsTx.hash, "validators:", validators.join(", "));
   console.log("Resolver transaction:", resolverTx.hash);
   console.log("Automation wallet:", automationWallet);
-  console.log("Ownership transfer transaction:", ownershipTx.hash);
-  console.log("Final owner:", finalOwner);
+  console.log("Ownership offer transaction:", ownershipTx.hash);
+  console.log("Pending owner (must call acceptOwnership):", finalOwner);
   console.log("Treasury:", treasury, "Validator reward pool:", validatorPool);
-  console.log("PASS: owner roles verified; deployer privileges revoked.");
+  console.log("PASS: owner roles verified; deployer roles revoked.");
+  console.log("NEXT STEP: the owner wallet must call acceptOwnership() on the market contract.");
   console.log("Next: run preflight-mainnet against this contract before any market activity.");
 }
 
