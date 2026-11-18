@@ -1,0 +1,14 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { referralExclusion } from "./referralEligibility.js";
+
+test("owner, validators and market creators are excluded from referrals; normal wallets are not", () => {
+  const owner = "0x1111111111111111111111111111111111111111";
+  const creator = "0x2222222222222222222222222222222222222222";
+  process.env.ADMIN_WALLET_ADDRESS = owner;
+  process.env.MARKET_CREATOR_WALLET_ADDRESSES = creator;
+  assert.match(referralExclusion(owner) ?? "", /owner/);
+  assert.match(referralExclusion(creator) ?? "", /Market creator/);
+  assert.match(referralExclusion("0xb23c61d8506d1cfbc27d56834e6d684b8ee24f01") ?? "", /Validator/);
+  assert.equal(referralExclusion("0x3333333333333333333333333333333333333333"), null);
+});
