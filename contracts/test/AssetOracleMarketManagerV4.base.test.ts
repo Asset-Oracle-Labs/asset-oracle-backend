@@ -14,7 +14,7 @@ describe("[v4] AssetOracleMarketManager (three approved stablecoins; USDC-only t
     await manager.configureStablecoin(0, await usdc.getAddress(), 6);
     await manager.configureValidators([owner.address, resolver.address, validator3.address]);
     await manager.setMarketCreator(creator.address, true);
-    await manager.setOracleResolver(resolver.address, true);
+    await manager.grantRole(await manager.ORACLE_RESOLVER_ROLE(), resolver.address);
     for (const user of [alice, bob, creator]) {
       await usdc.mint(user.address, 10_000_000n);
       await usdc.connect(user).approve(await manager.getAddress(), ethers.MaxUint256);
@@ -447,7 +447,7 @@ describe("[v4] AssetOracleMarketManager (three approved stablecoins; USDC-only t
 
     await f.manager.setMarketCreator(f.creator.address, true);
     await createAndClose(f);
-    await f.manager.setOracleResolver(f.resolver.address, false);
+    await f.manager.revokeRole(await f.manager.ORACLE_RESOLVER_ROLE(), f.resolver.address);
     // Validator authorization is controlled by the fixed validator roster, not the legacy resolver role.
     await resolveByConsensus(f, 1, 1, ethers.keccak256(ethers.toUtf8Bytes("evidence")));
   });
@@ -491,7 +491,7 @@ describe("[v4] AssetOracleMarketManager (three approved stablecoins; USDC-only t
     const before = await f.usdc.balanceOf(f.alice.address);
     await f.manager.connect(f.alice).refundCancelled(1);
     expect((await f.usdc.balanceOf(f.alice.address)) - before).to.equal(1_000_000n);
-    await f.manager.connect(f.outsider).refundFor(1, f.bob.address);
+    await f.manager.connect(f.bob).refundCancelled(1);
     expect(await heldForUsers(f)).to.equal(0n);
   });
 

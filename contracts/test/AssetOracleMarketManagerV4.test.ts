@@ -87,7 +87,7 @@ describe("AssetOracleMarketManager v4", function () {
       await time.increase(3600);
       await f.manager.refundTimedOutMarket(id);
       const before = await f.usdc.balanceOf(f.alice.address);
-      await f.manager.refundFor(id, f.alice.address);
+      await f.manager.connect(f.outsider).distributeRefunds(id, 0, 50);
       expect((await f.usdc.balanceOf(f.alice.address)) - before).to.equal(10n * ONE);
     });
 
@@ -121,7 +121,7 @@ describe("AssetOracleMarketManager v4", function () {
       await f.manager.connect(f.alice).stake(id, true, 4n * ONE);
       await f.manager.cancelMarket(id, ev("cancel"));
       const before = await f.usdc.balanceOf(f.alice.address);
-      await f.manager.connect(f.carol).refundFor(id, f.alice.address);
+      await f.manager.connect(f.carol).distributeRefunds(id, 0, 1);
       expect((await f.usdc.balanceOf(f.alice.address)) - before).to.equal(4n * ONE + FEE(4n * ONE));
       expect(await contractBalance(f)).to.equal(0n);
     });
@@ -131,11 +131,11 @@ describe("AssetOracleMarketManager v4", function () {
       const { id, closeTime } = await market(f);
       await f.manager.connect(f.alice).stake(id, true, ONE);
       await f.manager.connect(f.carol).stake(id, true, ONE);
-      await expect(f.manager.refundFor(id, f.alice.address)).to.be.revertedWithCustomError(f.manager, "InvalidStatus");
+      await expect(f.manager.distributeRefunds(id, 0, 50)).to.be.revertedWithCustomError(f.manager, "InvalidStatus");
+      await expect(f.manager.connect(f.alice).refundCancelled(id)).to.be.revertedWithCustomError(f.manager, "InvalidStatus");
       await time.increaseTo(closeTime);
       await f.manager.closeMarket(id);
-      await expect(f.manager.refundFor(id, f.bob.address)).to.be.revertedWithCustomError(f.manager, "ParticipantNotFound");
-      await expect(f.manager.refundFor(id, ethers.ZeroAddress)).to.be.revertedWithCustomError(f.manager, "ParticipantNotFound");
+      await expect(f.manager.connect(f.bob).refundCancelled(id)).to.be.revertedWithCustomError(f.manager, "NothingToClaim");
       await expect(f.manager.connect(f.alice).refundForParticipant(id, f.alice.address)).to.be.revertedWithCustomError(f.manager, "OnlySelf");
       await expect(f.manager.distributeRefunds(id, 0, 0)).to.be.revertedWithCustomError(f.manager, "InvalidMarketParameters");
       await expect(f.manager.distributeRefunds(id, 0, 51)).to.be.revertedWithCustomError(f.manager, "InvalidMarketParameters");
@@ -166,7 +166,6 @@ describe("AssetOracleMarketManager v4", function () {
 
       await f.manager.connect(f.owner).resolveMarket(id, 1, ev("a")); // seat 1 completes it
       expect(await f.manager.getDecidingValidators(id)).to.deep.equal([f.owner.address, f.v3.address]);
-      expect(await f.manager.resolutionVoterBySeat(id, 3)).to.equal(f.v3.address);
       expect(await f.manager.hasVoted(id, f.v3.address)).to.equal(true); // the original voter
       expect(await f.manager.hasVoted(id, f.outsider.address)).to.equal(true); // its seat cannot vote again
       expect(await f.manager.hasVoted(id, f.v2.address)).to.equal(false);
@@ -199,7 +198,8 @@ describe("AssetOracleMarketManager v4", function () {
       await f.manager.connect(f.v3).resolveDispute(id, 2, ev("right"));
       expect(await f.manager.getDecidingValidators(id)).to.deep.equal([f.v2.address, f.v3.address]);
       expect(await f.manager.hasVotedOnDispute(id, f.v2.address)).to.equal(true);
-      expect(await f.manager.disputeVoterBySeat(id, 2)).to.equal(f.v2.address);
+      expect(await f.manager.hasVotedOnDispute(id, f.carol.address)).to.equal(true); // seat 2 already voted
+      expect(await f.manager.hasVotedOnDispute(id, f.owner.address)).to.equal(false);
     });
   });
 

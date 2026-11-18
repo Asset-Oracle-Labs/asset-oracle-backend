@@ -102,7 +102,8 @@ async function main() {
   const validatorsTx = await manager.configureValidators(validators);
   const validatorsReceipt = await validatorsTx.wait();
   if (!validatorsReceipt) throw new Error("Validator roster configuration receipt was not available.");
-  const resolverTx = await manager.setOracleResolver(resolver, true);
+  // Version 4 has no setOracleResolver; the legacy role (it decides nothing) is granted directly.
+  const resolverTx = await manager.grantRole(ethers.keccak256(ethers.toUtf8Bytes("ORACLE_RESOLVER_ROLE")), resolver);
   const resolverReceipt = await resolverTx.wait();
   if (!resolverReceipt) throw new Error("Resolver configuration receipt was not available.");
   const automationMarketCreatorTx = await manager.setMarketCreator(automationWallet, true);
