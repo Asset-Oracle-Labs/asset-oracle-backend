@@ -3,6 +3,7 @@ import type { PoolClient } from "pg";
 import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
 import type { MarketProposalInput } from "./marketValidation.js";
+import { currentContractCondition } from "./currentContract.js";
 
 export type ProposalStatus = "PENDING_APPROVAL" | "CHANGES_REQUESTED" | "APPROVED" | "REJECTED";
 
@@ -258,7 +259,7 @@ export async function decideAutomatedMarketProposal(
 export async function listAutomatedMarketProposals(): Promise<StoredMarketProposal[]> {
   const result = await database.query<MarketProposalRow>(
     `SELECT * FROM market_proposals
-      WHERE origin = 'AUTOMATED' AND visibility = 'PRIVATE'
+      WHERE origin = 'AUTOMATED' AND visibility = 'PRIVATE' AND ${currentContractCondition()}
       ORDER BY "submittedAt" DESC`,
   );
   return result.rows.map((row) => mapProposal(row));
@@ -421,7 +422,7 @@ export async function closeExpiredChangeRequest(
 
 export async function listMarketProposals(): Promise<StoredMarketProposal[]> {
   const result = await database.query<MarketProposalRow>(
-    `SELECT * FROM market_proposals WHERE origin = 'MANUAL' ORDER BY "submittedAt" DESC`,
+    `SELECT * FROM market_proposals WHERE origin = 'MANUAL' AND ${currentContractCondition()} ORDER BY "submittedAt" DESC`,
   );
 
   return result.rows.map((row) => mapProposal(row));
@@ -431,7 +432,7 @@ export async function listMarketProposals(): Promise<StoredMarketProposal[]> {
 export async function listApprovedMarketProposalsForEvidence(): Promise<StoredMarketProposal[]> {
   const result = await database.query<MarketProposalRow>(
     `SELECT * FROM market_proposals
-      WHERE status = 'APPROVED'
+      WHERE status = 'APPROVED' AND ${currentContractCondition()}
       ORDER BY "submittedAt" DESC`,
   );
 
@@ -459,6 +460,7 @@ export async function listPublishedMarkets(options: { limit?: number; category?:
     "onchain_manager_address ~ '^0x[0-9a-fA-F]{40}$'",
     `onchain_chain_id = ${NETWORK.chainId}`,
     "visibility = 'PUBLIC'",
+    currentContractCondition(),
   ];
   const values: unknown[] = [];
   const category = options.category?.trim().toLowerCase();
