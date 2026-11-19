@@ -57,7 +57,7 @@ jobs:
         with:
           node-version: 20
       - name: Install dependencies
-        run: npm install
+        run: npm ci
       - name: Block deployment on critical contract-tooling vulnerabilities
         # Testnet keeps the critical-only gate; mainnet deploys use scripts/audit-gate.mjs (high and critical).
         run: npm audit --audit-level=critical
