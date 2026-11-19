@@ -12,7 +12,8 @@ Change an interval with `BOT_LIFECYCLE_INTERVAL_SECONDS` (minimum 30), `BOT_RESO
 (minimum 120) or `BOT_EVIDENCE_INTERVAL_SECONDS` (minimum 300). Do not go faster on the resolution worker:
 every run calls the free data-provider plans.
 
-The daily proposal generator stays on GitHub Actions.
+The bot also runs the daily proposal generator at its Lagos times (`BOT_GENERATOR_TIMES`). The GitHub Actions
+generator workflow has no schedule; use its Run workflow button only if the bot is down.
 
 ## Secrets the bot needs (set them on Fly.io, never in the repository)
 

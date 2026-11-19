@@ -1,10 +1,8 @@
 name: Market Proposal Generator
 
 on:
-  # Backup only: the always-on bot runs the generator at its Lagos times. GitHub's schedule can be
-  # late, but a late or second run is harmless: the generator locks itself and skips existing markets.
-  schedule:
-    - cron: "0,30 5-6 * * *"
+  # No schedule: the always-on bot (botSupervisor) runs the generator at its Lagos times, so there is one
+  # runner and one log. Manual runs only, as an emergency backup if the bot is down in the morning.
   workflow_dispatch:
 
 permissions:
