@@ -3,6 +3,8 @@ import { createServer } from "node:http";
 import { BOT_JOBS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, runTimes, type BotJob, type TimedJob } from "./botSchedule.js";
 import { NETWORK } from "../config/network.js";
 import { botAutomationEnabled, botAutomationStatus } from "./automationSwitch.js";
+import { JobHealth, healthMessage, type JobOutcome } from "./jobHealth.js";
+import { sendTelegramMessage } from "../services/telegramNotifier.js";
 
 /**
  * Always-on runner for the bot (for Fly.io, Render or any server). It starts each worker as its own process
@@ -14,27 +16,41 @@ function log(message: string): void {
   console.log(`${new Date().toISOString()} [bot] ${message}`);
 }
 
-function runWorker(job: Pick<BotJob, "name" | "script" | "timeoutSeconds" | "env">): Promise<void> {
+const health = new JobHealth();
+
+/** Records a run's result and tells the Telegram group when a job keeps failing or works again. Never throws. */
+async function report(job: string, outcome: JobOutcome, threshold?: number): Promise<void> {
+  const event = health.record(job, outcome, threshold);
+  if (!event) return;
+  log(healthMessage(NETWORK.name, job, event));
+  try { await sendTelegramMessage(healthMessage(NETWORK.name, job, event)); } catch { /* alerts must never stop the bot */ }
+}
+
+function runWorker(job: Pick<BotJob, "name" | "script" | "timeoutSeconds" | "env">): Promise<JobOutcome> {
   return new Promise((resolve) => {
+    let timedOut = false;
     const startedAt = Date.now();
     const child = spawn(process.execPath, [job.script], {
       env: jobEnvironment(job, process.env),
       stdio: "inherit",
     });
     const timer = setTimeout(() => {
+      timedOut = true;
       log(`${job.name} ran longer than ${job.timeoutSeconds}s and was stopped.`);
       child.kill("SIGTERM");
     }, job.timeoutSeconds * 1000);
     child.on("error", (error) => {
       clearTimeout(timer);
       log(`${job.name} could not start: ${error.message}`);
-      resolve();
+      resolve({ ok: false, reason: "could not start" });
     });
     child.on("exit", (code, signal) => {
       clearTimeout(timer);
       const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
       log(`${job.name} finished in ${seconds}s (${signal ? `signal ${signal}` : `exit code ${code}`}).`);
-      resolve();
+      // A run stopped because the bot itself is shutting down is not a failure.
+      if (code === 0 || (stopping && !timedOut)) resolve({ ok: true });
+      else resolve({ ok: false, reason: timedOut ? `stopped after ${job.timeoutSeconds}s` : signal ? `signal ${signal}` : `exit code ${code}` });
     });
   });
 }
@@ -52,7 +68,7 @@ async function loop(job: BotJob): Promise<void> {
   log(`${job.name} will run every ${everyMs / 1000}s.`);
   while (!stopping) {
     const startedAt = Date.now();
-    await runWorker(job);
+    await report(job.name, await runWorker(job));
     const wait = Math.max(1000, everyMs - (Date.now() - startedAt));
     // Sleep in short steps so a shutdown request is noticed quickly.
     for (let waited = 0; waited < wait && !stopping; waited += 1000) {
@@ -71,7 +87,7 @@ async function timedLoop(job: TimedJob): Promise<void> {
     const slot = `${day} ${minute}`;
     if (times.includes(minute) && slot !== lastSlot) {
       lastSlot = slot;
-      await runWorker(job);
+      await report(job.name, await runWorker(job), 1);
     }
     for (let waited = 0; waited < 15_000 && !stopping; waited += 1000) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
