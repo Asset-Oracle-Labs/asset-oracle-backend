@@ -14,7 +14,13 @@ import { managerScope } from "./services/currentContract.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "./config/assetOracle.js";
 import { initializeMarketResolutionVerificationStore } from "./services/marketResolutionVerification.js";
 import { bearerToken, initializeWalletAuth, createWalletNonce, createWalletSession, verifyWalletSession, verifyWalletSignature, revokeWalletSession } from "./services/walletAuth.js";
-import { FREE_PLAN, createApiKey, initializeApiKeyStore, listApiKeys, revokeApiKey } from "./services/apiKeys.js";
+import { FREE_PLAN, createApiKey, getWalletPlan, initializeApiKeyStore, listApiKeys, recordPlanPayment, revokeApiKey } from "./services/apiKeys.js";
+import { ALLOWED_MONTHS, API_PLANS, PAID_PLAN_NAMES, isPaidPlan, priceAtomic } from "./services/apiPlans.js";
+import { getPaidSubmissionConfig } from "./services/paidSubmissionConfig.js";
+import { getFeeTokenDecimals } from "./services/feeToken.js";
+import { verifyErc20SubmissionPayment } from "./services/verifyErc20SubmissionPayment.js";
+import type { SubmissionQuote } from "./services/paidSubmissionQuote.js";
+import { createPublicClient, http as viemHttp } from "viem";
 
 /**
  * Asset Oracle developer API (v1). Read-only: published markets, their results and the evidence behind
@@ -48,7 +54,8 @@ developerRouter.get("/", (_req, res) => res.json({ name: "Asset Oracle API", ver
 developerRouter.get("/health", (_req, res) => res.json({ status: "ok", network: NETWORK.label }));
 developerRouter.get("/v1", (_req, res) => res.json({
   version: "v1", network: NETWORK.label, auth: "Send your key as the X-API-Key header.",
-  limits: { perMinute: FREE_PLAN.perMinute, perDay: FREE_PLAN.dailyLimit },
+  limits: Object.fromEntries(Object.values(API_PLANS).map((plan) => [plan.name, { perMinute: plan.perMinute, perDay: plan.dailyLimit }])),
+  plans: "GET /plans",
   endpoints: ["GET /v1/markets?category=&limit=", "GET /v1/markets/:id", "GET /v1/markets/:id/result"],
 }));
 
@@ -108,13 +115,94 @@ developerRouter.post("/keys/session/revoke", keyAuth, async (req, res, next) => 
 });
 
 developerRouter.get("/keys", keyAuth, walletSession, async (_req, res, next) => {
-  try { res.json({ plan: FREE_PLAN, keys: await listApiKeys(res.locals.wallet) }); } catch (e) { next(e); }
+  try {
+    const current = await getWalletPlan(res.locals.wallet);
+    res.json({ plan: current.plan, planExpiresAt: current.expiresAt, keys: await listApiKeys(res.locals.wallet) });
+  } catch (e) { next(e); }
+});
+
+// ---- Paid plans: pay in the network's stablecoin from your own wallet, then send the transaction hash ----
+/** Paid plans are sold only when switched on (API_PAID_PLANS_ENABLED=true) and the Treasury and token are known. */
+function paidPlansConfig() {
+  const config = getPaidSubmissionConfig();
+  const decimals = getFeeTokenDecimals();
+  const reasons: string[] = [];
+  if (process.env.API_PAID_PLANS_ENABLED !== "true") reasons.push("Paid API plans are not switched on.");
+  if (!config.treasuryAddress) reasons.push("The Treasury address is not configured.");
+  if (decimals === null) reasons.push(`${NETWORK.feeToken.symbol} decimals have not been read on-chain yet.`);
+  return { enabled: reasons.length === 0, reasons, treasury: config.treasuryAddress, decimals, rpcUrl: config.rpcUrl };
+}
+/** A payment older than this cannot be used to buy a plan (it must be made for this purchase). */
+const PLAN_PAYMENT_MAX_AGE_MS = 24 * 3_600_000;
+
+developerRouter.get("/plans", (_req, res) => {
+  const config = paidPlansConfig();
+  res.json({
+    enabled: config.enabled,
+    network: NETWORK.label,
+    chainId: NETWORK.chainId,
+    token: { symbol: NETWORK.feeToken.symbol, address: NETWORK.feeToken.address, decimals: config.decimals },
+    treasury: config.enabled ? config.treasury : null,
+    months: ALLOWED_MONTHS,
+    plans: Object.values(API_PLANS),
+    note: "Prices are per 30 days in the token shown. Buying the same plan again extends it; switching plans starts a new period now.",
+  });
+});
+
+developerRouter.post("/keys/plan", keyAuth, walletSession, async (req, res, next) => {
+  try {
+    const config = paidPlansConfig();
+    if (!config.enabled || !config.treasury || config.decimals === null) {
+      return res.status(503).json({ error: "Paid plans are not available yet.", reasons: config.reasons });
+    }
+    const body = z.object({
+      plan: z.enum(PAID_PLAN_NAMES),
+      months: z.number().int().refine((value) => (ALLOWED_MONTHS as readonly number[]).includes(value), "Choose 1, 3, 6 or 12 months."),
+      txHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
+    }).safeParse(req.body);
+    if (!body.success || !isPaidPlan(body.data.plan)) return res.status(400).json({ error: "Choose a plan, a number of months, and give the payment transaction hash." });
+    const amount = priceAtomic(body.data.plan, body.data.months, config.decimals);
+    const now = Date.now();
+    // Same checks as paid proposals: success, sent by this wallet, to the stablecoin, an exact Transfer of the price
+    // to the Treasury, and enough confirmations.
+    let verified;
+    try {
+      verified = await verifyErc20SubmissionPayment({
+        rpcUrl: config.rpcUrl,
+        expectedChainId: NETWORK.chainId,
+        minimumConfirmations: Math.max(1, Number(process.env.API_PLAN_MIN_CONFIRMATIONS) || 3),
+        transactionHash: body.data.txHash,
+        authenticatedWallet: res.locals.wallet,
+        treasuryAddress: config.treasury,
+        quote: {
+          tokenAddress: NETWORK.feeToken.address as `0x${string}`, tokenDecimals: config.decimals,
+          amountAtomic: amount.toString(), expiresAtMs: now,
+        } as unknown as SubmissionQuote,
+      });
+      const client = createPublicClient({ transport: viemHttp(config.rpcUrl) });
+      const block = await client.getBlock({ blockNumber: verified.blockNumber });
+      if (now - Number(block.timestamp) * 1000 > PLAN_PAYMENT_MAX_AGE_MS) {
+        return res.status(400).json({ error: "That payment is more than 24 hours old. Send a new payment for this plan." });
+      }
+    } catch (error) {
+      return res.status(400).json({ error: error instanceof Error ? error.message : "The payment could not be verified." });
+    }
+    const saved = await recordPlanPayment({
+      wallet: res.locals.wallet, plan: body.data.plan, months: body.data.months, chainId: NETWORK.chainId,
+      txHash: verified.transactionHash, tokenAddress: verified.tokenAddress, amountAtomic: verified.amountAtomic,
+    });
+    if ("duplicate" in saved) return res.status(409).json({ error: "This payment has already been used for a plan." });
+    return res.status(201).json({ plan: API_PLANS[body.data.plan], planExpiresAt: saved.expiresAt });
+  } catch (e) { return next(e); }
 });
 developerRouter.post("/keys", keyAuth, walletSession, async (req, res, next) => {
   try {
     const label = typeof req.body?.label === "string" ? req.body.label.trim() : "";
     const made = await createApiKey(res.locals.wallet, label);
-    if (!made) return res.status(409).json({ error: `You already have ${FREE_PLAN.maxKeysPerWallet} active keys. Revoke one first.` });
+    if (!made) {
+      const { plan } = await getWalletPlan(res.locals.wallet);
+      return res.status(409).json({ error: `You already have ${plan.maxKeysPerWallet} active keys on the ${plan.label} plan. Revoke one first.` });
+    }
     return res.status(201).json({ key: made.key, note: "Copy this key now. It is shown only once.", ...made.record });
   } catch (e) { return next(e); }
 });
