@@ -1,0 +1,140 @@
+name: Asset Chain Mainnet Contracts
+
+# Manual only. "preflight" is read-only (no key, no transactions) and can be run any time.
+# "deploy-manager" and "deploy-escrow" send mainnet transactions: they run only from main, only with the
+# confirmation phrase typed in, and only after the owner approves the "asset-chain-mainnet-deploy" environment.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "What to run"
+        required: true
+        type: choice
+        default: preflight
+        options:
+          - preflight
+          - deploy-manager
+          - deploy-escrow
+      manager_address:
+        description: "Deployed market manager address (optional; preflight then checks the deployed contract)"
+        required: false
+        type: string
+        default: ""
+      escrow_address:
+        description: "Deployed proposal escrow address (optional; preflight then checks it too)"
+        required: false
+        type: string
+        default: ""
+      confirm:
+        description: "For deploys only: type deploy-to-asset-chain-mainnet-42420"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: asset-chain-mainnet-contracts
+  cancel-in-progress: false
+
+env:
+  ASSET_CHAIN_MAINNET_RPC_URL: https://mainnet-rpc.assetchain.org
+  OWNER_WALLET_ADDRESS: "0x6b55baE548C14Ee48295981348bAcb2b2AC3dCCf"
+  ORACLE_RESOLVER_ADDRESS: "0x6b55baE548C14Ee48295981348bAcb2b2AC3dCCf"
+  TREASURY_ADDRESS: "0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77"
+  VALIDATOR_REWARD_POOL_ADDRESS: "0x327c074c13E399186E5B0535Ef57AbCC90fd4CDD"
+  USDT_TOKEN_ADDRESS: "0x26E490d30e73c36800788DC6d6315946C4BbEa24"
+  MAINNET_AUTOMATION_WALLET_ADDRESS: "0xe42295e7ca4ca91740e74fef3d9ae58cfd38e012"
+  VALIDATOR_WALLET_1: "0x3d3724d20d9d5db5a40819869057b37465a0c67d"
+  VALIDATOR_WALLET_2: "0xb94185491c78e7331c5d53e9b0df74970b3c9b8a"
+  VALIDATOR_WALLET_3: "0xb23c61d8506d1cfbc27d56834e6d684b8ee24f01"
+  MAINNET_MARKET_CREATOR_WALLET_ADDRESSES: "0x8b8a6fb521d372c19a5ff913049475f4c8fb9459,0x96adb1c2ea8a816d68d27363a55e88b4c507691a"
+  DEPLOYER_ADDRESS: "0xe8b521742bfa9b8aef7ce031768f17a12928f736"
+
+jobs:
+  preflight:
+    name: Read-only mainnet preflight
+    if: inputs.action == 'preflight'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+      - name: Install dependencies
+        run: npm install
+      - name: Compile contract source
+        run: npm run compile
+      - name: Gas price and wallet balances (RWA)
+        run: |
+          rpc() { curl -s -X POST "$ASSET_CHAIN_MAINNET_RPC_URL" -H 'content-type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":$2}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s).result;console.log(r?BigInt(r).toString():"unknown")})'; }
+          gas=$(rpc eth_gasPrice '[]')
+          echo "Network gas price: $gas wei"
+          if [ "$gas" = "0" ]; then echo "Gas is free: no RWA needed."; else echo "Gas is NOT free: the deployer, bot and validators each need a little RWA."; fi
+          for pair in "deployer:$DEPLOYER_ADDRESS" "bot:$MAINNET_AUTOMATION_WALLET_ADDRESS" "validator 1:$VALIDATOR_WALLET_1" "validator 2:$VALIDATOR_WALLET_2" "validator 3:$VALIDATOR_WALLET_3"; do
+            name="${pair%%:*}"; address="${pair##*:}"
+            wei=$(rpc eth_getBalance "[\"$address\",\"latest\"]")
+            echo "$name $address: $(node -e "console.log(Number(BigInt('$wei'))/1e18)") RWA"
+          done
+      - name: Contract preflight (sends no transactions)
+        env:
+          ASSET_ORACLE_MARKET_MANAGER_ADDRESS: ${{ inputs.manager_address }}
+          ASSET_ORACLE_MAINNET_PAID_SUBMISSION_ESCROW_ADDRESS: ${{ inputs.escrow_address }}
+          SOURCE_COMMIT: ${{ github.sha }}
+        run: npm run preflight:mainnet
+
+  deploy:
+    name: Mainnet ${{ inputs.action }}
+    if: (inputs.action == 'deploy-manager' || inputs.action == 'deploy-escrow') && github.ref == 'refs/heads/main'
+    environment: asset-chain-mainnet-deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - name: Check the confirmation phrase
+        working-directory: .
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM" != "deploy-to-asset-chain-mainnet-42420" ]; then
+            echo "::error::Confirmation phrase missing or wrong. Nothing was sent."
+            exit 1
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+      - name: Install dependencies
+        run: npm install
+      - name: Compile contract source
+        run: npm run compile
+      - name: Run contract tests before deployment
+        run: npm test
+      - name: Deploy
+        env:
+          DEPLOYER_PRIVATE_KEY: ${{ secrets.MAINNET_DEPLOYER_PRIVATE_KEY }}
+          MAINNET_DEPLOY_CONFIRM: ${{ inputs.confirm }}
+          SOURCE_COMMIT: ${{ github.sha }}
+        run: |
+          if [ -z "$DEPLOYER_PRIVATE_KEY" ]; then
+            echo "::error::Missing environment secret MAINNET_DEPLOYER_PRIVATE_KEY. Nothing was sent."
+            exit 1
+          fi
+          # npm runs the predeploy dependency gate (scripts/audit-gate.mjs) automatically before deploy:mainnet.
+          if [ "${{ inputs.action }}" = "deploy-manager" ]; then
+            npm run deploy:mainnet
+          else
+            node scripts/audit-gate.mjs
+            npm run deploy:proposal-escrow:mainnet
+          fi
