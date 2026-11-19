@@ -801,6 +801,8 @@ export async function generateNextMarketCandidate(): Promise<{
       if (isDynamicTemplate(template)) {
         const spot = spotByTemplate.get(template.id);
         if (spot === undefined) {
+          // Name the template, so the log says exactly which market was skipped and why.
+          console.log(`No current value for template ${template.id} (${template.sourceId}); skipped this run.`);
           priceUnavailable++;
           continue;
         }
