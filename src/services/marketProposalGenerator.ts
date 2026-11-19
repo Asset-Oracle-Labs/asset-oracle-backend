@@ -423,6 +423,11 @@ const SAMPLE_MATCH: Pick<FootballMatch, "home" | "away" | "competitionName" | "k
  */
 const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 50, RWA: 30 };
 
+/** Sources listed in MARKET_GENERATION_SKIP_SOURCES ("api-nba, rwapipe"), lower-case. */
+export function skippedSources(value: string | undefined): Set<string> {
+  return new Set((value ?? "").split(",").map((item) => item.trim().toLowerCase()).filter((item) => /^[a-z0-9-]{2,40}$/.test(item)));
+}
+
 /** A typical NBA points line, used only to check a team_average template's wording. */
 const SAMPLE_POINTS_LINE = 224.5;
 
@@ -553,7 +558,11 @@ export async function generateNextMarketCandidate(): Promise<{
   tooLate: number;
   fixturesUnavailable: number;
 }> {
-  const templates = readTemplates();
+  // MARKET_GENERATION_SKIP_SOURCES (e.g. "api-nba") stops new markets from those sources on this network only, so a
+  // free provider plan can serve the other network. Markets already open still collect evidence and settle normally.
+  const skipped = skippedSources(process.env.MARKET_GENERATION_SKIP_SOURCES);
+  const templates = readTemplates().filter((template) => !skipped.has(template.sourceId.trim().toLowerCase()));
+  if (skipped.size > 0) console.log(`Not generating markets from: ${[...skipped].join(", ")} (MARKET_GENERATION_SKIP_SOURCES).`);
   const shortWindow = templates.filter((template) => !template.fixtures && template.closeAfterMinutes < MIN_REVIEWABLE_CLOSE_MINUTES);
   if (shortWindow.length > 0) {
     console.warn(

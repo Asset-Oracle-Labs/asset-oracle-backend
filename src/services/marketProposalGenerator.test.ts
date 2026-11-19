@@ -224,3 +224,9 @@ test("generator fails closed before database rotation when template configuratio
     else process.env.MARKET_GENERATION_TEMPLATES_JSON = originalTemplates;
   }
 });
+
+test("MARKET_GENERATION_SKIP_SOURCES lists sources to leave out on this network", async () => {
+  const { skippedSources } = await import("./marketProposalGenerator.js");
+  assert.deepEqual([...skippedSources(" api-nba, RWAPIPE ,, bad source!")], ["api-nba", "rwapipe"]);
+  assert.equal(skippedSources(undefined).size, 0);
+});
