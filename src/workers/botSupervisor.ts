@@ -5,6 +5,7 @@ import { NETWORK } from "../config/network.js";
 import { botAutomationEnabled, botAutomationStatus } from "./automationSwitch.js";
 import { JobHealth, healthMessage, type JobOutcome } from "./jobHealth.js";
 import { sendTelegramMessage } from "../services/telegramNotifier.js";
+import { recordJobRun } from "../services/ownerHealth.js";
 
 /**
  * Always-on runner for the bot (for Fly.io, Render or any server). It starts each worker as its own process
@@ -19,7 +20,16 @@ function log(message: string): void {
 const health = new JobHealth();
 
 /** Records a run's result and tells the Telegram group when a job keeps failing or works again. Never throws. */
-async function report(job: string, outcome: JobOutcome, threshold?: number): Promise<void> {
+const lastRecorded = new Map<string, { at: number; ok: boolean }>();
+/** Successful runs are written at most every 5 minutes per job (the Telegram listener runs every 10 seconds). */
+const RECORD_SUCCESS_EVERY_MS = 5 * 60_000;
+
+async function report(job: string, outcome: JobOutcome, startedAt: Date, threshold?: number): Promise<void> {
+  const previous = lastRecorded.get(job);
+  if (!outcome.ok || !previous || !previous.ok || Date.now() - previous.at >= RECORD_SUCCESS_EVERY_MS) {
+    lastRecorded.set(job, { at: Date.now(), ok: outcome.ok });
+    await recordJobRun(job, startedAt, outcome.ok, outcome.ok ? undefined : outcome.reason);
+  }
   const event = health.record(job, outcome, threshold);
   if (!event) return;
   log(healthMessage(NETWORK.name, job, event));
@@ -68,7 +78,7 @@ async function loop(job: BotJob): Promise<void> {
   log(`${job.name} will run every ${everyMs / 1000}s.`);
   while (!stopping) {
     const startedAt = Date.now();
-    await report(job.name, await runWorker(job));
+    await report(job.name, await runWorker(job), new Date(startedAt));
     const wait = Math.max(1000, everyMs - (Date.now() - startedAt));
     // Sleep in short steps so a shutdown request is noticed quickly.
     for (let waited = 0; waited < wait && !stopping; waited += 1000) {
@@ -87,7 +97,8 @@ async function timedLoop(job: TimedJob): Promise<void> {
     const slot = `${day} ${minute}`;
     if (times.includes(minute) && slot !== lastSlot) {
       lastSlot = slot;
-      await report(job.name, await runWorker(job), 1);
+      const startedAt = new Date();
+      await report(job.name, await runWorker(job), startedAt, 1);
     }
     for (let waited = 0; waited < 15_000 && !stopping; waited += 1000) {
       await new Promise((resolve) => setTimeout(resolve, 1000));

@@ -28,6 +28,7 @@ import {
   revokeWalletSession,
 } from "../services/walletAuth.js";
 import { verifyPublicationEvidence } from "../services/publicationVerification.js";
+import { getOwnerHealth } from "../services/ownerHealth.js";
 import { createPaidSubmissionQuote } from "../services/paidSubmissionQuote.js";
 import { getPaidSubmissionConfig } from "../services/paidSubmissionConfig.js";
 import { NETWORK, getPaymentConfirmations, getRpcUrl, proposalFeeAtomic } from "../config/network.js";
@@ -177,6 +178,18 @@ marketsRouter.post("/admin/proposals/list/session", async (req, res, next) => {
     if (!isAdminWallet(address) && !isMarketCreatorWallet(address)) return res.status(403).json({ error: "Only the configured owner or market creator wallets can review proposals." });
     const proposals = await listMarketProposals();
     return res.status(200).json({ proposals, count: proposals.length });
+  } catch (error) { return next(error); }
+});
+
+// Owner health page: bot runs, paused data providers, queues, developer API use and the bot wallet's gas.
+marketsRouter.post("/admin/health/session", async (req, res, next) => {
+  try {
+    const parsed = z.object({ address: z.string().refine(isAddress, "Invalid wallet address") }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "A valid owner wallet address is required." });
+    const { address } = parsed.data;
+    if (!await verifyWalletSession(sessionToken(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    if (!isAdminWallet(address)) return res.status(403).json({ error: "Only the owner wallet can see the health page." });
+    return res.status(200).json(await getOwnerHealth());
   } catch (error) { return next(error); }
 });
 
