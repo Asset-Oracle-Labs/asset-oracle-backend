@@ -1,1 +1,34 @@
-{}
+{
+  "@nomicfoundation/hardhat-ignition": {
+    "reason": "Build/deploy tooling only (Hardhat toolchain). Runs on the CI machine during compile, test and deploy; none of it is part of the deployed contract bytecode, which preflight checks against the source. Accepted by the project owner on 19 Nov 2026 for the mainnet deploy; upgrade the Hardhat toolbox before the review date.",
+    "reviewBy": "2026-12-31"
+  },
+  "@nomicfoundation/hardhat-ignition-ethers": {
+    "reason": "Build/deploy tooling only (Hardhat toolchain). Runs on the CI machine during compile, test and deploy; none of it is part of the deployed contract bytecode, which preflight checks against the source. Accepted by the project owner on 19 Nov 2026 for the mainnet deploy; upgrade the Hardhat toolbox before the review date.",
+    "reviewBy": "2026-12-31"
+  },
+  "@nomicfoundation/hardhat-toolbox": {
+    "reason": "Build/deploy tooling only (Hardhat toolchain). Runs on the CI machine during compile, test and deploy; none of it is part of the deployed contract bytecode, which preflight checks against the source. Accepted by the project owner on 19 Nov 2026 for the mainnet deploy; upgrade the Hardhat toolbox before the review date.",
+    "reviewBy": "2026-12-31"
+  },
+  "@nomicfoundation/ignition-core": {
+    "reason": "Build/deploy tooling only (Hardhat toolchain). Runs on the CI machine during compile, test and deploy; none of it is part of the deployed contract bytecode, which preflight checks against the source. Accepted by the project owner on 19 Nov 2026 for the mainnet deploy; upgrade the Hardhat toolbox before the review date.",
+    "reviewBy": "2026-12-31"
+  },
+  "lodash": {
+    "reason": "Build/deploy tooling only (Hardhat toolchain). Runs on the CI machine during compile, test and deploy; none of it is part of the deployed contract bytecode, which preflight checks against the source. Accepted by the project owner on 19 Nov 2026 for the mainnet deploy; upgrade the Hardhat toolbox before the review date.",
+    "reviewBy": "2026-12-31"
+  },
+  "serialize-javascript": {
+    "reason": "Build/deploy tooling only (Hardhat toolchain). Runs on the CI machine during compile, test and deploy; none of it is part of the deployed contract bytecode, which preflight checks against the source. Accepted by the project owner on 19 Nov 2026 for the mainnet deploy; upgrade the Hardhat toolbox before the review date.",
+    "reviewBy": "2026-12-31"
+  },
+  "tmp": {
+    "reason": "Build/deploy tooling only (Hardhat toolchain). Runs on the CI machine during compile, test and deploy; none of it is part of the deployed contract bytecode, which preflight checks against the source. Accepted by the project owner on 19 Nov 2026 for the mainnet deploy; upgrade the Hardhat toolbox before the review date.",
+    "reviewBy": "2026-12-31"
+  },
+  "ws": {
+    "reason": "Build/deploy tooling only (Hardhat toolchain). Runs on the CI machine during compile, test and deploy; none of it is part of the deployed contract bytecode, which preflight checks against the source. Accepted by the project owner on 19 Nov 2026 for the mainnet deploy; upgrade the Hardhat toolbox before the review date.",
+    "reviewBy": "2026-12-31"
+  }
+}
