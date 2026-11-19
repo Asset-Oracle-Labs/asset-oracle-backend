@@ -79,3 +79,16 @@ test("rejects a market with a challenge period other than 3 hours (or the earlie
 test("accepts the 1-hour trial period for markets published during it", () => {
   assert.equal(verifyPublicationEvidence({ ...validEvidence, marketChallengePeriod: 3600 }), null);
 });
+
+test("sports markets get a 4-hour window, everything else 3 hours", async () => {
+  const { challengePeriodSecondsFor } = await import("./publicationVerification.js");
+  assert.equal(challengePeriodSecondsFor("football-data"), 14400);
+  assert.equal(challengePeriodSecondsFor(" API-NBA "), 14400);
+  assert.equal(challengePeriodSecondsFor("coingecko"), 10800);
+  assert.equal(challengePeriodSecondsFor("bls"), 10800);
+  assert.equal(challengePeriodSecondsFor(undefined), 10800);
+});
+
+test("accepts a published sports market with the 4-hour period", () => {
+  assert.equal(verifyPublicationEvidence({ ...validEvidence, marketChallengePeriod: 14400 }), null);
+});

@@ -12,7 +12,7 @@
 
 ## The 3-hour rule
 
-Every market is published with a **3-hour (10800 second) challenge period**. The contract uses this one number for two jobs:
+Every market is published with a **3-hour (10800 second) challenge period**; sports markets (football-data, api-nba) get **4 hours (14400 seconds)**, because a match result is only known about two hours after kickoff. The contract uses this one number for two jobs:
 
 - Validators must reach 2-of-3 consensus within 3 hours after the close time. After that, the unresolved market can be moved to refundable (the lifecycle worker does this automatically).
 - After consensus, participants have 3 hours to dispute before the market can be finalized.

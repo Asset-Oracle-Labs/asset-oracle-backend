@@ -49,6 +49,7 @@ import {
 import { buildChangeExpiryMessage, buildClosedDigest, buildCouldNotDigest, type ClosedItem, type CouldNotItem } from "../services/lifecycleAlerts.js";
 import { approvalItemsFromProposals, listCandidateApprovalItems, sendApprovalAlerts, sendDigestOnce } from "../services/botAlerts.js";
 import { getResolutionRecommendation } from "../services/marketResolutionVerification.js";
+import { SPORTS_CHALLENGE_PERIOD_SECONDS, challengePeriodSecondsFor } from "../services/publicationVerification.js";
 
 const FEE_TOKEN = NETWORK.feeToken.address as Address;
 const STABLECOIN_INDEX = NETWORK.feeToken.stablecoinIndex;
@@ -58,6 +59,8 @@ const WORKER_KEY = NETWORK.workerKey;
 // 3 hours; markets published in the short 1-hour trial (3600) are still accepted when a market is recovered.
 // Keep in sync with publicationVerification.ts and the frontend publisher.
 const CHALLENGE_PERIOD_SECONDS = 10800n;
+/** Sports markets: 4 hours, see SPORTS_CHALLENGE_PERIOD_SECONDS. */
+const SPORTS_CHALLENGE_PERIOD_SECONDS_BIG = BigInt(SPORTS_CHALLENGE_PERIOD_SECONDS);
 const LEGACY_CHALLENGE_PERIOD_SECONDS = 3600n;
 const MAX_MARKETS_PER_RUN = 500;
 const MAX_PAYOUT_BATCHES_PER_RUN = 10;
@@ -382,8 +385,9 @@ async function main(): Promise<void> {
         let recoveredMarketId: bigint | undefined;
         for (const existing of await scanAllMarkets()) {
           if (existing.question === proposal.question && existing.resolutionRules.includes(proposal.id) && existing.marketType === (proposal.origin === "AUTOMATED" ? 1 : 0)) {
-            if (existing.challengePeriod !== CHALLENGE_PERIOD_SECONDS && existing.challengePeriod !== LEGACY_CHALLENGE_PERIOD_SECONDS) {
-              throw new Error(`Recovered market ${existing.id} has challenge period ${existing.challengePeriod}; expected exactly ${CHALLENGE_PERIOD_SECONDS}. Manual reconciliation required.`);
+            if (existing.challengePeriod !== CHALLENGE_PERIOD_SECONDS && existing.challengePeriod !== SPORTS_CHALLENGE_PERIOD_SECONDS_BIG &&
+                existing.challengePeriod !== LEGACY_CHALLENGE_PERIOD_SECONDS) {
+              throw new Error(`Recovered market ${existing.id} has challenge period ${existing.challengePeriod}; expected ${CHALLENGE_PERIOD_SECONDS} or ${SPORTS_CHALLENGE_PERIOD_SECONDS_BIG}. Manual reconciliation required.`);
             }
             recoveredMarketId = BigInt(existing.id);
             break;
@@ -460,7 +464,8 @@ async function main(): Promise<void> {
         chainId: actualChainId,
         managerAddress: manager,
       });
-      const publicationArgs = [STABLECOIN_INDEX, proposal.question, rules, proposal.resolutionRule.sourceId, closeTime, CHALLENGE_PERIOD_SECONDS] as const;
+      const challengePeriod = BigInt(challengePeriodSecondsFor(proposal.resolutionRule.sourceId));
+      const publicationArgs = [STABLECOIN_INDEX, proposal.question, rules, proposal.resolutionRule.sourceId, closeTime, challengePeriod] as const;
       let hash: Hex;
       try {
         hash = proposal.origin === "AUTOMATED"
@@ -503,8 +508,8 @@ async function main(): Promise<void> {
       if (Number(publishedMarket.marketType) !== expectedMarketType) {
         throw new Error(`Published market ${created.args.marketId} has the wrong market type for proposal ${proposal.id}; manual reconciliation required.`);
       }
-      if (publishedMarket.challengePeriod !== CHALLENGE_PERIOD_SECONDS) {
-        throw new Error(`Published market ${created.args.marketId} has challenge period ${publishedMarket.challengePeriod}; expected exactly ${CHALLENGE_PERIOD_SECONDS}. Manual reconciliation required.`);
+      if (publishedMarket.challengePeriod !== challengePeriod) {
+        throw new Error(`Published market ${created.args.marketId} has challenge period ${publishedMarket.challengePeriod}; expected exactly ${challengePeriod}. Manual reconciliation required.`);
       }
       const stored = await recordOnchainPublication({ id: proposal.id, marketId: created.args.marketId.toString(), txHash: hash, managerAddress: manager, chainId: actualChainId });
       if (!stored) throw new Error(`On-chain market ${created.args.marketId} exists but could not be saved to the database. Reconciliation is required.`);
