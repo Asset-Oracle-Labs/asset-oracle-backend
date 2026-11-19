@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { database } from "../config/database.js";
+import { API_PLANS, newExpiry, planOrFree, type ApiPlan, type ApiPlanName } from "./apiPlans.js";
 
-/** Free testnet plan. Nobody is charged until mainnet; paid plans arrive then. */
-export const FREE_PLAN = { name: "free", dailyLimit: 5000, perMinute: 60, maxKeysPerWallet: 5 } as const;
+/** The free plan (every wallet without an active paid plan). */
+export const FREE_PLAN = API_PLANS.free;
 
 export function hashApiKey(key: string): string {
   return createHash("sha256").update(key).digest("hex");
@@ -26,6 +27,21 @@ export async function initializeApiKeyStore(): Promise<void> {
       revoked_at TIMESTAMPTZ
     )`);
   await database.query(`CREATE INDEX IF NOT EXISTS api_keys_wallet_idx ON api_keys (wallet_address)`);
+  // Paid plan purchases: one row per on-chain payment. A transaction can only ever be used once.
+  await database.query(`
+    CREATE TABLE IF NOT EXISTS api_plan_payments (
+      id BIGSERIAL PRIMARY KEY,
+      wallet_address TEXT NOT NULL,
+      plan TEXT NOT NULL,
+      months INTEGER NOT NULL,
+      chain_id INTEGER NOT NULL,
+      tx_hash TEXT NOT NULL UNIQUE,
+      token_address TEXT NOT NULL,
+      amount_atomic TEXT NOT NULL,
+      paid_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      expires_at TIMESTAMPTZ NOT NULL
+    )`);
+  await database.query(`CREATE INDEX IF NOT EXISTS api_plan_payments_wallet_idx ON api_plan_payments (wallet_address, expires_at DESC)`);
   await database.query(`
     CREATE TABLE IF NOT EXISTS api_key_usage (
       key_id BIGINT NOT NULL REFERENCES api_keys(id) ON DELETE CASCADE,
@@ -37,10 +53,57 @@ export async function initializeApiKeyStore(): Promise<void> {
 
 export type ApiKeyRecord = { id: string; prefix: string; label: string; plan: string; createdAt: string; revokedAt: string | null };
 
+/** The wallet's current plan: its latest paid plan that has not ended, otherwise free. */
+export async function getWalletPlan(wallet: string): Promise<{ plan: ApiPlan; expiresAt: string | null }> {
+  const r = await database.query(
+    `SELECT plan, expires_at FROM api_plan_payments WHERE wallet_address=$1 AND expires_at > NOW() ORDER BY expires_at DESC LIMIT 1`,
+    [wallet.toLowerCase()],
+  );
+  const row = r.rows[0];
+  return row ? { plan: planOrFree(row.plan), expiresAt: new Date(row.expires_at).toISOString() } : { plan: FREE_PLAN, expiresAt: null };
+}
+
+/**
+ * Records a verified payment and returns the plan's new end. Done in one transaction with a lock on the wallet, so two
+ * payments sent at once both count. A transaction hash that was already used is refused.
+ */
+export async function recordPlanPayment(input: {
+  wallet: string; plan: ApiPlanName; months: number; chainId: number; txHash: string; tokenAddress: string; amountAtomic: string;
+}): Promise<{ expiresAt: string } | { duplicate: true }> {
+  const owner = input.wallet.toLowerCase();
+  const client = await database.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`api-plan:${owner}`]);
+    const used = await client.query(`SELECT 1 FROM api_plan_payments WHERE tx_hash=$1`, [input.txHash.toLowerCase()]);
+    if (used.rows[0]) { await client.query("ROLLBACK"); return { duplicate: true }; }
+    const current = await client.query(
+      `SELECT plan, expires_at FROM api_plan_payments WHERE wallet_address=$1 AND expires_at > NOW() ORDER BY expires_at DESC LIMIT 1`, [owner]);
+    const now = Date.now();
+    const expiresAt = newExpiry({
+      now, months: input.months, plan: input.plan,
+      current: current.rows[0] ? { plan: planOrFree(current.rows[0].plan).name, expiresAt: new Date(current.rows[0].expires_at).getTime() } : null,
+    });
+    await client.query(
+      `INSERT INTO api_plan_payments (wallet_address, plan, months, chain_id, tx_hash, token_address, amount_atomic, expires_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [owner, input.plan, input.months, input.chainId, input.txHash.toLowerCase(), input.tokenAddress.toLowerCase(), input.amountAtomic, new Date(expiresAt)],
+    );
+    await client.query("COMMIT");
+    return { expiresAt: new Date(expiresAt).toISOString() };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 export async function createApiKey(wallet: string, label: string): Promise<{ key: string; record: ApiKeyRecord } | null> {
   const owner = wallet.toLowerCase();
+  const { plan } = await getWalletPlan(owner);
   const active = await database.query(`SELECT COUNT(*)::int AS n FROM api_keys WHERE wallet_address=$1 AND revoked_at IS NULL`, [owner]);
-  if (active.rows[0].n >= FREE_PLAN.maxKeysPerWallet) return null;
+  if (active.rows[0].n >= plan.maxKeysPerWallet) return null;
   const { key, prefix } = generateApiKey();
   const r = await database.query(
     `INSERT INTO api_keys (key_hash, prefix, wallet_address, label) VALUES ($1,$2,$3,$4)
@@ -73,17 +136,23 @@ export async function revokeApiKey(wallet: string, id: string): Promise<boolean>
   return (r.rowCount ?? 0) === 1;
 }
 
-/** Looks up an active key and counts this request against today's allowance in one step. */
-export async function useApiKey(key: string): Promise<{ ok: true; keyId: string; used: number; limit: number } | { ok: false; reason: "invalid" | "limit" }> {
+/** Looks up an active key and counts this request against its wallet's plan for today, in one step. */
+export async function useApiKey(key: string): Promise<
+  { ok: true; keyId: string; used: number; limit: number; plan: ApiPlan } | { ok: false; reason: "invalid" | "limit"; plan?: ApiPlan }
+> {
   if (!/^ao_[A-Za-z0-9_-]{20,64}$/.test(key)) return { ok: false, reason: "invalid" };
-  const k = await database.query(`SELECT id FROM api_keys WHERE key_hash=$1 AND revoked_at IS NULL`, [hashApiKey(key)]);
+  const k = await database.query(
+    `SELECT k.id, (SELECT p.plan FROM api_plan_payments p WHERE p.wallet_address = k.wallet_address AND p.expires_at > NOW()
+                   ORDER BY p.expires_at DESC LIMIT 1) AS plan
+       FROM api_keys k WHERE k.key_hash=$1 AND k.revoked_at IS NULL`, [hashApiKey(key)]);
   if (!k.rows[0]) return { ok: false, reason: "invalid" };
   const id = k.rows[0].id;
+  const plan = planOrFree(k.rows[0].plan);
   const u = await database.query(
     `INSERT INTO api_key_usage (key_id, day, requests) VALUES ($1, CURRENT_DATE, 1)
      ON CONFLICT (key_id, day) DO UPDATE SET requests = api_key_usage.requests + 1
      RETURNING requests`, [id]);
   const used = Number(u.rows[0].requests);
-  if (used > FREE_PLAN.dailyLimit) return { ok: false, reason: "limit" };
-  return { ok: true, keyId: String(id), used, limit: FREE_PLAN.dailyLimit };
+  if (used > plan.dailyLimit) return { ok: false, reason: "limit", plan };
+  return { ok: true, keyId: String(id), used, limit: plan.dailyLimit, plan };
 }
