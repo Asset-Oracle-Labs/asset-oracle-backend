@@ -3,7 +3,8 @@ import { getAddress, isAddress, verifyMessage } from "viem";
 import { database } from "../config/database.js";
 import { NETWORK, getAllowedOrigins } from "../config/network.js";
 
-const NONCE_TTL_MS = 5 * 60_000;
+/** How long a sign-in request stays valid. 30 minutes, so a multi-approval wallet (MPCVault 2-of-3) has time to collect its approvals. Each request is single-use and tied to one wallet. */
+const NONCE_TTL_MS = 30 * 60_000;
 /** A session that is not used for this long expires. */
 const SESSION_IDLE_DAYS = 7;
 /** A session can never live longer than this, however often it is used. */
