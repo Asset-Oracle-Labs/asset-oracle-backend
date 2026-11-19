@@ -13,7 +13,7 @@ import {
 } from "../services/marketResolutionVerification.js";
 import { buildVoteDigest, voteByMs, type VoteItem } from "../services/botDigests.js";
 import { buildManualCheckDigest } from "../services/evidenceAlerts.js";
-import { VALIDATOR_WINDOW_MS, isResolutionStillUseful, shouldAskForManualCheck } from "./resolutionPolicy.js";
+import { validatorWindowMs, isResolutionStillUseful, shouldAskForManualCheck } from "./resolutionPolicy.js";
 import { sendDigestOnce } from "../services/botAlerts.js";
 
 // Testnet keeps its historical lock number; mainnet gets its own so the two never block each other on a shared database.
@@ -142,7 +142,7 @@ async function main(): Promise<void> {
           observedValue: recommendation.observedValue,
           targetValue: market.resolutionRule.targetValue,
           comparison: market.resolutionRule.comparison,
-          voteByMs: voteByMs(Date.parse(market.closesAt), VALIDATOR_WINDOW_MS),
+          voteByMs: voteByMs(Date.parse(market.closesAt), validatorWindowMs(market.resolutionRule.sourceId)),
         });
       } catch (error) {
         if (error instanceof ProviderRateLimitError) {

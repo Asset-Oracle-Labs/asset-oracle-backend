@@ -5,7 +5,7 @@ import { isResolutionStillUseful, shouldAskForManualCheck, VALIDATOR_WINDOW_MS }
 test("old markets are dropped one day after their vote deadline", () => {
   const closes = Date.parse("2026-11-10T12:00:00Z");
   assert.equal(isResolutionStillUseful(closes, closes + VALIDATOR_WINDOW_MS + 3_600_000), true);
-  assert.equal(isResolutionStillUseful(closes, closes + VALIDATOR_WINDOW_MS + 25 * 3_600_000), false);
+  assert.equal(isResolutionStillUseful(closes, closes + VALIDATOR_WINDOW_MS + 26 * 3_600_000), false);
   assert.equal(isResolutionStillUseful(Number.NaN), false);
 });
 
@@ -14,4 +14,11 @@ test("validators are asked to check by hand only after the delay", () => {
   assert.equal(shouldAskForManualCheck(resolves, resolves + 10 * 60_000, {}), false);
   assert.equal(shouldAskForManualCheck(resolves, resolves + 31 * 60_000, {}), true);
   assert.equal(shouldAskForManualCheck(resolves, resolves + 10 * 60_000, { MARKET_RESOLUTION_MANUAL_ALERT_MINUTES: "5" }), true);
+});
+
+test("sports markets give validators 4 hours after close", async () => {
+  const { validatorWindowMs } = await import("./resolutionPolicy.js");
+  assert.equal(validatorWindowMs("api-nba"), 4 * 3_600_000);
+  assert.equal(validatorWindowMs("football-data"), 4 * 3_600_000);
+  assert.equal(validatorWindowMs("coingecko"), 3 * 3_600_000);
 });
