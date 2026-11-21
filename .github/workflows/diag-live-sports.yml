@@ -1,0 +1,26 @@
+name: Diagnostic - live sports markets (read only)
+on:
+  push:
+    branches: [diag-live-sports]
+permissions:
+  contents: read
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read public markets (testnet and mainnet)
+        run: |
+          for api in https://asset-oracle-testnet-backend.onrender.com https://api.assetoracleapp.xyz; do
+            echo "=== $api"
+            curl -sS --max-time 120 "$api/api/markets/public" -o m.json || { echo "fetch failed"; continue; }
+            python3 - <<'PY'
+          import json
+          d = json.load(open("m.json"))
+          ms = d.get("markets", [])
+          print("total", len(ms))
+          for m in ms:
+              r = m.get("resolutionRule") or {}
+              if m.get("category") != "Sports": continue
+              print("|".join(str(x) for x in [m.get("onchainMarketId"), m.get("onchainLifecycleStatus"), m.get("sport"), r.get("sourceId"), r.get("metric"), r.get("comparison"), r.get("targetValue"), m.get("closesAt"), r.get("observationTime"), m.get("resolvesAt"), m.get("origin"), m.get("question")]))
+          PY
+          done
