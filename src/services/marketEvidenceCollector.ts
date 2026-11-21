@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { getMarketProposal } from "./marketStore.js";
 import { extractMetricValue, filterGdeltArticlesByRequiredTerms } from "./marketEvidenceMetrics.js";
 import { selectProvidersForMarket } from "./marketProviderRouter.js";
-import { saveMarketEvidence, type StoredMarketEvidence } from "./marketEvidenceStore.js";
+import { saveMarketEvidence, type MarketEvidenceInput, type StoredMarketEvidence } from "./marketEvidenceStore.js";
+import type { MarketProposalInput } from "./marketValidation.js";
 import {
   apiFootballFixtures, coingeckoHistoricalPrice, dexscreenerSearch,
   defiLlamaProtocolTvl, fredObservations, openMeteoHistorical,
@@ -33,6 +34,9 @@ type QueryParams = {
 /** DeFiLlama refreshes TVL about hourly; a latest-only reading must be taken within this time of the observation. */
 export const DEFILLAMA_LATEST_MAX_DELAY_MS = 90 * 60_000;
 
+/** What one provider reading produced for a resolution rule, before it is stored anywhere. */
+export type RuleEvidence = Omit<MarketEvidenceInput, "proposalId" | "verificationStatus">;
+
 export async function collectMarketEvidence(proposalId: string): Promise<{
   evidence: StoredMarketEvidence;
   inserted: boolean;
@@ -40,9 +44,22 @@ export async function collectMarketEvidence(proposalId: string): Promise<{
   const proposal = await getMarketProposal(proposalId);
   if (!proposal) throw new Error("Market proposal not found.");
   if (proposal.status !== "APPROVED") throw new Error("Evidence can only be collected for an approved market proposal.");
-  const rule = proposal.resolutionRule as typeof proposal.resolutionRule & { query?: QueryParams };
+  const reading = await fetchRuleEvidence({ category: proposal.category, rule: proposal.resolutionRule });
+  return saveMarketEvidence({ proposalId: proposal.id, ...reading, verificationStatus: "UNREVIEWED" });
+}
+
+/**
+ * Reads the provider named in a resolution rule at its observation time and returns the evidence, without storing it.
+ * Markets store it as market evidence; Asset Oracle Verify stores it on the partner's request. Both get the same
+ * provider rules (allowed provider for the category, freshness checks, "no result yet" refusals).
+ */
+export async function fetchRuleEvidence(input: {
+  category: MarketProposalInput["category"];
+  rule: MarketProposalInput["resolutionRule"];
+}): Promise<RuleEvidence> {
+  const rule = input.rule as MarketProposalInput["resolutionRule"] & { query?: QueryParams };
   const provider = rule.sourceId.trim().toLowerCase();
-  const [selected] = selectProvidersForMarket({ category: proposal.category, sourceId: provider });
+  const [selected] = selectProvidersForMarket({ category: input.category, sourceId: provider });
   const query = rule.query ?? {};
   const observationTime = Date.parse(rule.observationTime);
   if (!Number.isFinite(observationTime) || observationTime > Date.now()) {
@@ -243,8 +260,7 @@ export async function collectMarketEvidence(proposalId: string): Promise<{
         responseHash: result.contentHash,
       })).digest("hex")
     : result.contentHash;
-  const saved = await saveMarketEvidence({
-    proposalId: proposal.id,
+  return {
     provider: selected,
     sourceUrl: result.sourceUrl,
     retrievedAt: result.retrievedAt,
@@ -252,7 +268,5 @@ export async function collectMarketEvidence(proposalId: string): Promise<{
     rawData: result.data,
     metric: rule.metric,
     normalizedValue,
-    verificationStatus: "UNREVIEWED",
-  });
-  return saved;
+  };
 }
