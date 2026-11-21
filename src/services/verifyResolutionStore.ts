@@ -2,7 +2,11 @@ import { database } from "../config/database.js";
 import { VERIFY_COLUMNS } from "./verifyStore.js";
 import { queueCallback } from "./verifyCallbackQueue.js";
 import type { VerifyDisputeRow, VerifyRequestRow, VerifyVoteRow } from "./verifyRequests.js";
-import { canDispute, tallyVotes, voteEvidenceHash, type VerifyEvidence, type VerifyOutcome, type VoteRecord } from "./verifyResolution.js";
+import { HUMAN_VALIDATOR_ADDRESSES } from "../config/assetOracle.js";
+import {
+  VOTING_DEADLINE_MS, canDispute, invalidDecision, tallyVotes, voteDeadlocked, voteEvidenceHash,
+  type VerifyEvidence, type VerifyOutcome, type VoteRecord,
+} from "./verifyResolution.js";
 
 /**
  * Asset Oracle Verify: storage for the resolution phase (evidence, validator votes, disputes, finalization).
@@ -144,21 +148,25 @@ export async function recordValidatorVote(input: { requestId: string; validator:
       [row.id, round, validator, input.outcome, voteEvidenceHash(vote, recommended), input.sourceUrl]);
     const roundVotes = await client.query(
       `SELECT validator_address, outcome, source_url FROM verify_votes WHERE request_id=$1 AND round=$2 ORDER BY recorded_at`, [row.id, round]);
-    const decision = tallyVotes(
-      roundVotes.rows.map((v: { validator_address: string; outcome: VerifyOutcome; source_url: string | null }) => ({
-        validator: v.validator_address, outcome: v.outcome, sourceUrl: v.source_url ?? "",
-      })),
-      recommended,
-    );
+    const cast: VoteRecord[] = roundVotes.rows.map((v: { validator_address: string; outcome: VerifyOutcome; source_url: string | null }) => ({
+      validator: v.validator_address, outcome: v.outcome, sourceUrl: v.source_url ?? "",
+    }));
+    // Two matching votes decide. If no outcome can reach two any more (all three validators disagree), waiting cannot
+    // help, so the round ends at once as INVALID.
+    const agreed = tallyVotes(cast, recommended);
+    const split = !agreed && voteDeadlocked(cast, HUMAN_VALIDATOR_ADDRESSES.length);
+    const decision = agreed ?? (split ? invalidDecision(row.id, cast, "split") : null);
     let updated = row;
     if (decision) {
       if (round === "dispute") {
         await client.query(`UPDATE verify_disputes SET decided_at=NOW(), decision=$2 WHERE request_id=$1`, [row.id, decision.outcome]);
       }
-      const reason = round === "dispute"
-        ? (decision.outcome === row.outcome ? "Dispute decided: the result was upheld. A new challenge window has started."
-          : "Dispute decided: the result was changed. A new challenge window has started.")
-        : null;
+      const reason = split
+        ? `Validators all voted differently, so the result is INVALID.${round === "dispute" ? " A new challenge window has started." : ""}`
+        : round === "dispute"
+          ? (decision.outcome === row.outcome ? "Dispute decided: the result was upheld. A new challenge window has started."
+            : "Dispute decided: the result was changed. A new challenge window has started.")
+          : null;
       const u = await client.query(
         `UPDATE verify_requests SET status='PROPOSED', outcome=$2, evidence_hash=$3, proposed_at=NOW(), status_reason=$4, updated_at=NOW()
          WHERE id=$1 RETURNING ${VERIFY_COLUMNS}`, [row.id, decision.outcome, decision.evidenceHash, reason]);
@@ -211,4 +219,52 @@ export async function fileDispute(input: { wallet: string; requestId: string; re
   } finally {
     client.release();
   }
+}
+
+/**
+ * First-round deadline: questions still in VOTING 48 hours after voting opened are proposed as INVALID (the partner
+ * can still dispute within the challenge window). One transaction per question. Returns the IDs proposed.
+ */
+export async function proposeOverdueVotes(limit: number): Promise<string[]> {
+  const proposed: string[] = [];
+  for (let i = 0; i < limit; i++) {
+    const client = await database.connect();
+    try {
+      await client.query("BEGIN");
+      const locked = await client.query(
+        `SELECT id FROM verify_requests WHERE status='VOTING' AND voting_started_at <= NOW() - make_interval(secs => $1)
+         ORDER BY voting_started_at LIMIT 1 FOR UPDATE SKIP LOCKED`, [VOTING_DEADLINE_MS / 1000]);
+      const id = (locked.rows[0] as { id: string } | undefined)?.id;
+      if (!id) {
+        await client.query("ROLLBACK");
+        break;
+      }
+      const votes = await client.query(
+        `SELECT validator_address, outcome, source_url FROM verify_votes WHERE request_id=$1 AND round='resolution'`, [id]);
+      const decision = invalidDecision(id, votes.rows.map((v: { validator_address: string; outcome: VerifyOutcome; source_url: string | null }) => ({
+        validator: v.validator_address, outcome: v.outcome, sourceUrl: v.source_url ?? "",
+      })), "deadline");
+      await client.query(
+        `UPDATE verify_requests SET status='PROPOSED', outcome='INVALID', evidence_hash=$2, proposed_at=NOW(), updated_at=NOW(),
+           status_reason='No two validators agreed within 48 hours, so the result is proposed as INVALID.'
+         WHERE id=$1 AND status='VOTING'`, [id, decision.evidenceHash]);
+      await queueCallback(client, id, "result.proposed");
+      await client.query("COMMIT");
+      proposed.push(id);
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  return proposed;
+}
+
+/** Questions waiting for first-round votes, for reminders. */
+export async function listVotingRequests(limit: number): Promise<{ id: string; question: string; voting_started_at: Date | string }[]> {
+  const r = await database.query(
+    `SELECT id, question, voting_started_at FROM verify_requests WHERE status='VOTING' AND voting_started_at IS NOT NULL
+     ORDER BY voting_started_at LIMIT $1`, [limit]);
+  return r.rows as { id: string; question: string; voting_started_at: Date | string }[];
 }

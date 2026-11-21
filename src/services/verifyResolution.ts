@@ -119,6 +119,51 @@ export function tallyVotes(votes: readonly VoteRecord[], recommended: { outcome:
   return null;
 }
 
+/** First-round deadline: no 2 matching votes this long after voting opened → the result is proposed as INVALID. */
+export const VOTING_DEADLINE_MS = 48 * 3_600_000;
+/** Telegram reminders to validators while a question waits for votes. */
+export const VOTING_REMINDERS_MS = [24 * 3_600_000, 40 * 3_600_000] as const;
+
+/**
+ * True when no outcome can reach VOTES_TO_DECIDE any more, even if every validator who has not voted yet agrees with
+ * it (3 validators: YES, NO and INVALID all cast). Waiting cannot help, so the round ends as INVALID at once.
+ */
+export function voteDeadlocked(votes: readonly VoteRecord[], validatorCount: number): boolean {
+  const byValidator = new Map<string, VerifyOutcome>();
+  for (const vote of votes) if (!byValidator.has(vote.validator.toLowerCase())) byValidator.set(vote.validator.toLowerCase(), vote.outcome);
+  const remaining = Math.max(0, validatorCount - byValidator.size);
+  return VERIFY_OUTCOMES.every((outcome) => [...byValidator.values()].filter((cast) => cast === outcome).length + remaining < VOTES_TO_DECIDE);
+}
+
+/**
+ * An INVALID decision when validators could not agree (`split`) or did not agree in time (`deadline`). Its evidence
+ * hash commits to every vote cast, so the record shows exactly why the question was not answered.
+ */
+export function invalidDecision(requestId: string, votes: readonly VoteRecord[], reason: "split" | "deadline"): Decision {
+  return {
+    outcome: "INVALID",
+    deciders: [],
+    evidenceHash: keccak256(toBytes(JSON.stringify({
+      format: "asset-oracle-verify-invalid-v1",
+      requestId,
+      reason,
+      votes: votes.map((vote) => ({ validator: vote.validator.toLowerCase(), outcome: vote.outcome, sourceUrl: vote.sourceUrl.trim() }))
+        .sort((a, b) => a.validator.localeCompare(b.validator)),
+    }))),
+  };
+}
+
+/** True once the first-round voting deadline has passed. */
+export function votingDeadlinePassed(votingStartedAt: Date | string, now: number = Date.now()): boolean {
+  return now >= new Date(votingStartedAt).getTime() + VOTING_DEADLINE_MS;
+}
+
+/** How many reminders are due by now (0, 1 or 2). Each is sent once, keyed by its number. */
+export function remindersDue(votingStartedAt: Date | string, now: number = Date.now()): number {
+  const waited = now - new Date(votingStartedAt).getTime();
+  return VOTING_REMINDERS_MS.filter((after) => waited >= after).length;
+}
+
 /**
  * The evidence hash stored with one vote: the recommendation's when the vote agrees with it, otherwise a hash of
  * the validator's own source, so every vote records what it was based on.
