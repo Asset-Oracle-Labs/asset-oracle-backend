@@ -422,7 +422,7 @@ async function main(): Promise<void> {
         let recoveredMarketId: bigint | undefined;
         for (const existing of await scanAllMarkets()) {
           if (existing.question === proposal.question && existing.resolutionRules.includes(proposal.id) && existing.marketType === (proposal.origin === "AUTOMATED" ? 1 : 0)) {
-            if (!isAcceptedChallengePeriod(Number(existing.challengePeriod), existing.closeTime)) {
+            if (!isAcceptedChallengePeriod(Number(existing.challengePeriod), closeTime)) {
               throw new Error(`Recovered market ${existing.id} has challenge period ${existing.challengePeriod}; expected ${CHALLENGE_PERIOD_SECONDS} or ${SPORTS_CHALLENGE_PERIOD_SECONDS_BIG}. Manual reconciliation required.`);
             }
             recoveredMarketId = BigInt(existing.id);
