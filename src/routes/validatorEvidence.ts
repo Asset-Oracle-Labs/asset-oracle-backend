@@ -19,7 +19,30 @@ const managerAbi = [{
   type: "function", name: "hasVoted", stateMutability: "view",
   inputs: [{ name: "marketId", type: "uint256" }, { name: "validator", type: "address" }],
   outputs: [{ name: "", type: "bool" }],
+}, {
+  type: "function", name: "isValidator", stateMutability: "view",
+  inputs: [{ name: "account", type: "address" }], outputs: [{ name: "", type: "bool" }],
+}, {
+  type: "function", name: "verify", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "address" }],
+}, {
+  type: "function", name: "verifyQuestionId", stateMutability: "view",
+  inputs: [{ name: "marketId", type: "uint256" }], outputs: [{ name: "", type: "uint256" }],
 }] as const;
+/** Markets V5: validators vote on Asset Oracle Verify, which this route then checks instead of the market contract. */
+const verifyVoteAbi = [{ type: "function", name: "vote", stateMutability: "nonpayable", inputs: [{ name: "questionId", type: "uint256" }, { name: "outcome", type: "uint8" }, { name: "evidenceHash", type: "bytes32" }], outputs: [] }] as const;
+const verifyAbi = [{
+  type: "function", name: "hasVoted", stateMutability: "view",
+  inputs: [{ name: "questionId", type: "uint256" }, { name: "disputeRound", type: "bool" }, { name: "account", type: "address" }],
+  outputs: [{ name: "", type: "bool" }],
+}] as const;
+
+/** The Verify contract behind a version 5 manager, or null for older managers (no verify()). Read once. */
+let verifyAddressCache: Promise<`0x${string}` | null> | null = null;
+function verifyAddressOf(manager: `0x${string}`): Promise<`0x${string}` | null> {
+  verifyAddressCache ??= client.readContract({ address: manager, abi: managerAbi, functionName: "verify" })
+    .then((value) => getAddress(value), () => null);
+  return verifyAddressCache;
+}
 const client = createPublicClient({ transport: http(rpcUrl) });
 
 async function isConfiguredNetworkRpc(): Promise<boolean> {
@@ -68,8 +91,13 @@ router.post("/", async (req, res, next) => {
     if (!await verifyWalletSession(sessionToken(req), input.address)) {
       return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
     }
-    if (!getHumanValidatorNumber(input.address)) return res.status(403).json({ error: "Only configured validators can record vote evidence." });
     if (!managerAddress) return res.status(503).json({ error: `${NETWORK.label} market manager is not configured until deployment verification is complete.` });
+    const verifyAddress = await verifyAddressOf(managerAddress);
+    // Version 5: Verify's validators (read on-chain through the manager); older managers: the configured list.
+    const validator = verifyAddress
+      ? await client.readContract({ address: managerAddress, abi: managerAbi, functionName: "isValidator", args: [getAddress(input.address)] })
+      : Boolean(getHumanValidatorNumber(input.address));
+    if (!validator) return res.status(403).json({ error: "Only configured validators can record vote evidence." });
     if (getAddress(input.managerAddress) !== managerAddress) return res.status(400).json({ error: "Unsupported market manager." });
     if (!await isConfiguredNetworkRpc()) {
       return res.status(503).json({ error: `Validator evidence verification RPC is not ${NETWORK.label} (chain ID ${NETWORK.chainId}).` });
@@ -78,14 +106,29 @@ router.post("/", async (req, res, next) => {
     const receipt = await client.getTransactionReceipt({ hash: input.transactionHash as `0x${string}` });
     if (receipt.status !== "success") return res.status(400).json({ error: "The vote transaction did not succeed." });
     const transaction = await client.getTransaction({ hash: input.transactionHash as `0x${string}` });
-    if (!transaction.to || getAddress(transaction.to) !== managerAddress || getAddress(transaction.from) !== getAddress(input.address)) {
+    const voteTarget = verifyAddress ?? managerAddress;
+    if (!transaction.to || getAddress(transaction.to) !== voteTarget || getAddress(transaction.from) !== getAddress(input.address)) {
       return res.status(400).json({ error: "The transaction does not match this validator and market manager." });
     }
-    let decoded;
-    try { decoded = decodeFunctionData({ abi: voteAbi, data: transaction.input }); }
-    catch { return res.status(400).json({ error: "The transaction is not a recognized validation vote." }); }
-    if (decoded.functionName !== "resolveMarket" || decoded.args[0].toString() !== input.marketId || Number(decoded.args[1]) !== input.outcome) {
-      return res.status(400).json({ error: "The transaction market and outcome do not match the submitted source record." });
+    let votedEvidenceHash: `0x${string}`;
+    if (verifyAddress) {
+      // Version 5: a vote on Verify for this market's question.
+      const questionId = await client.readContract({ address: managerAddress, abi: managerAbi, functionName: "verifyQuestionId", args: [BigInt(input.marketId)] });
+      let decodedVote;
+      try { decodedVote = decodeFunctionData({ abi: verifyVoteAbi, data: transaction.input }); }
+      catch { return res.status(400).json({ error: "The transaction is not a recognized validation vote." }); }
+      if (questionId === 0n || decodedVote.args[0] !== questionId || Number(decodedVote.args[1]) !== input.outcome) {
+        return res.status(400).json({ error: "The transaction market and outcome do not match the submitted source record." });
+      }
+      votedEvidenceHash = decodedVote.args[2];
+    } else {
+      let decoded;
+      try { decoded = decodeFunctionData({ abi: voteAbi, data: transaction.input }); }
+      catch { return res.status(400).json({ error: "The transaction is not a recognized validation vote." }); }
+      if (decoded.functionName !== "resolveMarket" || decoded.args[0].toString() !== input.marketId || Number(decoded.args[1]) !== input.outcome) {
+        return res.status(400).json({ error: "The transaction market and outcome do not match the submitted source record." });
+      }
+      votedEvidenceHash = decoded.args[2];
     }
     // The market's prepared evidence (if any): its fingerprint is accepted with its own link.
     const prepared = await database.query<{ source_url: string; evidence_hash: string }>(`
@@ -95,13 +138,18 @@ router.post("/", async (req, res, next) => {
       LIMIT 1
     `, [input.marketId, managerAddress]);
     const preparedEvidence = prepared.rows[0] ? { sourceUrl: prepared.rows[0].source_url, evidenceHash: prepared.rows[0].evidence_hash } : null;
-    if (!evidenceHashAccepted(decoded.args[2], input.sourceUrl, preparedEvidence)) {
+    if (!evidenceHashAccepted(votedEvidenceHash, input.sourceUrl, preparedEvidence)) {
       return res.status(400).json({ error: "The on-chain evidence hash does not commit to the submitted source URL." });
     }
-    const hasVoted = await client.readContract({
-      address: managerAddress, abi: managerAbi, functionName: "hasVoted",
-      args: [BigInt(input.marketId), getAddress(input.address)],
-    });
+    const hasVoted = verifyAddress
+      ? await client.readContract({
+        address: verifyAddress, abi: verifyAbi, functionName: "hasVoted",
+        args: [await client.readContract({ address: managerAddress, abi: managerAbi, functionName: "verifyQuestionId", args: [BigInt(input.marketId)] }), false, getAddress(input.address)],
+      })
+      : await client.readContract({
+        address: managerAddress, abi: managerAbi, functionName: "hasVoted",
+        args: [BigInt(input.marketId), getAddress(input.address)],
+      });
     if (!hasVoted) return res.status(409).json({ error: "No confirmed on-chain vote was found for this validator and market." });
 
     const link = await recordValidatorSourceLink({
