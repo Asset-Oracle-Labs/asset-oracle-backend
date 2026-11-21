@@ -18,6 +18,15 @@ const config: HardhatUserConfig = {
       "contracts/AssetOracleMarketManagerV4.sol": {
         version: "0.8.28",
         settings: { optimizer: { enabled: true, runs: 1 }, viaIR: true }
+      },
+      // Version 5 and Verify (the new mainnet pair), sized the same way.
+      "contracts/AssetOracleMarketManagerV5.sol": {
+        version: "0.8.28",
+        settings: { optimizer: { enabled: true, runs: 1 }, viaIR: true }
+      },
+      "contracts/AssetOracleVerify.sol": {
+        version: "0.8.28",
+        settings: { optimizer: { enabled: true, runs: 1 }, viaIR: true }
       }
     }
   },
