@@ -27,8 +27,9 @@ import { deployVerifyAndV5 } from "./deployVerifyV5Lib";
  * - On the Enugu testnet (42421): a separate trial copy with test USDC. The live testnet app (version 3) is not
  *   touched; point a trial setup at the printed addresses.
  *
- * VERIFY_VALIDATOR_WALLETS: the five validators' public addresses, comma-separated. On mainnet the first three must
- * be the current validators (mainnet-config.ts); the other two are new wallets their holders created themselves.
+ * VERIFY_VALIDATOR_WALLETS: the five validators' public addresses, comma-separated. All five are NEW wallets that
+ * their holders created themselves for Verify (the owner's validator seat included). None may be the owner, deployer,
+ * bot, treasury or reward pool, a former market creator, or (on mainnet) one of the Markets V4 validator wallets.
  */
 const ENUGU_CHAIN_ID = 42421n;
 const ENUGU = {
@@ -78,13 +79,10 @@ async function main() {
     .map((value) => ethers.getAddress(value));
   if (validators.length !== 5) throw new Error(`Refusing deployment: VERIFY_VALIDATOR_WALLETS must hold exactly 5 addresses (got ${validators.length}).`);
   if (new Set(validators.map((address) => address.toLowerCase())).size !== 5) throw new Error("Refusing deployment: the 5 validators must be different wallets.");
-  if (mainnet && MAINNET_VALIDATORS.some((address, index) => !same(address, validators[index]))) {
-    throw new Error(`Refusing deployment: the first three validators must be the current mainnet validators, in order: ${MAINNET_VALIDATORS.join(", ")}.`);
-  }
-  const reserved = [owner, deployer.address, bot, treasury, validatorPool, ...(mainnet ? MAINNET_MARKET_CREATORS : [])];
+  const reserved = [owner, deployer.address, bot, treasury, validatorPool, ...(mainnet ? [...MAINNET_MARKET_CREATORS, ...MAINNET_VALIDATORS] : [])];
   for (const validator of validators) {
     if (validator === ethers.ZeroAddress || reserved.some((other) => same(other, validator))) {
-      throw new Error(`Refusing deployment: validator ${validator} is also the owner, deployer, bot, treasury, reward pool or a former market-creator wallet. Each validator needs its own new wallet.`);
+      throw new Error(`Refusing deployment: validator ${validator} is also the owner, deployer, bot, treasury, reward pool, a former market creator or a Markets V4 validator wallet. Each Verify validator needs its own new wallet.`);
     }
   }
   if (same(bot, owner) || same(bot, deployer.address)) throw new Error("Refusing deployment: the bot wallet must be its own wallet.");

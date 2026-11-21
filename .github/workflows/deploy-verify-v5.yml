@@ -17,7 +17,7 @@ on:
           - enugu-trial
           - mainnet
       validators:
-        description: "The 5 Verify validators' public addresses, comma-separated (mainnet: the 3 current validators first, in order)"
+        description: "The 5 Verify validators' public addresses, comma-separated. All 5 must be new wallets the holders created themselves."
         required: true
         type: string
       confirm:

@@ -151,7 +151,7 @@ export async function recordValidatorVote(input: { requestId: string; validator:
     const cast: VoteRecord[] = roundVotes.rows.map((v: { validator_address: string; outcome: VerifyOutcome; source_url: string | null }) => ({
       validator: v.validator_address, outcome: v.outcome, sourceUrl: v.source_url ?? "",
     }));
-    // A majority decides (2 of 3, 3 of 5). If no outcome can reach a majority any more, waiting cannot
+    // Three of the five validators decide. If no outcome can reach three any more, waiting cannot
     // help, so the round ends at once as INVALID.
     const validatorCount = verifyValidators().length;
     const needed = verifyVotesToDecide(validatorCount);
@@ -164,7 +164,7 @@ export async function recordValidatorVote(input: { requestId: string; validator:
         await client.query(`UPDATE verify_disputes SET decided_at=NOW(), decision=$2 WHERE request_id=$1`, [row.id, decision.outcome]);
       }
       const reason = split
-        ? `Validators all voted differently, so the result is INVALID.${round === "dispute" ? " A new challenge window has started." : ""}`
+        ? `Validators split so that no answer can reach 3 of 5 votes, so the result is INVALID.${round === "dispute" ? " A new challenge window has started." : ""}`
         : round === "dispute"
           ? (decision.outcome === row.outcome ? "Dispute decided: the result was upheld. A new challenge window has started."
             : "Dispute decided: the result was changed. A new challenge window has started.")
@@ -248,7 +248,7 @@ export async function proposeOverdueVotes(limit: number): Promise<string[]> {
       })), "deadline");
       await client.query(
         `UPDATE verify_requests SET status='PROPOSED', outcome='INVALID', evidence_hash=$2, proposed_at=NOW(), updated_at=NOW(),
-           status_reason='Validators did not reach a majority within 48 hours, so the result is proposed as INVALID.'
+           status_reason='Three validators did not agree within 48 hours, so the result is proposed as INVALID.'
          WHERE id=$1 AND status='VOTING'`, [id, decision.evidenceHash]);
       await queueCallback(client, id, "result.proposed");
       await client.query("COMMIT");

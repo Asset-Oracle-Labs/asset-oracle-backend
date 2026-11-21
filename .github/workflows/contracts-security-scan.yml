@@ -1,0 +1,73 @@
+name: Contract Security Scan (free tools)
+
+# Free automated security scanners for the contracts going to audit: Asset Oracle Verify and Markets V5.
+# Runs Slither (Trail of Bits) and Aderyn (Cyfrin). Report only for now: findings are written to the job summary
+# and kept as a downloadable report, and do not block merging. Real problems get fixed before the paid audit;
+# accepted false positives are written down for the auditor.
+
+on:
+  pull_request:
+    paths:
+      - "contracts/contracts/**"
+      - ".github/workflows/contracts-security-scan.yml"
+  push:
+    branches: [main]
+    paths:
+      - "contracts/contracts/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: npm run compile
+
+      - name: Install Slither
+        run: python3 -m pip install --user --break-system-packages "slither-analyzer==0.11.3"
+
+      - name: Slither (Verify and Markets V5)
+        run: |
+          mkdir -p ../security-reports
+          ~/.local/bin/slither . \
+            --hardhat-ignore-compile \
+            --filter-paths "node_modules|AssetOracleMarketManager\.sol|AssetOracleMarketManagerV4\.sol|ProposalFeeEscrow\.sol|ManualProposalFeeEscrow\.sol|MockStablecoin\.sol" \
+            --exclude-informational \
+            --checklist --markdown-root "https://github.com/${{ github.repository }}/blob/${{ github.sha }}/" \
+            --fail-none > ../security-reports/slither.md 2> ../security-reports/slither.log || true
+          tail -n 20 ../security-reports/slither.log
+          {
+            echo "## Slither: Asset Oracle Verify and Markets V5"
+            if [ -s ../security-reports/slither.md ]; then cat ../security-reports/slither.md; else echo "No findings above informational (or Slither did not run; see slither.log in the report)."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Aderyn (Verify and Markets V5)
+        continue-on-error: true
+        run: |
+          npm install --no-save --no-audit --no-fund @cyfrin/aderyn
+          npx aderyn . --src contracts \
+            --path-includes AssetOracleVerify.sol,AssetOracleMarketManagerV5.sol \
+            --output ../security-reports/aderyn.md
+          {
+            echo "## Aderyn: Asset Oracle Verify and Markets V5"
+            cat ../security-reports/aderyn.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: contract-security-reports
+          path: security-reports
+          retention-days: 30
