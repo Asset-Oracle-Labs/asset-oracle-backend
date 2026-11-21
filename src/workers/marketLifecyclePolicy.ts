@@ -78,3 +78,43 @@ export function isProposalExpiredForNewPublication(closesAt: string | Date, now 
   const closeTime = Date.parse(String(closesAt));
   return !Number.isFinite(closeTime) || closeTime <= now;
 }
+
+// ------------------------------------------------------------------ Markets V5 + Asset Oracle Verify
+
+/** Verify question status values (AssetOracleVerify.Status). */
+export const VERIFY_STATUS = { NONE: 0, VOTING: 1, PROPOSED: 2, DISPUTED: 3, FINAL: 4 } as const;
+export const VERIFY_VOTING_PERIOD_SECONDS = 48n * 3600n;
+export const VERIFY_DISPUTE_TIMEOUT_SECONDS = 7n * 24n * 3600n;
+export const V5_RESOLUTION_SAFETY_TIMEOUT_SECONDS = 30n * 24n * 3600n;
+
+export type VerifyQuestionTiming = {
+  status: number;
+  askedAt: bigint;
+  proposedAt: bigint;
+  disputeFiledAt: bigint;
+  challengePeriod: bigint;
+};
+
+/** Verify's result is final, or ready to be made final by finalizeMarket (window over, or dispute timed out). */
+export function isVerifyResultReady(question: VerifyQuestionTiming, now: bigint): boolean {
+  if (question.status === VERIFY_STATUS.FINAL) return true;
+  if (question.status === VERIFY_STATUS.PROPOSED) return question.proposedAt + question.challengePeriod <= now;
+  if (question.status === VERIFY_STATUS.DISPUTED) return question.disputeFiledAt + VERIFY_DISPUTE_TIMEOUT_SECONDS <= now;
+  return false;
+}
+
+/**
+ * What the bot does for a CLOSED version 5 market: settle it on Verify's result when ready, close Verify's voting
+ * after 48 hours without a majority (INVALID, still disputable), use the 30-day safety refund only when Verify cannot
+ * finish, otherwise wait.
+ */
+export function v5ClosedMarketAction(
+  question: VerifyQuestionTiming | null,
+  closeTime: bigint,
+  now: bigint,
+): "finalize" | "expire-voting" | "safety-refund" | "wait" {
+  if (question && isVerifyResultReady(question, now)) return "finalize";
+  if (question && question.status === VERIFY_STATUS.VOTING && question.askedAt + VERIFY_VOTING_PERIOD_SECONDS <= now) return "expire-voting";
+  if (closeTime + V5_RESOLUTION_SAFETY_TIMEOUT_SECONDS <= now) return "safety-refund";
+  return "wait";
+}
