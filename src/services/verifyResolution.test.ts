@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DISPUTE_TIMEOUT_MS, EVIDENCE_MANUAL_AFTER_MS, EVIDENCE_RETRY_MS, buildVerifyEvidence, canDispute, challengeWindowOver,
-  disputeTimedOut, evidenceAttemptDue, evidenceNeedsManualReview, isVerifyOutcome, numericEvidenceValue, tallyVotes, voteEvidenceHash,
+  disputeTimedOut, evidenceAttemptDue, evidenceNeedsManualReview, invalidDecision, isVerifyOutcome, numericEvidenceValue, remindersDue, tallyVotes,
+  VOTING_DEADLINE_MS, voteDeadlocked, voteEvidenceHash, votingDeadlinePassed,
 } from "./verifyResolution.js";
 import { evidenceFingerprint } from "./evidenceFingerprint.js";
 
@@ -111,4 +112,34 @@ test("evidence retries and the hand-off to manual review", () => {
   assert.equal(evidenceAttemptDue(new Date(t - EVIDENCE_RETRY_MS), t), true);
   assert.equal(evidenceNeedsManualReview(new Date(t - EVIDENCE_MANUAL_AFTER_MS + 1), t), false);
   assert.equal(evidenceNeedsManualReview(new Date(t - EVIDENCE_MANUAL_AFTER_MS), t), true);
+});
+
+test("a three-way split is decided at once as INVALID; a split with a vote to come is not", () => {
+  const all = [
+    { validator: A, outcome: "YES" as const, sourceUrl: "https://a" },
+    { validator: B, outcome: "NO" as const, sourceUrl: "https://b" },
+    { validator: C, outcome: "INVALID" as const, sourceUrl: "https://c" },
+  ];
+  assert.equal(voteDeadlocked(all, 3), true);
+  assert.equal(voteDeadlocked(all.slice(0, 2), 3), false, "the third validator can still break the tie");
+  assert.equal(voteDeadlocked([], 3), false);
+  assert.equal(voteDeadlocked([...all, { validator: A, outcome: "NO" as const, sourceUrl: "https://a2" }], 3), true, "a validator counts once");
+  // With 5 validators (later), YES/NO/INVALID cast leaves 2 to come: YES can still reach 2.
+  assert.equal(voteDeadlocked(all, 5), false);
+  const decision = invalidDecision("vr_x", all, "split");
+  assert.equal(decision.outcome, "INVALID");
+  assert.deepEqual(decision.deciders, []);
+  assert.equal(decision.evidenceHash, invalidDecision("vr_x", [...all].reverse(), "split").evidenceHash, "order of votes does not matter");
+  assert.notEqual(decision.evidenceHash, invalidDecision("vr_x", all, "deadline").evidenceHash);
+});
+
+test("first-round deadline is 48 hours, with reminders at 24 and 40", () => {
+  const opened = "2026-12-01T00:00:00Z";
+  const t = Date.parse(opened);
+  assert.equal(VOTING_DEADLINE_MS, 48 * 3_600_000);
+  assert.equal(votingDeadlinePassed(opened, t + 48 * 3_600_000 - 1), false);
+  assert.equal(votingDeadlinePassed(opened, t + 48 * 3_600_000), true);
+  assert.equal(remindersDue(opened, t + 23 * 3_600_000), 0);
+  assert.equal(remindersDue(opened, t + 24 * 3_600_000), 1);
+  assert.equal(remindersDue(opened, t + 40 * 3_600_000), 2);
 });

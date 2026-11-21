@@ -6,9 +6,10 @@ import { fetchRuleEvidence } from "../services/marketEvidenceCollector.js";
 import type { MarketProposalInput } from "../services/marketValidation.js";
 import { safeReason } from "../services/evidenceAttempts.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
-import { buildVerifyEvidence, evidenceAttemptDue, evidenceNeedsManualReview } from "../services/verifyResolution.js";
+import { buildVerifyEvidence, evidenceAttemptDue, evidenceNeedsManualReview, remindersDue } from "../services/verifyResolution.js";
 import {
-  claimDueRequests, finalizeDueRequests, listAwaitingEvidence, recordEvidenceAttemptFailure, startVoting, timeoutDisputes,
+  claimDueRequests, finalizeDueRequests, listAwaitingEvidence, listVotingRequests, proposeOverdueVotes, recordEvidenceAttemptFailure,
+  startVoting, timeoutDisputes,
 } from "../services/verifyResolutionStore.js";
 import { deliverDueCallbacks, queueCallbacks } from "../services/verifyCallbacks.js";
 
@@ -17,8 +18,9 @@ import { deliverDueCallbacks, queueCallbacks } from "../services/verifyCallbacks
  * 1. moves partner questions whose resolveAfter has arrived to AWAITING_EVIDENCE;
  * 2. reads the provider for each (the same readers markets use) and opens validator voting with the evidence, or,
  *    after 6 hours without a usable reading, opens voting for validators to decide from their own sources;
- * 3. finalizes proposed results whose challenge window has ended, and ends disputes left undecided for 7 days;
- * 4. sends due callbacks to partners (signed; retried with growing delays).
+ * 3. reminds validators at 24 and 40 hours, and proposes INVALID when no two agree within 48 hours;
+ * 4. finalizes proposed results whose challenge window has ended, and ends disputes left undecided for 7 days;
+ * 5. sends due callbacks to partners (signed; retried with growing delays).
  * Off unless VERIFY_ENABLED=true. Votes themselves come from validators through the API.
  */
 const LOCK_ID = NETWORK.name === "testnet" ? 4242190 : 4242190 + 100_000;
@@ -82,12 +84,21 @@ async function main(): Promise<void> {
         }
       }
     }
+    // Reminders while a question waits for votes (24 h and 40 h), then the 48-hour deadline: proposed as INVALID.
+    for (const open of await listVotingRequests(200)) {
+      const due = remindersDue(open.voting_started_at);
+      if (due > 0) {
+        await notifyOnce(`verify-remind-${due}:${open.id}`,
+          `⏰ Partner question still needs validator votes (${due === 1 ? "24 h" : "40 h"} open, INVALID at 48 h): ${clean(open.question)}\nVote in the validator dashboard, Partner questions.`);
+      }
+    }
+    const overdue = await proposeOverdueVotes(MAX_PER_RUN);
     const finalized = await finalizeDueRequests();
     const timedOut = await timeoutDisputes();
     await queueCallbacks([...finalized, ...timedOut], "result.final");
     // Callbacks to partners: due ones are sent with whatever time is left in this run; the rest wait for the next run.
     const callbacks = await deliverDueCallbacks(50, startedAt + RUN_BUDGET_MS);
-    console.log(`Verify run complete: ${claimed} due, ${opened} opened for voting, ${manual} sent to manual review, ${waiting} waiting to retry, ${failed} not collected yet, ${finalized.length} finalized, ${timedOut.length} disputes timed out, callbacks ${callbacks.delivered} delivered / ${callbacks.failed} to retry / ${callbacks.gaveUp} given up.`);
+    console.log(`Verify run complete: ${claimed} due, ${opened} opened for voting, ${manual} sent to manual review, ${waiting} waiting to retry, ${failed} not collected yet, ${overdue.length} proposed INVALID after 48 h, ${finalized.length} finalized, ${timedOut.length} disputes timed out, callbacks ${callbacks.delivered} delivered / ${callbacks.failed} to retry / ${callbacks.gaveUp} given up.`);
   } finally {
     await lockClient.query("SELECT pg_advisory_unlock($1)", [LOCK_ID]).catch(() => undefined);
     lockClient.release();
