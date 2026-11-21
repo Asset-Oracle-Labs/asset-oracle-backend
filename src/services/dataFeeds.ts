@@ -1,0 +1,100 @@
+/**
+ * Asset Oracle Data: refresh timing and the signed-off record of each reading. Pure, so it can be tested.
+ *
+ * Each reading is stored with a fingerprint: the keccak-256 hash of a fixed text (the "payload") holding the feed,
+ * the provider, the source link, the times, the value and the hash of the provider's raw answer. Anyone can rebuild
+ * the payload from the API response and check the fingerprint.
+ */
+import { keccak256, toBytes } from "viem";
+import type { DataFeed } from "./dataFeedCatalog.js";
+
+export const DATA_FORMAT = "asset-oracle-data-v1";
+
+/**
+ * How often each provider's feeds are read, in minutes. The free provider plans are limited and Markets uses the
+ * same keys, so the defaults are gentle. DATA_FEED_REFRESH_MINUTES_<SOURCE> (for example
+ * DATA_FEED_REFRESH_MINUTES_COINGECKO=60) changes them once a paid plan is in place.
+ */
+export const DEFAULT_REFRESH_MINUTES: Readonly<Record<string, number>> = {
+  coingecko: 360,
+  exchangerate: 720,
+  defillama: 60,
+  "coinmarketcap-rwa": 360,
+  rwapipe: 360,
+};
+const FALLBACK_REFRESH_MINUTES = 360;
+/** After a failed reading, the feed waits this long before it is tried again. */
+export const RETRY_MINUTES = 30;
+
+export function refreshMinutesFor(sourceId: string, env: NodeJS.ProcessEnv = process.env): number {
+  const key = `DATA_FEED_REFRESH_MINUTES_${sourceId.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
+  const configured = Number(env[key]);
+  const fallback = DEFAULT_REFRESH_MINUTES[sourceId] ?? FALLBACK_REFRESH_MINUTES;
+  return Math.max(5, Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : fallback);
+}
+
+export type FeedState = { lastValueAt: number | null; lastAttemptAt: number | null; lastAttemptFailed: boolean };
+
+/** True when a feed should be read now: never read, its refresh time has passed, or a failed try may be retried. */
+export function feedDue(feed: Pick<DataFeed, "sourceId">, state: FeedState | undefined, now: number, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!state || state.lastAttemptAt === null) return true;
+  if (state.lastAttemptFailed) return now - state.lastAttemptAt >= RETRY_MINUTES * 60_000;
+  const since = state.lastValueAt ?? state.lastAttemptAt;
+  return now - since >= refreshMinutesFor(feed.sourceId, env) * 60_000;
+}
+
+/** A provider value as a finite number, or null. */
+export function feedNumber(value: unknown): number | null {
+  const candidate = typeof value === "number" ? value
+    : typeof value === "string" && value.trim() ? Number(value)
+    : typeof value === "object" && value !== null && "value" in value ? Number((value as { value: unknown }).value)
+    : NaN;
+  return Number.isFinite(candidate) ? candidate : null;
+}
+
+export type DataReading = {
+  feedId: string;
+  value: number;
+  unit: string;
+  provider: string;
+  sourceUrl: string;
+  /** When the provider's value applies (for prices, the time of the provider's data point when it gives one). */
+  observedAt: string;
+  /** When Asset Oracle read it. */
+  retrievedAt: string;
+  /** SHA-256 of the provider's raw answer, as stored with market evidence. */
+  contentHash: string;
+};
+
+/** The exact text a reading's fingerprint is the hash of. Keys are fixed and in a fixed order. */
+export function dataPayload(reading: DataReading): string {
+  return JSON.stringify({
+    format: DATA_FORMAT,
+    feed: reading.feedId,
+    value: reading.value,
+    unit: reading.unit,
+    provider: reading.provider,
+    sourceUrl: reading.sourceUrl,
+    observedAt: new Date(reading.observedAt).toISOString(),
+    retrievedAt: new Date(reading.retrievedAt).toISOString(),
+    contentHash: reading.contentHash.toLowerCase(),
+  });
+}
+
+export function dataFingerprint(reading: DataReading): `0x${string}` {
+  return keccak256(toBytes(dataPayload(reading)));
+}
+
+/** History requests: at most this many points per call. */
+export const MAX_HISTORY_POINTS = 1000;
+
+export function parseHistoryRange(query: { from?: unknown; to?: unknown; limit?: unknown }, now: number):
+  { ok: true; from: Date; to: Date; limit: number } | { ok: false; error: string } {
+  const to = query.to === undefined ? new Date(now) : new Date(String(query.to));
+  const from = query.from === undefined ? new Date(to.getTime() - 7 * 24 * 3_600_000) : new Date(String(query.from));
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return { ok: false, error: "from and to must be ISO 8601 dates." };
+  if (from > to) return { ok: false, error: "from must be before to." };
+  const limitRaw = query.limit === undefined ? 500 : Number(query.limit);
+  if (!Number.isInteger(limitRaw) || limitRaw < 1) return { ok: false, error: `limit must be a whole number from 1 to ${MAX_HISTORY_POINTS}.` };
+  return { ok: true, from, to, limit: Math.min(MAX_HISTORY_POINTS, limitRaw) };
+}

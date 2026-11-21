@@ -1,0 +1,68 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { keccak256, toBytes } from "viem";
+import { DATA_FEEDS, findDataFeed } from "./dataFeedCatalog.js";
+import { RETRY_MINUTES, dataFingerprint, dataPayload, feedDue, feedNumber, parseHistoryRange, refreshMinutesFor } from "./dataFeeds.js";
+import { selectProvidersForMarket } from "./marketProviderRouter.js";
+
+test("feed IDs are unique, lowercase and URL-safe, and every feed's provider is allowed for its category", () => {
+  const ids = DATA_FEEDS.map((feed) => feed.id);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const feed of DATA_FEEDS) {
+    assert.match(feed.id, /^[a-z0-9]+(-[a-z0-9]+)*$/);
+    assert.ok(feed.name.length > 3);
+    assert.deepEqual(selectProvidersForMarket({ category: feed.ruleCategory, sourceId: feed.sourceId }), [feed.sourceId]);
+  }
+  assert.equal(findDataFeed("btc-usd")?.query.coinId, "bitcoin");
+  assert.equal(findDataFeed("usd-ngn")?.unit, "NGN");
+  assert.equal(findDataFeed("wnt-usd"), undefined, "removed markets are not data feeds either");
+});
+
+test("refresh times: gentle defaults, owner overrides, never below 5 minutes", () => {
+  assert.equal(refreshMinutesFor("coingecko", {}), 360);
+  assert.equal(refreshMinutesFor("coingecko", { DATA_FEED_REFRESH_MINUTES_COINGECKO: "60" }), 60);
+  assert.equal(refreshMinutesFor("coinmarketcap-rwa", { DATA_FEED_REFRESH_MINUTES_COINMARKETCAP_RWA: "1" }), 5);
+  assert.equal(refreshMinutesFor("unknown", {}), 360);
+});
+
+test("a feed is due when never read, after its refresh time, or 30 minutes after a failure", () => {
+  const feed = { sourceId: "defillama" };
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  assert.equal(feedDue(feed, undefined, now, {}), true);
+  assert.equal(feedDue(feed, { lastAttemptAt: now - 59 * 60_000, lastValueAt: now - 59 * 60_000, lastAttemptFailed: false }, now, {}), false);
+  assert.equal(feedDue(feed, { lastAttemptAt: now - 60 * 60_000, lastValueAt: now - 60 * 60_000, lastAttemptFailed: false }, now, {}), true);
+  assert.equal(feedDue(feed, { lastAttemptAt: now - (RETRY_MINUTES - 1) * 60_000, lastValueAt: null, lastAttemptFailed: true }, now, {}), false);
+  assert.equal(feedDue(feed, { lastAttemptAt: now - RETRY_MINUTES * 60_000, lastValueAt: null, lastAttemptFailed: true }, now, {}), true);
+});
+
+test("numbers from provider values", () => {
+  assert.equal(feedNumber(12.5), 12.5);
+  assert.equal(feedNumber("1500"), 1500);
+  assert.equal(feedNumber({ value: "3" }), 3);
+  assert.equal(feedNumber(null), null);
+  assert.equal(feedNumber("n/a"), null);
+});
+
+test("the fingerprint is the keccak-256 of the payload, and anyone can rebuild it", () => {
+  const reading = {
+    feedId: "btc-usd", value: 101234.5, unit: "USD", provider: "coingecko",
+    sourceUrl: "https://api.coingecko.com/api/v3/coins/bitcoin/market_chart/range",
+    observedAt: "2026-12-01T11:55:00Z", retrievedAt: "2026-12-01T11:59:01.123Z", contentHash: "AB".repeat(32),
+  };
+  const payload = dataPayload(reading);
+  assert.equal(JSON.parse(payload).format, "asset-oracle-data-v1");
+  assert.equal(JSON.parse(payload).contentHash, "ab".repeat(32));
+  assert.equal(dataFingerprint(reading), keccak256(toBytes(payload)));
+  assert.notEqual(dataFingerprint(reading), dataFingerprint({ ...reading, value: 101234.6 }));
+});
+
+test("history ranges: last 7 days by default, checked dates, capped size", () => {
+  const now = Date.parse("2026-12-08T00:00:00Z");
+  const def = parseHistoryRange({}, now);
+  assert.ok(def.ok && def.from.toISOString() === "2026-12-01T00:00:00.000Z" && def.limit === 500);
+  const capped = parseHistoryRange({ limit: "5000" }, now);
+  assert.ok(capped.ok && capped.limit === 1000);
+  assert.equal(parseHistoryRange({ from: "yesterday" }, now).ok, false);
+  assert.equal(parseHistoryRange({ from: "2026-12-09T00:00:00Z", to: "2026-12-08T00:00:00Z" }, now).ok, false);
+  assert.equal(parseHistoryRange({ limit: "0" }, now).ok, false);
+});

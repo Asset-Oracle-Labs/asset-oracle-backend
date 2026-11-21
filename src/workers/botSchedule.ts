@@ -85,6 +85,17 @@ export const BOT_JOBS: readonly BotJob[] = [
     timeoutSeconds: 300,
     env: {},
   },
+  {
+    // Asset Oracle Data: reads each data feed when it is due and stores the value with its fingerprint. It exits at
+    // once unless DATA_FEEDS_ENABLED=true, so it uses no provider quota until the owner switches it on.
+    name: "data",
+    script: "dist/workers/dataFeedWorker.js",
+    intervalEnv: "BOT_DATA_INTERVAL_SECONDS",
+    defaultSeconds: 300,
+    minSeconds: 60,
+    timeoutSeconds: 300,
+    env: {},
+  },
 ];
 
 /** The interval for a job in seconds: the owner's setting, never below the job's safe minimum. */
