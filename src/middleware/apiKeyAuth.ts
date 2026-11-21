@@ -38,6 +38,8 @@ export const requireApiKey: RequestHandler = async (req, res, next) => {
     res.setHeader("X-API-Plan", r.plan.name);
     res.setHeader("X-RateLimit-Daily-Limit", String(r.limit));
     res.setHeader("X-RateLimit-Daily-Remaining", String(Math.max(0, r.limit - r.used)));
+    // Routes that act for the key's owner (Verify) look the wallet up from this ID.
+    res.locals.apiKeyId = r.keyId;
     return next();
   } catch (error) {
     return next(error);
