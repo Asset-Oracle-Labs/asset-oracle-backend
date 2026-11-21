@@ -1,6 +1,6 @@
+import { loadCurrentTemplateKeys, matchesCurrentTemplate } from "../services/currentTemplates.js";
 import "dotenv/config";
 import {
-import { loadCurrentTemplateKeys, matchesCurrentTemplate } from "../services/currentTemplates.js";
   createPublicClient,
   createWalletClient,
   defineChain,
