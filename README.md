@@ -4,6 +4,7 @@ API, background workers and smart contracts for **Asset Oracle**, a prediction-m
 
 > **Testnet only.** Everything currently targets the Asset Chain **Enugu testnet** (chain ID `42421`). See [docs/MAINNET-READINESS-GATE.md](docs/MAINNET-READINESS-GATE.md) before any real-value deployment.
 
+- Public documentation (user guides, contracts, developer API): https://docs.assetoracleapp.xyz
 - Frontend: [assetoracle/asset-oracle](https://github.com/assetoracle/asset-oracle)
 - Contracts: [contracts/README.md](contracts/README.md)
 
@@ -17,7 +18,7 @@ API, background workers and smart contracts for **Asset Oracle**, a prediction-m
 | `src/workers/` | Scheduled jobs: market lifecycle automation, evidence collection, resolution verification, proposal generation. |
 | `contracts/` | Hardhat workspace: `AssetOracleMarketManager`, `ManualProposalFeeEscrow` and tests. |
 | `scripts/` | Operational, audit and dry-run scripts. |
-| `docs/` | Runbooks and design notes. |
+| `docs/` | Internal runbooks and design notes (public docs live in the frontend repo's `docs/`). |
 
 ## Tech stack
 
