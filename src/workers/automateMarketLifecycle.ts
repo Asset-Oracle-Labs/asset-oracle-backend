@@ -1,5 +1,6 @@
 import "dotenv/config";
 import {
+import { loadCurrentTemplateKeys, matchesCurrentTemplate } from "../services/currentTemplates.js";
   createPublicClient,
   createWalletClient,
   defineChain,
@@ -399,6 +400,7 @@ async function main(): Promise<void> {
       scannedMarkets = rows;
       return rows;
     };
+    const currentTemplates = loadCurrentTemplateKeys();
     for (const proposal of proposals.filter((item) => item.status === "APPROVED" && !item.onchainTxHash && !item.onchainMarketId)) {
       try {
       const closeTime = BigInt(Math.floor(Date.parse(proposal.closesAt) / 1000));
@@ -491,6 +493,13 @@ async function main(): Promise<void> {
         console.warn(`Skipping new publication for expired approved proposal ${proposal.id}; existing attempts were reconciled first.`);
         // Reported once per proposal, in the table sent at the end of the run.
         expiredThisRun.push({ id: String(proposal.id), question: String(proposal.question).replace(/[<>&]/g, "") });
+        continue;
+      }
+
+      // A generated market whose market type the owner has removed (old football draw or away-win, NBA away-win,
+      // WNT, Shalom, …) is never published, even if it was approved before the change.
+      if (proposal.origin === "AUTOMATED" && currentTemplates && !matchesCurrentTemplate(proposal.resolutionRule, currentTemplates)) {
+        console.warn(`Not publishing approved proposal ${proposal.id}: its market type (${proposal.resolutionRule.sourceId} ${proposal.resolutionRule.metric}) is no longer in the market list.`);
         continue;
       }
 
