@@ -1,13 +1,13 @@
-import { challengePeriodSecondsFor } from "../services/publicationVerification.js";
+import { LONGEST_CHALLENGE_PERIOD_SECONDS, challengePeriodSecondsFor } from "../services/publicationVerification.js";
 
 /** Validators vote for this long after a market closes (3 hours; sports 4 hours, see validatorWindowMs). */
 export const VALIDATOR_WINDOW_MS = 3 * 60 * 60 * 1000;
-/** Longest voting window of any market. */
-const LONGEST_VALIDATOR_WINDOW_MS = 4 * 60 * 60 * 1000;
+/** Longest voting window of any market (the night rule can stretch one to 18 hours). */
+const LONGEST_VALIDATOR_WINDOW_MS = LONGEST_CHALLENGE_PERIOD_SECONDS * 1000;
 
-/** Voting window of a market from this data source. */
-export function validatorWindowMs(sourceId: string | null | undefined): number {
-  return challengePeriodSecondsFor(sourceId) * 1000;
+/** Voting window of a market from this data source; with its close time, the night rule applies. */
+export function validatorWindowMs(sourceId: string | null | undefined, closesAtMs?: number): number {
+  return challengePeriodSecondsFor(sourceId, closesAtMs !== undefined && Number.isFinite(closesAtMs) ? Math.floor(closesAtMs / 1000) : undefined) * 1000;
 }
 /** After the vote deadline the bot stops trying, so old markets never crowd out new ones. */
 export const RESOLUTION_GRACE_AFTER_VOTE_MS = 24 * 60 * 60 * 1000;

@@ -50,7 +50,7 @@ import {
 import { buildChangeExpiryMessage, buildClosedDigest, buildCouldNotDigest, type ClosedItem, type CouldNotItem } from "../services/lifecycleAlerts.js";
 import { approvalItemsFromProposals, listCandidateApprovalItems, sendApprovalAlerts, sendDigestOnce } from "../services/botAlerts.js";
 import { getResolutionRecommendation } from "../services/marketResolutionVerification.js";
-import { SPORTS_CHALLENGE_PERIOD_SECONDS, challengePeriodSecondsFor } from "../services/publicationVerification.js";
+import { SPORTS_CHALLENGE_PERIOD_SECONDS, challengePeriodSecondsFor, isAcceptedChallengePeriod } from "../services/publicationVerification.js";
 
 const FEE_TOKEN = NETWORK.feeToken.address as Address;
 const STABLECOIN_INDEX = NETWORK.feeToken.stablecoinIndex;
@@ -422,8 +422,7 @@ async function main(): Promise<void> {
         let recoveredMarketId: bigint | undefined;
         for (const existing of await scanAllMarkets()) {
           if (existing.question === proposal.question && existing.resolutionRules.includes(proposal.id) && existing.marketType === (proposal.origin === "AUTOMATED" ? 1 : 0)) {
-            if (existing.challengePeriod !== CHALLENGE_PERIOD_SECONDS && existing.challengePeriod !== SPORTS_CHALLENGE_PERIOD_SECONDS_BIG &&
-                existing.challengePeriod !== LEGACY_CHALLENGE_PERIOD_SECONDS) {
+            if (!isAcceptedChallengePeriod(Number(existing.challengePeriod), closeTime)) {
               throw new Error(`Recovered market ${existing.id} has challenge period ${existing.challengePeriod}; expected ${CHALLENGE_PERIOD_SECONDS} or ${SPORTS_CHALLENGE_PERIOD_SECONDS_BIG}. Manual reconciliation required.`);
             }
             recoveredMarketId = BigInt(existing.id);
@@ -508,7 +507,8 @@ async function main(): Promise<void> {
         chainId: actualChainId,
         managerAddress: manager,
       });
-      const challengePeriod = BigInt(challengePeriodSecondsFor(proposal.resolutionRule.sourceId));
+      // Night rule: a deadline after 22:00 or before 11:00 Lagos time moves to 11:00.
+      const challengePeriod = BigInt(challengePeriodSecondsFor(proposal.resolutionRule.sourceId, closeTime));
       const publicationArgs = [STABLECOIN_INDEX, proposal.question, rules, proposal.resolutionRule.sourceId, closeTime, challengePeriod] as const;
       let hash: Hex;
       try {

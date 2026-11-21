@@ -142,7 +142,7 @@ async function main(): Promise<void> {
           observedValue: recommendation.observedValue,
           targetValue: market.resolutionRule.targetValue,
           comparison: market.resolutionRule.comparison,
-          voteByMs: voteByMs(Date.parse(market.closesAt), validatorWindowMs(market.resolutionRule.sourceId)),
+          voteByMs: voteByMs(Date.parse(market.closesAt), validatorWindowMs(market.resolutionRule.sourceId, Date.parse(market.closesAt))),
         });
       } catch (error) {
         if (error instanceof ProviderRateLimitError) {
