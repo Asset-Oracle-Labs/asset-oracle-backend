@@ -4,7 +4,7 @@
  * public API: never rename one, only add new feeds (or retire one by removing it).
  */
 export type DataFeedGroup = "Crypto prices" | "Stablecoins" | "Regional tokens" | "Exchange rates"
-  | "RWA" | "Tokenized stocks" | "Tokenized treasuries";
+  | "RWA" | "Tokenized stocks" | "Tokenized treasuries" | "US economic releases";
 
 export type DataFeed = {
   id: string;
@@ -17,6 +17,8 @@ export type DataFeed = {
   query: Record<string, string>;
   /** The market category whose provider rules apply when reading it. */
   ruleCategory: "Digital Assets" | "Economics" | "RWA";
+  /** For monthly releases: the value applies to a month, and observedAt is that month's first day (UTC). */
+  monthly?: boolean;
 };
 
 export const DATA_FEEDS: readonly DataFeed[] = [
@@ -85,6 +87,13 @@ export const DATA_FEEDS: readonly DataFeed[] = [
   {id: "buidl-value-change-24h", name: "BlackRock BUIDL 24-hour change in total value", group: "Tokenized treasuries", unit: "percent", sourceId: "rwapipe", metric: "tvl_change_24h", query: {"fundSymbol": "BUIDL", "cmcSlug": "blackrock-usd-institutional-digital-liquidity-fund"}, ruleCategory: "RWA"},
   {id: "benji-value-change-24h", name: "Franklin BENJI 24-hour change in total value", group: "Tokenized treasuries", unit: "percent", sourceId: "rwapipe", metric: "tvl_change_24h", query: {"fundSymbol": "BENJI"}, ruleCategory: "RWA"},
   {id: "usdy-value-change-24h", name: "Ondo USDY 24-hour change in total value", group: "Tokenized treasuries", unit: "percent", sourceId: "rwapipe", metric: "tvl_change_24h", query: {"fundSymbol": "USDY", "cmcSlug": "ondo-us-dollar-yield"}, ruleCategory: "RWA"},
+  // US Bureau of Labor Statistics releases: one value per month, kept as first published (later revisions are not
+  // stored). A month's value appears after BLS publishes it, usually within a day.
+  {id:"us-cpi-yoy", name: "US inflation (CPI, all items), year-on-year", group: "US economic releases", unit: "percent", sourceId: "bls", metric: "yoy_percent", query: {seriesId: "CUUR0000SA0"}, ruleCategory: "Economics", monthly: true},
+  {id:"us-core-cpi-yoy", name: "US core inflation (CPI excluding food and energy), year-on-year", group: "US economic releases", unit: "percent", sourceId: "bls", metric: "yoy_percent", query: {seriesId: "CUUR0000SA0L1E"}, ruleCategory: "Economics", monthly: true},
+  {id:"us-unemployment-rate", name: "US unemployment rate", group: "US economic releases", unit: "percent", sourceId: "bls", metric: "level", query: {seriesId: "LNS14000000"}, ruleCategory: "Economics", monthly: true},
+  {id:"us-nonfarm-payrolls-change", name: "US nonfarm payrolls, monthly change", group: "US economic releases", unit: "thousand jobs", sourceId: "bls", metric: "monthly_change", query: {seriesId: "CES0000000001"}, ruleCategory: "Economics", monthly: true},
+  {id:"us-ppi-mom", name: "US producer prices (final demand), month-on-month", group: "US economic releases", unit: "percent", sourceId: "bls", metric: "mom_percent", query: {seriesId: "WPSFD4"}, ruleCategory: "Economics", monthly: true},
 ];
 
 export function findDataFeed(id: string): DataFeed | undefined {

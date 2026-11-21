@@ -1,7 +1,8 @@
 import express from "express";
 import { DATA_FEEDS, findDataFeed, type DataFeed } from "./services/dataFeedCatalog.js";
 import { DATA_FORMAT, parseHistoryRange } from "./services/dataFeeds.js";
-import { dataHistory, initializeDataFeedStore, latestDataValues, type StoredDataValue } from "./services/dataFeedStore.js";
+import { dataHistory, initializeDataFeedStore, latestDataValues, sportResult, sportResultsOn, type StoredDataValue, type StoredSportResult } from "./services/dataFeedStore.js";
+import { SPORTS, parseResultDate, type Sport } from "./services/dataSportsResults.js";
 import cors from "cors";
 import helmet from "helmet";
 import { z } from "zod";
@@ -64,6 +65,7 @@ developerRouter.get("/v1", (_req, res) => res.json({
   endpoints: [
     "GET /v1/markets?category=&limit=", "GET /v1/markets/:id", "GET /v1/markets/:id/result",
     "GET /v1/data/feeds?group=", "GET /v1/data/feeds/:id", "GET /v1/data/feeds/:id/history?from=&to=&limit=",
+    "GET /v1/data/sports/:sport/results?date=&competition=", "GET /v1/data/sports/:sport/results/:matchId",
   ],
 }));
 
@@ -327,6 +329,44 @@ v1.get("/data/feeds/:id/history", async (req, res, next) => {
       format: DATA_FORMAT, id: feed.id, name: feed.name, unit: feed.unit,
       from: range.from.toISOString(), to: range.to.toISOString(), count: points.length, points: points.map(publicReading),
     });
+  } catch (e) { return next(e); }
+});
+
+function publicSportResult(result: StoredSportResult) {
+  return {
+    sport: result.sport, matchId: result.matchId, competition: result.competition, kickoff: result.kickoff,
+    homeTeam: result.homeTeam, awayTeam: result.awayTeam, homeScore: result.homeScore, awayScore: result.awayScore,
+    finalHomeScore: result.finalHomeScore, finalAwayScore: result.finalAwayScore, decidedIn: result.decidedIn,
+    provider: result.provider, sourceUrl: result.sourceUrl, retrievedAt: result.retrievedAt,
+    contentHash: result.contentHash, fingerprint: result.fingerprint, payload: result.payload,
+  };
+}
+
+function sportParam(value: string): Sport | null {
+  return (SPORTS as readonly string[]).includes(value) ? value as Sport : null;
+}
+
+v1.get("/data/sports/:sport/results", async (req, res, next) => {
+  try {
+    const sport = sportParam(String(req.params.sport));
+    if (!sport) return res.status(404).json({ error: `Unknown sport. Use one of: ${SPORTS.join(", ")}.`, code: "NOT_FOUND" });
+    const date = parseResultDate(req.query.date, Date.now());
+    if (!date) return res.status(400).json({ error: "date must be YYYY-MM-DD (UTC).", code: "INVALID_REQUEST" });
+    const competition = typeof req.query.competition === "string" && req.query.competition.trim() ? req.query.competition.trim().slice(0, 80) : undefined;
+    const results = await sportResultsOn(sport, date, competition);
+    return res.json({ format: DATA_FORMAT, sport, date, count: results.length, results: results.map(publicSportResult) });
+  } catch (e) { return next(e); }
+});
+
+v1.get("/data/sports/:sport/results/:matchId", async (req, res, next) => {
+  try {
+    const sport = sportParam(String(req.params.sport));
+    const matchId = Number(req.params.matchId);
+    if (!sport) return res.status(404).json({ error: `Unknown sport. Use one of: ${SPORTS.join(", ")}.`, code: "NOT_FOUND" });
+    if (!Number.isInteger(matchId) || matchId < 1) return res.status(400).json({ error: "matchId must be a positive whole number.", code: "INVALID_REQUEST" });
+    const result = await sportResult(sport, matchId);
+    if (!result) return res.status(404).json({ error: "No final result for that game yet.", code: "NOT_FOUND" });
+    return res.json({ format: DATA_FORMAT, ...publicSportResult(result) });
   } catch (e) { return next(e); }
 });
 

@@ -21,6 +21,11 @@ export const DEFAULT_REFRESH_MINUTES: Readonly<Record<string, number>> = {
   defillama: 60,
   "coinmarketcap-rwa": 360,
   rwapipe: 360,
+  // BLS's free API allows 25 requests a day per address, shared with Markets: once a day.
+  bls: 1440,
+  // Sports results (one request per run for football, two for NBA). API-Sports' free NBA plan allows 100 a day.
+  "football-data": 120,
+  "api-nba": 180,
 };
 const FALLBACK_REFRESH_MINUTES = 360;
 /** After a failed reading, the feed waits this long before it is tried again. */
