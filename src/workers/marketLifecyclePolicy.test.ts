@@ -86,3 +86,23 @@ test("refund batches only for refundable or cancelled markets on contracts that 
   assert.equal(canProcessRefundBatch(3, true, 0, 3), false);
   assert.equal(canProcessRefundBatch(4, true, 3, 3), false);
 });
+
+test("version 5: settle on Verify's result when ready, expire voting at 48 h, safety refund only at 30 days", async () => {
+  const { v5ClosedMarketAction, isVerifyResultReady, VERIFY_STATUS } = await import("./marketLifecyclePolicy.js");
+  const H = 3600n, D = 24n * H, t0 = 1_800_000_000n;
+  const q = (over: Partial<{ status: number; askedAt: bigint; proposedAt: bigint; disputeFiledAt: bigint; challengePeriod: bigint }>) => ({
+    status: VERIFY_STATUS.VOTING, askedAt: t0, proposedAt: 0n, disputeFiledAt: 0n, challengePeriod: 3n * H, ...over,
+  });
+  assert.equal(v5ClosedMarketAction(q({}), t0, t0 + H), "wait");
+  assert.equal(v5ClosedMarketAction(q({}), t0, t0 + 48n * H), "expire-voting");
+  assert.equal(v5ClosedMarketAction(q({ status: VERIFY_STATUS.PROPOSED, proposedAt: t0 }), t0, t0 + 3n * H - 1n), "wait");
+  assert.equal(v5ClosedMarketAction(q({ status: VERIFY_STATUS.PROPOSED, proposedAt: t0 }), t0, t0 + 3n * H), "finalize");
+  assert.equal(v5ClosedMarketAction(q({ status: VERIFY_STATUS.DISPUTED, disputeFiledAt: t0 }), t0, t0 + 7n * D - 1n), "wait");
+  assert.equal(v5ClosedMarketAction(q({ status: VERIFY_STATUS.DISPUTED, disputeFiledAt: t0 }), t0, t0 + 7n * D), "finalize");
+  assert.equal(v5ClosedMarketAction(q({ status: VERIFY_STATUS.FINAL }), t0, t0), "finalize");
+  // A result ready to be final always wins over the safety refund.
+  assert.equal(v5ClosedMarketAction(q({ status: VERIFY_STATUS.PROPOSED, proposedAt: t0 }), t0, t0 + 31n * D), "finalize");
+  assert.equal(v5ClosedMarketAction(null, t0, t0 + 30n * D), "safety-refund");
+  assert.equal(v5ClosedMarketAction(null, t0, t0 + 29n * D), "wait");
+  assert.equal(isVerifyResultReady(q({ status: VERIFY_STATUS.VOTING }), t0 + 100n * D), false);
+});

@@ -87,6 +87,10 @@ import {
   isUnresolvedRefundDue,
   normalizePayoutStartIndex,
   isProposalExpiredForNewPublication,
+  v5ClosedMarketAction,
+  VERIFY_STATUS,
+  VERIFY_VOTING_PERIOD_SECONDS,
+  VERIFY_DISPUTE_TIMEOUT_SECONDS,
 } from "./marketLifecyclePolicy.js";
 import { botAutomationEnabled, botAutomationStatus } from "./automationSwitch.js";
 
@@ -165,6 +169,9 @@ const managerAbi = [
   // Version 3: batches, and sending credited fees on to their owners.
   { type: "function", name: "closeMarkets", stateMutability: "nonpayable", inputs: [{ name: "marketIds", type: "uint256[]" }], outputs: [] },
   { type: "function", name: "finalizeMarkets", stateMutability: "nonpayable", inputs: [{ name: "marketIds", type: "uint256[]" }], outputs: [] },
+  // Version 5: results come from Asset Oracle Verify.
+  { type: "function", name: "verify", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
+  { type: "function", name: "verifyQuestionId", stateMutability: "view", inputs: [{ name: "marketId", type: "uint256" }], outputs: [{ type: "uint256" }] },
   { type: "function", name: "withdrawFor", stateMutability: "nonpayable", inputs: [{ name: "account", type: "address" }, { name: "token", type: "address" }], outputs: [] },
   { type: "function", name: "withdrawable", stateMutability: "view", inputs: [{ name: "account", type: "address" }, { name: "token", type: "address" }], outputs: [{ type: "uint256" }] },
   { type: "function", name: "treasury", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
@@ -172,6 +179,24 @@ const managerAbi = [
   // Version 4: refunds sent in batches; held trading fees (also used to detect version 4).
   { type: "function", name: "distributeRefunds", stateMutability: "nonpayable", inputs: [{ name: "marketId", type: "uint256" }, { name: "startIndex", type: "uint256" }, { name: "batchSize", type: "uint256" }], outputs: [] },
   { type: "function", name: "heldTradingFeeByMarket", stateMutability: "view", inputs: [{ name: "marketId", type: "uint256" }], outputs: [{ type: "uint256" }] },
+] as const;
+
+/** Asset Oracle Verify (version 5 markets only): the bot reads each question and closes voting after 48 hours. */
+const verifyAbi = [
+  {
+    type: "function", name: "getQuestion", stateMutability: "view", inputs: [{ name: "questionId", type: "uint256" }],
+    outputs: [{
+      type: "tuple",
+      components: [
+        { name: "requester", type: "address" }, { name: "ref", type: "uint256" }, { name: "challengePeriod", type: "uint64" },
+        { name: "askedAt", type: "uint64" }, { name: "proposedAt", type: "uint64" }, { name: "disputeFiledAt", type: "uint64" },
+        { name: "finalizedAt", type: "uint64" }, { name: "status", type: "uint8" }, { name: "outcome", type: "uint8" },
+        { name: "decidedBy", type: "uint8" }, { name: "disputed", type: "bool" }, { name: "challengedOutcome", type: "uint8" },
+        { name: "evidenceHash", type: "bytes32" }, { name: "disputeEvidenceHash", type: "bytes32" },
+      ],
+    }],
+  },
+  { type: "function", name: "expireVoting", stateMutability: "nonpayable", inputs: [{ name: "questionId", type: "uint256" }], outputs: [] },
 ] as const;
 
 function requiredPrivateKey(): Hex {
@@ -219,7 +244,17 @@ async function main(): Promise<void> {
   if (!code || code === "0x") throw new Error("No contract bytecode found at the configured market manager.");
   const roster = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "validatorRosterConfigured" });
   if (!roster) throw new Error("Validator roster is not configured; automation stopped.");
-  for (let index = 0; index < HUMAN_VALIDATOR_ADDRESSES.length; index++) {
+  // Version 5 markets take every result from Asset Oracle Verify, which holds the validators. Older contracts
+  // have no verify() and keep their own validators, checked below.
+  const verifyAddress = await publicClient
+    .readContract({ address: manager, abi: managerAbi, functionName: "verify" })
+    .then((value) => getAddress(value), () => null);
+  if (verifyAddress) {
+    const verifyCode = await publicClient.getBytecode({ address: verifyAddress });
+    if (!verifyCode || verifyCode === "0x") throw new Error("Version 5 market manager points at an address with no Verify contract; automation stopped.");
+    console.log(`Version 5 market manager: results come from Asset Oracle Verify at ${verifyAddress}.`);
+  }
+  for (let index = 0; !verifyAddress && index < HUMAN_VALIDATOR_ADDRESSES.length; index++) {
     const configuredValidator = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "validators", args: [BigInt(index)] });
     if (getAddress(configuredValidator) !== getAddress(HUMAN_VALIDATOR_ADDRESSES[index])) {
       throw new Error(`Validator roster mismatch at index ${index}; expected ${HUMAN_VALIDATOR_ADDRESSES[index]}, got ${configuredValidator}. Automation stopped.`);
@@ -547,41 +582,66 @@ async function main(): Promise<void> {
     for (const id of orderedMarketIds) {
       try {
         const market = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "getMarket", args: [BigInt(id)] });
+        // Version 5: a closed market's result lives on Verify.
+        const question = verifyAddress && market.status === 1
+          ? await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "verifyQuestionId", args: [BigInt(id)] })
+            .then((questionId) => questionId === 0n ? null : publicClient.readContract({ address: verifyAddress, abi: verifyAbi, functionName: "getQuestion", args: [questionId] })
+              .then((value) => ({ ...value, id: questionId })))
+          : null;
       // Validators must reach consensus within the challenge period after close. Remind the group
       // one hour before the vote-by time (once per market), once the API recommendation is ready.
-      if (market.status === 1) {
-        const voteBy = voteByMs(Number(market.closeTime) * 1000, Number(market.challengePeriod) * 1000);
+      if (market.status === 1 && (!verifyAddress || question?.status === VERIFY_STATUS.VOTING)) {
+        // Version 5: validators vote on Verify, where voting closes 48 hours after the question was asked.
+        const voteBy = question
+          ? Number(question.askedAt + VERIFY_VOTING_PERIOD_SECONDS) * 1000
+          : voteByMs(Number(market.closeTime) * 1000, Number(market.challengePeriod) * 1000);
         if (Date.now() >= voteBy - REMINDER_LEAD_MS && Date.now() < voteBy && await hasRecommendation(market.resolutionRules)) {
           reminderRows.push({ marketId: String(id), question: market.question.replace(/[<>&]/g, ""), voteByMs: voteBy });
         }
       }
       // Mainnet audit: a result recorded on-chain that disagrees with the prepared evidence is
       // flagged to the owner while it can still be disputed (status 2 = in the challenge window).
-      if (NETWORK.name === "mainnet" && market.status === 2) {
+      const proposedOnVerify = question?.status === VERIFY_STATUS.PROPOSED;
+      if (NETWORK.name === "mainnet" && (market.status === 2 || proposedOnVerify)) {
         const expected = await evidenceOutcome(market.resolutionRules);
-        const onchain = expected ? onchainResultMismatch(Number(market.outcome), expected) : null;
+        const onchain = expected ? onchainResultMismatch(Number(proposedOnVerify ? question!.outcome : market.outcome), expected) : null;
         if (expected && onchain) {
           mismatchRows.push({
             marketId: String(id),
             question: market.question.replace(/[<>&]/g, ""),
             onchainOutcome: onchain,
             evidenceOutcome: expected,
-            disputeByMs: Number(market.resolvedAt + market.challengePeriod) * 1000,
+            disputeByMs: proposedOnVerify
+              ? Number(question!.proposedAt + question!.challengePeriod) * 1000
+              : Number(market.resolvedAt + market.challengePeriod) * 1000,
           });
         }
       }
       // A staker disputed the result: validators have 7 days to review it.
-      if (market.status === 6) {
+      if (market.status === 6 || question?.status === VERIFY_STATUS.DISPUTED) {
         disputeRows.push({
           marketId: String(id),
           question: market.question.replace(/[<>&]/g, ""),
-          decideByMs: Number(market.resolvedAt + DISPUTE_RESOLUTION_TIMEOUT_SECONDS) * 1000,
+          decideByMs: question?.status === VERIFY_STATUS.DISPUTED
+            ? Number(question.disputeFiledAt + VERIFY_DISPUTE_TIMEOUT_SECONDS) * 1000
+            : Number(market.resolvedAt + DISPUTE_RESOLUTION_TIMEOUT_SECONDS) * 1000,
         });
       }
-      if (isMarketClosable(market.status, market.closeTime, now)) {
+      const v5Action = verifyAddress && market.status === 1 ? v5ClosedMarketAction(question, market.closeTime, now) : null;
+      if (v5Action === "finalize") {
+        finalizeQueue.push({ action: "finalize", marketId: String(id), question: market.question.replace(/[<>&]/g, ""), outcome: Number(question?.outcome ?? 0) });
+      } else if (v5Action === "expire-voting" && question) {
+        // No majority within 48 hours: Verify proposes INVALID (still disputable during the window).
+        const hash = await walletClient.writeContract({ address: verifyAddress!, abi: verifyAbi, functionName: "expireVoting", args: [question.id] });
+        const receipt = await waitForReceipt(hash);
+        if (receipt.status === "success") console.log(`Verify voting closed without a majority for market ${id}; INVALID proposed: ${EXPLORER}/tx/${hash}`);
+        else console.error(`expireVoting failed for market ${id}: ${hash}`);
+      } else if (v5Action === "wait") {
+        // Verify is still deciding.
+      } else if (isMarketClosable(market.status, market.closeTime, now)) {
         // Closed together after the scan, in one transaction where the contract supports it.
         closeQueue.push({ action: "close", marketId: String(id), question: market.question.replace(/[<>&]/g, "") });
-      } else if (isUnresolvedRefundDue(market.status, market.closeTime, market.challengePeriod, now)) {
+      } else if (v5Action === "safety-refund" || (!verifyAddress && isUnresolvedRefundDue(market.status, market.closeTime, market.challengePeriod, now))) {
         const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "refundTimedOutMarket", args: [BigInt(id)] });
         const receipt = await waitForReceipt(hash);
         if (receipt.status === "success") {
@@ -590,9 +650,9 @@ async function main(): Promise<void> {
           personalEvents.push({ marketId: String(id), question: market.question, kind: "refundable" });
         }
         else console.error(`refundTimedOutMarket failed for market ${id}: ${hash}`);
-      } else if (isMarketFinalizable(market.status, market.resolvedAt, market.challengePeriod, now)) {
+      } else if (!verifyAddress && isMarketFinalizable(market.status, market.resolvedAt, market.challengePeriod, now)) {
         finalizeQueue.push({ action: "finalize", marketId: String(id), question: market.question.replace(/[<>&]/g, ""), outcome: Number(market.outcome) });
-      } else if (isDisputeRefundDue(market.status, market.resolvedAt, DISPUTE_RESOLUTION_TIMEOUT_SECONDS, now)) {
+      } else if (!verifyAddress && isDisputeRefundDue(market.status, market.resolvedAt, DISPUTE_RESOLUTION_TIMEOUT_SECONDS, now)) {
         const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: "refundDisputedTimeout", args: [BigInt(id)] });
         const receipt = await waitForReceipt(hash);
         if (receipt.status === "success") {
