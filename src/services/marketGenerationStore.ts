@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isCurrentTemplateId, loadCurrentTemplateKeys } from "./currentTemplates.js";
 import { database } from "../config/database.js";
 import type { MarketProposalInput } from "./marketValidation.js";
 import { validateCandidateForPromotion } from "./marketCandidateEligibility.js";
@@ -229,6 +230,20 @@ function mapCandidate(row: any): MarketCandidate {
   };
 }
 
+/**
+ * Expires waiting candidates whose template is no longer in the current list, so a market type the owner removed
+ * can never be approved or published from a candidate generated before the change. Returns how many were expired.
+ */
+export async function expireRemovedTemplateCandidates(currentTemplateIds: readonly string[]): Promise<number> {
+  if (currentTemplateIds.length === 0) return 0;
+  const result = await database.query(
+    `UPDATE market_generation_candidates SET status='EXPIRED'
+     WHERE status='PENDING_REVIEW' AND NOT (template_id = ANY($1::text[]))`,
+    [currentTemplateIds],
+  );
+  return result.rowCount ?? 0;
+}
+
 export async function listPendingMarketCandidates(limit = 100): Promise<MarketCandidate[]> {
   const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
   const result = await database.query(
@@ -273,6 +288,13 @@ export async function reviewMarketCandidate(input: {
 
     let proposal: StoredMarketProposal | undefined;
     if (input.decision === "PROMOTED") {
+      // A candidate from a template the owner has since removed (old football draw or away-win markets, WNT,
+      // Shalom, …) is never promoted.
+      const current = loadCurrentTemplateKeys();
+      if (current && !isCurrentTemplateId(candidate.template_id, current)) {
+        await client.query("ROLLBACK");
+        return { result: "INVALID", reason: `its market type (${candidate.template_id}) has been removed` };
+      }
       const rawProposal = typeof candidate.proposal === "string"
         ? JSON.parse(candidate.proposal) as unknown
         : candidate.proposal;

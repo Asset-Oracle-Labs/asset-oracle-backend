@@ -164,7 +164,7 @@ test("candidate promotion atomically creates a private PENDING_APPROVAL proposal
         return {
           rows: [{
             id: candidateId,
-            template_id: "btc-usd-threshold",
+            template_id: "btc-above-spot-plus-2",
             category: "Digital Assets",
             proposal,
             status: "PENDING_REVIEW",

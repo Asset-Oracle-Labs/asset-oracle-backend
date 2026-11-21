@@ -5,7 +5,8 @@ import { resolve } from "node:path";
 import { database } from "../config/database.js";
 import { initializeMarketGenerationStore } from "../services/marketGenerationStore.js";
 import { generateNextMarketCandidate } from "../services/marketProposalGenerator.js";
-import { listPendingMarketCandidates, reviewMarketCandidate } from "../services/marketGenerationStore.js";
+import { expireRemovedTemplateCandidates, listPendingMarketCandidates, reviewMarketCandidate } from "../services/marketGenerationStore.js";
+import { loadCurrentTemplateKeys } from "../services/currentTemplates.js";
 import { decideAutomatedMarketProposal } from "../services/marketStore.js";
 import { autoApprovalEnabled, runAutoApproval } from "../services/marketAutoApproval.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
@@ -47,6 +48,12 @@ async function main(): Promise<void> {
     // Owner + bot model: generated markets are promoted and approved here (same checks as a person's promotion);
     // the lifecycle bot then publishes them. Anything that fails is left for the owner, with a Telegram alert.
     // MARKET_AUTO_APPROVE_ENABLED=false pauses this, and markets wait for the owner instead.
+    // Candidates from market types the owner has removed are expired first, so they can never go live.
+    const current = loadCurrentTemplateKeys();
+    if (current) {
+      const expired = await expireRemovedTemplateCandidates(current.map((template) => template.id));
+      if (expired > 0) console.log(`Expired ${expired} waiting candidate(s) from removed market types.`);
+    }
     if (autoApprovalEnabled()) {
       const approval = await runAutoApproval({
         listPending: () => listPendingMarketCandidates(100),
