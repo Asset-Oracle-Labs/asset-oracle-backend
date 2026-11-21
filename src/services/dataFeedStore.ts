@@ -1,6 +1,7 @@
 import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
 import { dataFingerprint, dataPayload, type DataReading, type FeedState } from "./dataFeeds.js";
+import { sportResultFingerprint, sportResultPayload, type Sport, type SportResult } from "./dataSportsResults.js";
 
 /**
  * Asset Oracle Data storage: every reading of every feed, and the last attempt per feed. Readings are kept for
@@ -36,6 +37,29 @@ export async function initializeDataFeedStore(): Promise<void> {
       PRIMARY KEY (network, feed_id)
     )
   `);
+  await database.query(`
+    CREATE TABLE IF NOT EXISTS data_sport_results (
+      network TEXT NOT NULL,
+      sport TEXT NOT NULL,
+      match_id BIGINT NOT NULL,
+      competition TEXT NOT NULL,
+      kickoff TIMESTAMPTZ NOT NULL,
+      home_team TEXT NOT NULL,
+      away_team TEXT NOT NULL,
+      home_score INTEGER NOT NULL,
+      away_score INTEGER NOT NULL,
+      final_home_score INTEGER,
+      final_away_score INTEGER,
+      decided_in TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      source_url TEXT NOT NULL,
+      retrieved_at TIMESTAMPTZ NOT NULL,
+      content_hash TEXT NOT NULL,
+      fingerprint TEXT NOT NULL CHECK (fingerprint ~ '^0x[0-9a-f]{64}$'),
+      PRIMARY KEY (network, sport, match_id)
+    )
+  `);
+  await database.query(`CREATE INDEX IF NOT EXISTS data_sport_results_day_idx ON data_sport_results (network, sport, kickoff)`);
 }
 
 export type StoredDataValue = DataReading & { fingerprint: `0x${string}`; payload: string };
@@ -108,4 +132,52 @@ export async function pruneOldDataValues(): Promise<number> {
   const result = await database.query(
     `DELETE FROM data_feed_values WHERE network=$1 AND observed_at < NOW() - ($2 || ' days')::interval`, [NETWORK_NAME, String(KEEP_DAYS)]);
   return result.rowCount ?? 0;
+}
+
+/** Saves a finished game's result. The first recorded final result is kept; a later read never changes it. */
+export async function saveSportResult(result: SportResult): Promise<boolean> {
+  const inserted = await database.query(
+    `INSERT INTO data_sport_results (network, sport, match_id, competition, kickoff, home_team, away_team, home_score,
+       away_score, final_home_score, final_away_score, decided_in, provider, source_url, retrieved_at, content_hash, fingerprint)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+     ON CONFLICT (network, sport, match_id) DO NOTHING`,
+    [NETWORK_NAME, result.sport, result.matchId, result.competition, result.kickoff, result.homeTeam, result.awayTeam,
+      result.homeScore, result.awayScore, result.finalHomeScore, result.finalAwayScore, result.decidedIn, result.provider,
+      result.sourceUrl, result.retrievedAt, result.contentHash, sportResultFingerprint(result)]);
+  return (inserted.rowCount ?? 0) > 0;
+}
+
+export type StoredSportResult = SportResult & { fingerprint: `0x${string}`; payload: string };
+
+type SportRow = {
+  sport: Sport; match_id: string | number; competition: string; kickoff: Date | string; home_team: string; away_team: string;
+  home_score: number; away_score: number; final_home_score: number | null; final_away_score: number | null;
+  decided_in: string; provider: string; source_url: string; retrieved_at: Date | string; content_hash: string; fingerprint: string;
+};
+
+function mapSportRow(row: SportRow): StoredSportResult {
+  const result: SportResult = {
+    sport: row.sport, matchId: Number(row.match_id), competition: row.competition, kickoff: new Date(row.kickoff).toISOString(),
+    homeTeam: row.home_team, awayTeam: row.away_team, homeScore: row.home_score, awayScore: row.away_score,
+    finalHomeScore: row.final_home_score, finalAwayScore: row.final_away_score, decidedIn: row.decided_in,
+    provider: row.provider, sourceUrl: row.source_url, retrievedAt: new Date(row.retrieved_at).toISOString(), contentHash: row.content_hash,
+  };
+  return { ...result, fingerprint: row.fingerprint as `0x${string}`, payload: sportResultPayload(result) };
+}
+
+/** Finished games that kicked off on one UTC date, optionally in one competition (name, case ignored). */
+export async function sportResultsOn(sport: Sport, date: string, competition?: string): Promise<StoredSportResult[]> {
+  const params: unknown[] = [NETWORK_NAME, sport, `${date}T00:00:00Z`];
+  let filter = "";
+  if (competition) { params.push(competition.toLowerCase()); filter = " AND LOWER(competition) = $4"; }
+  const result = await database.query(
+    `SELECT * FROM data_sport_results WHERE network=$1 AND sport=$2
+       AND kickoff >= $3::timestamptz AND kickoff < $3::timestamptz + INTERVAL '1 day'${filter}
+     ORDER BY kickoff, match_id LIMIT 500`, params);
+  return result.rows.map(mapSportRow);
+}
+
+export async function sportResult(sport: Sport, matchId: number): Promise<StoredSportResult | null> {
+  const result = await database.query(`SELECT * FROM data_sport_results WHERE network=$1 AND sport=$2 AND match_id=$3`, [NETWORK_NAME, sport, matchId]);
+  return result.rows[0] ? mapSportRow(result.rows[0]) : null;
 }

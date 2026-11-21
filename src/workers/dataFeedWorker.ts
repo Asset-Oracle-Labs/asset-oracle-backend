@@ -2,8 +2,13 @@ import "dotenv/config";
 import { NETWORK } from "../config/network.js";
 import { database } from "../config/database.js";
 import { DATA_FEEDS, type DataFeed } from "../services/dataFeedCatalog.js";
-import { feedDue, feedNumber } from "../services/dataFeeds.js";
-import { initializeDataFeedStore, loadFeedStates, pruneOldDataValues, recordDataAttempt, saveDataReading } from "../services/dataFeedStore.js";
+import { feedDue, feedNumber, type DataReading } from "../services/dataFeeds.js";
+import { initializeDataFeedStore, loadFeedStates, pruneOldDataValues, recordDataAttempt, saveDataReading, saveSportResult } from "../services/dataFeedStore.js";
+import { blsLatestEvidence, type BlsMeasure } from "../services/blsData.js";
+import { footballDataMatchesBetween } from "../services/footballDataProvider.js";
+import { FOOTBALL_DATA_COMPETITION_CODES } from "../services/footballDataMatches.js";
+import { nbaGamesOnDate } from "../services/nbaProvider.js";
+import { footballResult, nbaResult, resultDates, type SportResult } from "../services/dataSportsResults.js";
 import { fetchRuleEvidence, type RuleEvidence } from "../services/marketEvidenceCollector.js";
 import { extractMetricValue } from "../services/marketEvidenceMetrics.js";
 import { safeReason } from "../services/evidenceAttempts.js";
@@ -22,7 +27,18 @@ function readingKey(feed: DataFeed): string {
   return feed.sourceId === "coingecko" ? `coingecko:${feed.query.coinId}` : `${feed.sourceId}:${feed.metric}:${JSON.stringify(feed.query)}`;
 }
 
-async function readFeed(feed: DataFeed, observationTime: string, cache: Map<string, RuleEvidence>) {
+/** A monthly US release: the newest published month, dated to that month's first day. */
+async function readMonthlyFeed(feed: DataFeed): Promise<DataReading> {
+  const reading = await blsLatestEvidence(feed.query.seriesId, feed.metric as BlsMeasure);
+  return {
+    feedId: feed.id, value: reading.data.value, unit: feed.unit, provider: reading.provider, sourceUrl: reading.sourceUrl,
+    observedAt: new Date(Date.UTC(reading.data.year, reading.data.month - 1, 1)).toISOString(),
+    retrievedAt: reading.retrievedAt, contentHash: reading.contentHash,
+  };
+}
+
+async function readFeed(feed: DataFeed, observationTime: string, cache: Map<string, RuleEvidence>): Promise<DataReading> {
+  if (feed.monthly) return readMonthlyFeed(feed);
   const key = readingKey(feed);
   let reading = cache.get(key);
   if (!reading) {
@@ -41,6 +57,48 @@ async function readFeed(feed: DataFeed, observationTime: string, cache: Map<stri
     feedId: feed.id, value, unit: feed.unit, provider: reading.provider, sourceUrl: reading.sourceUrl,
     observedAt: providerTime, retrievedAt: String(reading.retrievedAt), contentHash: reading.contentHash,
   };
+}
+
+/**
+ * Final results of yesterday's and today's games (UTC). Football: one request for every covered competition.
+ * NBA: one request per date. Each sport has its own refresh time (dataFeeds.ts), tracked like a feed.
+ */
+async function collectSportsResults(states: Awaited<ReturnType<typeof loadFeedStates>>, now: number) {
+  const [yesterday, today] = resultDates(now);
+  const sources: Array<{ key: string; sourceId: string; read: () => Promise<SportResult[]> }> = [
+    {
+      key: "sports:football", sourceId: "football-data",
+      read: async () => {
+        const answer = await footballDataMatchesBetween(FOOTBALL_DATA_COMPETITION_CODES, yesterday, today);
+        return (answer.data.matches ?? []).flatMap((raw) => footballResult(raw, answer) ?? []);
+      },
+    },
+    {
+      key: "sports:nba", sourceId: "api-nba",
+      read: async () => {
+        const results: SportResult[] = [];
+        for (const date of [yesterday, today]) {
+          const answer = await nbaGamesOnDate(date);
+          results.push(...(answer.data.response ?? []).flatMap((raw) => nbaResult(raw, answer) ?? []));
+        }
+        return results;
+      },
+    },
+  ];
+  const summary: Record<string, number | string> = {};
+  for (const source of sources) {
+    if (!feedDue({ sourceId: source.sourceId }, states.get(source.key), now)) continue;
+    try {
+      let added = 0;
+      for (const result of await source.read()) if (await saveSportResult(result)) added++;
+      await recordDataAttempt(source.key, null);
+      summary[source.key] = added;
+    } catch (error) {
+      await recordDataAttempt(source.key, safeReason(error));
+      summary[source.key] = "failed";
+    }
+  }
+  return summary;
 }
 
 async function main(): Promise<void> {
@@ -76,8 +134,9 @@ async function main(): Promise<void> {
         await recordDataAttempt(feed.id, safeReason(error));
       }
     }
+    const sports = await collectSportsResults(states, startedAt);
     const pruned = await pruneOldDataValues();
-    console.log("Asset Oracle Data run complete:", { due: due.length, saved, failed, pruned });
+    console.log("Asset Oracle Data run complete:", { due: due.length, saved, failed, sports, pruned });
   } finally {
     await lockClient.query("SELECT pg_advisory_unlock($1)", [LOCK_ID]).catch(() => undefined);
     lockClient.release();

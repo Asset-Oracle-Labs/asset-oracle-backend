@@ -188,3 +188,22 @@ export async function blsEvidence(seriesId: string, measure: BlsMeasure, year: n
     data: { series_id: seriesId, measure, period: monthName(year, month), value: reading.value, inputs: reading.inputs },
   };
 }
+
+/** The newest published figure of one series and measure, with its source, in one request (Asset Oracle Data). */
+export async function blsLatestEvidence(seriesId: string, measure: BlsMeasure): Promise<DataSourceResult<BlsReading & { year: number; month: number }>> {
+  if (!(BLS_MEASURES as readonly string[]).includes(measure)) throw new Error("Invalid BLS measure.");
+  const { points, text, sourceUrl, retrievedAt } = await fetchSeries(seriesId);
+  const latest = latestBlsMeasure(points, measure);
+  if (!latest) throw new Error(`BLS returned no usable figure for ${seriesId}.`);
+  const reading = blsMeasureFor(points, measure, latest.year, latest.month);
+  return {
+    provider: "bls",
+    sourceUrl,
+    retrievedAt,
+    contentHash: createHash("sha256").update(text).digest("hex"),
+    data: {
+      series_id: seriesId, measure, period: monthName(latest.year, latest.month), value: latest.value,
+      inputs: reading?.inputs ?? [], year: latest.year, month: latest.month,
+    },
+  };
+}
