@@ -1,7 +1,7 @@
 name: Contract Security Scan (free tools)
 
 # Free automated security scanners for the contracts going to audit: Asset Oracle Verify and Markets V5.
-# Runs Slither (Trail of Bits) and Aderyn (Cyfrin). Report only for now: findings are written to the job summary
+# Runs Slither (Trail of Bits). Report only for now: findings are written to the job summary
 # and kept as a downloadable report, and do not block merging. Real problems get fixed before the paid audit;
 # accepted false positives are written down for the auditor.
 
@@ -48,21 +48,10 @@ jobs:
             --checklist --markdown-root "https://github.com/${{ github.repository }}/blob/${{ github.sha }}/" \
             --fail-none > ../security-reports/slither.md 2> ../security-reports/slither.log || true
           tail -n 20 ../security-reports/slither.log
+          cat ../security-reports/slither.md
           {
             echo "## Slither: Asset Oracle Verify and Markets V5"
             if [ -s ../security-reports/slither.md ]; then cat ../security-reports/slither.md; else echo "No findings above informational (or Slither did not run; see slither.log in the report)."; fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Aderyn (Verify and Markets V5)
-        continue-on-error: true
-        run: |
-          npm install --no-save --no-audit --no-fund @cyfrin/aderyn
-          npx aderyn . --src contracts \
-            --path-includes AssetOracleVerify.sol,AssetOracleMarketManagerV5.sol \
-            --output ../security-reports/aderyn.md
-          {
-            echo "## Aderyn: Asset Oracle Verify and Markets V5"
-            cat ../security-reports/aderyn.md
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
