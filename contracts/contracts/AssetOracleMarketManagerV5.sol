@@ -761,7 +761,14 @@ contract AssetOracleMarketManagerV5 is Ownable2Step, AccessControl, ReentrancyGu
         if (market.status != Status.CLOSED) revert InvalidStatus();
         if (block.timestamp < uint256(market.closeTime) + RESOLUTION_SAFETY_TIMEOUT) revert ChallengeWindowActive();
         uint256 questionId = verifyQuestionId[marketId];
-        if (questionId != 0 && verify.getQuestion(questionId).status == AssetOracleVerify.Status.FINAL) revert InvalidStatus();
+        if (questionId != 0) {
+            // A result that is final, or ready to be made final, must be used: the safety net is only for a
+            // question Verify cannot finish.
+            AssetOracleVerify.Question memory question = verify.getQuestion(questionId);
+            if (question.status == AssetOracleVerify.Status.FINAL) revert InvalidStatus();
+            if (question.status == AssetOracleVerify.Status.PROPOSED && block.timestamp >= uint256(question.proposedAt) + question.challengePeriod) revert InvalidStatus();
+            if (question.status == AssetOracleVerify.Status.DISPUTED && block.timestamp >= uint256(question.disputeFiledAt) + verify.DISPUTE_TIMEOUT()) revert InvalidStatus();
+        }
         market.status = Status.REFUNDABLE;
         if (disputeFiledByMarket[marketId]) _settleDisputeBond(marketId, market, true);
         emit DisputeTimedOut(marketId);

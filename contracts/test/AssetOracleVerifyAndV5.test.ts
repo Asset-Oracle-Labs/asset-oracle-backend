@@ -434,6 +434,19 @@ describe("AssetOracleMarketManagerV5 (results from Asset Oracle Verify)", functi
     expect((await f.usdt.balanceOf(f.alice.address)) - before).to.equal(3_000_000n);
   });
 
+  it("the safety net cannot skip a result that is ready to be final", async function () {
+    const f = await marketsFixture();
+    await connect(f);
+    const { id, closeTime } = await openMarket(f);
+    await stakeBoth(f, id);
+    const qid = await closeIt(f, id, closeTime);
+    for (const v of f.validators.slice(0, 3)) await f.verify.connect(v).vote(qid, NO, E1);
+    await time.increaseTo(closeTime + 30 * DAY);
+    await expect(f.manager.refundTimedOutMarket(id)).to.be.revertedWithCustomError(f.manager, "InvalidStatus");
+    await f.manager.finalizeMarket(id);
+    expect((await f.manager.getMarket(id)).outcome).to.equal(NO);
+  });
+
   it("the safety net cannot override a final result", async function () {
     const f = await marketsFixture();
     await connect(f);
