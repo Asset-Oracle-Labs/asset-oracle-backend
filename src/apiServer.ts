@@ -21,6 +21,8 @@ import { getFeeTokenDecimals } from "./services/feeToken.js";
 import { verifyErc20SubmissionPayment } from "./services/verifyErc20SubmissionPayment.js";
 import type { SubmissionQuote } from "./services/paidSubmissionQuote.js";
 import { createPublicClient, http as viemHttp } from "viem";
+import verifyRouter from "./routes/verify.js";
+import { initializeVerifyStore } from "./services/verifyStore.js";
 
 /**
  * Asset Oracle developer API (v1). Read-only: published markets, their results and the evidence behind
@@ -216,6 +218,8 @@ developerRouter.delete("/keys/:id", keyAuth, walletSession, async (req, res, nex
 // ---- Data: read-only, key required ----
 const v1 = express.Router();
 v1.use(requireApiKey);
+// Asset Oracle Verify pilot. The key is already checked above; pilot access rules live in the router.
+v1.use("/verify", verifyRouter);
 
 function publicMarket(m: Awaited<ReturnType<typeof listPublishedMarkets>>[number]) {
   return {
@@ -284,6 +288,7 @@ async function start(): Promise<void> {
   await initializeMarketResolutionVerificationStore();
   await initializeWalletAuth();
   await initializeApiKeyStore();
+  await initializeVerifyStore();
   const port = Number(process.env.PORT) || 3000;
   const server = app.listen(port, "0.0.0.0", () => console.log(`Asset Oracle developer API on port ${port} (${NETWORK.label})`));
   server.keepAliveTimeout = 65_000;
