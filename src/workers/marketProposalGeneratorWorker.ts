@@ -5,6 +5,10 @@ import { resolve } from "node:path";
 import { database } from "../config/database.js";
 import { initializeMarketGenerationStore } from "../services/marketGenerationStore.js";
 import { generateNextMarketCandidate } from "../services/marketProposalGenerator.js";
+import { listPendingMarketCandidates, reviewMarketCandidate } from "../services/marketGenerationStore.js";
+import { decideAutomatedMarketProposal } from "../services/marketStore.js";
+import { autoApprovalEnabled, runAutoApproval } from "../services/marketAutoApproval.js";
+import { notifyOnce } from "../services/telegramNotifier.js";
 
 // Must be unique per worker: evidence = 4242182, resolution verification = 4242183,
 // lifecycle = 42421001. Sharing an ID makes one worker silently skip its run.
@@ -40,6 +44,20 @@ async function main(): Promise<void> {
   try {
     const result = await generateNextMarketCandidate();
     console.log("Market proposal generation complete:", result);
+    // Owner + bot model: generated markets are promoted and approved here (same checks as a person's promotion);
+    // the lifecycle bot then publishes them. Anything that fails is left for the owner, with a Telegram alert.
+    // MARKET_AUTO_APPROVE_ENABLED=false pauses this, and markets wait for the owner instead.
+    if (autoApprovalEnabled()) {
+      const approval = await runAutoApproval({
+        listPending: () => listPendingMarketCandidates(100),
+        promote: (candidateId) => reviewMarketCandidate({ candidateId, decision: "PROMOTED", reviewerAddress: "automation-bot" }),
+        approve: (proposalId) => decideAutomatedMarketProposal(proposalId, "APPROVED"),
+        notifyOwner: notifyOnce,
+      });
+      console.log("Automatic approval complete:", approval);
+    } else {
+      console.log("Automatic approval is paused (MARKET_AUTO_APPROVE_ENABLED=false); generated markets wait for the owner.");
+    }
   } finally {
     await client.query("SELECT pg_advisory_unlock($1)", [LOCK_ID]).catch(() => undefined);
     client.release();
