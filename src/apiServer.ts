@@ -1,4 +1,7 @@
 import express from "express";
+import { DATA_FEEDS, findDataFeed, type DataFeed } from "./services/dataFeedCatalog.js";
+import { DATA_FORMAT, parseHistoryRange } from "./services/dataFeeds.js";
+import { dataHistory, initializeDataFeedStore, latestDataValues, type StoredDataValue } from "./services/dataFeedStore.js";
 import cors from "cors";
 import helmet from "helmet";
 import { z } from "zod";
@@ -58,7 +61,10 @@ developerRouter.get("/v1", (_req, res) => res.json({
   version: "v1", network: NETWORK.label, auth: "Send your key as the X-API-Key header.",
   limits: Object.fromEntries(Object.values(API_PLANS).map((plan) => [plan.name, { perMinute: plan.perMinute, perDay: plan.dailyLimit }])),
   plans: "GET /plans",
-  endpoints: ["GET /v1/markets?category=&limit=", "GET /v1/markets/:id", "GET /v1/markets/:id/result"],
+  endpoints: [
+    "GET /v1/markets?category=&limit=", "GET /v1/markets/:id", "GET /v1/markets/:id/result",
+    "GET /v1/data/feeds?group=", "GET /v1/data/feeds/:id", "GET /v1/data/feeds/:id/history?from=&to=&limit=",
+  ],
 }));
 
 // ---- Key management: the wallet owner signs once, then manages keys with that session ----
@@ -277,6 +283,53 @@ v1.get("/markets/:id/result", async (req, res, next) => {
   } catch (e) { return next(e); }
 });
 
+// ---- Asset Oracle Data: the feeds and their readings ----
+function publicFeed(feed: DataFeed, latest: StoredDataValue | undefined) {
+  return {
+    id: feed.id, name: feed.name, group: feed.group, unit: feed.unit, provider: feed.sourceId,
+    latest: latest ? publicReading(latest) : null,
+  };
+}
+function publicReading(value: StoredDataValue) {
+  return {
+    value: value.value, unit: value.unit, observedAt: value.observedAt, retrievedAt: value.retrievedAt,
+    provider: value.provider, sourceUrl: value.sourceUrl, contentHash: value.contentHash,
+    fingerprint: value.fingerprint, payload: value.payload,
+  };
+}
+
+v1.get("/data/feeds", async (req, res, next) => {
+  try {
+    const group = typeof req.query.group === "string" ? req.query.group.trim().toLowerCase() : "";
+    const latest = await latestDataValues();
+    const feeds = DATA_FEEDS.filter((feed) => !group || feed.group.toLowerCase() === group);
+    res.json({ format: DATA_FORMAT, count: feeds.length, feeds: feeds.map((feed) => publicFeed(feed, latest.get(feed.id))) });
+  } catch (e) { next(e); }
+});
+
+v1.get("/data/feeds/:id", async (req, res, next) => {
+  try {
+    const feed = findDataFeed(String(req.params.id));
+    if (!feed) return res.status(404).json({ error: "Feed not found. GET /v1/data/feeds lists them.", code: "NOT_FOUND" });
+    const latest = await latestDataValues();
+    return res.json({ format: DATA_FORMAT, ...publicFeed(feed, latest.get(feed.id)) });
+  } catch (e) { return next(e); }
+});
+
+v1.get("/data/feeds/:id/history", async (req, res, next) => {
+  try {
+    const feed = findDataFeed(String(req.params.id));
+    if (!feed) return res.status(404).json({ error: "Feed not found. GET /v1/data/feeds lists them.", code: "NOT_FOUND" });
+    const range = parseHistoryRange(req.query, Date.now());
+    if (!range.ok) return res.status(400).json({ error: range.error, code: "INVALID_REQUEST" });
+    const points = await dataHistory(feed.id, range.from, range.to, range.limit);
+    return res.json({
+      format: DATA_FORMAT, id: feed.id, name: feed.name, unit: feed.unit,
+      from: range.from.toISOString(), to: range.to.toISOString(), count: points.length, points: points.map(publicReading),
+    });
+  } catch (e) { return next(e); }
+});
+
 developerRouter.use("/v1", v1);
 
 app.use(developerRouter);
@@ -289,6 +342,7 @@ async function start(): Promise<void> {
   await initializeWalletAuth();
   await initializeApiKeyStore();
   await initializeVerifyStore();
+  await initializeDataFeedStore();
   const port = Number(process.env.PORT) || 3000;
   const server = app.listen(port, "0.0.0.0", () => console.log(`Asset Oracle developer API on port ${port} (${NETWORK.label})`));
   server.keepAliveTimeout = 65_000;

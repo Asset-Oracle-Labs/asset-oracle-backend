@@ -23,6 +23,7 @@ import { developerApiHosts, isDeveloperApiHost } from "./services/developerHost.
 import { API_PLANS } from "./services/apiPlans.js";
 import { initializeApiKeyStore } from "./services/apiKeys.js";
 import { initializeVerifyStore } from "./services/verifyStore.js";
+import { initializeDataFeedStore } from "./services/dataFeedStore.js";
 import { initializeFaucetStore } from "./services/testUsdcFaucet.js";
 import { initializeTelegramLinkStore } from "./services/telegramLinks.js";
 import { database } from "./config/database.js";
@@ -182,6 +183,7 @@ async function startServer(): Promise<void> {
     await initializeTelegramLinkStore();
     await initializeApiKeyStore();
     await initializeVerifyStore();
+    await initializeDataFeedStore();
 
     try {
       const decimals = await loadFeeTokenDecimals();

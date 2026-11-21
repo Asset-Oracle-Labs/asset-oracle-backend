@@ -1,0 +1,92 @@
+/**
+ * Asset Oracle Data: the feeds it publishes. Each feed is one number read from a named provider with the same
+ * readers, provider rules and freshness checks that settle Asset Oracle Markets and Verify. Feed IDs are part of the
+ * public API: never rename one, only add new feeds (or retire one by removing it).
+ */
+export type DataFeedGroup = "Crypto prices" | "Stablecoins" | "Asset Chain and regional tokens" | "Exchange rates"
+  | "RWA" | "Tokenized stocks" | "Tokenized treasuries";
+
+export type DataFeed = {
+  id: string;
+  name: string;
+  group: DataFeedGroup;
+  /** "USD", a currency code for exchange rates, or "percent". */
+  unit: string;
+  sourceId: string;
+  metric: string;
+  query: Record<string, string>;
+  /** The market category whose provider rules apply when reading it. */
+  ruleCategory: "Digital Assets" | "Economics" | "RWA";
+};
+
+export const DATA_FEEDS: readonly DataFeed[] = [
+  {id: "btc-usd", name: "Bitcoin (BTC) price", group: "Crypto prices", unit: "USD", sourceId: "coingecko", metric: "market_data.current_price.usd", query: {"coinId": "bitcoin", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "eth-usd", name: "Ethereum (ETH) price", group: "Crypto prices", unit: "USD", sourceId: "coingecko", metric: "market_data.current_price.usd", query: {"coinId": "ethereum", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "bnb-usd", name: "BNB price", group: "Crypto prices", unit: "USD", sourceId: "coingecko", metric: "market_data.current_price.usd", query: {"coinId": "binancecoin", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "sol-usd", name: "Solana (SOL) price", group: "Crypto prices", unit: "USD", sourceId: "coingecko", metric: "market_data.current_price.usd", query: {"coinId": "solana", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "xrp-usd", name: "XRP price", group: "Crypto prices", unit: "USD", sourceId: "coingecko", metric: "market_data.current_price.usd", query: {"coinId": "ripple", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "rwa-usd", name: "Xend Finance (RWA) price", group: "Crypto prices", unit: "USD", sourceId: "coingecko", metric: "market_data.current_price.usd", query: {"coinId": "xend-finance", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "usdt-market-cap", name: "Tether (USDT) market cap", group: "Stablecoins", unit: "USD", sourceId: "coingecko", metric: "market_data.market_cap.usd", query: {"coinId": "tether", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "usdt-volume-24h", name: "Tether (USDT) 24-hour trading volume", group: "Stablecoins", unit: "USD", sourceId: "coingecko", metric: "market_data.total_volume.usd", query: {"coinId": "tether", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "usdc-market-cap", name: "USD Coin (USDC) market cap", group: "Stablecoins", unit: "USD", sourceId: "coingecko", metric: "market_data.market_cap.usd", query: {"coinId": "usd-coin", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "usdc-volume-24h", name: "USD Coin (USDC) 24-hour trading volume", group: "Stablecoins", unit: "USD", sourceId: "coingecko", metric: "market_data.total_volume.usd", query: {"coinId": "usd-coin", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "dai-market-cap", name: "Dai (DAI) market cap", group: "Stablecoins", unit: "USD", sourceId: "coingecko", metric: "market_data.market_cap.usd", query: {"coinId": "dai", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "dai-volume-24h", name: "Dai (DAI) 24-hour trading volume", group: "Stablecoins", unit: "USD", sourceId: "coingecko", metric: "market_data.total_volume.usd", query: {"coinId": "dai", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "cngn-market-cap", name: "Compliant Naira (cNGN) market cap", group: "Stablecoins", unit: "USD", sourceId: "coingecko", metric: "market_data.market_cap.usd", query: {"coinId": "compliant-naira", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "cngn-volume-24h", name: "Compliant Naira (cNGN) 24-hour trading volume", group: "Stablecoins", unit: "USD", sourceId: "coingecko", metric: "market_data.total_volume.usd", query: {"coinId": "compliant-naira", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "zarp-market-cap", name: "ZARP market cap", group: "Stablecoins", unit: "USD", sourceId: "coingecko", metric: "market_data.market_cap.usd", query: {"coinId": "zarp-stablecoin", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "zarp-volume-24h", name: "ZARP 24-hour trading volume", group: "Stablecoins", unit: "USD", sourceId: "coingecko", metric: "market_data.total_volume.usd", query: {"coinId": "zarp-stablecoin", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "kesm-market-cap", name: "Kenyan Shilling (KESm) market cap", group: "Stablecoins", unit: "USD", sourceId: "coingecko", metric: "market_data.market_cap.usd", query: {"coinId": "celo-kenyan-shilling", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "kesm-volume-24h", name: "Kenyan Shilling (KESm) 24-hour trading volume", group: "Stablecoins", unit: "USD", sourceId: "coingecko", metric: "market_data.total_volume.usd", query: {"coinId": "celo-kenyan-shilling", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "ghsm-market-cap", name: "Ghanaian Cedi (GHSm) market cap", group: "Stablecoins", unit: "USD", sourceId: "coingecko", metric: "market_data.market_cap.usd", query: {"coinId": "cghs", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "ghsm-volume-24h", name: "Ghanaian Cedi (GHSm) 24-hour trading volume", group: "Stablecoins", unit: "USD", sourceId: "coingecko", metric: "market_data.total_volume.usd", query: {"coinId": "cghs", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "pht-market-cap", name: "Phoenix Token (PHT) market cap", group: "Asset Chain and regional tokens", unit: "USD", sourceId: "coingecko", metric: "market_data.market_cap.usd", query: {"coinId": "phoenix-token-2", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "pht-volume-24h", name: "Phoenix Token (PHT) 24-hour trading volume", group: "Asset Chain and regional tokens", unit: "USD", sourceId: "coingecko", metric: "market_data.total_volume.usd", query: {"coinId": "phoenix-token-2", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "wkc-market-cap", name: "WikiCat (WKC) market cap", group: "Asset Chain and regional tokens", unit: "USD", sourceId: "coingecko", metric: "market_data.market_cap.usd", query: {"coinId": "wiki-cat", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "wkc-volume-24h", name: "WikiCat (WKC) 24-hour trading volume", group: "Asset Chain and regional tokens", unit: "USD", sourceId: "coingecko", metric: "market_data.total_volume.usd", query: {"coinId": "wiki-cat", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "ocicat-market-cap", name: "OciCat (OCICAT) market cap", group: "Asset Chain and regional tokens", unit: "USD", sourceId: "coingecko", metric: "market_data.market_cap.usd", query: {"coinId": "ocicat-token", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "ocicat-volume-24h", name: "OciCat (OCICAT) 24-hour trading volume", group: "Asset Chain and regional tokens", unit: "USD", sourceId: "coingecko", metric: "market_data.total_volume.usd", query: {"coinId": "ocicat-token", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "war-market-cap", name: "Water Rabbit (WAR) market cap", group: "Asset Chain and regional tokens", unit: "USD", sourceId: "coingecko", metric: "market_data.market_cap.usd", query: {"coinId": "water-rabbit", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "war-volume-24h", name: "Water Rabbit (WAR) 24-hour trading volume", group: "Asset Chain and regional tokens", unit: "USD", sourceId: "coingecko", metric: "market_data.total_volume.usd", query: {"coinId": "water-rabbit", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "gtan-market-cap", name: "Giant Token (GTAN) market cap", group: "Asset Chain and regional tokens", unit: "USD", sourceId: "coingecko", metric: "market_data.market_cap.usd", query: {"coinId": "giant-token", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "gtan-volume-24h", name: "Giant Token (GTAN) 24-hour trading volume", group: "Asset Chain and regional tokens", unit: "USD", sourceId: "coingecko", metric: "market_data.total_volume.usd", query: {"coinId": "giant-token", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "crepe-market-cap", name: "CREPE market cap", group: "Asset Chain and regional tokens", unit: "USD", sourceId: "coingecko", metric: "market_data.market_cap.usd", query: {"coinId": "crepe-2", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "crepe-volume-24h", name: "CREPE 24-hour trading volume", group: "Asset Chain and regional tokens", unit: "USD", sourceId: "coingecko", metric: "market_data.total_volume.usd", query: {"coinId": "crepe-2", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "tart-usd", name: "TartSwap (TART) price", group: "Crypto prices", unit: "USD", sourceId: "coingecko", metric: "market_data.current_price.usd", query: {"coinId": "tartswap", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "tart-volume-24h", name: "TartSwap (TART) 24-hour trading volume", group: "Crypto prices", unit: "USD", sourceId: "coingecko", metric: "market_data.total_volume.usd", query: {"coinId": "tartswap", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
+  {id: "eur-usd", name: "EUR to USD exchange rate", group: "Exchange rates", unit: "USD", sourceId: "exchangerate", metric: "rate", query: {"base": "EUR", "quote": "USD"}, ruleCategory: "Economics"},
+  {id: "gbp-usd", name: "GBP to USD exchange rate", group: "Exchange rates", unit: "USD", sourceId: "exchangerate", metric: "rate", query: {"base": "GBP", "quote": "USD"}, ruleCategory: "Economics"},
+  {id: "usd-zar", name: "USD to ZAR exchange rate", group: "Exchange rates", unit: "ZAR", sourceId: "exchangerate", metric: "rate", query: {"base": "USD", "quote": "ZAR"}, ruleCategory: "Economics"},
+  {id: "usd-ngn", name: "USD to NGN exchange rate", group: "Exchange rates", unit: "NGN", sourceId: "exchangerate", metric: "rate", query: {"base": "USD", "quote": "NGN"}, ruleCategory: "Economics"},
+  {id: "usd-ghs", name: "USD to GHS exchange rate", group: "Exchange rates", unit: "GHS", sourceId: "exchangerate", metric: "rate", query: {"base": "USD", "quote": "GHS"}, ruleCategory: "Economics"},
+  {id: "usd-kes", name: "USD to KES exchange rate", group: "Exchange rates", unit: "KES", sourceId: "exchangerate", metric: "rate", query: {"base": "USD", "quote": "KES"}, ruleCategory: "Economics"},
+  {id: "usd-egp", name: "USD to EGP exchange rate", group: "Exchange rates", unit: "EGP", sourceId: "exchangerate", metric: "rate", query: {"base": "USD", "quote": "EGP"}, ruleCategory: "Economics"},
+  {id: "gbp-ngn", name: "GBP to NGN exchange rate", group: "Exchange rates", unit: "NGN", sourceId: "exchangerate", metric: "rate", query: {"base": "GBP", "quote": "NGN"}, ruleCategory: "Economics"},
+  {id: "ondo-finance-tvl", name: "Ondo Finance total value locked", group: "RWA", unit: "USD", sourceId: "defillama", metric: "tvl", query: {"protocol": "ondo-finance"}, ruleCategory: "RWA"},
+  {id: "paxg-usd", name: "Tokenised gold (PAXG) price", group: "RWA", unit: "USD", sourceId: "defillama", metric: "price", query: {"chain": "ethereum", "tokenAddress": "0x45804880De22913dAFE09f4980848ECE6EcbAf78"}, ruleCategory: "RWA"},
+  {id: "rwa-total-tvl", name: "Total value locked across DeFiLlama's RWA category", group: "RWA", unit: "USD", sourceId: "defillama", metric: "rwa_total_tvl", query: {}, ruleCategory: "RWA"},
+  {id: "tesla-tokenized-market-cap", name: "Tesla (TSLA) tokenized market cap", group: "Tokenized stocks", unit: "USD", sourceId: "coinmarketcap-rwa", metric: "tokenized_market_cap", query: {"rwaSlug": "tesla"}, ruleCategory: "RWA"},
+  {id: "tesla-tokenized-volume-24h", name: "Tesla (TSLA) tokenized 24-hour volume", group: "Tokenized stocks", unit: "USD", sourceId: "coinmarketcap-rwa", metric: "tokenized_volume_24h", query: {"rwaSlug": "tesla"}, ruleCategory: "RWA"},
+  {id: "nvidia-tokenized-market-cap", name: "Nvidia (NVDA) tokenized market cap", group: "Tokenized stocks", unit: "USD", sourceId: "coinmarketcap-rwa", metric: "tokenized_market_cap", query: {"rwaSlug": "nvidia"}, ruleCategory: "RWA"},
+  {id: "nvidia-tokenized-volume-24h", name: "Nvidia (NVDA) tokenized 24-hour volume", group: "Tokenized stocks", unit: "USD", sourceId: "coinmarketcap-rwa", metric: "tokenized_volume_24h", query: {"rwaSlug": "nvidia"}, ruleCategory: "RWA"},
+  {id: "apple-tokenized-market-cap", name: "Apple (AAPL) tokenized market cap", group: "Tokenized stocks", unit: "USD", sourceId: "coinmarketcap-rwa", metric: "tokenized_market_cap", query: {"rwaSlug": "apple"}, ruleCategory: "RWA"},
+  {id: "apple-tokenized-volume-24h", name: "Apple (AAPL) tokenized 24-hour volume", group: "Tokenized stocks", unit: "USD", sourceId: "coinmarketcap-rwa", metric: "tokenized_volume_24h", query: {"rwaSlug": "apple"}, ruleCategory: "RWA"},
+  {id: "spacex-tokenized-market-cap", name: "SpaceX (SPCX) tokenized market cap", group: "Tokenized stocks", unit: "USD", sourceId: "coinmarketcap-rwa", metric: "tokenized_market_cap", query: {"rwaSlug": "spacex"}, ruleCategory: "RWA"},
+  {id: "spacex-tokenized-volume-24h", name: "SpaceX (SPCX) tokenized 24-hour volume", group: "Tokenized stocks", unit: "USD", sourceId: "coinmarketcap-rwa", metric: "tokenized_volume_24h", query: {"rwaSlug": "spacex"}, ruleCategory: "RWA"},
+  {id: "spy-tokenized-market-cap", name: "S&P 500 ETF (SPY) tokenized market cap", group: "Tokenized stocks", unit: "USD", sourceId: "coinmarketcap-rwa", metric: "tokenized_market_cap", query: {"rwaSlug": "spy"}, ruleCategory: "RWA"},
+  {id: "spy-tokenized-volume-24h", name: "S&P 500 ETF (SPY) tokenized 24-hour volume", group: "Tokenized stocks", unit: "USD", sourceId: "coinmarketcap-rwa", metric: "tokenized_volume_24h", query: {"rwaSlug": "spy"}, ruleCategory: "RWA"},
+  {id: "usyc-market-cap", name: "Circle USYC market cap", group: "Tokenized treasuries", unit: "USD", sourceId: "coinmarketcap-rwa", metric: "market_cap", query: {"cmcSlug": "hashnote-usyc"}, ruleCategory: "RWA"},
+  {id: "ousg-market-cap", name: "Ondo OUSG market cap", group: "Tokenized treasuries", unit: "USD", sourceId: "coinmarketcap-rwa", metric: "market_cap", query: {"cmcSlug": "ondo-short-term-us-government-bond-fund"}, ruleCategory: "RWA"},
+  {id: "usdy-market-cap", name: "Ondo USDY market cap", group: "Tokenized treasuries", unit: "USD", sourceId: "coinmarketcap-rwa", metric: "market_cap", query: {"cmcSlug": "ondo-us-dollar-yield"}, ruleCategory: "RWA"},
+  {id: "buidl-fund-value", name: "BlackRock BUIDL total fund value", group: "Tokenized treasuries", unit: "USD", sourceId: "rwapipe", metric: "total_tvl", query: {"fundSymbol": "BUIDL", "cmcSlug": "blackrock-usd-institutional-digital-liquidity-fund"}, ruleCategory: "RWA"},
+  {id: "benji-fund-value", name: "Franklin BENJI total fund value", group: "Tokenized treasuries", unit: "USD", sourceId: "rwapipe", metric: "total_tvl", query: {"fundSymbol": "BENJI"}, ruleCategory: "RWA"},
+  {id: "usyc-yield", name: "Circle USYC yield", group: "Tokenized treasuries", unit: "percent", sourceId: "rwapipe", metric: "apy", query: {"fundSymbol": "USYC", "cmcSlug": "hashnote-usyc"}, ruleCategory: "RWA"},
+  {id: "usdy-yield", name: "Ondo USDY yield", group: "Tokenized treasuries", unit: "percent", sourceId: "rwapipe", metric: "apy", query: {"fundSymbol": "USDY", "cmcSlug": "ondo-us-dollar-yield"}, ruleCategory: "RWA"},
+  {id: "buidl-value-change-24h", name: "BlackRock BUIDL 24-hour change in total value", group: "Tokenized treasuries", unit: "percent", sourceId: "rwapipe", metric: "tvl_change_24h", query: {"fundSymbol": "BUIDL", "cmcSlug": "blackrock-usd-institutional-digital-liquidity-fund"}, ruleCategory: "RWA"},
+  {id: "benji-value-change-24h", name: "Franklin BENJI 24-hour change in total value", group: "Tokenized treasuries", unit: "percent", sourceId: "rwapipe", metric: "tvl_change_24h", query: {"fundSymbol": "BENJI"}, ruleCategory: "RWA"},
+  {id: "usdy-value-change-24h", name: "Ondo USDY 24-hour change in total value", group: "Tokenized treasuries", unit: "percent", sourceId: "rwapipe", metric: "tvl_change_24h", query: {"fundSymbol": "USDY", "cmcSlug": "ondo-us-dollar-yield"}, ruleCategory: "RWA"},
+];
+
+export function findDataFeed(id: string): DataFeed | undefined {
+  return DATA_FEEDS.find((feed) => feed.id === id);
+}
