@@ -115,8 +115,8 @@ export const TIMED_JOBS: readonly TimedJob[] = [
     script: "dist/workers/marketProposalGeneratorWorker.js",
     timesEnv: "BOT_GENERATOR_TIMES",
     defaultTimes: ["06:00", "06:30", "07:00", "07:30", "08:00", "08:30"],
-    // A full day's run creates about 85 markets at a few seconds each, so 4 minutes stopped it before the end of
-    // the template list (Shalom is last). 15 minutes still finishes well before the next half-hour run.
+    // A full day's run creates about 80 markets at a few seconds each, so 4 minutes stopped it before the end of
+    // the template list. 15 minutes still finishes well before the next half-hour run.
     timeoutSeconds: 900,
     env: { MARKET_PROPOSAL_GENERATOR_ENABLED: "true" },
   },

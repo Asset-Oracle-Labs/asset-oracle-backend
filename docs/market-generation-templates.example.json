@@ -170,22 +170,6 @@
     "resolveAfterMinutes": 1455
   },
   {
-    "id": "ondo-finance-tvl-growth-7d",
-    "category": "RWA",
-    "question": "Will Ondo Finance's seven-day change in total value locked be above 0 percent at resolution?",
-    "description": "Resolve using DeFiLlama's reported seven-day percentage change in total value locked for the Ondo Finance protocol. This measures protocol TVL growth as defined by DeFiLlama.",
-    "sourceId": "defillama",
-    "metric": "change_7d",
-    "comparison": "ABOVE",
-    "targetValue": 0,
-    "currency": "PERCENT",
-    "query": {
-      "protocol": "ondo-finance"
-    },
-    "closeAfterMinutes": 1440,
-    "resolveAfterMinutes": 1455
-  },
-  {
     "id": "epl-fixture-seven-days-ahead",
     "category": "Sports",
     "sport": "football",
