@@ -2,7 +2,7 @@ import { database } from "../config/database.js";
 import { VERIFY_COLUMNS } from "./verifyStore.js";
 import { queueCallback } from "./verifyCallbackQueue.js";
 import type { VerifyDisputeRow, VerifyRequestRow, VerifyVoteRow } from "./verifyRequests.js";
-import { HUMAN_VALIDATOR_ADDRESSES } from "../config/assetOracle.js";
+import { verifyValidators, verifyVotesToDecide } from "./verifyValidatorSet.js";
 import {
   VOTING_DEADLINE_MS, canDispute, invalidDecision, tallyVotes, voteDeadlocked, voteEvidenceHash,
   type VerifyEvidence, type VerifyOutcome, type VoteRecord,
@@ -151,10 +151,12 @@ export async function recordValidatorVote(input: { requestId: string; validator:
     const cast: VoteRecord[] = roundVotes.rows.map((v: { validator_address: string; outcome: VerifyOutcome; source_url: string | null }) => ({
       validator: v.validator_address, outcome: v.outcome, sourceUrl: v.source_url ?? "",
     }));
-    // Two matching votes decide. If no outcome can reach two any more (all three validators disagree), waiting cannot
+    // A majority decides (2 of 3, 3 of 5). If no outcome can reach a majority any more, waiting cannot
     // help, so the round ends at once as INVALID.
-    const agreed = tallyVotes(cast, recommended);
-    const split = !agreed && voteDeadlocked(cast, HUMAN_VALIDATOR_ADDRESSES.length);
+    const validatorCount = verifyValidators().length;
+    const needed = verifyVotesToDecide(validatorCount);
+    const agreed = tallyVotes(cast, recommended, needed);
+    const split = !agreed && voteDeadlocked(cast, validatorCount, needed);
     const decision = agreed ?? (split ? invalidDecision(row.id, cast, "split") : null);
     let updated = row;
     if (decision) {
@@ -246,7 +248,7 @@ export async function proposeOverdueVotes(limit: number): Promise<string[]> {
       })), "deadline");
       await client.query(
         `UPDATE verify_requests SET status='PROPOSED', outcome='INVALID', evidence_hash=$2, proposed_at=NOW(), updated_at=NOW(),
-           status_reason='No two validators agreed within 48 hours, so the result is proposed as INVALID.'
+           status_reason='Validators did not reach a majority within 48 hours, so the result is proposed as INVALID.'
          WHERE id=$1 AND status='VOTING'`, [id, decision.evidenceHash]);
       await queueCallback(client, id, "result.proposed");
       await client.query("COMMIT");

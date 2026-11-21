@@ -2,7 +2,7 @@
  * Asset Oracle Verify: resolution rules for partner questions (pilot). Pure, so they can be tested.
  *
  * The same rules as Mainnet Market Manager V4, applied in the backend:
- * - 2 matching validator outcomes decide a question (and a dispute);
+ * - a majority of Verify's validators decides a question (and a dispute): 2 of 3, 3 of 5;
  * - the proposed result waits out the question's challenge window;
  * - the partner may dispute once, inside the window; the dispute decision starts a new window;
  * - a dispute not decided within 7 days ends the question as INVALID.
@@ -15,7 +15,7 @@ export const VERIFY_OUTCOMES = ["YES", "NO", "INVALID"] as const;
 export type VerifyOutcome = (typeof VERIFY_OUTCOMES)[number];
 export type VoteRound = "resolution" | "dispute";
 
-/** Matching votes needed to decide a question or a dispute. */
+/** Matching votes needed with 3 validators. The live number is a majority of Verify's validators (verifyValidatorSet). */
 export const VOTES_TO_DECIDE = 2;
 /** A dispute that validators have not decided within this time ends the question as INVALID. */
 export const DISPUTE_TIMEOUT_MS = 7 * 24 * 3_600_000;
@@ -96,7 +96,7 @@ export type Decision = { outcome: VerifyOutcome; deciders: string[]; evidenceHas
  * hash is the recommendation's when the decided outcome matches it; otherwise a hash of the deciding validators'
  * sources, so a hand-decided result still commits to what it was based on.
  */
-export function tallyVotes(votes: readonly VoteRecord[], recommended: { outcome: string; evidenceHash: string } | null): Decision | null {
+export function tallyVotes(votes: readonly VoteRecord[], recommended: { outcome: string; evidenceHash: string } | null, votesToDecide: number = VOTES_TO_DECIDE): Decision | null {
   const byValidator = new Map<string, VoteRecord>();
   for (const vote of votes) {
     const key = vote.validator.toLowerCase();
@@ -104,7 +104,7 @@ export function tallyVotes(votes: readonly VoteRecord[], recommended: { outcome:
   }
   for (const outcome of VERIFY_OUTCOMES) {
     const agreeing = [...byValidator.values()].filter((vote) => vote.outcome === outcome);
-    if (agreeing.length < VOTES_TO_DECIDE) continue;
+    if (agreeing.length < votesToDecide) continue;
     const deciders = agreeing.map((vote) => vote.validator.toLowerCase()).sort();
     const evidenceHash = recommended && recommended.outcome === outcome && /^0x[0-9a-fA-F]{64}$/.test(recommended.evidenceHash)
       ? (recommended.evidenceHash.toLowerCase() as `0x${string}`)
@@ -119,20 +119,20 @@ export function tallyVotes(votes: readonly VoteRecord[], recommended: { outcome:
   return null;
 }
 
-/** First-round deadline: no 2 matching votes this long after voting opened → the result is proposed as INVALID. */
+/** First-round deadline: no majority this long after voting opened → the result is proposed as INVALID. */
 export const VOTING_DEADLINE_MS = 48 * 3_600_000;
 /** Telegram reminders to validators while a question waits for votes. */
 export const VOTING_REMINDERS_MS = [24 * 3_600_000, 40 * 3_600_000] as const;
 
 /**
- * True when no outcome can reach VOTES_TO_DECIDE any more, even if every validator who has not voted yet agrees with
+ * True when no outcome can reach a majority any more, even if every validator who has not voted yet agrees with
  * it (3 validators: YES, NO and INVALID all cast). Waiting cannot help, so the round ends as INVALID at once.
  */
-export function voteDeadlocked(votes: readonly VoteRecord[], validatorCount: number): boolean {
+export function voteDeadlocked(votes: readonly VoteRecord[], validatorCount: number, votesToDecide: number = Math.max(2, Math.floor(validatorCount / 2) + 1)): boolean {
   const byValidator = new Map<string, VerifyOutcome>();
   for (const vote of votes) if (!byValidator.has(vote.validator.toLowerCase())) byValidator.set(vote.validator.toLowerCase(), vote.outcome);
   const remaining = Math.max(0, validatorCount - byValidator.size);
-  return VERIFY_OUTCOMES.every((outcome) => [...byValidator.values()].filter((cast) => cast === outcome).length + remaining < VOTES_TO_DECIDE);
+  return VERIFY_OUTCOMES.every((outcome) => [...byValidator.values()].filter((cast) => cast === outcome).length + remaining < votesToDecide);
 }
 
 /**
