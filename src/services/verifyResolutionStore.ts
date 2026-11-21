@@ -1,5 +1,6 @@
 import { database } from "../config/database.js";
 import { VERIFY_COLUMNS } from "./verifyStore.js";
+import { queueCallback } from "./verifyCallbackQueue.js";
 import type { VerifyDisputeRow, VerifyRequestRow, VerifyVoteRow } from "./verifyRequests.js";
 import { canDispute, tallyVotes, voteEvidenceHash, type VerifyEvidence, type VerifyOutcome, type VoteRecord } from "./verifyResolution.js";
 
@@ -162,6 +163,8 @@ export async function recordValidatorVote(input: { requestId: string; validator:
         `UPDATE verify_requests SET status='PROPOSED', outcome=$2, evidence_hash=$3, proposed_at=NOW(), status_reason=$4, updated_at=NOW()
          WHERE id=$1 RETURNING ${VERIFY_COLUMNS}`, [row.id, decision.outcome, decision.evidenceHash, reason]);
       updated = u.rows[0] as VerifyRequestRow;
+      // Tell the partner (if it gave a callback URL) in the same transaction, so a proposal is never missed.
+      await queueCallback(client, row.id, "result.proposed");
     }
     await client.query("COMMIT");
     return { ok: true, row: updated, decided: Boolean(decision) };
@@ -199,6 +202,7 @@ export async function fileDispute(input: { wallet: string; requestId: string; re
     const u = await client.query(
       `UPDATE verify_requests SET status='DISPUTED', status_reason='Disputed by the partner; validators are reviewing.', updated_at=NOW()
        WHERE id=$1 RETURNING ${VERIFY_COLUMNS}`, [row.id]);
+    await queueCallback(client, row.id, "result.disputed");
     await client.query("COMMIT");
     return { ok: true, row: u.rows[0] as VerifyRequestRow };
   } catch (error) {
