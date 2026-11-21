@@ -7,6 +7,7 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { marketProposalSchema } from "./marketValidation.js";
+import type { VerifyEvidence } from "./verifyResolution.js";
 
 /** Every state a stored request can be in. A request that fails validation is never stored (the API answers 400). */
 export const VERIFY_STATUSES = ["ACCEPTED", "AWAITING_EVIDENCE", "VOTING", "PROPOSED", "DISPUTED", "FINAL", "CANCELLED"] as const;
@@ -242,12 +243,34 @@ export type VerifyRequestRow = {
   proposed_at: Date | string | null;
   finalized_at: Date | string | null;
   cancelled_at: Date | string | null;
+  /** The provider reading and recommendation validators review (null until collected, or when decided by hand). */
+  evidence?: VerifyEvidence | null;
+};
+
+/** A validator vote as stored. */
+export type VerifyVoteRow = {
+  validator_address: string;
+  round: string;
+  outcome: string;
+  evidence_hash: string;
+  source_url: string | null;
+  recorded_at: Date | string;
+};
+
+/** The partner's dispute, if one was filed. */
+export type VerifyDisputeRow = {
+  reason: string;
+  evidence_url: string | null;
+  filed_at: Date | string;
+  decided_at: Date | string | null;
+  decision: string | null;
 };
 
 const iso = (value: Date | string | null): string | null => (value === null ? null : new Date(value).toISOString());
 
 /** What partners see. The partner wallet, API key and internal columns are never returned. */
-export function publicVerifyRequest(row: VerifyRequestRow) {
+export function publicVerifyRequest(row: VerifyRequestRow, extras: { votes?: VerifyVoteRow[]; dispute?: VerifyDisputeRow | null } = {}) {
+  const evidence = row.evidence ?? null;
   return {
     id: row.id,
     externalId: row.external_id,
@@ -269,5 +292,47 @@ export function publicVerifyRequest(row: VerifyRequestRow) {
     proposedAt: iso(row.proposed_at),
     finalizedAt: iso(row.finalized_at),
     cancelledAt: iso(row.cancelled_at),
+    evidence: evidence ? {
+      provider: evidence.provider,
+      sourceUrl: evidence.sourceUrl,
+      retrievedAt: evidence.retrievedAt,
+      metric: evidence.metric,
+      observedValue: evidence.observedValue,
+      comparison: evidence.comparison,
+      targetValue: evidence.targetValue,
+      proposedOutcome: evidence.proposedOutcome,
+      evidenceHash: evidence.evidenceHash,
+      payload: evidence.payload,
+    } : null,
+    votes: (extras.votes ?? []).map((vote) => ({
+      validator: vote.validator_address,
+      round: vote.round,
+      outcome: vote.outcome,
+      sourceUrl: vote.source_url,
+      recordedAt: iso(vote.recorded_at),
+    })),
+    dispute: extras.dispute ? {
+      reason: extras.dispute.reason,
+      evidenceUrl: extras.dispute.evidence_url,
+      filedAt: iso(extras.dispute.filed_at),
+      decidedAt: iso(extras.dispute.decided_at),
+      decision: extras.dispute.decision,
+    } : null,
   };
+}
+
+/** A partner's dispute: a reason (10 to 1000 characters) and an optional public https link to their evidence. */
+export function parseDisputeRequest(body: unknown): { ok: true; reason: string; evidenceUrl: string | null } | { ok: false; issues: VerifyIssue[] } {
+  const parsed = z.object({
+    reason: z.string().trim().min(10, "reason must be at least 10 characters").max(1000, "reason cannot exceed 1000 characters"),
+    evidenceUrl: z.string().optional(),
+  }).safeParse(body);
+  if (!parsed.success) {
+    return { ok: false, issues: parsed.error.issues.map((issue) => ({ path: issue.path.map(String).join("."), message: issue.message })) };
+  }
+  const evidenceUrl = parsed.data.evidenceUrl?.trim() || null;
+  if (evidenceUrl && !isSafeCallbackUrl(evidenceUrl)) {
+    return { ok: false, issues: [{ path: "evidenceUrl", message: "evidenceUrl must be a public https address" }] };
+  }
+  return { ok: true, reason: parsed.data.reason, evidenceUrl };
 }

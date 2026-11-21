@@ -31,6 +31,12 @@ export async function initializeVerifyStore(): Promise<void> {
       cancelled_at TIMESTAMPTZ,
       UNIQUE (partner_wallet, external_id)
     )`);
+  // Resolution phase columns (added after the first release, so existing tables gain them too).
+  await database.query(`ALTER TABLE verify_requests ADD COLUMN IF NOT EXISTS evidence JSONB`);
+  await database.query(`ALTER TABLE verify_requests ADD COLUMN IF NOT EXISTS evidence_attempts INTEGER NOT NULL DEFAULT 0`);
+  await database.query(`ALTER TABLE verify_requests ADD COLUMN IF NOT EXISTS last_evidence_attempt_at TIMESTAMPTZ`);
+  await database.query(`ALTER TABLE verify_requests ADD COLUMN IF NOT EXISTS last_evidence_error TEXT`);
+  await database.query(`ALTER TABLE verify_requests ADD COLUMN IF NOT EXISTS voting_started_at TIMESTAMPTZ`);
   await database.query(`CREATE INDEX IF NOT EXISTS verify_requests_status_idx ON verify_requests (status, resolve_after)`);
   await database.query(`CREATE INDEX IF NOT EXISTS verify_requests_partner_idx ON verify_requests (partner_wallet, created_at DESC)`);
   // Validator votes and disputes are written by the resolution phase; the tables exist from the start so the schema is stable.
@@ -64,8 +70,10 @@ export async function getApiKeyWallet(keyId: string): Promise<string | null> {
   return r.rows[0]?.wallet_address ?? null;
 }
 
-const COLUMNS = `id, external_id, status, question, rules, category, sport, resolution_rule, resolve_after, challenge_window_seconds,
-  callback_url, outcome, evidence_hash, status_reason, chain_id, created_at, updated_at, proposed_at, finalized_at, cancelled_at`;
+/** Columns that make up a VerifyRequestRow (never the partner wallet or key). */
+export const VERIFY_COLUMNS = `id, external_id, status, question, rules, category, sport, resolution_rule, resolve_after, challenge_window_seconds,
+  callback_url, outcome, evidence_hash, status_reason, chain_id, created_at, updated_at, proposed_at, finalized_at, cancelled_at, evidence`;
+const COLUMNS = VERIFY_COLUMNS;
 
 export type CreateVerifyResult =
   | { created: VerifyRequestRow }
