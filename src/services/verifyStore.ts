@@ -1,5 +1,6 @@
 import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
+import { initializeVerifyCallbacks } from "./verifyCallbackQueue.js";
 import { newVerifyRequestId, OPEN_VERIFY_STATUSES, type VerifyRequestInput, type VerifyRequestRow, type VerifyStatus } from "./verifyRequests.js";
 
 /** Asset Oracle Verify storage. Tables are created on startup, like the other stores. */
@@ -61,6 +62,8 @@ export async function initializeVerifyStore(): Promise<void> {
       decided_at TIMESTAMPTZ,
       decision TEXT CHECK (decision IS NULL OR decision IN ('YES','NO','INVALID'))
     )`);
+  // Callbacks to partners (phase 3).
+  await initializeVerifyCallbacks();
 }
 
 /** The wallet that owns an active API key, or null. */

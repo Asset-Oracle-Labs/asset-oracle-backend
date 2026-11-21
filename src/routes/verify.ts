@@ -3,6 +3,8 @@ import { NETWORK } from "../config/network.js";
 import { isVerifyRequestId, isVerifyStatus, maxOpenRequests, parseDisputeRequest, parseVerifyRequest, publicVerifyRequest, verifyAccess } from "../services/verifyRequests.js";
 import { cancelVerifyRequest, createVerifyRequest, getApiKeyWallet, getVerifyRequest, listVerifyRequests } from "../services/verifyStore.js";
 import { fileDispute, getDispute, listVotes } from "../services/verifyResolutionStore.js";
+import { attestVerifyResult, verifySignerInfo } from "../services/verifySigner.js";
+import { partnerCallbackSecret } from "../services/verifyAttestation.js";
 
 /**
  * Asset Oracle Verify pilot API, mounted at /v1/verify inside the developer API's key-protected /v1 router, so every
@@ -22,6 +24,16 @@ verifyRouter.use(async (_req, res, next) => {
   } catch (error) {
     return next(error);
   }
+});
+
+// The Verify signing address and EIP-712 format, so partners can check signed results.
+verifyRouter.get("/signer", (_req, res) => res.json(verifySignerInfo()));
+
+// This partner's callback secret, for checking the X-Asset-Oracle-Signature header on callbacks.
+verifyRouter.get("/callback-secret", (_req, res) => {
+  const master = process.env.VERIFY_CALLBACK_SECRET?.trim() ?? "";
+  if (master.length < 32) return res.status(503).json({ error: "Callbacks are not enabled yet.", code: "CALLBACKS_DISABLED" });
+  return res.json({ secret: partnerCallbackSecret(master, res.locals.partnerWallet), header: "X-Asset-Oracle-Signature", format: "t=<unix seconds>,v1=<hex HMAC-SHA256 of `${t}.${raw body}`>" });
 });
 
 verifyRouter.post("/requests", async (req, res, next) => {
@@ -64,7 +76,7 @@ verifyRouter.get("/requests/:id", async (req, res, next) => {
     const row = await getVerifyRequest(res.locals.partnerWallet, id);
     if (!row) return res.status(404).json({ error: "Request not found.", code: "NOT_FOUND" });
     const [votes, dispute] = await Promise.all([listVotes([row.id]), getDispute(row.id)]);
-    return res.json(publicVerifyRequest(row, { votes: votes.get(row.id) ?? [], dispute }));
+    return res.json({ ...publicVerifyRequest(row, { votes: votes.get(row.id) ?? [], dispute }), attestation: await attestVerifyResult(row) });
   } catch (error) {
     return next(error);
   }
