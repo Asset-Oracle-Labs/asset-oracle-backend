@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_MAX_OPEN_REQUESTS, isSafeCallbackUrl, isVerifyRequestId, isVerifyStatus, maxOpenRequests, newVerifyRequestId,
-  normalizeVerifyCategory, parseVerifyRequest, partnerWallets, publicVerifyRequest, verifyAccess, type VerifyRequestRow,
+  normalizeVerifyCategory, parseDisputeRequest, parseVerifyRequest, partnerWallets, publicVerifyRequest, verifyAccess, type VerifyRequestRow,
 } from "./verifyRequests.js";
 
 const PARTNER = "0x1111111111111111111111111111111111111111";
@@ -149,4 +149,36 @@ test("the public shape converts times and never exposes the partner wallet", () 
   assert.equal(out.createdAt, "2026-11-21T08:00:00.000Z");
   assert.equal(JSON.stringify(out).includes(PARTNER), false);
   assert.equal("apiKeyId" in out, false);
+});
+
+test("disputes need a 10+ character reason and an optional public https evidence link", () => {
+  const ok = parseDisputeRequest({ reason: "The match was abandoned at half time.", evidenceUrl: "https://example.org/report" });
+  assert.equal(ok.ok && ok.evidenceUrl, "https://example.org/report");
+  assert.equal(parseDisputeRequest({ reason: "wrong" }).ok, false);
+  assert.equal(parseDisputeRequest({ reason: "The source was revised later.", evidenceUrl: "http://example.org" }).ok, false);
+  assert.equal(parseDisputeRequest({ reason: "The source was revised later." }).ok, true);
+});
+
+test("the public shape carries evidence, votes and the dispute when present", () => {
+  const row = {
+    id: "vr_abcdefghijklmnopqrstuvwx", external_id: "x-1", status: "PROPOSED", question: "Q?", rules: "R", category: "Digital Assets",
+    sport: null, resolution_rule: {}, resolve_after: "2026-12-31T00:30:00Z", challenge_window_seconds: 86_400, callback_url: null,
+    outcome: "YES", evidence_hash: `0x${"ab".repeat(32)}`, status_reason: null, chain_id: 42421,
+    created_at: "2026-11-21T08:00:00Z", updated_at: "2026-11-21T08:00:00Z", proposed_at: "2026-12-31T01:00:00Z", finalized_at: null, cancelled_at: null,
+    evidence: {
+      provider: "coingecko", sourceUrl: "https://api.coingecko.com/x", retrievedAt: "2026-12-31T00:31:00.000Z", metric: "price_usd",
+      observedValue: 101000, comparison: "AT_LEAST", targetValue: 100000, proposedOutcome: "YES", contentHash: "c".repeat(64),
+      evidenceHash: `0x${"ab".repeat(32)}`, payload: "{}",
+    },
+  } as VerifyRequestRow;
+  const out = publicVerifyRequest(row, {
+    votes: [{ validator_address: PARTNER, round: "resolution", outcome: "YES", evidence_hash: "0x1", source_url: "https://a", recorded_at: "2026-12-31T00:40:00Z" }],
+    dispute: { reason: "Revised", evidence_url: null, filed_at: "2026-12-31T02:00:00Z", decided_at: null, decision: null },
+  });
+  assert.equal(out.evidence?.proposedOutcome, "YES");
+  assert.equal(out.evidence && "contentHash" in out.evidence, false);
+  assert.equal(out.votes.length, 1);
+  assert.equal(out.votes[0].recordedAt, "2026-12-31T00:40:00.000Z");
+  assert.equal(out.dispute?.filedAt, "2026-12-31T02:00:00.000Z");
+  assert.deepEqual(publicVerifyRequest({ ...row, evidence: undefined }).votes, []);
 });

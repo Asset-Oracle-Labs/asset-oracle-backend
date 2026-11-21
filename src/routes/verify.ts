@@ -1,7 +1,8 @@
 import express from "express";
 import { NETWORK } from "../config/network.js";
-import { isVerifyRequestId, isVerifyStatus, maxOpenRequests, parseVerifyRequest, publicVerifyRequest, verifyAccess } from "../services/verifyRequests.js";
+import { isVerifyRequestId, isVerifyStatus, maxOpenRequests, parseDisputeRequest, parseVerifyRequest, publicVerifyRequest, verifyAccess } from "../services/verifyRequests.js";
 import { cancelVerifyRequest, createVerifyRequest, getApiKeyWallet, getVerifyRequest, listVerifyRequests } from "../services/verifyStore.js";
+import { fileDispute, getDispute, listVotes } from "../services/verifyResolutionStore.js";
 
 /**
  * Asset Oracle Verify pilot API, mounted at /v1/verify inside the developer API's key-protected /v1 router, so every
@@ -50,7 +51,7 @@ verifyRouter.get("/requests", async (req, res, next) => {
     }
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
     const rows = await listVerifyRequests(res.locals.partnerWallet, { status, limit });
-    return res.json({ count: rows.length, requests: rows.map(publicVerifyRequest) });
+    return res.json({ count: rows.length, requests: rows.map((row) => publicVerifyRequest(row)) });
   } catch (error) {
     return next(error);
   }
@@ -61,7 +62,9 @@ verifyRouter.get("/requests/:id", async (req, res, next) => {
     const id = String(req.params.id);
     if (!isVerifyRequestId(id)) return res.status(400).json({ error: "Invalid request ID.", code: "INVALID_REQUEST" });
     const row = await getVerifyRequest(res.locals.partnerWallet, id);
-    return row ? res.json(publicVerifyRequest(row)) : res.status(404).json({ error: "Request not found.", code: "NOT_FOUND" });
+    if (!row) return res.status(404).json({ error: "Request not found.", code: "NOT_FOUND" });
+    const [votes, dispute] = await Promise.all([listVotes([row.id]), getDispute(row.id)]);
+    return res.json(publicVerifyRequest(row, { votes: votes.get(row.id) ?? [], dispute }));
   } catch (error) {
     return next(error);
   }
@@ -77,6 +80,22 @@ verifyRouter.post("/requests/:id/cancel", async (req, res, next) => {
       return res.status(409).json({ error: "Only a request that has not started evidence collection can be cancelled.", code: "NOT_CANCELLABLE" });
     }
     return res.json(publicVerifyRequest(result));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// The partner challenges a proposed result: once, before its challenge window ends. Validators then vote again.
+verifyRouter.post("/requests/:id/dispute", async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    if (!isVerifyRequestId(id)) return res.status(400).json({ error: "Invalid request ID.", code: "INVALID_REQUEST" });
+    const parsed = parseDisputeRequest(req.body);
+    if (!parsed.ok) return res.status(400).json({ error: "The dispute is not valid.", code: "INVALID_REQUEST", issues: parsed.issues });
+    const result = await fileDispute({ wallet: res.locals.partnerWallet, requestId: id, reason: parsed.reason, evidenceUrl: parsed.evidenceUrl });
+    if (!result.ok) return res.status(result.status).json({ error: result.error, code: result.code });
+    const dispute = await getDispute(id);
+    return res.status(201).json(publicVerifyRequest(result.row, { dispute }));
   } catch (error) {
     return next(error);
   }

@@ -74,6 +74,17 @@ export const BOT_JOBS: readonly BotJob[] = [
     timeoutSeconds: 60,
     env: {},
   },
+  {
+    // Asset Oracle Verify: evidence for partner questions, finalizing results, dispute timeouts. It exits at once
+    // unless VERIFY_ENABLED=true, so it costs nothing while Verify is off. It is never switched on from here.
+    name: "verify",
+    script: "dist/workers/verifyResolutionWorker.js",
+    intervalEnv: "BOT_VERIFY_INTERVAL_SECONDS",
+    defaultSeconds: 120,
+    minSeconds: 30,
+    timeoutSeconds: 300,
+    env: {},
+  },
 ];
 
 /** The interval for a job in seconds: the owner's setting, never below the job's safe minimum. */

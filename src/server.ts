@@ -12,6 +12,7 @@ import marketsRouter from "./routes/markets.js";
 import paidSubmissionsRouter from "./routes/paidSubmissions.js";
 import proposalReviewRouter from "./routes/proposalReview.js";
 import validatorEvidenceRouter from "./routes/validatorEvidence.js";
+import verifyValidatorsRouter from "./routes/verifyValidators.js";
 import referralsRouter from "./routes/referrals.js";
 import statsRouter from "./routes/stats.js";
 import dataSourcesRouter from "./routes/dataSources.js";
@@ -117,6 +118,7 @@ app.use("/api/markets/paid-submissions", createSharedRateLimiter({ name: "paid-s
 app.use("/api/faucet/claim", createSharedRateLimiter({ name: "faucet-claims", windowMs: 60_000, max: 5, message: "Too many faucet requests. Wait a minute and try again.", db: database }));
 app.use("/api/referrals", createRateLimiter({ windowMs: 60_000, max: 40, message: "Too many referral requests. Wait a minute and try again." }));
 app.use("/api/validator-evidence", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many requests. Wait a minute and try again." }));
+app.use("/api/verify-validators", createRateLimiter({ windowMs: 60_000, max: 60, message: "Too many requests. Wait a minute and try again." }));
 
 app.use("/api/markets/public", createRateLimiter({ windowMs: 60_000, max: 60 }));
 app.use("/api/markets/public", createPublicMarketsCache({ ttlMs: 15_000 }));
@@ -131,6 +133,8 @@ app.use("/api/markets", marketsRouter);
 app.use("/api/markets/paid-submissions", paidSubmissionsRouter);
 app.use("/api/proposal-review", proposalReviewRouter);
 app.use("/api/validator-evidence", validatorEvidenceRouter);
+// Asset Oracle Verify: validators review and vote on partner questions (answers 503 while Verify is off).
+app.use("/api/verify-validators", verifyValidatorsRouter);
 app.use("/api/market-evidence", marketEvidenceRouter);
 app.use("/api/market-candidates", marketCandidatesRouter);
 app.use("/api/referrals", referralsRouter);
