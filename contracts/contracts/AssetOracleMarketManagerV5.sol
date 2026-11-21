@@ -491,7 +491,7 @@ contract AssetOracleMarketManagerV5 is Ownable2Step, AccessControl, ReentrancyGu
         }
     }
 
-    function closeMarket(uint256 marketId) external {
+    function closeMarket(uint256 marketId) external nonReentrant {
         Market storage market = markets[marketId];
         if (market.id == 0) revert MarketNotFound();
         if (market.status != Status.OPEN) revert InvalidStatus();
@@ -575,7 +575,7 @@ contract AssetOracleMarketManagerV5 is Ownable2Step, AccessControl, ReentrancyGu
 
     /// @notice Settle a market on Verify's final result. Anyone may call it. If Verify's result is ready to become
     ///         final (challenge window over, or a dispute timed out), it is made final on Verify first.
-    function finalizeMarket(uint256 marketId) external {
+    function finalizeMarket(uint256 marketId) external nonReentrant {
         Market storage market = markets[marketId];
         if (market.id == 0) revert MarketNotFound();
         if (market.status != Status.CLOSED) revert InvalidStatus();
@@ -755,7 +755,7 @@ contract AssetOracleMarketManagerV5 is Ownable2Step, AccessControl, ReentrancyGu
 
     /// @notice Safety net: if Verify has no final result 30 days after the market closed, anyone can make the market
     ///         refundable. Every participant gets their stake back and any dispute deposit is returned.
-    function refundTimedOutMarket(uint256 marketId) external {
+    function refundTimedOutMarket(uint256 marketId) external nonReentrant {
         Market storage market = markets[marketId];
         if (market.id == 0) revert MarketNotFound();
         if (market.status != Status.CLOSED) revert InvalidStatus();

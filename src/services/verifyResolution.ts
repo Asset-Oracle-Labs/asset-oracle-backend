@@ -2,7 +2,7 @@
  * Asset Oracle Verify: resolution rules for partner questions (pilot). Pure, so they can be tested.
  *
  * The same rules as Mainnet Market Manager V4, applied in the backend:
- * - a majority of Verify's validators decides a question (and a dispute): 2 of 3, 3 of 5;
+ * - three of Verify's five validators decide a question (and a dispute);
  * - the proposed result waits out the question's challenge window;
  * - the partner may dispute once, inside the window; the dispute decision starts a new window;
  * - a dispute not decided within 7 days ends the question as INVALID.
@@ -15,8 +15,9 @@ export const VERIFY_OUTCOMES = ["YES", "NO", "INVALID"] as const;
 export type VerifyOutcome = (typeof VERIFY_OUTCOMES)[number];
 export type VoteRound = "resolution" | "dispute";
 
-/** Matching votes needed with 3 validators. The live number is a majority of Verify's validators (verifyValidatorSet). */
-export const VOTES_TO_DECIDE = 2;
+/** Verify has five validators; three matching votes decide (the same as the AssetOracleVerify contract). */
+export const VALIDATOR_SEATS = 5;
+export const VOTES_TO_DECIDE = 3;
 /** A dispute that validators have not decided within this time ends the question as INVALID. */
 export const DISPUTE_TIMEOUT_MS = 7 * 24 * 3_600_000;
 /** If no evidence could be collected this long after resolveAfter, validators are asked to decide by hand. */
@@ -119,16 +120,16 @@ export function tallyVotes(votes: readonly VoteRecord[], recommended: { outcome:
   return null;
 }
 
-/** First-round deadline: no majority this long after voting opened → the result is proposed as INVALID. */
+/** First-round deadline: no 3 matching votes this long after voting opened → the result is proposed as INVALID. */
 export const VOTING_DEADLINE_MS = 48 * 3_600_000;
 /** Telegram reminders to validators while a question waits for votes. */
 export const VOTING_REMINDERS_MS = [24 * 3_600_000, 40 * 3_600_000] as const;
 
 /**
- * True when no outcome can reach a majority any more, even if every validator who has not voted yet agrees with
- * it (3 validators: YES, NO and INVALID all cast). Waiting cannot help, so the round ends as INVALID at once.
+ * True when no outcome can reach three votes any more, even if every validator who has not voted yet agrees with
+ * it (for example 2 YES, 2 NO and 1 INVALID). Waiting cannot help, so the round ends as INVALID at once.
  */
-export function voteDeadlocked(votes: readonly VoteRecord[], validatorCount: number, votesToDecide: number = Math.max(2, Math.floor(validatorCount / 2) + 1)): boolean {
+export function voteDeadlocked(votes: readonly VoteRecord[], validatorCount: number = VALIDATOR_SEATS, votesToDecide: number = VOTES_TO_DECIDE): boolean {
   const byValidator = new Map<string, VerifyOutcome>();
   for (const vote of votes) if (!byValidator.has(vote.validator.toLowerCase())) byValidator.set(vote.validator.toLowerCase(), vote.outcome);
   const remaining = Math.max(0, validatorCount - byValidator.size);

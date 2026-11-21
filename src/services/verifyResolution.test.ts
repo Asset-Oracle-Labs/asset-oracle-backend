@@ -10,6 +10,8 @@ import { evidenceFingerprint } from "./evidenceFingerprint.js";
 const A = "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa";
 const B = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const C = "0xcccccccccccccccccccccccccccccccccccccccc";
+const D = "0xdddddddddddddddddddddddddddddddddddddddd";
+const E = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 const HASH = `0x${"ab".repeat(32)}`;
 const reading = {
   provider: "CoinGecko", sourceUrl: "https://api.coingecko.com/x", retrievedAt: "2026-12-31T00:31:00Z",
@@ -41,21 +43,22 @@ test("evidence applies the rule and uses the same fingerprint as markets", () =>
   assert.equal(buildVerifyEvidence({ ...reading, normalizedValue: null }, { comparison: "AT_LEAST", targetValue: 1 }), null);
 });
 
-test("two matching validators decide; one vote or a split does not", () => {
+test("three matching validators of five decide; two do not", () => {
   const recommended = { outcome: "YES", evidenceHash: HASH };
   assert.equal(tallyVotes([{ validator: A, outcome: "YES", sourceUrl: "https://a" }], recommended), null);
   assert.equal(tallyVotes([
     { validator: A, outcome: "YES", sourceUrl: "https://a" },
-    { validator: B, outcome: "NO", sourceUrl: "https://b" },
-  ], recommended), null);
+    { validator: B, outcome: "YES", sourceUrl: "https://b" },
+  ], recommended), null, "2 of 5 is not enough");
   const decision = tallyVotes([
     { validator: A, outcome: "YES", sourceUrl: "https://a" },
     { validator: B, outcome: "NO", sourceUrl: "https://b" },
     { validator: C, outcome: "YES", sourceUrl: "https://c" },
+    { validator: D, outcome: "YES", sourceUrl: "https://d" },
   ], recommended);
   assert.ok(decision);
   assert.equal(decision.outcome, "YES");
-  assert.deepEqual(decision.deciders, [A.toLowerCase(), C]);
+  assert.deepEqual(decision.deciders, [A.toLowerCase(), C, D]);
   assert.equal(decision.evidenceHash, HASH);
 });
 
@@ -63,6 +66,7 @@ test("a validator counts once, however often it appears", () => {
   assert.equal(tallyVotes([
     { validator: A, outcome: "NO", sourceUrl: "https://a" },
     { validator: A.toLowerCase(), outcome: "NO", sourceUrl: "https://a2" },
+    { validator: B, outcome: "NO", sourceUrl: "https://b" },
   ], null), null);
 });
 
@@ -70,6 +74,7 @@ test("a result decided against the recommendation commits to the deciders' sourc
   const votes = [
     { validator: A, outcome: "NO" as const, sourceUrl: "https://a" },
     { validator: B, outcome: "NO" as const, sourceUrl: "https://b" },
+    { validator: C, outcome: "NO" as const, sourceUrl: "https://c" },
   ];
   const decision = tallyVotes(votes, { outcome: "YES", evidenceHash: HASH });
   assert.ok(decision);
@@ -114,18 +119,21 @@ test("evidence retries and the hand-off to manual review", () => {
   assert.equal(evidenceNeedsManualReview(new Date(t - EVIDENCE_MANUAL_AFTER_MS), t), true);
 });
 
-test("a three-way split is decided at once as INVALID; a split with a vote to come is not", () => {
+test("a split that no answer can bring to 3 of 5 is decided at once as INVALID; one that still can is not", () => {
   const all = [
     { validator: A, outcome: "YES" as const, sourceUrl: "https://a" },
-    { validator: B, outcome: "NO" as const, sourceUrl: "https://b" },
-    { validator: C, outcome: "INVALID" as const, sourceUrl: "https://c" },
+    { validator: B, outcome: "YES" as const, sourceUrl: "https://b" },
+    { validator: C, outcome: "NO" as const, sourceUrl: "https://c" },
+    { validator: D, outcome: "NO" as const, sourceUrl: "https://d" },
+    { validator: E, outcome: "INVALID" as const, sourceUrl: "https://e" },
   ];
-  assert.equal(voteDeadlocked(all, 3), true);
-  assert.equal(voteDeadlocked(all.slice(0, 2), 3), false, "the third validator can still break the tie");
-  assert.equal(voteDeadlocked([], 3), false);
-  assert.equal(voteDeadlocked([...all, { validator: A, outcome: "NO" as const, sourceUrl: "https://a2" }], 3), true, "a validator counts once");
-  // With 5 validators (later), YES/NO/INVALID cast leaves 2 to come: YES can still reach 2.
-  assert.equal(voteDeadlocked(all, 5), false);
+  assert.equal(voteDeadlocked(all), true, "2 YES, 2 NO, 1 INVALID: nobody left to vote");
+  assert.equal(voteDeadlocked(all.slice(0, 4)), false, "the fifth validator can still make 3");
+  assert.equal(voteDeadlocked(all.slice(0, 3)), false);
+  assert.equal(voteDeadlocked([]), false);
+  assert.equal(voteDeadlocked([...all.slice(0, 4), { validator: A, outcome: "INVALID" as const, sourceUrl: "https://a2" }]), false, "a validator counts once");
+  const threeWay = [all[0], all[2], all[4]];
+  assert.equal(voteDeadlocked(threeWay), false, "YES, NO, INVALID with two to come: YES or NO can still reach 3");
   const decision = invalidDecision("vr_x", all, "split");
   assert.equal(decision.outcome, "INVALID");
   assert.deepEqual(decision.deciders, []);
