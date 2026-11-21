@@ -16,9 +16,51 @@ export function isSportsSource(sourceId: string | null | undefined): boolean {
   return SPORTS_SOURCES.has(String(sourceId ?? "").trim().toLowerCase());
 }
 
-/** Challenge period a new market from this data source is published with. */
-export function challengePeriodSecondsFor(sourceId: string | null | undefined): number {
-  return isSportsSource(sourceId) ? SPORTS_CHALLENGE_PERIOD_SECONDS : REQUIRED_CHALLENGE_PERIOD_SECONDS;
+/**
+ * Night rule: validators are not expected to vote at night (Lagos time, UTC+1, no daylight saving). When a market's
+ * normal voting deadline would fall after 22:00 or before 11:00, it moves to 11:00 that morning, so validators can
+ * vote after they wake up (from 09:00) instead of in the middle of the night. A deadline of exactly 22:00 stays.
+ */
+export const LAGOS_UTC_OFFSET_SECONDS = 3600;
+export const NIGHT_STARTS_SECONDS = 22 * 3600;
+export const MORNING_DEADLINE_SECONDS = 11 * 3600;
+const DAY = 86_400;
+
+function lagosSecondOfDay(utcSeconds: number): number {
+  return (((utcSeconds + LAGOS_UTC_OFFSET_SECONDS) % DAY) + DAY) % DAY;
+}
+
+/** True when a voting deadline (UTC seconds) falls in the night hours. */
+export function isNightDeadline(deadlineSeconds: number): boolean {
+  const second = lagosSecondOfDay(deadlineSeconds);
+  return second > NIGHT_STARTS_SECONDS || second < MORNING_DEADLINE_SECONDS;
+}
+
+/**
+ * Challenge period a new market from this data source is published with. Without a close time: the normal period
+ * (3 hours; sports 4 hours). With one: extended by the night rule so the deadline is 11:00 Lagos time.
+ */
+export function challengePeriodSecondsFor(sourceId: string | null | undefined, closeTimeSeconds?: number | bigint): number {
+  const base = isSportsSource(sourceId) ? SPORTS_CHALLENGE_PERIOD_SECONDS : REQUIRED_CHALLENGE_PERIOD_SECONDS;
+  if (closeTimeSeconds === undefined) return base;
+  const close = Number(closeTimeSeconds);
+  if (!Number.isFinite(close)) return base;
+  const deadline = close + base;
+  if (!isNightDeadline(deadline)) return base;
+  const second = lagosSecondOfDay(deadline);
+  const morning = deadline - second + MORNING_DEADLINE_SECONDS + (second > NIGHT_STARTS_SECONDS ? DAY : 0);
+  return morning - close;
+}
+
+/** Longest period the night rule can give: a 4-hour market closing just after 18:00 waits until 11:00. */
+export const LONGEST_CHALLENGE_PERIOD_SECONDS = 18 * 3600;
+
+/** True for a period new markets may have: a normal one, the old 1-hour trial one, or a night-rule one. */
+export function isAcceptedChallengePeriod(periodSeconds: number, closeTimeSeconds: number | bigint | null): boolean {
+  if (periodSeconds === REQUIRED_CHALLENGE_PERIOD_SECONDS || periodSeconds === SPORTS_CHALLENGE_PERIOD_SECONDS ||
+      periodSeconds === LEGACY_CHALLENGE_PERIOD_SECONDS) return true;
+  if (closeTimeSeconds === null || periodSeconds < REQUIRED_CHALLENGE_PERIOD_SECONDS || periodSeconds > LONGEST_CHALLENGE_PERIOD_SECONDS) return false;
+  return lagosSecondOfDay(Number(closeTimeSeconds) + periodSeconds) === MORNING_DEADLINE_SECONDS;
 }
 /** Markets published during the short 1-hour trial stay valid and keep their own period on-chain. */
 export const LEGACY_CHALLENGE_PERIOD_SECONDS = 3600;
@@ -43,10 +85,8 @@ export type PublicationEvidence = {
 };
 
 export function verifyPublicationEvidence(evidence: PublicationEvidence): string | null {
-  if (evidence.marketChallengePeriod !== REQUIRED_CHALLENGE_PERIOD_SECONDS &&
-      evidence.marketChallengePeriod !== SPORTS_CHALLENGE_PERIOD_SECONDS &&
-      evidence.marketChallengePeriod !== LEGACY_CHALLENGE_PERIOD_SECONDS) {
-    return `On-chain market challenge period must be exactly ${REQUIRED_CHALLENGE_PERIOD_SECONDS} seconds.`;
+  if (!isAcceptedChallengePeriod(evidence.marketChallengePeriod, evidence.eventCloseTime ?? evidence.expectedCloseTime)) {
+    return `On-chain market challenge period must be ${REQUIRED_CHALLENGE_PERIOD_SECONDS} seconds (sports ${SPORTS_CHALLENGE_PERIOD_SECONDS}), or end at 11:00 Lagos time under the night rule.`;
   }
   if (evidence.expectedChainId !== NETWORK.chainId || evidence.actualChainId !== NETWORK.chainId ||
       evidence.actualChainId !== evidence.expectedChainId) {
