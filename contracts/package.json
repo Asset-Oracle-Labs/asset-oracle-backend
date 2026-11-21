@@ -12,7 +12,10 @@
     "preflight:mainnet": "hardhat run scripts/preflight-mainnet.ts --network assetchain",
     "predeploy:mainnet": "node scripts/audit-gate.mjs",
     "deploy:mainnet": "hardhat run scripts/deploy-mainnet.ts --network assetchain",
-    "deploy:proposal-escrow:mainnet": "hardhat run scripts/deploy-proposal-escrow-mainnet.ts --network assetchain"
+    "deploy:proposal-escrow:mainnet": "hardhat run scripts/deploy-proposal-escrow-mainnet.ts --network assetchain",
+    "deploy:verify-v5:enugu": "hardhat run scripts/deploy-verify-v5.ts --network enugu",
+    "predeploy:verify-v5:mainnet": "node scripts/audit-gate.mjs",
+    "deploy:verify-v5:mainnet": "hardhat run scripts/deploy-verify-v5.ts --network assetchain"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-toolbox": "^5.0.0",
