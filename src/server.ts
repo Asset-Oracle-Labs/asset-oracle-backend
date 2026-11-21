@@ -19,6 +19,7 @@ import faucetRouter from "./routes/faucet.js";
 import telegramRouter from "./routes/telegram.js";
 import { developerRouter } from "./apiServer.js";
 import { developerApiHosts, isDeveloperApiHost } from "./services/developerHost.js";
+import { API_PLANS } from "./services/apiPlans.js";
 import { initializeApiKeyStore } from "./services/apiKeys.js";
 import { initializeFaucetStore } from "./services/testUsdcFaucet.js";
 import { initializeTelegramLinkStore } from "./services/telegramLinks.js";
@@ -77,13 +78,22 @@ app.use(cors({
 }));
 app.use(express.json({ limit: "100kb" }));
 
+// Developer API data routes (/v1) are limited per key by the caller's plan in requireApiKey (up to
+// the Pro plan's minute limit). The per-IP guard in front of them therefore matches the highest
+// plan's minute limit, so a paid plan is never capped below what it was sold with. Every other
+// route keeps the general 300-a-minute per-IP limit.
+const DEVELOPER_DATA_IP_LIMIT = Math.max(300, ...Object.values(API_PLANS).map((plan) => plan.perMinute));
+const developerDataLimiter = createRateLimiter({ windowMs: 60_000, max: DEVELOPER_DATA_IP_LIMIT });
+const isDeveloperDataPath = (path: string) => path === "/v1" || path.startsWith("/v1/");
+
 // The developer API's own address (api-testnet.assetoracleapp.xyz) points at this service.
 // Requests to it get the developer API at the root, with the same paths and limits as before.
 const DEVELOPER_HOSTS = developerApiHosts();
 const developerHostLimiter = createRateLimiter({ windowMs: 60_000, max: 300 });
 app.use((req, res, next) => {
   if (!isDeveloperApiHost(req.headers.host, DEVELOPER_HOSTS)) return next();
-  developerHostLimiter(req, res, (error?: unknown) => {
+  const limiter = isDeveloperDataPath(req.path) ? developerDataLimiter : developerHostLimiter;
+  limiter(req, res, (error?: unknown) => {
     if (error) return next(error);
     developerRouter(req, res, () => res.status(404).json({ error: "Endpoint not found" }));
   });
@@ -91,7 +101,11 @@ app.use((req, res, next) => {
 
 // Abuse protection. Limits are per client IP and generous for real people, so they only stop
 // scripts and repeated tapping. Each limiter keeps its own counter.
-app.use("/api", createRateLimiter({ windowMs: 60_000, max: 300 }));
+const generalApiLimiter = createRateLimiter({ windowMs: 60_000, max: 300 });
+app.use("/api", (req, res, next) => {
+  const developerData = req.path.startsWith("/developer/") && isDeveloperDataPath(req.path.slice("/developer".length));
+  return (developerData ? developerDataLimiter : generalApiLimiter)(req, res, next);
+});
 app.use("/api/markets/auth", createRateLimiter({ windowMs: 60_000, max: 40, message: "Too many wallet verification attempts. Wait a minute and try again." }));
 app.use("/api/markets/proposals", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many proposal requests. Wait a minute and try again." }));
 app.use("/api/markets/paid-submissions", createRateLimiter({ windowMs: 60_000, max: 20, message: "Too many payment requests. Wait a minute and try again." }));
