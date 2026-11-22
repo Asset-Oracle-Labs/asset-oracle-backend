@@ -1,0 +1,18 @@
+name: Diagnostic - mainnet market manager address (read only)
+on:
+  push:
+    branches: [diag-mainnet-manager]
+permissions:
+  contents: read
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read the address from the live mainnet site
+        run: |
+          curl -sS --max-time 60 https://assetoracleapp.xyz/ -o index.html
+          for js in $(grep -oE '/assets/[^"]+\.js' index.html | sort -u); do curl -sS --max-time 60 "https://assetoracleapp.xyz$js" >> all.js; done
+          echo "Chain/manager hints:"
+          grep -oE '.{80}42420.{200}' all.js | grep -oE '0x[0-9a-fA-F]{40}' | sort | uniq -c | sort -rn | head -20
+          echo "All addresses in the bundle:"
+          grep -oE '0x[0-9a-fA-F]{40}' all.js | sort | uniq -c | sort -rn | head -40
