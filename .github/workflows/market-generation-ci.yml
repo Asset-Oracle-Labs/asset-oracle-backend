@@ -17,9 +17,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
+  validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:16
@@ -45,9 +45,43 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm install --include=dev
+
+      # Run each validation even if an earlier one fails, so one run exposes the full failure set.
       - name: Typecheck
+        id: typecheck
+        continue-on-error: true
         run: npm run typecheck
       - name: Run test suite
+        id: tests
+        continue-on-error: true
         run: npm test
       - name: Build
+        id: build
+        continue-on-error: true
         run: npm run build
+
+      - name: Consolidate validation results
+        if: always()
+        run: |
+          {
+            echo "## Validation summary"
+            echo "| Check | Result |"
+            echo "|---|---|"
+            echo "| Typecheck | ${{ steps.typecheck.outcome }} |"
+            echo "| Tests | ${{ steps.tests.outcome }} |"
+            echo "| Build | ${{ steps.build.outcome }} |"
+            echo
+            echo "All checks are run independently to reveal multiple failures in a single CI run."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail if any validation failed
+        if: always()
+        env:
+          TYPECHECK: ${{ steps.typecheck.outcome }}
+          TESTS: ${{ steps.tests.outcome }}
+          BUILD: ${{ steps.build.outcome }}
+        run: |
+          if [ "$TYPECHECK" != "success" ] || [ "$TESTS" != "success" ] || [ "$BUILD" != "success" ]; then
+            echo "One or more validation checks failed. See the consolidated summary above."
+            exit 1
+          fi
