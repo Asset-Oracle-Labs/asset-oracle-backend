@@ -2,6 +2,15 @@ name: Remote Read-only Verify V5 Enugu Preflight
 
 on:
   workflow_dispatch:
+    inputs:
+      market_manager_address:
+        description: Public V5 Market Manager contract address
+        required: true
+        type: string
+      verify_address:
+        description: Public Verify V5 contract address
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -23,8 +32,8 @@ jobs:
       - name: Run read-only V5 Enugu preflight
         working-directory: contracts
         env:
-          V5_MARKET_MANAGER_ADDRESS: ${{ vars.V5_MARKET_MANAGER_ADDRESS }}
-          V5_VERIFY_ADDRESS: ${{ vars.V5_VERIFY_ADDRESS }}
+          V5_MARKET_MANAGER_ADDRESS: ${{ inputs.market_manager_address }}
+          V5_VERIFY_ADDRESS: ${{ inputs.verify_address }}
           AUTOMATION_WALLET_ADDRESS: 0x9713d332890aAD0703c80270Efe3BECc7aa332c4
           V5_VERIFY_VALIDATORS: 0x4f37eaa7a0d1af95502b8abec29ee0ea6cec4470,0x6253307f3c54076d13e4561f2210728fd6668096,0x8132b65ca15df458f438a889a5274bc41ec885f0,0x9b829cedfaded274dbe89e2495f4816e1195a49d,0xE2D80c543b5f83A1eD75c0E334ae56007cFFCF9c
         run: npm run preflight:verify-v5:enugu
