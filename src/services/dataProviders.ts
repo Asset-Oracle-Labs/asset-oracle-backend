@@ -352,3 +352,11 @@ export function gdeltArticles(query: string, maxRecords = 25, timespan = "24h") 
   url.searchParams.set("timespan", timespan);
   return getJson("gdelt", url);
 }
+
+/** API-Sports American Football game detail (NFL/NCAA); requires API_FOOTBALL_API_KEY. */
+export function apiNflGame(gameId: number) {
+  if (!Number.isInteger(gameId) || gameId < 1) throw new Error("Invalid API-NFL game id.");
+  const url = new URL("https://v1.american-football.api-sports.io/games");
+  url.searchParams.set("id", String(gameId));
+  return getJson("api-nfl", url, { "x-apisports-key": requiredEnv("API_FOOTBALL_API_KEY") });
+}
