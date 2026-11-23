@@ -52,6 +52,8 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
     "football-data": [...FOOTBALL_MATCH_METRICS],
     // API-Sports NBA: the result of one finished game, from its final score (overtime included).
     "api-nba": [...NBA_GAME_METRICS],
+    // API-Sports American Football game outcomes.
+    "api-nfl": ["home_win", "total_points", "home_points", "away_points"],
     // CoinMarketCap RWA: one tokenized asset's latest quote, prepared by the CoinMarketCap RWA provider.
     "coinmarketcap-rwa": [...CMC_RWA_METRICS, ...CMC_COIN_METRICS],
     // RWA Pipe: one treasury fund across its chains (24-hour value change, total value, yield).
@@ -94,6 +96,24 @@ export function extractMetricValue(provider: string, data: unknown, metric: stri
   }
   if (provider === "football-data") return footballDataMetricValue(data, metric);
   if (provider === "api-nba") return nbaMetricValue(data, metric);
+  if (provider === "api-nfl") {
+    const response = objectValue(data, "response");
+    if (!Array.isArray(response) || response.length !== 1) return null;
+    const game = response[0] as Record<string, unknown>;
+    const scores = game.scores as Record<string, unknown> | undefined;
+    const home = scores?.home as Record<string, unknown> | undefined;
+    const away = scores?.away as Record<string, unknown> | undefined;
+    const hs = Number(home?.total), as = Number(away?.total);
+    if (!Number.isFinite(hs) || !Number.isFinite(as)) return null;
+    if (metric === "home_points") return hs;
+    if (metric === "away_points") return as;
+    if (metric === "total_points") return hs + as;
+    if (metric === "home_win") {
+      const status = objectValue(game, "game.status.short");
+      if (!["FT", "AOT"].includes(String(status))) return null;
+      return hs > as ? 1 : 0;
+    }
+  }
   if (provider === "api-football" && metric === "response.length") {
     const response = objectValue(data, "response");
     return Array.isArray(response) ? response.length : null;

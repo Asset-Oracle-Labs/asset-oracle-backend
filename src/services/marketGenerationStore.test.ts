@@ -211,3 +211,9 @@ test("candidate promotion atomically creates a private PENDING_APPROVAL proposal
   assert.ok(statements.includes("BEGIN"));
   assert.ok(statements.includes("COMMIT"));
 });
+
+
+test("candidate identity prevents structurally identical markets across categories", () => {
+  const regional = { ...proposal, category: "Regional" as const };
+  assert.equal(createMarketCandidateHash(proposal, { closeAfterMinutes: 60, resolveAfterMinutes: 120 }), createMarketCandidateHash(regional as unknown as typeof proposal, { closeAfterMinutes: 60, resolveAfterMinutes: 120 }));
+});

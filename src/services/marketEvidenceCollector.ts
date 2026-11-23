@@ -13,6 +13,7 @@ import { defiLlamaCoinPriceAt, defiLlamaRwaOverview, dexscreenerBestPair } from 
 import { exchangeRateLatest } from "./exchangeRateProvider.js";
 import { footballDataMatch } from "./footballDataProvider.js";
 import { nbaGame } from "./nbaProvider.js";
+import { apiNflGame } from "./dataProviders.js";
 import { assetChainTokenEvidence } from "./assetChainTokens.js";
 import { cmcCoinQuoteEvidence, cmcRwaQuoteEvidence } from "./coinmarketcapRwa.js";
 import { rwaPipeFundEvidence } from "./rwaPipe.js";
@@ -233,6 +234,9 @@ export async function fetchRuleEvidence(input: {
   // result yet. Record nothing, so no recommendation is built; the verification worker tries again.
   if (selected === "football-data" && normalizedValue === null) {
     throw new Error("The football match has no final regular-time result yet; no evidence was recorded.");
+  }
+  if ((selected as string) === "api-nfl" && normalizedValue === null) {
+    throw new Error("The NFL game has not reached a reliable final result; no evidence was recorded.");
   }
   if (selected === "api-nba" && normalizedValue === null) {
     throw new Error("The NBA game has no final result yet; no evidence was recorded.");

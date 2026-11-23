@@ -5,7 +5,7 @@ export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly st
   "Digital Assets": ["coingecko", "assetchain"],
   // Football match markets read football-data.org; NBA game markets read API-Sports (api-nba).
   // API-Football and Sportmonks stay disabled for now.
-  Sports: ["football-data", "api-nba"],
+  Sports: ["football-data", "api-nba", "api-nfl"],
   // World Bank stays allowed so any market already open on it can still resolve; new templates do not use it.
   // BLS: official US releases (CPI, jobs, PPI), settled on the published figure.
   Economics: ["world-bank", "fred", "exchangerate", "bls"],
@@ -13,7 +13,7 @@ export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly st
   // RWA Pipe: tokenized treasury funds (24-hour value change and yield).
   RWA: ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe"],
   // Regional factual markets: GDELT for screened reporting; Open-Meteo for weather; World Bank and FX for published data.
-  Regional: ["gdelt", "open-meteo", "world-bank", "exchangerate"],
+  Regional: ["gdelt", "open-meteo"],
 };
 
 export type ProviderSelection = {

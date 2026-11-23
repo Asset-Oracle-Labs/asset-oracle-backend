@@ -10,10 +10,11 @@ test("selects only RWA providers for RWA markets", () => {
   assert.deepEqual(selectProvidersForMarket({ category: "RWA" }), ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe"]);
 });
 
-test("selects football-data and api-nba for Sports markets", () => {
-  assert.deepEqual(selectProvidersForMarket({ category: "Sports" }), ["football-data", "api-nba"]);
+test("selects football-data, api-nba, and api-nfl for Sports markets", () => {
+  assert.deepEqual(selectProvidersForMarket({ category: "Sports" }), ["football-data", "api-nba", "api-nfl"]);
   assert.deepEqual(selectProvidersForMarket({ category: "Sports", sourceId: "API-NBA" }), ["api-nba"]);
   assert.deepEqual(selectProvidersForMarket({ category: "Sports", sourceId: "Football-Data" }), ["football-data"]);
+  assert.deepEqual(selectProvidersForMarket({ category: "Sports", sourceId: "API-NFL" }), ["api-nfl"]);
 });
 
 test("selects only economic providers for Economics markets", () => {
@@ -21,7 +22,7 @@ test("selects only economic providers for Economics markets", () => {
 });
 
 test("selects only regional providers for Regional markets", () => {
-  assert.deepEqual(selectProvidersForMarket({ category: "Regional" }), ["gdelt", "open-meteo", "world-bank", "exchangerate"]);
+  assert.deepEqual(selectProvidersForMarket({ category: "Regional" }), ["gdelt", "open-meteo"]);
 });
 
 test("a market sourceId narrows execution to one approved provider", () => {
