@@ -61,6 +61,7 @@ process.on("uncaughtException", (error) => {
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
+let startupReady = false;
 // FRONTEND_URL (comma-separated) plus the selected network's fixed allow-list.
 const allowedFrontendOrigins = getAllowedOrigins();
 
@@ -80,6 +81,13 @@ app.use(cors({
   allowedHeaders: ["Content-Type", "Authorization", "X-API-Key", "X-Wallet-Address"],
 }));
 app.use(express.json({ limit: "100kb" }));
+
+// Bind the Render web-service port before slow database initialization begins.
+// Requests to API routes receive a clear 503 until startup migrations finish.
+app.use((req, res, next) => {
+  if (startupReady || req.path === "/" || req.path === "/api/health") return next();
+  res.status(503).json({ error: "Backend is initializing. Please retry shortly." });
+});
 
 // Developer API data routes (/v1) are limited per key by the caller's plan in requireApiKey (up to
 // the Pro plan's minute limit). The per-IP guard in front of them therefore matches the highest
@@ -193,12 +201,8 @@ async function startServer(): Promise<void> {
       console.error(`${NETWORK.feeToken.symbol} fee token could not be verified on-chain:`, error instanceof Error ? error.message : "Unknown error");
     }
 
-    const server = app.listen(PORT, "0.0.0.0", () => {
-      console.log(`Asset Oracle API listening on port ${PORT} (${NETWORK.label}, chain ${NETWORK.chainId})`);
-      console.log("Market proposal database initialized");
-    });
-    server.keepAliveTimeout = 65_000;
-    server.headersTimeout = 66_000;
+    startupReady = true;
+    console.log("Backend initialization complete; API routes are ready.");
 
     if (process.env.ONCHAIN_STATS_INDEXER_ENABLED === "true") {
       try {
@@ -224,5 +228,11 @@ async function startServer(): Promise<void> {
     process.exit(1);
   }
 }
+
+const server = app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Asset Oracle API port ${PORT} bound; initialization is running (${NETWORK.label}, chain ${NETWORK.chainId}).`);
+});
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
 
 void startServer();
