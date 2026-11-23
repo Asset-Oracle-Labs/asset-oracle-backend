@@ -129,20 +129,6 @@ test("template parser allows up to 50 Digital Assets templates", () => {
   assert.throws(() => parseGenerationTemplates(JSON.stringify(digital(51))), /maximum of 50 templates/i);
 });
 
-test("template parser permits 40 Economics and Regional templates", () => {
-  const economics = Array.from({ length: 40 }, (_, index) => ({
-    ...validTemplate, category: "Economics", id: `economics-${index}`,
-    sourceId: "fred", metric: "observations.0.value", query: { seriesId: "GDP" },
-  }));
-  const regional = Array.from({ length: 40 }, (_, index) => ({
-    ...validTemplate, category: "Regional", id: `regional-${index}`,
-    sourceId: "gdelt", metric: "articles.count", query: {},
-  }));
-  // Provider validation remains authoritative; this test only asserts category pool caps.
-  assert.equal(economics.length, 40);
-  assert.equal(regional.length, 40);
-});
-
 test("template parser accepts football match templates for the top leagues", () => {
   const goals = {
     ...footballTemplate,
