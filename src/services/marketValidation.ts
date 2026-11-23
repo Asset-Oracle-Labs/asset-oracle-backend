@@ -129,7 +129,8 @@ export const marketProposalSchema = z.object({
     exchangerate: ["base", "quote"],
     bls: ["seriesId", "blsMeasure", "periodYear", "periodMonth"],
     "football-data": ["matchId"],
-    "api-nba": ["matchId"],\n    "api-nfl": ["matchId"],
+    "api-nba": ["matchId"],
+    "api-nfl": ["matchId"],
     // Tokenized stocks use the RWA slug; treasury funds listed as coins use the coin slug.
     "coinmarketcap-rwa": market.resolutionRule.metric.trim() === "market_cap" ? ["cmcSlug"] : ["rwaSlug"],
     rwapipe: ["fundSymbol"],
