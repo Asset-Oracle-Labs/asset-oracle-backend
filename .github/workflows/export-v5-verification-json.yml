@@ -1,0 +1,55 @@
+name: Export V5 Verification Standard JSON
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install and compile
+        working-directory: contracts
+        run: |
+          npm ci
+          npm run compile
+      - name: Export Standard JSON compiler input
+        working-directory: contracts
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const dir = path.join('artifacts', 'build-info');
+          const files = fs.readdirSync(dir).filter(f => f.endsWith('.json'));
+          const targets = ['AssetOracleVerify.sol', 'AssetOracleMarketManagerV5.sol'];
+          let selected;
+          for (const f of files) {
+            const parsed = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+            const sourceNames = Object.keys(parsed.input?.sources || {});
+            if (targets.every(t => sourceNames.some(s => s.endsWith(t)))) {
+              selected = parsed.input;
+              break;
+            }
+          }
+          if (!selected) throw new Error('Could not locate compiler input containing both V5 contracts.');
+          fs.mkdirSync('verification-json', { recursive: true });
+          for (const name of ['AssetOracleVerify', 'AssetOracleMarketManagerV5']) {
+            fs.writeFileSync(path.join('verification-json', name + '-standard-input.json'), JSON.stringify(selected, null, 2));
+          }
+          console.log('Exported Standard JSON compiler input for both V5 contracts.');
+          NODE
+      - name: Upload verification files
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-v5-standard-json
+          path: contracts/verification-json/*.json
+          if-no-files-found: error
+          retention-days: 14
