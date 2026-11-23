@@ -13,7 +13,7 @@ export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly st
   // RWA Pipe: tokenized treasury funds (24-hour value change and yield).
   RWA: ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe"],
   // Regional factual markets: GDELT for screened reporting; Open-Meteo for weather; World Bank and FX for published data.
-  Regional: ["gdelt", "open-meteo", "world-bank", "exchangerate"],
+  Regional: ["gdelt", "open-meteo"],
 };
 
 export type ProviderSelection = {
