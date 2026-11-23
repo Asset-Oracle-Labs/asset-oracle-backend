@@ -51,7 +51,7 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
     // football-data.org: the result of one finished match, worked out from its regular-time score.
     "football-data": [...FOOTBALL_MATCH_METRICS],
     // API-Sports NBA: the result of one finished game, from its final score (overtime included).
-    "api-nba": [...NBA_GAME_METRICS],
+    "api-nba": [...NBA_GAME_METRICS],\n    // API-Sports American Football game outcomes.\n    "api-nfl": ["home_win", "total_points", "home_points", "away_points"],
     // CoinMarketCap RWA: one tokenized asset's latest quote, prepared by the CoinMarketCap RWA provider.
     "coinmarketcap-rwa": [...CMC_RWA_METRICS, ...CMC_COIN_METRICS],
     // RWA Pipe: one treasury fund across its chains (24-hour value change, total value, yield).
@@ -93,7 +93,7 @@ export function extractMetricValue(provider: string, data: unknown, metric: stri
     return Array.isArray(relevantArticles) ? relevantArticles.length : null;
   }
   if (provider === "football-data") return footballDataMetricValue(data, metric);
-  if (provider === "api-nba") return nbaMetricValue(data, metric);
+  if (provider === "api-nba") return nbaMetricValue(data, metric);\n  if (provider === "api-nfl") {\n    const response = objectValue(data, "response");\n    if (!Array.isArray(response) || response.length !== 1) return null;\n    const game = response[0] as Record<string, unknown>;\n    const scores = game.scores as Record<string, unknown> | undefined;\n    const home = scores?.home as Record<string, unknown> | undefined;\n    const away = scores?.away as Record<string, unknown> | undefined;\n    const hs = Number(home?.total), as = Number(away?.total);\n    if (!Number.isFinite(hs) || !Number.isFinite(as)) return null;\n    if (metric === "home_points") return hs;\n    if (metric === "away_points") return as;\n    if (metric === "total_points") return hs + as;\n    if (metric === "home_win") {\n      const status = objectValue(game, "game.status.short");\n      if (!["FT", "AOT"].includes(String(status))) return null;\n      return hs > as ? 1 : 0;\n    }\n  }
   if (provider === "api-football" && metric === "response.length") {
     const response = objectValue(data, "response");
     return Array.isArray(response) ? response.length : null;
