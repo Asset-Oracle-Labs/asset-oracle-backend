@@ -192,7 +192,6 @@ export function createMarketCandidateHash(
     });
   }
   const identity = {
-    category: proposal.category,
     question: proposal.question.trim(),
     description: proposal.description.trim(),
     sport: proposal.sport ?? null,
