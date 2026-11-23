@@ -21,7 +21,7 @@ test("selects only economic providers for Economics markets", () => {
 });
 
 test("selects only regional providers for Regional markets", () => {
-  assert.deepEqual(selectProvidersForMarket({ category: "Regional" }), []);
+  assert.deepEqual(selectProvidersForMarket({ category: "Regional" }), ["gdelt", "open-meteo", "world-bank", "exchangerate"]);
 });
 
 test("a market sourceId narrows execution to one approved provider", () => {
