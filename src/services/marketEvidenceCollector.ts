@@ -12,7 +12,8 @@ import {
 import { defiLlamaCoinPriceAt, defiLlamaRwaOverview, dexscreenerBestPair } from "./rwaDataProviders.js";
 import { exchangeRateLatest } from "./exchangeRateProvider.js";
 import { footballDataMatch } from "./footballDataProvider.js";
-import { nbaGame } from "./nbaProvider.js";\nimport { apiNflGame } from "./dataProviders.js";
+import { nbaGame } from "./nbaProvider.js";
+import { apiNflGame } from "./dataProviders.js";
 import { assetChainTokenEvidence } from "./assetChainTokens.js";
 import { cmcCoinQuoteEvidence, cmcRwaQuoteEvidence } from "./coinmarketcapRwa.js";
 import { rwaPipeFundEvidence } from "./rwaPipe.js";
