@@ -119,7 +119,6 @@ test("non-sports markets reject a sport selection", () => {
 
 test("market proposals reject providers whose category is disabled", () => {
   const cases = [
-    { category: "Regional", sourceId: "gdelt", metric: "articles.length", query: { search: "Nigeria flood", timespan: "24h", requiredTerms: ["Nigeria", "flood"] } },
     { category: "Sports", sourceId: "sportmonks", metric: "data.length", query: { date: "2026-11-20" }, sport: "football" },
     { category: "Sports", sourceId: "api-football", metric: "response.length", query: { date: "2026-11-20" }, sport: "football" },
     { category: "Digital Assets", sourceId: "dexscreener", metric: "priceUsd", query: { chain: "ethereum", tokenAddress: PAXG } },
@@ -135,6 +134,13 @@ test("market proposals reject providers whose category is disabled", () => {
     };
     assert.equal(marketProposalSchema.safeParse(proposal).success, false, `${item.category}/${item.sourceId} should be disabled`);
   }
+  const regionalBase = validProposal();
+  const regional = {
+    ...regionalBase,
+    category: "Regional",
+    resolutionRule: { ...regionalBase.resolutionRule, sourceId: "gdelt", metric: "articles.length", query: { search: "Nigeria flood", timespan: "24h", requiredTerms: ["Nigeria", "flood"] } },
+  };
+  assert.equal(marketProposalSchema.safeParse(regional).success, true, "Regional/gdelt should be enabled");
 });
 
 test("Economics markets accept FRED with a series ID and reject it without one", () => {
