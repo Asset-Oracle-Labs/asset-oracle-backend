@@ -235,7 +235,10 @@ export async function fetchRuleEvidence(input: {
   if (selected === "football-data" && normalizedValue === null) {
     throw new Error("The football match has no final regular-time result yet; no evidence was recorded.");
   }
-  if (selected === "api-nfl" && normalizedValue === null) {\n    throw new Error("The NFL game has not reached a reliable final result; no evidence was recorded.");\n  }\n  if (selected === "api-nba" && normalizedValue === null) {
+  if (selected === "api-nfl" && normalizedValue === null) {
+    throw new Error("The NFL game has not reached a reliable final result; no evidence was recorded.");
+  }
+  if (selected === "api-nba" && normalizedValue === null) {
     throw new Error("The NBA game has no final result yet; no evidence was recorded.");
   }
   if (selected === "rwapipe" && normalizedValue === null) {
