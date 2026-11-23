@@ -38,9 +38,15 @@ async function main(){
  check("manager owner matches pinned owner",same(await m.owner(),OWNER)); check("Verify owner matches pinned owner",same(await v.owner(),OWNER));
  check("manager treasury matches",same(await m.treasury(),TREASURY)); check("manager validator reward pool matches",same(await m.validatorRewardPool(),POOL));
  check("manager points to supplied Verify",same(await m.verify(),verifyAddress)); check("Verify authorizes manager requester",await v.isRequester(managerAddress));
- const onchain=Array.from(await v.getValidators()).map((a:string)=>ethers.getAddress(a)); console.log("INFO on-chain Verify validators:",onchain.join(","));
- const expectedSet=new Set(validators.map((a:string)=>a.toLowerCase())); const onchainSet=new Set(onchain.map((a:string)=>a.toLowerCase()));
- check("Verify validator set matches (order-independent)",expectedSet.size===5&&onchainSet.size===5&&validators.every((a:string)=>onchainSet.has(a.toLowerCase())));
+ const onchain = Array.from(await v.getValidators()).map((a: string) => ethers.getAddress(a));
+ console.log("INFO on-chain Verify validators:", onchain.join(","));
+
+ const expectedSet = new Set(validators.map((a: string) => a.toLowerCase()));
+ const onchainSet = new Set(onchain.map((a: string) => a.toLowerCase()));
+ check(
+   "Verify validator set matches (order-independent)",
+   expectedSet.size === 5 && onchainSet.size === 5 && validators.every((a: string) => onchainSet.has(a.toLowerCase()))
+ );
  const stable=await m.stablecoins(0); check("USDC enabled and configured",same(stable.token,USDC)&&Number(stable.decimals)===6&&stable.enabled);
  const u1=await m.stablecoins(1),u2=await m.stablecoins(2); check("USDT and cNGN disabled",!u1.enabled&&!u2.enabled);
  const admin=ethers.ZeroHash,creator=await m.MARKET_CREATOR_ROLE(),auto=await m.AUTOMATED_MARKET_CREATOR_ROLE(),resolver=await m.ORACLE_RESOLVER_ROLE();
