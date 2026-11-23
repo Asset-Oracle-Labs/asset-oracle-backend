@@ -111,7 +111,9 @@ export function extractMetricValue(provider: string, data: unknown, metric: stri
     if (metric === "home_win") {
       const status = objectValue(game, "game.status.short");
       if (!["FT", "AOT"].includes(String(status))) return null;
-      return hs > as ? 1 : 0;\n    }\n  }
+      return hs > as ? 1 : 0;
+    }
+  }
   if (provider === "api-football" && metric === "response.length") {
     const response = objectValue(data, "response");
     return Array.isArray(response) ? response.length : null;
