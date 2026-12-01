@@ -40,7 +40,8 @@ jobs:
           for package in $PACKAGES; do
             if ! printf '%s' "$package" | grep -Eq '^[@a-z0-9._/-]{1,80}$'; then echo "::error::Invalid package name: $package"; exit 1; fi
           done
-          npm ci
+          # npm install (not ci) so a new "overrides" entry in package.json is applied to the lockfile.
+          npm install --no-audit --no-fund
           npm update $PACKAGES
           for package in $PACKAGES; do npm ls "$package" --all || true; done
           npm audit --audit-level=high || true
