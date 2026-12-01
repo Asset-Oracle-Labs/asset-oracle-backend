@@ -1,3 +1,4 @@
+import { isValidatorDecidedSource } from "../services/validatorDecided.js";
 import "dotenv/config";
 import { NETWORK } from "../config/network.js";
 import { database } from "../config/database.js";
@@ -90,6 +91,11 @@ async function main(): Promise<void> {
     for (const market of dueMarkets) {
       if (!targetIds && attempts >= MAX_MARKETS_PER_RUN) break;
       const provider = market.resolutionRule.sourceId.trim().toLowerCase();
+      // Validators decide these from the official source; there is no provider to read.
+      if (isValidatorDecidedSource(provider)) {
+        skipped++;
+        continue;
+      }
       try {
         const existingRecommendation = await getResolutionRecommendation(market.id);
         if (existingRecommendation && await isRecommendationAlignedWithObservationTime(

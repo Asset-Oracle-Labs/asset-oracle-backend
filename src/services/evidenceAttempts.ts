@@ -2,6 +2,7 @@ import { database } from "../config/database.js";
 import { initializeMarketEvidenceStore } from "./marketEvidenceStore.js";
 import { evidenceWindowEndsAt } from "../workers/marketEvidencePolicy.js";
 import { currentContractCondition } from "./currentContract.js";
+import { VALIDATOR_DECIDED_SQL_LIST } from "./validatorDecided.js";
 
 let columnReady: Promise<void> | null = null;
 
@@ -59,7 +60,7 @@ export async function listEvidenceStatuses(): Promise<EvidenceStatus[]> {
          ON s.proposal_id = p.id AND s.provider = lower(p."resolutionRule"->>'sourceId')
       WHERE p.status = 'APPROVED'
         AND ${currentContractCondition("p")}
-        AND lower(p."resolutionRule"->>'sourceId') <> 'human-validation'
+        AND lower(p."resolutionRule"->>'sourceId') NOT IN ${VALIDATOR_DECIDED_SQL_LIST}
         AND p."resolvesAt" > NOW() - INTERVAL '7 days'
       ORDER BY p."resolvesAt" ASC
       LIMIT 300`,

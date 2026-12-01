@@ -1,3 +1,4 @@
+import { isValidatorDecidedSource } from "../services/validatorDecided.js";
 /** Default time the bot keeps trying after a market's time. After it, the owner and validators are told. */
 export const DEFAULT_EVIDENCE_WINDOW_MINUTES = 120;
 export const EVIDENCE_GRACE_MS = DEFAULT_EVIDENCE_WINDOW_MINUTES * 60_000;
@@ -47,7 +48,7 @@ export function selectEvidenceEligibleProposals<T extends EvidenceCandidate>(pro
     .filter((proposal) => {
       if (proposal.status !== "APPROVED") return false;
       const source = String(proposal.resolutionRule?.sourceId ?? "").trim().toLowerCase();
-      if (source === "human-validation") return false;
+      if (isValidatorDecidedSource(source)) return false;
       const resolves = Date.parse(String(proposal.resolvesAt));
       if (!Number.isFinite(resolves)) return false;
       const observationText = proposal.resolutionRule?.observationTime;
@@ -69,7 +70,7 @@ export function selectEvidenceMissedProposals<T extends EvidenceCandidate>(propo
   return proposals.filter((proposal) => {
     if (proposal.status !== "APPROVED") return false;
     const source = String(proposal.resolutionRule?.sourceId ?? "").trim().toLowerCase();
-    if (source === "human-validation") return false;
+    if (isValidatorDecidedSource(source)) return false;
     const resolves = Date.parse(String(proposal.resolvesAt));
     if (!Number.isFinite(resolves)) return false;
     const lastUseful = evidenceWindowEndsAt(proposal);

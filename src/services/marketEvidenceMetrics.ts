@@ -46,6 +46,8 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
     defillama: [...DEFILLAMA_METRICS],
     gdelt: ["articles.length"],
     fred: ["observations.0.value"],
+    // Validator-decided official announcements (release calendar): YES or NO, from the publisher's own release.
+    "official-release": ["market-outcome"],
     // ExchangeRate-API: the rate for one base/quote pair, prepared by the exchange-rate provider.
     exchangerate: ["rate"],
     // BLS: the figure for the market's month (inflation, unemployment, jobs, producer prices), prepared by the BLS provider.

@@ -22,7 +22,11 @@ export const LONG_SPORTS_CHALLENGE_PERIOD_SECONDS = 21600;
  * day after the decision. A 3-hour window would end before the bot could read it.
  */
 export const FRED_CHALLENGE_PERIOD_SECONDS = 86400;
-const FRED_SOURCES = new Set(["fred"]);
+/**
+ * Sources with the 24-hour window: FRED, and validator-decided official announcements ("official-release"), whose
+ * publishers (statistics offices, central banks) release at a time of day that is often not announced in advance.
+ */
+const FRED_SOURCES = new Set(["fred", "official-release"]);
 
 export function isFredSource(sourceId: string | null | undefined): boolean {
   return FRED_SOURCES.has(String(sourceId ?? "").trim().toLowerCase());

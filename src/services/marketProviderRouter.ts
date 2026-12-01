@@ -9,12 +9,13 @@ export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly st
   Sports: ["football-data", "api-nba", "api-american-football", "livetennisapi"],
   // World Bank stays allowed so any market already open on it can still resolve; new templates do not use it.
   // BLS: official US releases (CPI, jobs, PPI), settled on the published figure.
-  Economics: ["world-bank", "fred", "exchangerate", "bls"],
+  // official-release: validator-decided markets on official announcements from the release calendar.
+  Economics: ["world-bank", "fred", "exchangerate", "bls", "official-release"],
   // CoinMarketCap RWA: tokenized stocks, ETFs and treasuries (price, market cap, 24-hour volume).
   // RWA Pipe: tokenized treasury funds (24-hour value change and yield).
   RWA: ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe"],
   // Regional factual markets: GDELT for screened reporting; Open-Meteo for weather; World Bank and FX for published data.
-  Regional: ["gdelt", "open-meteo", "world-bank", "exchangerate"],
+  Regional: ["gdelt", "open-meteo", "world-bank", "exchangerate", "official-release"],
 };
 
 export type ProviderSelection = {
