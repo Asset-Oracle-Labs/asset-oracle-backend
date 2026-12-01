@@ -1,7 +1,7 @@
 import { getAddress, isAddress } from "viem";
 import { HUMAN_VALIDATOR_ADDRESSES } from "../config/assetOracle.js";
 
-export type WalletRole = "OWNER" | "VALIDATOR_2" | "VALIDATOR_3" | "MARKET_CREATOR" | "USER";
+export type WalletRole = "OWNER" | "VALIDATOR_2" | "VALIDATOR_3" | "MARKET_CREATOR" | "REGIONAL_CREATOR" | "USER";
 
 function configuredWallets(...values: Array<string | undefined>): string[] {
   return values
@@ -36,6 +36,16 @@ export function isMarketCreatorWallet(address: string): boolean {
   return creators.includes(normalizedAddress) || isAdminWallet(normalizedAddress);
 }
 
+/**
+ * Regional creators (REGIONAL_CREATOR_WALLET_ADDRESSES) may propose Regional markets for free and nothing else:
+ * they cannot review, approve or reject anything. Their proposals go to the bot, which checks and approves them;
+ * the lifecycle bot publishes them as ordinary (validator-voted) markets.
+ */
+export function isRegionalCreatorWallet(address: string): boolean {
+  if (!isAddress(address)) return false;
+  return configuredWallets(process.env.REGIONAL_CREATOR_WALLET_ADDRESSES).includes(getAddress(address));
+}
+
 export function getHumanValidatorNumber(address: string): 1 | 2 | 3 | null {
   if (!isAddress(address)) return null;
   const normalized = getAddress(address);
@@ -56,6 +66,7 @@ export function getWalletRole(address: string): WalletRole {
   if (validatorNumber === 2) return "VALIDATOR_2";
   if (validatorNumber === 3) return "VALIDATOR_3";
   if (isMarketCreatorWallet(address)) return "MARKET_CREATOR";
+  if (isRegionalCreatorWallet(address)) return "REGIONAL_CREATOR";
   return "USER";
 }
 
@@ -69,6 +80,7 @@ export function getWalletRoleDetails(address: string) {
     validatorNumber,
     permissions: {
       createMarketProposal: isMarketCreatorWallet(address),
+      createRegionalProposal: isRegionalCreatorWallet(address) && !isMarketCreatorWallet(address),
       submitPaidMarketProposal: !isMarketCreatorWallet(address),
       viewOwnProposals: true,
       reviewAllProposals: isOwner || isMarketCreatorWallet(address),
