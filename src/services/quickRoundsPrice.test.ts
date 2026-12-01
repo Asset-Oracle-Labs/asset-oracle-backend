@@ -1,0 +1,36 @@
+import { strict as assert } from "node:assert";
+import test from "node:test";
+import { binanceCloseAt, coinbaseCloseAt, dueBoundaries, toPrice8 } from "./quickRoundsPrice.js";
+
+const T = 1_796_000_100; // a 5-minute boundary (divisible by 300)
+
+test("due boundaries: at least 90 seconds old, inside the 29-minute window, oldest first", () => {
+  assert.equal(T % 300, 0);
+  assert.deepEqual(dueBoundaries(T + 89).at(-1), T - 300);
+  assert.deepEqual(dueBoundaries(T + 90).at(-1), T);
+  const due = dueBoundaries(T + 90);
+  assert.ok(due.every((time, i) => i === 0 || time - due[i - 1]! === 300));
+  assert.ok(due[0]! > T + 90 - 29 * 60);
+  assert.ok(due.length <= 6);
+});
+
+test("prices are kept exactly to 8 decimals", () => {
+  assert.equal(toPrice8("84123.45"), 8_412_345_000_000n);
+  assert.equal(toPrice8("84123.123456789"), 8_412_312_345_678n);
+  assert.equal(toPrice8("90000"), 9_000_000_000_000n);
+  assert.throws(() => toPrice8("-1"));
+  assert.throws(() => toPrice8("0"));
+  assert.throws(() => toPrice8("abc"));
+});
+
+test("Coinbase: the close of the 1-minute candle that ends at the boundary", () => {
+  const body = [[T, 1, 2, 3, 99, 5], [T - 60, 84000, 84200, 84100, "84123.45", 12], [T - 120, 1, 2, 3, 4, 5]];
+  assert.equal(coinbaseCloseAt(body, T), 8_412_345_000_000n);
+  assert.throws(() => coinbaseCloseAt([[T - 120, 1, 2, 3, 4, 5]], T), /no 1-minute candle/);
+});
+
+test("Binance: the close of the 1-minute kline that opens a minute before the boundary", () => {
+  const body = [[(T - 60) * 1000, "84000.00", "84200.00", "83900.00", "84111.10", "3.2"]];
+  assert.equal(binanceCloseAt(body, T), 8_411_110_000_000n);
+  assert.throws(() => binanceCloseAt([[T * 1000, "1", "1", "1", "1"]], T), /no 1-minute candle/);
+});
