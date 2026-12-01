@@ -1,12 +1,20 @@
-name: Refresh contracts lockfile (security update)
+name: Refresh lockfile (security update)
 
-# Manual only. Updates one dependency inside contracts/package-lock.json to its latest allowed version (default:
-# cross-spawn, GHSA-ghv9-86vm-4v8m), shows npm audit, and pushes the result to a branch for review. Nothing is deployed.
+# Manual only. Updates packages inside a lockfile to their latest allowed versions (for security advisories), shows
+# npm audit, and pushes the result to a branch for a normal pull request. Nothing is deployed.
 on:
   workflow_dispatch:
     inputs:
-      package:
-        description: "Package to update in contracts/"
+      directory:
+        description: "Where the lockfile is: . (backend) or contracts"
+        required: true
+        default: "contracts"
+        type: choice
+        options:
+          - "."
+          - contracts
+      packages:
+        description: "Packages to update, separated by spaces"
         required: true
         default: "cross-spawn"
         type: string
@@ -19,31 +27,36 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: contracts
+        working-directory: ${{ inputs.directory }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 20
-      - name: Update the package inside the lockfile
+          node-version: 22
+      - name: Update the packages inside the lockfile
         env:
-          PACKAGE: ${{ inputs.package }}
+          PACKAGES: ${{ inputs.packages }}
         run: |
-          if ! printf '%s' "$PACKAGE" | grep -Eq '^[@a-z0-9._/-]{1,80}$'; then echo "::error::Invalid package name."; exit 1; fi
-          npm ci
-          npm update "$PACKAGE"
-          npm ls "$PACKAGE" --all || true
-          npm audit --audit-level=critical || true
+          for package in $PACKAGES; do
+            if ! printf '%s' "$package" | grep -Eq '^[@a-z0-9._/-]{1,80}$'; then echo "::error::Invalid package name: $package"; exit 1; fi
+          done
+          # npm install (not ci) so a new "overrides" entry in package.json is applied to the lockfile.
+          npm install --no-audit --no-fund
+          npm update $PACKAGES
+          for package in $PACKAGES; do npm ls "$package" --all || true; done
+          npm audit --audit-level=high || true
       - name: Push to a branch
         env:
-          PACKAGE: ${{ inputs.package }}
+          PACKAGES: ${{ inputs.packages }}
+          DIRECTORY: ${{ inputs.directory }}
         run: |
-          if git diff --quiet -- package-lock.json; then echo "Nothing changed."; exit 0; fi
-          branch="chore/contracts-lockfile-${PACKAGE//[^a-z0-9-]/-}"
+          if git diff --quiet -- package-lock.json package.json; then echo "Nothing changed."; exit 0; fi
+          slug=$(printf '%s-%s' "$DIRECTORY" "$PACKAGES" | tr -c 'a-z0-9' '-' | sed 's/--*/-/g; s/^-//; s/-$//')
+          branch="chore/lockfile-$slug"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$branch"
-          git add package-lock.json
-          git commit -m "contracts: update $PACKAGE in package-lock.json (security update)"
+          git add package-lock.json package.json
+          git commit -m "Update $PACKAGES in $DIRECTORY/package-lock.json (security update)"
           git push -f origin "$branch"
           echo "Pushed $branch"
