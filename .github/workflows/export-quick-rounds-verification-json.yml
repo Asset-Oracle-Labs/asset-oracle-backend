@@ -1,0 +1,100 @@
+name: Export Quick Rounds Verification JSON
+
+# Manual only. Compiles Quick Rounds and uploads what the Enugu explorer needs to verify the deployed contract:
+# the Standard JSON compiler input, the constructor arguments (ABI-encoded) and a short how-to. Sends nothing on-chain.
+on:
+  workflow_dispatch:
+    inputs:
+      address:
+        description: "Deployed Quick Rounds address"
+        required: true
+        default: "0x74faA2af3EA7b04ccf5f7B1737C7d4a36fbc3607"
+        type: string
+      operator:
+        description: "Operator (bot) wallet given at deployment"
+        required: true
+        default: "0x70431659dac1d538ccf8f7402c43e272bd2c458b"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: npm run compile
+      - name: Export Standard JSON, constructor arguments and instructions
+        env:
+          QR_ADDRESS: ${{ inputs.address }}
+          QR_OPERATOR: ${{ inputs.operator }}
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const { ethers } = require('ethers');
+          const dir = path.join('artifacts', 'build-info');
+          let build;
+          for (const f of fs.readdirSync(dir).filter((name) => name.endsWith('.json'))) {
+            const parsed = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+            if (parsed.output?.contracts?.['contracts/QuickRounds.sol']?.QuickRounds) { build = parsed; break; }
+          }
+          if (!build) throw new Error('QuickRounds build not found.');
+          // Only Quick Rounds and the OpenZeppelin files it imports.
+          const input = JSON.parse(JSON.stringify(build.input));
+          const keep = new Set();
+          const visit = (name) => {
+            if (keep.has(name) || !input.sources[name]) return;
+            keep.add(name);
+            const text = input.sources[name].content;
+            for (const match of text.matchAll(/import\s+(?:[^'"]*from\s+)?["']([^"']+)["']/g)) {
+              let target = match[1];
+              if (target.startsWith('.')) target = path.posix.normalize(path.posix.join(path.posix.dirname(name), target));
+              visit(target);
+            }
+          };
+          visit('contracts/QuickRounds.sol');
+          input.sources = Object.fromEntries(Object.entries(input.sources).filter(([name]) => keep.has(name)));
+          const args = ethers.AbiCoder.defaultAbiCoder().encode(
+            ['address', 'address', 'address', 'address'],
+            ['0x3d3724d20d9d5db5a40819869057b37465a0c67d', '0xc33741fddEBeA854d265db6F9707900Efb0211a2',
+             ethers.getAddress(process.env.QR_OPERATOR), '0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77'],
+          ).slice(2);
+          fs.mkdirSync('verification-json', { recursive: true });
+          fs.writeFileSync('verification-json/QuickRounds-standard-input.json', JSON.stringify(input, null, 2));
+          fs.writeFileSync('verification-json/QuickRounds-constructor-args.txt', args + '\n');
+          const s = input.settings;
+          fs.writeFileSync('verification-json/HOW-TO-VERIFY.txt', [
+            'Verify Asset Oracle Quick Rounds on https://scan-testnet.assetchain.org',
+            '',
+            `Contract address:   ${process.env.QR_ADDRESS}`,
+            'Method:             Solidity (Standard JSON input)',
+            `Compiler:           v${build.solcLongVersion}`,
+            'Contract name:      QuickRounds  (file contracts/QuickRounds.sol)',
+            `Optimizer:          ${s.optimizer?.enabled ? 'on' : 'off'}, runs ${s.optimizer?.runs}, viaIR ${Boolean(s.viaIR)}  (already inside the JSON)`,
+            'Standard JSON file: QuickRounds-standard-input.json',
+            'Constructor args:   paste the contents of QuickRounds-constructor-args.txt (if the explorer asks;',
+            '                    it often finds them by itself)',
+            '',
+            'Constructor values: owner 0x3d3724d20d9d5db5a40819869057b37465a0c67d, token (test USDC) 0xc33741fddEBeA854d265db6F9707900Efb0211a2,',
+            `                    operator ${process.env.QR_OPERATOR}, treasury 0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77`,
+            '',
+          ].join('\n'));
+          console.log(fs.readFileSync('verification-json/HOW-TO-VERIFY.txt', 'utf8'));
+          NODE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: quick-rounds-verification
+          path: contracts/verification-json/*
+          if-no-files-found: error
+          retention-days: 14
