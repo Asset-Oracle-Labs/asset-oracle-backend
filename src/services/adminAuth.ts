@@ -1,7 +1,18 @@
 import { getAddress, isAddress } from "viem";
 import { HUMAN_VALIDATOR_ADDRESSES } from "../config/assetOracle.js";
+import { verifyValidators } from "./verifyValidatorSet.js";
 
-export type WalletRole = "OWNER" | "VALIDATOR_2" | "VALIDATOR_3" | "MARKET_CREATOR" | "REGIONAL_CREATOR" | "USER";
+export type ValidatorNumber = 1 | 2 | 3 | 4 | 5;
+export type WalletRole =
+  | "OWNER"
+  | "VALIDATOR_1"
+  | "VALIDATOR_2"
+  | "VALIDATOR_3"
+  | "VALIDATOR_4"
+  | "VALIDATOR_5"
+  | "MARKET_CREATOR"
+  | "REGIONAL_CREATOR"
+  | "USER";
 
 function configuredWallets(...values: Array<string | undefined>): string[] {
   return values
@@ -46,13 +57,23 @@ export function isRegionalCreatorWallet(address: string): boolean {
   return configuredWallets(process.env.REGIONAL_CREATOR_WALLET_ADDRESSES).includes(getAddress(address));
 }
 
-export function getHumanValidatorNumber(address: string): 1 | 2 | 3 | null {
+/**
+ * The validators the app recognises. Once VERIFY_VALIDATOR_ADDRESSES holds the five Verify validators (Version 5,
+ * where one set of five votes on both Markets and Verify), those five; until then, the three built into the older
+ * contracts.
+ */
+export function activeValidatorAddresses(env: NodeJS.ProcessEnv = process.env): readonly string[] {
+  const five = verifyValidators(env);
+  return five.length > 0 ? five : HUMAN_VALIDATOR_ADDRESSES;
+}
+
+export function getHumanValidatorNumber(address: string, env: NodeJS.ProcessEnv = process.env): ValidatorNumber | null {
   if (!isAddress(address)) return null;
   const normalized = getAddress(address);
-  const index = HUMAN_VALIDATOR_ADDRESSES.findIndex(
+  const index = activeValidatorAddresses(env).findIndex(
     (validator) => getAddress(validator) === normalized,
   );
-  return index < 0 ? null : (index + 1) as 1 | 2 | 3;
+  return index < 0 ? null : (index + 1) as ValidatorNumber;
 }
 
 export function isHumanValidator(address: string): boolean {
@@ -63,8 +84,7 @@ export function getWalletRole(address: string): WalletRole {
   if (!isAddress(address)) return "USER";
   if (isAdminWallet(address)) return "OWNER";
   const validatorNumber = getHumanValidatorNumber(address);
-  if (validatorNumber === 2) return "VALIDATOR_2";
-  if (validatorNumber === 3) return "VALIDATOR_3";
+  if (validatorNumber !== null) return `VALIDATOR_${validatorNumber}`;
   if (isMarketCreatorWallet(address)) return "MARKET_CREATOR";
   if (isRegionalCreatorWallet(address)) return "REGIONAL_CREATOR";
   return "USER";

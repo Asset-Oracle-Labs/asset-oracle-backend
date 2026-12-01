@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 
 const originalDatabaseUrl = process.env.DATABASE_URL;
 process.env.DATABASE_URL ??= "postgres://test:test@127.0.0.1:5432/test";
-const { getWalletRoleDetails, isAdminWallet, isMarketCreatorWallet } = await import("./adminAuth.js");
+const { activeValidatorAddresses, getHumanValidatorNumber, getWalletRoleDetails, isAdminWallet, isMarketCreatorWallet } = await import("./adminAuth.js");
 if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
 else process.env.DATABASE_URL = originalDatabaseUrl;
 
@@ -54,4 +54,37 @@ test("wallets outside the admin and market creator allowlists cannot review or a
   assert.equal(isMarketCreatorWallet(outsider), false);
   assert.equal(getWalletRoleDetails(outsider).permissions.reviewAllProposals, false);
   assert.equal(getWalletRoleDetails(outsider).permissions.approveOrRejectProposals, false);
+});
+
+const legacyValidator2 = "0xb94185491c78e7331c5d53e9b0df74970b3c9b8a";
+const five = ["0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000a2",
+  "0x00000000000000000000000000000000000000a3", "0x00000000000000000000000000000000000000a4",
+  "0x00000000000000000000000000000000000000a5"];
+
+test("without five Verify validators, the three built-in validators stay in force", () => {
+  const env = { VERIFY_VALIDATOR_ADDRESSES: five.slice(0, 4).join(",") } as NodeJS.ProcessEnv;
+  assert.equal(activeValidatorAddresses(env).length, 3);
+  assert.equal(getHumanValidatorNumber(legacyValidator2, env), 2);
+  assert.equal(getHumanValidatorNumber(five[0], env), null);
+});
+
+test("with five Verify validators, they replace the old three as validators 1 to 5", () => {
+  const env = { VERIFY_VALIDATOR_ADDRESSES: five.join(",") } as NodeJS.ProcessEnv;
+  assert.equal(activeValidatorAddresses(env).length, 5);
+  assert.equal(getHumanValidatorNumber(five[0], env), 1);
+  assert.equal(getHumanValidatorNumber(five[4], env), 5);
+  assert.equal(getHumanValidatorNumber(legacyValidator2, env), null);
+});
+
+test("a Verify validator gets a numbered validator role", () => {
+  const saved = process.env.VERIFY_VALIDATOR_ADDRESSES;
+  process.env.VERIFY_VALIDATOR_ADDRESSES = five.join(",");
+  try {
+    assert.equal(getWalletRoleDetails(five[3]).role, "VALIDATOR_4");
+    assert.equal(getWalletRoleDetails(five[3]).humanValidator, true);
+    assert.equal(getWalletRoleDetails(legacyValidator2).humanValidator, false);
+  } finally {
+    if (saved === undefined) delete process.env.VERIFY_VALIDATOR_ADDRESSES;
+    else process.env.VERIFY_VALIDATOR_ADDRESSES = saved;
+  }
 });
