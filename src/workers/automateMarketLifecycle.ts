@@ -372,7 +372,7 @@ async function main(): Promise<void> {
           notifyOwner: notifyOnce,
           minLeadMinutes: minLeadMinutes(),
         });
-        if (regional.approved + regional.rejected + regional.skipped > 0) {
+        if (regional.passed + regional.rejected + regional.skipped > 0) {
           console.log(`Regional creator proposals: ${regional.passed} sent to the owner, ${regional.rejected} rejected, ${regional.skipped} already decided.`);
         }
       } catch (error) {
