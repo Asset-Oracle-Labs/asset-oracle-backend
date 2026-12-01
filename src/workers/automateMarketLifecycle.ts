@@ -34,9 +34,6 @@ import { buildPublicationFailureMessage, outcomeLabel } from "../services/notifi
 import {
   REMINDER_LEAD_MS,
   buildExpiredDigest,
-  buildFinalizedDigest,
-  buildPublishedDigest,
-  buildRefundableDigest,
   buildDisputeDigest,
   buildLowGasMessage,
   buildResultMismatchDigest,
@@ -51,7 +48,7 @@ import {
   type ResultMismatchItem,
   type VoteReminderItem,
 } from "../services/botDigests.js";
-import { buildChangeExpiryMessage, buildClosedDigest, buildCouldNotDigest, type ClosedItem, type CouldNotItem } from "../services/lifecycleAlerts.js";
+import { buildCouldNotDigest, type ClosedItem, type CouldNotItem } from "../services/lifecycleAlerts.js";
 import { approvalItemsFromProposals, listCandidateApprovalItems, sendApprovalAlerts, sendDigestOnce } from "../services/botAlerts.js";
 import { getResolutionRecommendation } from "../services/marketResolutionVerification.js";
 import { SPORTS_CHALLENGE_PERIOD_SECONDS, challengePeriodSecondsFor, isAcceptedChallengePeriod } from "../services/publicationVerification.js";
@@ -307,7 +304,7 @@ async function main(): Promise<void> {
         publicClient.getGasPrice(),
       ]);
       if (gasPrice > 0n && balance < LOW_GAS_WEI) {
-        await notifyOnce(`low-gas:${Math.floor(Date.now() / 21_600_000)}`, buildLowGasMessage(Number(formatEther(balance)).toFixed(3), "RWA", account.address));
+        await notifyOnce(`low-gas:${Math.floor(Date.now() / 21_600_000)}`, buildLowGasMessage(Number(formatEther(balance)).toFixed(3), "RWA", account.address), "admin");
       }
     } catch (error) {
       console.warn("Could not check the bot wallet balance:", error instanceof Error ? error.message : "Unknown error");
@@ -369,7 +366,7 @@ async function main(): Promise<void> {
           isDuplicate: (proposal) => hasOpenProposalWithQuestion(proposal.question, proposal.id),
           pass: (id) => markBotCheckPassed(id),
           reject: (id, note) => rejectBotReviewProposal(id, note),
-          notifyOwner: notifyOnce,
+          notifyOwner: (key, text) => notifyOnce(key, text, "admin"),
           minLeadMinutes: minLeadMinutes(),
         });
         if (regional.passed + regional.rejected + regional.skipped > 0) {
@@ -869,20 +866,20 @@ async function main(): Promise<void> {
       );
     }
 
-    // One table per kind of event. Each market is announced at most once, and a failed send is retried next run.
+    // Only tables someone must act on are sent; each market at most once, and a failed send is retried next run.
+    // Published, closed, finalized and refundable markets need nobody's action, so they are not announced.
     // A failed alert must never affect settlement.
     try {
-      await sendDigestOnce(publishedThisRun, (item) => `published:${item.marketId}`, buildPublishedDigest);
-      await sendDigestOnce(finalizedThisRun, (item) => `finalized:${item.marketId}`, buildFinalizedDigest);
-      await sendDigestOnce(refundableThisRun, (item) => `refundable:${item.marketId}`, buildRefundableDigest);
-      await sendDigestOnce(closedThisRun, (item) => `closed:${item.marketId}`, buildClosedDigest);
-      await sendDigestOnce(couldNotThisRun.filter((item) => item.action === "close"), (item) => `could-not-close:${item.marketId}`, buildCouldNotDigest);
-      await sendDigestOnce(couldNotThisRun.filter((item) => item.action === "finalize"), (item) => `could-not-finalize:${item.marketId}`, buildCouldNotDigest);
-      await sendDigestOnce(expiredThisRun, (item) => `expired-unpublished:${item.id}`, buildExpiredDigest);
-      await sendDigestOnce(reminderRows, (item) => `reminder:${item.marketId}`, buildVoteReminder);
-      await sendDigestOnce(disputeRows, (item) => `dispute:${item.marketId}`, buildDisputeDigest);
+      // Admin group: markets the bot could not move on, approved markets that expired unpublished, and results that
+      // disagree with the evidence.
+      await sendDigestOnce(couldNotThisRun.filter((item) => item.action === "close"), (item) => `could-not-close:${item.marketId}`, buildCouldNotDigest, "admin");
+      await sendDigestOnce(couldNotThisRun.filter((item) => item.action === "finalize"), (item) => `could-not-finalize:${item.marketId}`, buildCouldNotDigest, "admin");
+      await sendDigestOnce(expiredThisRun, (item) => `expired-unpublished:${item.id}`, buildExpiredDigest, "admin");
       // Keyed by outcome too, so a result changed after a dispute is checked again.
-      await sendDigestOnce(mismatchRows, (item) => `result-mismatch:${item.marketId}:${item.onchainOutcome}`, buildResultMismatchDigest);
+      await sendDigestOnce(mismatchRows, (item) => `result-mismatch:${item.marketId}:${item.onchainOutcome}`, buildResultMismatchDigest, "admin");
+      // Validators group: votes still missing near the deadline, and disputes to decide.
+      await sendDigestOnce(reminderRows, (item) => `reminder:${item.marketId}`, buildVoteReminder, "validators");
+      await sendDigestOnce(disputeRows, (item) => `dispute:${item.marketId}`, buildDisputeDigest, "validators");
     } catch (error) {
       console.error("Could not send lifecycle digests:", error instanceof Error ? error.message : "Unknown error");
     }
@@ -894,11 +891,9 @@ async function main(): Promise<void> {
       if (expiry.closedFree + expiry.refunded + expiry.skipped + expiry.failed > 0) {
         console.log(`Expired change requests: ${expiry.closedFree} closed, ${expiry.refunded} refunded, ${expiry.skipped} left for a reviewer, ${expiry.failed} failed.`);
       }
-      if (expiry.closedFree + expiry.refunded > 0) {
-        await notifyOnce(`change-expiry:${Date.now()}`, buildChangeExpiryMessage(expiry.closedFree, expiry.refunded));
-      }
+      // Closed or refunded automatically needs nobody; only a failure goes to the admin group.
       if (expiry.failed > 0) {
-        await notifyOnce(`change-expiry-failed:${Math.floor(Date.now() / 3_600_000)}`, `⚠️ ${expiry.failed} expired proposal ${expiry.failed === 1 ? "request" : "requests"} could not be closed automatically. Owner: please check the proposals list.`);
+        await notifyOnce(`change-expiry-failed:${Math.floor(Date.now() / 3_600_000)}`, `⚠️ ${expiry.failed} expired proposal ${expiry.failed === 1 ? "request" : "requests"} could not be closed automatically. Owner: please check the proposals list.`, "admin");
       }
     } catch (error) {
       console.error("Could not process expired proposal change requests:", error instanceof Error ? error.message : "Unknown error");
@@ -912,8 +907,8 @@ async function main(): Promise<void> {
     try {
       const reclaimed = await syncReclaimedProposalFees({ publicClient });
       if (reclaimed > 0) {
+        // Already done automatically: logged, not announced.
         console.log(`Closed ${reclaimed} proposal(s) whose fee was reclaimed by the payer.`);
-        await notifyOnce(`fee-reclaimed:${Date.now()}`, `↩️ ${reclaimed} paid ${reclaimed === 1 ? "proposal was" : "proposals were"} closed because the proposer took the fee back after 14 days without a review. Market creators: please review paid proposals sooner.`);
       }
     } catch (error) {
       console.error("Could not check for reclaimed proposal fees:", error instanceof Error ? error.message : "Unknown error");
@@ -924,7 +919,7 @@ async function main(): Promise<void> {
     if (publicationFailures > 0) {
       console.error(`${publicationFailures} approved proposal(s) could not be published and need manual review. Settlement of other markets still ran.`);
       // At most one alert per hour, however often the worker runs.
-      await notifyOnce(`publication-failure:${Math.floor(Date.now() / 3_600_000)}`, buildPublicationFailureMessage(publicationFailures));
+      await notifyOnce(`publication-failure:${Math.floor(Date.now() / 3_600_000)}`, buildPublicationFailureMessage(publicationFailures), "admin");
       process.exitCode = 1;
     }
   } finally {

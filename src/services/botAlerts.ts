@@ -1,5 +1,5 @@
 import { database } from "../config/database.js";
-import { notifyKeysOnce, unclaimedKeys } from "./telegramNotifier.js";
+import { notifyKeysOnce, unclaimedKeys, type TelegramAudience } from "./telegramNotifier.js";
 import {
   DIGEST_ROWS_PER_MESSAGE,
   REMINDER_LEAD_MS,
@@ -20,13 +20,14 @@ export async function sendDigestOnce<T>(
   items: T[],
   keyOf: (item: T) => string,
   build: (group: T[]) => string,
+  audience: TelegramAudience,
 ): Promise<number> {
   if (items.length === 0) return 0;
-  const fresh = await unclaimedKeys(items.map(keyOf));
+  const fresh = await unclaimedKeys(items.map(keyOf), audience);
   const pending = items.filter((item) => fresh.has(keyOf(item)));
   let announced = 0;
   for (const group of chunkRows(pending, DIGEST_ROWS_PER_MESSAGE)) {
-    const sent = await notifyKeysOnce(group.map(keyOf), build(group));
+    const sent = await notifyKeysOnce(group.map(keyOf), build(group), audience);
     if (sent) announced += group.length;
   }
   return announced;
@@ -49,12 +50,13 @@ export async function sendApprovalAlerts(items: ApprovalItem[], now: number = Da
   const open = items.filter((item) => Number.isFinite(item.closesAtMs) && item.closesAtMs > now);
   if (open.length === 0) return;
 
-  const fresh = await unclaimedKeys(open.map(approvalKey));
+  // Approvals are the owner's (and market creators') job: the admin group.
+  const fresh = await unclaimedKeys(open.map(approvalKey), "admin");
   const newItems = open
     .filter((item) => fresh.has(approvalKey(item)))
     .sort((a, b) => a.closesAtMs - b.closesAtMs);
   if (digestReady(newItems, now)) {
-    await sendDigestOnce(newItems, approvalKey, buildApprovalDigest);
+    await sendDigestOnce(newItems, approvalKey, buildApprovalDigest, "admin");
   }
 
   // Items that were announced earlier and are now within an hour of their approve-by time.
@@ -63,7 +65,7 @@ export async function sendApprovalAlerts(items: ApprovalItem[], now: number = Da
     const deadline = approveByMs(item.closesAtMs);
     return now >= deadline - REMINDER_LEAD_MS && now < deadline;
   }).sort((a, b) => a.closesAtMs - b.closesAtMs);
-  await sendDigestOnce(due, approvalReminderKey, buildApprovalReminder);
+  await sendDigestOnce(due, approvalReminderKey, buildApprovalReminder, "admin");
 }
 
 type PendingProposal = { id: string; question: unknown; closesAt: unknown; submittedAt: unknown; status: string };

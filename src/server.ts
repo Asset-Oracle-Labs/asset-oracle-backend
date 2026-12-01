@@ -56,7 +56,7 @@ process.on("uncaughtException", (error) => {
   const name = error instanceof Error ? error.name : "unknown error";
   void Promise.race([
     import("./services/telegramNotifier.js").then(({ sendTelegramMessage }) =>
-      sendTelegramMessage(`🛑 Backend (${process.env.NETWORK?.trim() || "testnet"}) crashed (${name}) and is restarting. Check its logs on Render.`)),
+      sendTelegramMessage(`🛑 Backend (${process.env.NETWORK?.trim() || "testnet"}) crashed (${name}) and is restarting. Check its logs on Render.`, { audience: "admin" })),
     new Promise((resolve) => setTimeout(resolve, 5_000)),
   ]).finally(() => process.exit(1));
 });

@@ -68,7 +68,7 @@ router.post("/submissions/session", async (req, res, next) => {
     const stored = await createReleaseSubmission({ ...checked.entry, submittedBy: address });
     if (stored === "DUPLICATE") return res.status(409).json({ error: "This event already has a date at that time (waiting or approved)." });
     await notifyOnce(`release-date:${stored.id}`,
-      `🗓️ Release date submitted for approval: ${clean(stored.event)}, ${clean(stored.period)} on ${stored.at}.\nSource: ${clean(stored.source)}\nApprove or reject it in the Admin dashboard (Release dates).`)
+      `🗓️ Release date submitted for approval: ${clean(stored.event)}, ${clean(stored.period)} on ${stored.at}.\nSource: ${clean(stored.source)}\nApprove or reject it in the Admin dashboard (Release dates).`, "admin")
       .catch(() => undefined);
     return res.status(201).json({ message: "Date submitted. It goes into the calendar once the owner approves it.", submission: stored });
   } catch (error) { return next(error); }

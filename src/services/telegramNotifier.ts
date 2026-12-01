@@ -5,10 +5,30 @@ const TELEGRAM_API = "https://api.telegram.org";
 const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_MESSAGE_LENGTH = 3900;
 
-/** Alerts are optional: without both settings nothing is sent and nothing is logged as an error. */
-export function telegramConfigured(): boolean {
-  return Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim() && process.env.TELEGRAM_CHAT_ID?.trim());
+/**
+ * Two groups, and only messages that need someone to act:
+ *  - "validators": validators must vote or check something (vote tables, manual checks, reminders, disputes, Verify);
+ *  - "admin": the owner must act (failures, stuck markets, approvals waiting, low gas).
+ * Each group has its own chat (TELEGRAM_VALIDATORS_CHAT_ID, TELEGRAM_ADMIN_CHAT_ID). A group without its own setting
+ * uses TELEGRAM_CHAT_ID, so a single-group setup keeps working. Purely informational messages are not sent at all.
+ */
+export type TelegramAudience = "validators" | "admin";
+
+export function telegramChatId(audience: TelegramAudience, env: NodeJS.ProcessEnv = process.env): string | null {
+  const own = audience === "admin" ? env.TELEGRAM_ADMIN_CHAT_ID : env.TELEGRAM_VALIDATORS_CHAT_ID;
+  return own?.trim() || env.TELEGRAM_CHAT_ID?.trim() || null;
 }
+
+/** Alerts are optional: without the bot token and a chat for the group, nothing is sent and nothing is logged as an error. */
+export function telegramConfigured(audience: TelegramAudience): boolean {
+  return Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim() && telegramChatId(audience));
+}
+
+/**
+ * The log key for one message to one group. A key recorded before the groups were split (without a group prefix) also
+ * counts as sent, so nothing already announced is announced again after the change.
+ */
+const groupKey = (audience: TelegramAudience, key: string) => `${audience}|${key}`;
 
 async function callTelegram(method: string, body: Record<string, unknown>): Promise<number | null> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
@@ -37,8 +57,8 @@ async function callTelegram(method: string, body: Record<string, unknown>): Prom
  * HTML messages with tables are tried as a rich message first (real bordered tables); if Telegram does not accept that,
  * the same message goes out as a normal message with each table drawn as a monospace grid. Set TELEGRAM_RICH_TABLES=off to skip the rich attempt.
  */
-export async function sendTelegramMessage(text: string, options: { html?: boolean } = {}): Promise<boolean> {
-  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+export async function sendTelegramMessage(text: string, options: { html?: boolean; audience: TelegramAudience }): Promise<boolean> {
+  const chatId = telegramChatId(options.audience);
   if (!process.env.TELEGRAM_BOT_TOKEN?.trim() || !chatId) return false;
   if (options.html && process.env.TELEGRAM_RICH_TABLES?.trim().toLowerCase() !== "off") {
     const rich = await callTelegram("sendRichMessage", { chat_id: chatId, rich_message: { html: richHtml(text) } });
@@ -77,33 +97,35 @@ function ensureLogTable(): Promise<void> {
  * If Telegram is unreachable the key is released, so the next run tries again.
  * This never throws: a failed alert must not stop a worker from settling markets.
  */
-export async function notifyOnce(key: string, text: string): Promise<void> {
-  if (!telegramConfigured()) return;
+export async function notifyOnce(key: string, text: string, audience: TelegramAudience): Promise<void> {
+  if (!telegramConfigured(audience)) return;
   try {
     await ensureLogTable();
+    const legacy = await database.query("SELECT 1 FROM notification_log WHERE notification_key = $1", [key]);
+    if (legacy.rows.length > 0) return;
     const claimed = await database.query(
       "INSERT INTO notification_log (notification_key) VALUES ($1) ON CONFLICT DO NOTHING RETURNING notification_key",
-      [key],
+      [groupKey(audience, key)],
     );
     if (claimed.rows.length === 0) return;
-    const sent = await sendTelegramMessage(text);
-    if (!sent) await database.query("DELETE FROM notification_log WHERE notification_key = $1", [key]);
+    const sent = await sendTelegramMessage(text, { audience });
+    if (!sent) await database.query("DELETE FROM notification_log WHERE notification_key = $1", [groupKey(audience, key)]);
   } catch (error) {
     console.warn("Could not record or send an alert:", error instanceof Error ? error.message : "unknown error");
   }
 }
 
 /** Which of these keys have not been announced yet. Used to decide what goes into a digest. */
-export async function unclaimedKeys(keys: string[]): Promise<Set<string>> {
-  if (!telegramConfigured() || keys.length === 0) return new Set();
+export async function unclaimedKeys(keys: string[], audience: TelegramAudience): Promise<Set<string>> {
+  if (!telegramConfigured(audience) || keys.length === 0) return new Set();
   try {
     await ensureLogTable();
     const result = await database.query<{ notification_key: string }>(
       "SELECT notification_key FROM notification_log WHERE notification_key = ANY($1::text[])",
-      [keys],
+      [[...keys, ...keys.map((key) => groupKey(audience, key))]],
     );
     const done = new Set(result.rows.map((row) => row.notification_key));
-    return new Set(keys.filter((key) => !done.has(key)));
+    return new Set(keys.filter((key) => !done.has(key) && !done.has(groupKey(audience, key))));
   } catch (error) {
     console.warn("Could not read the alert log:", error instanceof Error ? error.message : "unknown error");
     return new Set();
@@ -115,16 +137,16 @@ export async function unclaimedKeys(keys: string[]): Promise<Set<string>> {
  * If Telegram is unreachable the keys are released, so the next run tries again.
  * This never throws: a failed alert must not stop a worker from settling markets.
  */
-export async function notifyKeysOnce(keys: string[], htmlText: string): Promise<boolean> {
-  if (!telegramConfigured() || keys.length === 0) return false;
+export async function notifyKeysOnce(keys: string[], htmlText: string, audience: TelegramAudience): Promise<boolean> {
+  if (!telegramConfigured(audience) || keys.length === 0) return false;
   try {
     await ensureLogTable();
     const claimed = await database.query<{ notification_key: string }>(
       "INSERT INTO notification_log (notification_key) SELECT unnest($1::text[]) ON CONFLICT DO NOTHING RETURNING notification_key",
-      [keys],
+      [keys.map((key) => groupKey(audience, key))],
     );
     if (claimed.rows.length === 0) return false;
-    const sent = await sendTelegramMessage(htmlText, { html: true });
+    const sent = await sendTelegramMessage(htmlText, { html: true, audience });
     if (!sent) {
       await database.query(
         "DELETE FROM notification_log WHERE notification_key = ANY($1::text[])",
