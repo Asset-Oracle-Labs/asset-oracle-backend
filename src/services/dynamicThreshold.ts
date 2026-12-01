@@ -16,7 +16,8 @@ export function computeDynamicTarget(spotPrice: number, offsetPercent: number, r
   const raw = spotPrice * (1 + offsetPercent / 100);
   let target: number;
   if (rounding === undefined) {
-    target = Number(raw.toPrecision(4));
+    // 6 significant figures: within 0.001% of the exact target, so small offsets (0.1%) stay what they say.
+    target = Number(raw.toPrecision(6));
   } else {
     if (!Number.isFinite(rounding) || rounding <= 0) throw new Error("The rounding step must be positive.");
     target = Number((Math.round(raw / rounding) * rounding).toFixed(decimalPlaces(rounding)));

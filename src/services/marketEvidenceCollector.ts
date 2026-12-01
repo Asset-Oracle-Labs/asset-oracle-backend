@@ -72,7 +72,10 @@ export async function fetchRuleEvidence(input: {
   switch (selected) {
     case "coingecko":
       if (!query.coinId) throw new Error("CoinGecko evidence requires query.coinId.");
-      result = await coingeckoHistoricalPrice(query.coinId, query.vsCurrency ?? "usd", rule.observationTime);
+      // Average-price markets need the whole 24 hours before the observation time, not just the last hour.
+      result = await coingeckoHistoricalPrice(query.coinId, query.vsCurrency ?? "usd", rule.observationTime, {
+        averageWindowMs: /\.average_price_24h\./i.test(rule.metric) ? 24 * 60 * 60_000 : undefined,
+      });
       break;
     case "dexscreener":
       // RWA markets read the deepest pool for the token; thin pools are refused.

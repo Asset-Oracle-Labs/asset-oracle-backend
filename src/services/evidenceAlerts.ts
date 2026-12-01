@@ -53,3 +53,13 @@ export function buildManualCheckDigest(items: EvidenceAlertItem[]): string {
     "Validators: please research these by hand and vote from your own findings. The bot keeps trying and will post the vote table if a result arrives.",
   ].join("\n");
 }
+
+/** "Up or down since it opened" markets whose value did not change at all: the validators refund them (INVALID). */
+export function buildUnchangedRefundDigest(items: Array<EvidenceAlertItem & { value: number }>): string {
+  return [
+    `<b>↔️ No change: refund ${items.length} ${noun(items.length, "market", "markets")}</b>`,
+    "",
+    table(items.map((item) => ({ question: `${item.question} (value still ${item.value})` }))),
+    "The value is exactly what it was when these markets opened, so neither YES nor NO happened. Validators: please vote INVALID, which refunds every stake with no fee.",
+  ].join("\n");
+}

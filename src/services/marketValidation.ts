@@ -20,6 +20,8 @@ const resolutionRuleSchema = z.object({
     message: "Use a valid ISO 8601 observation time with timezone",
   }),
   description: z.string().trim().min(10, "Explain the resolution rule"),
+  // Generated "up or down since it opened" markets: an unchanged value is refunded (validators vote INVALID).
+  refundIfUnchanged: z.boolean().optional(),
   query: z.object({
     coinId: z.string().trim().min(1).max(100).optional(),
     vsCurrency: z.string().trim().min(2).max(12).optional(),

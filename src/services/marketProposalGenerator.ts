@@ -9,7 +9,7 @@ import {
 } from "./marketGenerationStore.js";
 import { selectProvidersForMarket } from "./marketProviderRouter.js";
 import { fetchCoinMarketsByIds } from "./coingeckoBulk.js";
-import { coinMetricKind, groupByQuoteCurrency, metricQuoteCurrency, quoteCurrencyOf } from "./coinQuote.js";
+import { coinMetricKind, groupByQuoteCurrency, metricQuoteCurrency, quoteCurrencyOf, supplyFromMarketCap } from "./coinQuote.js";
 import { fetchDefiLlamaSpots } from "./rwaDataProviders.js";
 import { fetchAssetChainSpots } from "./assetChainTokens.js";
 import { fetchFredSpots } from "./fredSpot.js";
@@ -183,6 +183,9 @@ const generationTemplateSchema = z.object({
   targetMode: z.enum(["fixed", "percent_from_spot", "team_average", "format_line"]).optional(),
   targetOffsetPercent: z.number().finite().min(-50).max(50).optional(),
   targetRounding: z.number().finite().positive().optional(),
+  // "Has it gone up / down since the market opened?" markets (offset 0): the target is the exact starting value, and
+  // if the value has not changed at all the validators are asked to refund everyone instead of NO.
+  refundIfUnchanged: z.boolean().optional(),
   currency: z.string().trim().min(1).max(12).optional(),
   query: z.record(z.string(), z.unknown()),
   // For football match templates (see `fixtures`) the close and resolution times come from each match's
@@ -310,6 +313,10 @@ const generationTemplateSchema = z.object({
       path: ["resolveAfterMinutes"],
       message: `resolveAfterMinutes must be at most ${MAX_RESOLUTION_DELAY_MINUTES} minutes after closeAfterMinutes. Validators have only a 3-hour window after close, and the API recommendation is prepared at the resolution time.`,
     });
+  }
+  if (template.refundIfUnchanged && (template.targetMode !== "percent_from_spot" || (template.targetOffsetPercent ?? 0) !== 0 ||
+      template.targetRounding !== undefined || (template.comparison !== "ABOVE" && template.comparison !== "BELOW"))) {
+    context.addIssue({ code: "custom", path: ["refundIfUnchanged"], message: "refundIfUnchanged needs percent_from_spot with targetOffsetPercent 0, no targetRounding, and ABOVE or BELOW." });
   }
   if (template.targetMode === "percent_from_spot") {
     if (template.targetOffsetPercent === undefined) {
@@ -504,6 +511,7 @@ function buildProposalInput(template: GenerationTemplate, times: MarketTimes, ta
       observationTime: new Date(times.observationAt ?? times.closesAt).toISOString(),
       description: `Resolve using the configured ${template.sourceId} source and the ${template.metric} metric at the specified observation time.`,
       query: template.query,
+      ...(template.refundIfUnchanged ? { refundIfUnchanged: true } : {}),
     },
   };
 }
@@ -520,7 +528,7 @@ const SAMPLE_MATCH: Pick<FootballMatch, "home" | "away" | "competitionName" | "k
  * Economics and Regional are capped at 40 curated templates each. Digital Assets and RWA have higher caps to support their curated pools.
  * Every CoinGecko coin, and every CoinMarketCap RWA asset, still shares one request per run.
  */
-const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 50, RWA: 30, Economics: 40, Regional: 40 };
+const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 50, RWA: 40, Economics: 40, Regional: 40 };
 
 /** Sources listed in MARKET_GENERATION_SKIP_SOURCES ("api-nba, rwapipe"), lower-case. */
 export function skippedSources(value: string | undefined): Set<string> {
@@ -557,7 +565,8 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
   } catch {
     throw new Error("MARKET_GENERATION_TEMPLATES_JSON must contain valid JSON.");
   }
-  const result = z.array(generationTemplateSchema).max(100).safeParse(parsed);
+  // At most 150 templates: enough for every category, still a bounded amount of work per run.
+  const result = z.array(generationTemplateSchema).max(150).safeParse(parsed);
   if (!result.success) {
     const issue = result.error.issues[0];
     throw new Error(`Invalid market generation template at ${issue.path.join(".") || "root"}: ${issue.message}`);
@@ -806,7 +815,10 @@ export async function generateNextMarketCandidate(): Promise<{
             if (!row) continue;
             // Price markets use the price; supply and volume markets use the market cap or 24-hour volume.
             const kind = coinMetricKind(template.metric);
-            const value = kind === "market_cap" ? row.marketCap : kind === "total_volume" ? row.totalVolume : row.currentPrice;
+            const value = kind === "market_cap" ? row.marketCap
+              : kind === "total_volume" ? row.totalVolume
+              : kind === "supply" ? (row.marketCap !== null && row.currentPrice !== null ? supplyFromMarketCap(row.marketCap, row.currentPrice) : null)
+              : row.currentPrice;
             if (value === null) continue;
             spotByTemplate.set(template.id, value);
             // The card's 24-hour change and trend describe the price, so only price markets carry them.
@@ -976,7 +988,10 @@ export async function generateNextMarketCandidate(): Promise<{
           continue;
         }
         try {
-          const value = computeDynamicTarget(spot, template.targetOffsetPercent ?? 0, template.targetRounding);
+          // "Unchanged means refund" markets start from the exact current value, never a rounded one.
+          const value = template.refundIfUnchanged
+            ? spot
+            : computeDynamicTarget(spot, template.targetOffsetPercent ?? 0, template.targetRounding);
           target = {
             value,
             question: applyTargetToText(template.question, value),
