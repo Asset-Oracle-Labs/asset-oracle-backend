@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isResolutionStillUseful, shouldAskForManualCheck, VALIDATOR_WINDOW_MS } from "./resolutionPolicy.js";
 
-test("old markets are dropped one day after the latest possible vote deadline (18 hours with the night rule)", () => {
+test("old markets are dropped one day after the latest possible vote deadline (19 hours with the night rule)", () => {
   const closes = Date.parse("2026-11-10T12:00:00Z");
   assert.equal(isResolutionStillUseful(closes, closes + VALIDATOR_WINDOW_MS + 3_600_000), true);
-  assert.equal(isResolutionStillUseful(closes, closes + 41 * 3_600_000), true);
-  assert.equal(isResolutionStillUseful(closes, closes + 43 * 3_600_000), false);
+  assert.equal(isResolutionStillUseful(closes, closes + 42 * 3_600_000), true);
+  assert.equal(isResolutionStillUseful(closes, closes + 44 * 3_600_000), false);
   assert.equal(isResolutionStillUseful(Number.NaN), false);
 });
 

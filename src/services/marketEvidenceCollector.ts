@@ -13,6 +13,7 @@ import { defiLlamaCoinPriceAt, defiLlamaRwaOverview, dexscreenerBestPair } from 
 import { exchangeRateLatest } from "./exchangeRateProvider.js";
 import { footballDataMatch } from "./footballDataProvider.js";
 import { nbaGame } from "./nbaProvider.js";
+import { nflGame } from "./nflProvider.js";
 import { assetChainTokenEvidence } from "./assetChainTokens.js";
 import { cmcCoinQuoteEvidence, cmcRwaQuoteEvidence } from "./coinmarketcapRwa.js";
 import { rwaPipeFundEvidence } from "./rwaPipe.js";
@@ -101,6 +102,10 @@ export async function fetchRuleEvidence(input: {
     case "api-nba":
       if (!query.matchId) throw new Error("api-nba evidence requires query.matchId.");
       result = await nbaGame(query.matchId);
+      break;
+    case "api-american-football":
+      if (!query.matchId) throw new Error("NFL evidence requires query.matchId.");
+      result = await nflGame(query.matchId);
       break;
     case "coinmarketcap-rwa":
       // Both check that the quote is fresh for the observation time; a stale or late quote is refused.
@@ -236,6 +241,9 @@ export async function fetchRuleEvidence(input: {
   }
   if (selected === "api-nba" && normalizedValue === null) {
     throw new Error("The NBA game has no final result yet; no evidence was recorded.");
+  }
+  if (selected === "api-american-football" && normalizedValue === null) {
+    throw new Error("The NFL game has no final result yet (not finished, postponed or cancelled); no evidence was recorded.");
   }
   if (selected === "rwapipe" && normalizedValue === null) {
     throw new Error("RWA Pipe has no value for this fund and metric right now; no evidence was recorded.");

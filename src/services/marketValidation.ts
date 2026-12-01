@@ -92,7 +92,7 @@ const marketProposalShape = z.object({
   question: z.string().trim().min(15, "The question must contain at least 15 characters").max(240, "The question cannot exceed 240 characters"),
   description: z.string().trim().min(20, "Provide at least 20 characters of description").max(2000, "The description cannot exceed 2000 characters"),
   category: z.enum(["Digital Assets", "Sports", "Economics", "RWA", "Regional"]),
-  sport: z.enum(["football", "basketball", "tennis"]).optional(),
+  sport: z.enum(["football", "basketball", "tennis", "american-football"]).optional(),
   closesAt: z.string().datetime({ offset: true, message: "Use a valid ISO 8601 closing date with timezone" }),
   resolvesAt: z.string().datetime({ offset: true, message: "Use a valid ISO 8601 resolution date with timezone" }),
   resolutionRule: resolutionRuleSchema,
@@ -102,7 +102,7 @@ type MarketProposalShape = z.infer<typeof marketProposalShape>;
 
 function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, options: { allowHumanValidation: boolean }) {
   if (market.category === "Sports" && !market.sport) {
-    context.addIssue({ code: "custom", path: ["sport"], message: "Choose football, basketball, or tennis for a sports market." });
+    context.addIssue({ code: "custom", path: ["sport"], message: "Choose football, basketball, tennis or American football (NFL) for a sports market." });
   }
   if (market.category !== "Sports" && market.sport) {
     context.addIssue({ code: "custom", path: ["sport"], message: "Sport can only be set for Sports markets." });
@@ -146,6 +146,7 @@ function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, opt
     bls: ["seriesId", "blsMeasure", "periodYear", "periodMonth"],
     "football-data": ["matchId"],
     "api-nba": ["matchId"],
+    "api-american-football": ["matchId"],
     // Tokenized stocks use the RWA slug; treasury funds listed as coins use the coin slug.
     "coinmarketcap-rwa": market.resolutionRule.metric.trim() === "market_cap" ? ["cmcSlug"] : ["rwaSlug"],
     rwapipe: ["fundSymbol"],

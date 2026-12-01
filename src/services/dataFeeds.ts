@@ -26,6 +26,8 @@ export const DEFAULT_REFRESH_MINUTES: Readonly<Record<string, number>> = {
   // Sports results (one request per run for football, two for NBA). API-Sports' free NBA plan allows 100 a day.
   "football-data": 120,
   "api-nba": 180,
+  // NFL results: two requests a run, every 6 hours (8 a day of the 100-a-day free American Football plan).
+  "api-american-football": 360,
 };
 const FALLBACK_REFRESH_MINUTES = 360;
 /** After a failed reading, the feed waits this long before it is tried again. */

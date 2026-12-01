@@ -10,8 +10,9 @@ test("selects only RWA providers for RWA markets", () => {
   assert.deepEqual(selectProvidersForMarket({ category: "RWA" }), ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe"]);
 });
 
-test("selects football-data and api-nba for Sports markets", () => {
-  assert.deepEqual(selectProvidersForMarket({ category: "Sports" }), ["football-data", "api-nba"]);
+test("selects football-data, api-nba and api-american-football for Sports markets", () => {
+  assert.deepEqual(selectProvidersForMarket({ category: "Sports" }), ["football-data", "api-nba", "api-american-football"]);
+  assert.deepEqual(selectProvidersForMarket({ category: "Sports", sourceId: "API-American-Football" }), ["api-american-football"]);
   assert.deepEqual(selectProvidersForMarket({ category: "Sports", sourceId: "API-NBA" }), ["api-nba"]);
   assert.deepEqual(selectProvidersForMarket({ category: "Sports", sourceId: "Football-Data" }), ["football-data"]);
 });

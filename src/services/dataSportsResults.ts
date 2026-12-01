@@ -5,15 +5,17 @@
  * - Football (football-data.org): the regular-time score (90 minutes plus stoppage), the score football markets
  *   settle on. A match decided in extra time or on penalties also gives its final score and how it was decided.
  * - NBA (API-Sports): the final score, overtime included.
+ * - NFL (API-Sports American Football): the final score, overtime included; a tie is recorded as a tie.
  * Only finished games are recorded.
  */
 import { createHash } from "node:crypto";
 import { keccak256, toBytes } from "viem";
 import { parseFootballDataMatch, regularTimeScore } from "./footballDataMatches.js";
 import { parseNbaGame } from "./nbaGames.js";
+import { parseNflGame } from "./nflGames.js";
 import { DATA_FORMAT } from "./dataFeeds.js";
 
-export const SPORTS = ["football", "nba"] as const;
+export const SPORTS = ["football", "nba", "nfl"] as const;
 export type Sport = typeof SPORTS[number];
 
 export type SportResult = {
@@ -29,7 +31,7 @@ export type SportResult = {
   /** Football only: the score after extra time or penalties when the match went beyond regular time. */
   finalHomeScore: number | null;
   finalAwayScore: number | null;
-  /** "REGULAR", "EXTRA_TIME" or "PENALTY_SHOOTOUT" for football; "FINAL" for NBA. */
+  /** "REGULAR", "EXTRA_TIME" or "PENALTY_SHOOTOUT" for football; "FINAL" for NBA; "FINAL" or "OVERTIME" for NFL. */
   decidedIn: string;
   provider: string;
   sourceUrl: string;
@@ -84,6 +86,22 @@ export function nbaResult(raw: unknown, source: { sourceUrl: string; retrievedAt
     homeTeam: game.home.fullName, awayTeam: game.away.fullName, homeScore: home, awayScore: away,
     finalHomeScore: null, finalAwayScore: null, decidedIn: "FINAL",
     provider: "api-nba", sourceUrl: source.sourceUrl, retrievedAt: source.retrievedAt, contentHash: recordHash(raw),
+  };
+}
+
+/** A finished NFL game (FT or AOT) as a result, or null. */
+export function nflResult(raw: unknown, source: { sourceUrl: string; retrievedAt: string }): SportResult | null {
+  const game = parseNflGame(raw);
+  if (!game || (game.status !== "FT" && game.status !== "AOT")) return null;
+  const scores = asRecord(asRecord(raw)?.scores);
+  const home = integer(asRecord(scores?.home)?.total);
+  const away = integer(asRecord(scores?.away)?.total);
+  if (home === null || away === null) return null;
+  return {
+    sport: "nfl", matchId: game.id, competition: "NFL", kickoff: game.kickoff,
+    homeTeam: game.home.fullName, awayTeam: game.away.fullName, homeScore: home, awayScore: away,
+    finalHomeScore: null, finalAwayScore: null, decidedIn: game.status === "AOT" ? "OVERTIME" : "FINAL",
+    provider: "api-american-football", sourceUrl: source.sourceUrl, retrievedAt: source.retrievedAt, contentHash: recordHash(raw),
   };
 }
 

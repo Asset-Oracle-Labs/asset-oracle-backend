@@ -22,6 +22,8 @@ import { viemChainReader } from "./assetChainTokens.js";
 import { footballDataMatchesBetween } from "./footballDataProvider.js";
 import { nbaGamesOnDate, nbaTeamSeasonStats } from "./nbaProvider.js";
 import { nbaSeasonFor, parseNbaGame, parseTeamPointsPerGame, selectFeaturedGames, totalPointsLine, type NbaGame } from "./nbaGames.js";
+import { nflSeasonGames, nflStandings } from "./nflProvider.js";
+import { nflPointsLine, nflSeasonFor, parseNflGame, parseNflStandings, selectFeaturedNflGames, type NflGame, type NflTeamForm } from "./nflGames.js";
 import { findActiveMatches } from "./footballCandidateStore.js";
 import {
   FOOTBALL_DATA_COMPETITION_CODES,
@@ -43,6 +45,9 @@ export const MAX_RESOLUTION_DELAY_MINUTES = 90;
  * minutes of closing. Their whole close-to-resolution span is capped here instead, still inside the 3-hour window.
  */
 export const SPORTS_MAX_RESOLUTION_DELAY_MINUTES = 150;
+/** NFL markets: a game lasts about 3 hours 15 minutes, and NFL markets have a 6-hour validator window. */
+export const NFL_MAX_RESOLUTION_DELAY_MINUTES = 300;
+const NFL_SOURCE = "api-american-football";
 /** Candidates close at a fixed time; shorter windows are often gone before a human can review them. */
 const MIN_REVIEWABLE_CLOSE_MINUTES = 180;
 /** A market with a fixed daily close time is skipped for the day if it would be open for less than this. */
@@ -70,9 +75,10 @@ const fixtureSettingsSchema = z.object({
 export type FixtureSettings = Required<z.infer<typeof fixtureSettingsSchema>>;
 
 /** Sports sources that have match templates, and the sport each one serves. */
-const FIXTURE_SPORT_BY_SOURCE: Record<string, "football" | "basketball"> = {
+const FIXTURE_SPORT_BY_SOURCE: Record<string, "football" | "basketball" | "american-football"> = {
   "football-data": "football",
   "api-nba": "basketball",
+  [NFL_SOURCE]: "american-football",
 };
 
 /**
@@ -90,6 +96,23 @@ export function normalizeFixtureSettings(
   metric = "home_win",
   sourceId = "football-data",
 ): FixtureSettings {
+  // NFL (API-Sports American Football): games on Thursday, Sunday and Monday (plus Saturdays late in the season).
+  // A game lasts about 3 hours 15 minutes, so the result is read 220 minutes after kickoff (overtime included) and
+  // the market resolves at 235. Winner markets cover every game (a Sunday has up to about 14); points markets
+  // fewer. Generator runs read the whole season and the standings in two requests, far inside the free plan.
+  if (sourceId.trim().toLowerCase() === NFL_SOURCE) {
+    const winner = metric === "home_win" || metric === "away_win";
+    return {
+      competitions: [],
+      lookaheadHours: input.lookaheadHours ?? 96,
+      minLeadHours: input.minLeadHours ?? 6,
+      maxPerDay: input.maxPerDay ?? (winner ? 16 : 6),
+      minBigClubs: input.minBigClubs ?? 0,
+      closeMinutesBeforeKickoff: input.closeMinutesBeforeKickoff ?? 5,
+      observeMinutesAfterKickoff: input.observeMinutesAfterKickoff ?? 220,
+      resolveMinutesAfterKickoff: input.resolveMinutesAfterKickoff ?? 235,
+    };
+  }
   if (sourceId.trim().toLowerCase() === "api-nba") {
     const extra = metric === "total_points";
     return {
@@ -121,7 +144,7 @@ const generationTemplateSchema = z.object({
   category: z.enum(["Digital Assets", "Sports", "Economics", "RWA", "Regional"]),
   question: z.string().trim().min(15).max(240),
   description: z.string().trim().min(20).max(2000),
-  sport: z.enum(["football", "basketball", "tennis"]).optional(),
+  sport: z.enum(["football", "basketball", "tennis", "american-football"]).optional(),
   dateOffsetDays: z.number().int().min(1).max(30).optional(),
   sourceId: z.string().trim().min(1).max(80),
   metric: z.string().trim().min(1).max(200),
@@ -167,11 +190,13 @@ const generationTemplateSchema = z.object({
     }
   }
   const templateSource = template.sourceId.trim().toLowerCase();
-  if (isSports && template.sport !== "football" && !(isFixture && templateSource === "api-nba" && template.sport === "basketball")) {
-    context.addIssue({ code: "custom", path: ["sport"], message: "Sports templates support football, and NBA game templates (basketball with the api-nba source)." });
+  if (isSports && template.sport !== "football" &&
+      !(isFixture && templateSource === "api-nba" && template.sport === "basketball") &&
+      !(isFixture && templateSource === NFL_SOURCE && template.sport === "american-football")) {
+    context.addIssue({ code: "custom", path: ["sport"], message: "Sports templates support football, NBA game templates (basketball with the api-nba source) and NFL game templates (american-football with the api-american-football source)." });
   }
   if (isSports && isFixture && templateSource in FIXTURE_SPORT_BY_SOURCE && FIXTURE_SPORT_BY_SOURCE[templateSource] !== template.sport) {
-    context.addIssue({ code: "custom", path: ["sport"], message: "The sport must match the source: football for football-data, basketball for api-nba." });
+    context.addIssue({ code: "custom", path: ["sport"], message: "The sport must match the source: football for football-data, basketball for api-nba, american-football for api-american-football." });
   }
   if (isSports && !isFixture && !template.query.date && template.dateOffsetDays === undefined) {
     context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "Sports templates require query.date or dateOffsetDays." });
@@ -188,13 +213,13 @@ const generationTemplateSchema = z.object({
       context.addIssue({ code: "custom", path: ["fixtures"], message: "fixtures is only valid for Sports templates." });
     }
     if (!(templateSource in FIXTURE_SPORT_BY_SOURCE)) {
-      context.addIssue({ code: "custom", path: ["sourceId"], message: "Match templates must use the football-data source (football) or the api-nba source (NBA)." });
+      context.addIssue({ code: "custom", path: ["sourceId"], message: "Match templates must use the football-data source (football), the api-nba source (NBA) or the api-american-football source (NFL)." });
     }
     if (templateSource === "football-data" && (template.fixtures!.competitions ?? []).length === 0) {
       context.addIssue({ code: "custom", path: ["fixtures", "competitions"], message: "Football match templates must list at least one competition." });
     }
-    if (templateSource === "api-nba" && template.fixtures!.competitions !== undefined) {
-      context.addIssue({ code: "custom", path: ["fixtures", "competitions"], message: "NBA templates cover every NBA game; omit competitions." });
+    if ((templateSource === "api-nba" || templateSource === NFL_SOURCE) && template.fixtures!.competitions !== undefined) {
+      context.addIssue({ code: "custom", path: ["fixtures", "competitions"], message: "NBA and NFL templates cover every game of their league; omit competitions." });
     }
     if (template.dateOffsetDays !== undefined || template.query.date !== undefined) {
       context.addIssue({ code: "custom", path: ["fixtures"], message: "Football match templates take their dates from the matches; omit dateOffsetDays and query.date." });
@@ -208,11 +233,12 @@ const generationTemplateSchema = z.object({
     if (settings.resolveMinutesAfterKickoff <= settings.observeMinutesAfterKickoff) {
       context.addIssue({ code: "custom", path: ["fixtures", "resolveMinutesAfterKickoff"], message: "The resolution time must be after the observation time." });
     }
-    if (settings.resolveMinutesAfterKickoff + settings.closeMinutesBeforeKickoff > SPORTS_MAX_RESOLUTION_DELAY_MINUTES) {
+    const maxDelay = templateSource === NFL_SOURCE ? NFL_MAX_RESOLUTION_DELAY_MINUTES : SPORTS_MAX_RESOLUTION_DELAY_MINUTES;
+    if (settings.resolveMinutesAfterKickoff + settings.closeMinutesBeforeKickoff > maxDelay) {
       context.addIssue({
         code: "custom",
         path: ["fixtures", "resolveMinutesAfterKickoff"],
-        message: `A match market must resolve within ${SPORTS_MAX_RESOLUTION_DELAY_MINUTES} minutes of closing. Validators have only a 3-hour window after close.`,
+        message: `A match market from this source must resolve within ${maxDelay} minutes of closing, inside the validators' window.`,
       });
     }
   } else if (template.resolveAfterMinutes > template.closeAfterMinutes &&
@@ -245,8 +271,10 @@ const generationTemplateSchema = z.object({
       }
     }
   } else if (template.targetMode === "team_average") {
-    if (!isFixture || templateSource !== "api-nba" || template.metric.trim() !== "total_points") {
-      context.addIssue({ code: "custom", path: ["targetMode"], message: "team_average is only for NBA total_points match templates (api-nba with fixtures)." });
+    const nbaPoints = templateSource === "api-nba" && template.metric.trim() === "total_points";
+    const nflPoints = templateSource === NFL_SOURCE && ["total_points", "home_points", "away_points"].includes(template.metric.trim());
+    if (!isFixture || !(nbaPoints || nflPoints)) {
+      context.addIssue({ code: "custom", path: ["targetMode"], message: "team_average is only for NBA total_points and NFL total_points, home_points or away_points match templates." });
     }
     if (template.targetValue !== undefined || template.targetOffsetPercent !== undefined || template.targetRounding !== undefined) {
       context.addIssue({ code: "custom", path: ["targetValue"], message: "Omit targetValue, targetOffsetPercent and targetRounding with team_average; each game's line comes from the API." });
@@ -545,6 +573,44 @@ async function loadNbaGames(now: number, lookaheadHours: number): Promise<NbaGam
     }
   }
   return failures === dates.length ? null : [...games.values()];
+}
+
+/**
+ * Every NFL game in the seasons the look-ahead touches: one API-Sports request per season (normally one). Returns
+ * null when no season could be read.
+ */
+async function loadNflGames(now: number, lookaheadHours: number): Promise<NflGame[] | null> {
+  const seasons = [...new Set([nflSeasonFor(now), nflSeasonFor(now + lookaheadHours * 3_600_000)])];
+  const games = new Map<number, NflGame>();
+  let failures = 0;
+  for (const season of seasons) {
+    try {
+      const response = await nflSeasonGames(season);
+      for (const item of response.data.response ?? []) {
+        const game = parseNflGame(item);
+        if (game) games.set(game.id, game);
+      }
+    } catch (error) {
+      failures++;
+      console.error(`Could not read NFL games for season ${season}:`, error instanceof Error ? error.message : "Unknown error");
+    }
+  }
+  return failures === seasons.length ? null : [...games.values()];
+}
+
+/** All teams' scoring for a season, read once per run (one request). Empty when the standings cannot be read. */
+async function nflForms(season: number, cache: Map<number, Promise<Map<number, NflTeamForm>>>): Promise<Map<number, NflTeamForm>> {
+  let pending = cache.get(season);
+  if (!pending) {
+    pending = nflStandings(season)
+      .then((response) => parseNflStandings(response.data))
+      .catch((error) => {
+        console.error(`Could not read NFL standings for season ${season}:`, error instanceof Error ? error.message : "Unknown error");
+        return new Map<number, NflTeamForm>();
+      });
+    cache.set(season, pending);
+  }
+  return pending;
 }
 
 export async function generateNextMarketCandidate(): Promise<{
@@ -850,9 +916,12 @@ export async function generateNextMarketCandidate(): Promise<{
     // for the same competitions (football) or the same look-ahead (NBA) share their requests.
     const matchCache = new Map<string, FootballMatch[] | null>();
     const gameCache = new Map<string, NbaGame[] | null>();
+    const nflGameCache = new Map<string, NflGame[] | null>();
+    const nflFormCache = new Map<number, Promise<Map<number, NflTeamForm>>>();
     const teamPointsCache = new Map<string, Promise<number | null>>();
     for (const template of fixtureTemplates) {
       const isNba = template.sourceId.trim().toLowerCase() === "api-nba";
+      const isNfl = template.sourceId.trim().toLowerCase() === NFL_SOURCE;
       const settings = normalizeFixtureSettings(template.fixtures!, template.metric.trim(), template.sourceId);
       const active = await findActiveMatches(template.id, client);
       const existingPerDay = new Map<string, number>();
@@ -861,8 +930,27 @@ export async function generateNextMarketCandidate(): Promise<{
         const day = utcDayKey(kickoff);
         existingPerDay.set(day, (existingPerDay.get(day) ?? 0) + 1);
       }
-      let picks: Array<FootballMatch | NbaGame>;
-      if (isNba) {
+      let picks: Array<FootballMatch | NbaGame | NflGame>;
+      if (isNfl) {
+        let games = nflGameCache.get(String(settings.lookaheadHours));
+        if (games === undefined) {
+          games = await loadNflGames(now, settings.lookaheadHours);
+          nflGameCache.set(String(settings.lookaheadHours), games);
+        }
+        if (games === null) {
+          fixturesUnavailable++;
+          continue;
+        }
+        picks = selectFeaturedNflGames(games, {
+          now,
+          minLeadMinutes: settings.minLeadHours * 60,
+          lookaheadHours: settings.lookaheadHours,
+          perDay: settings.maxPerDay,
+          existingPerDay,
+          minBigTeams: settings.minBigClubs,
+          excludeIds: new Set(active.keys()),
+        });
+      } else if (isNba) {
         let games = gameCache.get(String(settings.lookaheadHours));
         if (games === undefined) {
           games = await loadNbaGames(now, settings.lookaheadHours);
@@ -931,7 +1019,19 @@ export async function generateNextMarketCandidate(): Promise<{
           question: fillMatchText(template.question, match),
           description: fillMatchText(template.description, match),
         };
-        if (template.targetMode === "team_average") {
+        if (template.targetMode === "team_average" && isNfl) {
+          // NFL points line from both teams' season scoring (one standings request per run). No line, no market.
+          const game = match as NflGame;
+          const forms = await nflForms(nflSeasonFor(Date.parse(game.kickoff)), nflFormCache);
+          const line = game.homeId && game.awayId
+            ? nflPointsLine(template.metric.trim(), forms.get(game.homeId), forms.get(game.awayId))
+            : null;
+          if (line === null) {
+            priceUnavailable++;
+            continue;
+          }
+          target = { value: line, question: applyTargetToText(target.question, line), description: applyTargetToText(target.description, line) };
+        } else if (template.targetMode === "team_average") {
           // The points line comes from the API for this game. Without both teams' averages there is no line,
           // so this game gets no points market this run rather than a made-up number.
           const game = match as NbaGame;
