@@ -18,11 +18,11 @@ test("selects football-data, api-nba and api-american-football for Sports market
 });
 
 test("selects only economic providers for Economics markets", () => {
-  assert.deepEqual(selectProvidersForMarket({ category: "Economics" }), ["world-bank", "fred", "exchangerate", "bls"]);
+  assert.deepEqual(selectProvidersForMarket({ category: "Economics" }), ["world-bank", "fred", "exchangerate", "bls", "official-release"]);
 });
 
 test("selects only regional providers for Regional markets", () => {
-  assert.deepEqual(selectProvidersForMarket({ category: "Regional" }), ["gdelt", "open-meteo", "world-bank", "exchangerate"]);
+  assert.deepEqual(selectProvidersForMarket({ category: "Regional" }), ["gdelt", "open-meteo", "world-bank", "exchangerate", "official-release"]);
 });
 
 test("a market sourceId narrows execution to one approved provider", () => {

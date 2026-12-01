@@ -1,6 +1,7 @@
 import { database } from "../config/database.js";
 import { listEvidenceReviewQueue } from "./marketEvidenceReviewStore.js";
 import { currentContractCondition } from "./currentContract.js";
+import { VALIDATOR_DECIDED_SQL_LIST } from "./validatorDecided.js";
 
 /** How long finished (accepted, rejected or outdated) evidence stays visible in the validator's "Done" tab. */
 const DONE_DAYS = 7;
@@ -21,7 +22,7 @@ export async function listPendingEvidenceMarkets(): Promise<PendingEvidenceMarke
        FROM market_proposals p
       WHERE p.status = 'APPROVED'
         AND ${currentContractCondition("p")}
-        AND lower(p."resolutionRule"->>'sourceId') <> 'human-validation'
+        AND lower(p."resolutionRule"->>'sourceId') NOT IN ${VALIDATOR_DECIDED_SQL_LIST}
         AND p."resolvesAt" > NOW() - INTERVAL '2 days'
         AND NOT EXISTS (SELECT 1 FROM market_data_evidence e WHERE e.proposal_id = p.id)
       ORDER BY p."resolvesAt" ASC

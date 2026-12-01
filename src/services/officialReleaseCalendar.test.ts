@@ -80,3 +80,24 @@ test("FRED markets get a 24-hour validator window; the night rule can extend it 
   assert.equal(new Date((lateClose + period) * 1000).toISOString(), "2027-01-29T10:00:00.000Z");
   assert.equal(isAcceptedChallengePeriod(period, lateClose), true);
 });
+
+test("Regional release templates are validator-decided YES/NO questions on the calendar", () => {
+  const all = JSON.parse(readFileSync("config/market-generation-templates.json", "utf8")) as Array<Record<string, unknown>>;
+  const regional = all.filter((template) => template.sourceId === "official-release");
+  assert.deepEqual(regional.map((template) => template.id).sort(),
+    ["cbn-mpc-rate-cut", "gh-inflation-higher", "ke-inflation-higher", "ng-inflation-higher", "za-inflation-higher"]);
+  const parsed = generator.parseGenerationTemplates(JSON.stringify(regional));
+  assert.equal(parsed.length, 5);
+  for (const template of parsed) assert.equal(template.category, "Regional");
+  const cbn = regional.find((template) => template.id === "cbn-mpc-rate-cut")!;
+  assert.throws(() => generator.parseGenerationTemplates(JSON.stringify([{ ...cbn, comparison: "ABOVE" }])), /market-outcome/);
+  assert.throws(() => generator.parseGenerationTemplates(JSON.stringify([{ ...cbn, sourceId: "gdelt" }])), /validator-decided|FRED/);
+});
+
+test("validator-decided sources: no provider, 24-hour window", async () => {
+  const { isValidatorDecidedSource } = await import("./validatorDecided.js");
+  assert.equal(isValidatorDecidedSource("official-release"), true);
+  assert.equal(isValidatorDecidedSource(" Human-Validation "), true);
+  assert.equal(isValidatorDecidedSource("fred"), false);
+  assert.equal(challengePeriodSecondsFor("official-release"), FRED_CHALLENGE_PERIOD_SECONDS);
+});

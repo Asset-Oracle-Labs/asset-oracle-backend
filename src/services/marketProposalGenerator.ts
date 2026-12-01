@@ -218,11 +218,12 @@ const generationTemplateSchema = z.object({
   const isSports = template.category === "Sports";
   const isFixture = template.fixtures !== undefined;
   if (template.release !== undefined) {
-    const releaseSource = template.release.calendar === "bls" ? "bls" : "fred";
-    if (template.sourceId.trim().toLowerCase() !== releaseSource) {
+    const source = template.sourceId.trim().toLowerCase();
+    const allowed = template.release.calendar === "bls" ? ["bls"] : ["fred", "official-release"];
+    if (!allowed.includes(source)) {
       context.addIssue({ code: "custom", path: ["release"], message: template.release.calendar === "bls"
         ? "Release templates read the BLS source."
-        : "Official-calendar release templates read the FRED source." });
+        : "Official-calendar release templates read the FRED source or are validator-decided (official-release)." });
     }
     if (template.release.calendar === "official") {
       const close = template.release.closeBeforeMinutes ?? 10;
@@ -231,8 +232,13 @@ const generationTemplateSchema = z.object({
       if (close + observe + 15 > FRED_CHALLENGE_PERIOD_SECONDS / 60 - 60) {
         context.addIssue({ code: "custom", path: ["release", "observeAfterMinutes"], message: "The figure must be read at least an hour before the 24-hour validator window ends." });
       }
-      if (typeof template.query.seriesId !== "string") {
+      if (source === "fred" && typeof template.query.seriesId !== "string") {
         context.addIssue({ code: "custom", path: ["query", "seriesId"], message: "Official-calendar release templates need a FRED query.seriesId." });
+      }
+      // Validator-decided: a YES/NO question validators answer from the publisher's release.
+      if (source === "official-release" && (template.metric.trim() !== "market-outcome" || template.comparison !== "EQUALS" ||
+          template.targetValue !== 1 || template.targetMode !== undefined)) {
+        context.addIssue({ code: "custom", path: ["metric"], message: "Validator-decided release templates use metric market-outcome, comparison EQUALS and targetValue 1 (YES)." });
       }
     }
     if (isFixture || template.closeAtUtc !== undefined) {
@@ -590,7 +596,7 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
           closesAt: now + template.closeAfterMinutes * 60_000,
           resolvesAt: now + template.resolveAfterMinutes * 60_000,
         };
-    const validationTemplate: GenerationTemplate = template.release?.calendar === "official"
+    const validationTemplate: GenerationTemplate = template.release?.calendar === "official" && template.sourceId.trim().toLowerCase() === "fred"
       ? { ...template, query: { ...template.query, start: "2026-01-01", end: "2026-01-01" } as GenerationTemplate["query"] }
       : template.release
       ? { ...template, query: { ...template.query, periodYear: 2026, periodMonth: 1 } as GenerationTemplate["query"] }
@@ -1265,14 +1271,17 @@ export async function generateNextMarketCandidate(): Promise<{
         if ((existing.rowCount ?? existing.rows.length) > 0) { duplicates++; continue; }
         due.push({ template, next });
       }
-      const spots = due.length > 0
-        ? await fetchFredSpots(due.map(({ template }) => ({ id: template.id, seriesId: String(template.query.seriesId ?? "") })))
+      const isFred = (template: GenerationTemplate) => template.sourceId.trim().toLowerCase() === "fred";
+      const fredDue = due.filter(({ template }) => isFred(template));
+      const spots = fredDue.length > 0
+        ? await fetchFredSpots(fredDue.map(({ template }) => ({ id: template.id, seriesId: String(template.query.seriesId ?? "") })))
         : new Map<string, number>();
       for (const { template, next } of due) {
         const release = template.release as { closeBeforeMinutes?: number; observeAfterMinutes?: number };
-        const spot = spots.get(template.id);
+        // Validator-decided (official-release): a fixed YES target, no data read; FRED: the newest value is the target.
+        const spot = isFred(template) ? spots.get(template.id) : template.targetValue;
         if (spot === undefined) { priceUnavailable++; continue; }
-        const value = template.targetRounding
+        const value = isFred(template) && template.targetRounding
           ? Number((Math.round(spot / template.targetRounding) * template.targetRounding).toFixed(4))
           : spot;
         const fill = (text: string) => applyTargetToText(text.replaceAll("{{period}}", next.period), value);
@@ -1282,7 +1291,9 @@ export async function generateNextMarketCandidate(): Promise<{
           observationAt,
           resolvesAt: observationAt + 15 * 60_000,
         };
-        const query = { ...template.query, start: next.observationDate, end: next.observationDate } as GenerationTemplate["query"];
+        const query = (isFred(template)
+          ? { ...template.query, start: next.observationDate, end: next.observationDate }
+          : template.query) as GenerationTemplate["query"];
         const proposal = marketProposalSchema.safeParse(buildProposalInput({ ...template, query }, times, {
           value, question: fill(template.question), description: `${fill(template.description)} Date source: ${next.source}`.slice(0, 2000),
         }));
