@@ -15,7 +15,7 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 | Validators | 3 seats. Every market (automated or manual) resolves on **2 matching** votes; disputes always on **2 matching** votes (mainnet audit: one validator can never decide alone) |
 | Validator replacement | Announced by the owner, applied after 48 hours; rewards follow the wallet that actually voted |
 | Both sides | A market pays out only if YES and NO each have at least **5 USDT** staked (owner-adjustable for new markets). Otherwise it is refunded in full, trading fee included; a market nobody joined just closes |
-| Fees | 1% trading fee (held until the market closes with both sides), 10% settlement fee capped at the losing side's pool (winners never get back less than they staked), 15% of it to the deciding validators |
+| Fees | 1% trading fee (held until the market closes with both sides), 10% settlement fee charged on the winners' profit only, that is on the losing side's pool (a winner always gets the full stake back plus 90% of the profit; changed in December 2026 from 10% of the whole pool capped at the losing pool), 15% of it to the deciding validators |
 | Staking cutoff | Mainnet markets stop taking stakes 60 minutes before the price or result is read (`MAINNET_STAKING_CUTOFF_MINUTES`), so late stakers cannot see the answer |
 | Evidence | Validators using the prepared evidence commit a fingerprint of the data (provider, value, time, raw-response hash); the text is published on the verification page |
 | Dependencies | Mainnet deploys run `scripts/audit-gate.mjs`: high and critical advisories block unless accepted in `audit-exceptions.json` with a reason and review date |
@@ -30,6 +30,7 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 - [x] Preflight compares the deployed bytecode with the compiled source and prints the source commit.
 - [x] Tests for every rule above (`contracts/test/AssetOracleMarketManagerV4.test.ts`).
 - [x] Mainnet audit: 2 matching votes on every market, settlement fee capped at the losing pool, 5 USDT per side.
+- [x] Settlement fee charged on profit only (10% of the losing pool), Markets V5 (December 2026). Needs a V5 redeploy and the external audit.
 - [x] Mainnet audit: staking closes before the observation time; the bot alerts when an on-chain result differs from the evidence.
 
 ## Before deployment (owner)

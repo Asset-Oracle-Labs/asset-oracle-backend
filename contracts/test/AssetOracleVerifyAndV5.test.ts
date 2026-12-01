@@ -306,14 +306,34 @@ describe("AssetOracleMarketManagerV5 (results from Asset Oracle Verify)", functi
     expect(market.outcome).to.equal(YES);
     expect(market.evidenceHash).to.equal(E1);
 
-    // 4 USDT staked, 10% settlement fee capped at the losing side (1 USDT): fee 0.4, winners share 3.6.
+    // 3 USDT on YES (won), 1 USDT on NO. The 10% settlement fee is charged on the winners' profit (the 1 USDT
+    // losing pool): fee 0.1, so the winner gets the 3 staked plus 0.9 profit.
     const before = await f.usdt.balanceOf(f.alice.address);
     await f.manager.connect(f.alice).claim(id);
-    expect((await f.usdt.balanceOf(f.alice.address)) - before).to.equal(3_600_000n);
-    const validatorFee = (400_000n * 1_500n) / 10_000n; // 15% of the fee
+    expect((await f.usdt.balanceOf(f.alice.address)) - before).to.equal(3_900_000n);
+    const validatorFee = (100_000n * 1_500n) / 10_000n; // 15% of the fee
     for (const v of [v1, v2, v3]) expect(await owed(f, v)).to.equal(validatorFee / 3n);
     expect(await owed(f, f.validators[3])).to.equal(0n);
     expect(await f.manager.getDecidingValidators(id)).to.deep.equal([v1.address, v2.address, v3.address]);
+  });
+
+  it("settlement fee on profit: a winner always gets the stake back plus 90% of the profit", async function () {
+    const f = await marketsFixture();
+    await connect(f);
+    const { id, closeTime } = await openMarket(f);
+    await stakeBoth(f, id); // alice 3 USDT YES, bob 1 USDT NO
+    const qid = await closeIt(f, id, closeTime);
+    for (const v of f.validators.slice(0, 3)) await f.verify.connect(v).vote(qid, NO, E1);
+    await time.increase(HOUR);
+    await f.manager.finalizeMarket(id);
+    // NO won: the profit is the 3 USDT losing pool; the fee is 10% of it (0.3), the winner gets 1 + 2.7.
+    const before = await f.usdt.balanceOf(f.bob.address);
+    await f.manager.connect(f.bob).claim(id);
+    expect((await f.usdt.balanceOf(f.bob.address)) - before).to.equal(3_700_000n);
+    // The treasury gets 85% of the fee, the validators 15%.
+    const fee = 300_000n;
+    const validatorShare = (fee * 1_500n) / 10_000n;
+    for (const v of f.validators.slice(0, 3)) expect(await owed(f, v)).to.equal(validatorShare / 3n);
   });
 
   it("a market with one side is refundable at close and never asks Verify", async function () {

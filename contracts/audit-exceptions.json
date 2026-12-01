@@ -1,1 +1,6 @@
-{}
+{
+  "cross-spawn": {
+    "reason": "Build-time tool only (pulled in by the Hardhat toolchain to start processes while compiling and testing); it is never part of the deployed contracts or the backend. A fixed version exists: update contracts/package-lock.json (Dependabot) and delete this exception. Mainnet deployment stays blocked while any exception is open.",
+    "reviewBy": "2026-12-15"
+  }
+}
