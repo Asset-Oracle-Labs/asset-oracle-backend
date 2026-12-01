@@ -15,11 +15,11 @@ export const MAINNET_VALIDATOR_POOL = "0x327c074c13E399186E5B0535Ef57AbCC90fd4CD
 export const MAINNET_DEPLOYER = "0xe8b521742bfa9b8aef7ce031768f17a12928f736";
 /** Dedicated bot (automation) wallet: publishes, closes, finalises, pays out. Never votes. */
 export const MAINNET_AUTOMATION_WALLET = "0xe42295e7ca4ca91740e74fef3d9ae58cfd38e012";
-/** Market makers (reused from testnet): may create markets. */
-export const MAINNET_MARKET_CREATORS = [
-  "0x8b8a6fb521d372c19a5ff913049475f4c8fb9459",
-  "0x96adb1c2ea8a816d68d27363a55e88b4c507691a",
-] as const;
+/**
+ * Market creators on mainnet: none (owner's decision, 1 Dec 2026). 0x96adb1…691a is now the Regional creator's wallet
+ * and 0x8b8a…9459 is not used on mainnet.
+ */
+export const MAINNET_MARKET_CREATORS: readonly string[] = [];
 export const MAINNET_VALIDATORS = [
   "0x3d3724d20d9d5db5a40819869057b37465a0c67d",
   "0xb94185491c78e7331c5d53e9b0df74970b3c9b8a",
