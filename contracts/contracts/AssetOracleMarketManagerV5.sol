@@ -27,6 +27,7 @@ import {AssetOracleVerify, IVerifyRequester} from "./AssetOracleVerify.sol";
  *        votes decided it. A result reached without deciding votes (split, deadline, timeout) is INVALID: stakes
  *        are returned and no settlement fee is charged.
  *      - Safety net: if Verify has no final result 30 days after a market closed, anyone can make it refundable.
+ *      - The settlement fee is charged on the winners' profit (the losing side's pool), not on the whole pool.
  *      - Validators (as Verify lists them) still cannot stake, and Verify refuses a vote from a validator holding a
  *        position in the market (hasPosition).
  */
@@ -706,12 +707,13 @@ contract AssetOracleMarketManagerV5 is Ownable2Step, AccessControl, ReentrancyGu
         _recordSettlementClaim(marketId, market, token);
     }
 
-    /// @dev The settlement fee for a YES or NO result, capped at the losing side's pool so the
-    ///      winners always get back at least what they staked.
+    /// @dev The settlement fee for a YES or NO result is charged on the winners' profit only: the losing side's pool,
+    ///      which is exactly what the winners gain. Every winner gets back the full stake plus 90% (at the default
+    ///      10%) of their share of the losing pool, so a winning position always makes a profit when anyone took the
+    ///      other side.
     function _settlementFee(uint256 marketId, Market storage market) internal view returns (uint256 fee) {
-        fee = (market.totalStaked * marketSettlementFeeBps[marketId]) / BPS;
         uint256 losingPool = market.outcome == Outcome.YES ? market.totalNo : market.totalYes;
-        if (fee > losingPool) fee = losingPool;
+        fee = (losingPool * marketSettlementFeeBps[marketId]) / BPS;
     }
 
     /// @dev Split the validator fee equally between the deciding validators; any remainder, or the

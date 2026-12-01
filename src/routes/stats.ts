@@ -3,6 +3,7 @@ import { createPublicClient, formatUnits, http, isAddress } from "viem";
 import { formatIndexedAmount, normalizeManagerAddresses, getWalletIndexerStatus } from "./walletHistory.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
+import { winnerPayout } from "../services/payoutMath.js";
 
 const statsRouter = Router();
 const EXPECTED_CHAIN_ID = NETWORK.chainId;
@@ -19,6 +20,8 @@ const MARKET_MANAGER_ABI = [{
 const WALLET_ACCOUNT_ABI = [
   { type: "function", name: "marketCount", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "uint256" }] },
   { type: "function", name: "settlementFeeBps", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "uint256" }] },
+  // Markets V5 only (its Asset Oracle Verify address): V5 charges the settlement fee on the winners' profit.
+  { type: "function", name: "verify", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "address" }] },
   { type: "function", name: "getMarket", stateMutability: "view", inputs: [{ name: "marketId", type: "uint256" }], outputs: [{ name: "market", type: "tuple", components: [
     { name: "id", type: "uint256" }, { name: "creator", type: "address" }, { name: "marketType", type: "uint8" }, { name: "stablecoin", type: "uint8" },
     { name: "question", type: "string" }, { name: "resolutionRules", type: "string" }, { name: "evidenceSource", type: "string" },
@@ -107,6 +110,17 @@ statsRouter.get("/wallet/:address", async (req, res) => {
       }
     }
 
+    // Which contracts charge the settlement fee on profit (Markets V5): read once per contract per request.
+    const feeOnProfitByManager = new Map<string, Promise<boolean>>();
+    const feeOnProfit = (managerAddress: string) => {
+      let pending = feeOnProfitByManager.get(managerAddress);
+      if (!pending) {
+        pending = client.readContract({ address: managerAddress as `0x${string}`, abi: WALLET_ACCOUNT_ABI, functionName: "verify" })
+          .then(() => true, () => false);
+        feeOnProfitByManager.set(managerAddress, pending);
+      }
+      return pending;
+    };
     const positions: Array<Record<string, unknown>> = [];
     const claimable: Array<Record<string, unknown>> = [];
     const wallet = address.toLowerCase();
@@ -155,10 +169,7 @@ statsRouter.get("/wallet/:address", async (req, res) => {
               else if (winningPool === 0n) payout = ((yes + no) * 7500n) / 10000n;
               else {
                 const winningStake = outcome === 1 ? yes : no;
-                if (winningStake > 0n) {
-                  const settlementFee = (totalStake * BigInt(settlementFeeBps)) / 10000n;
-                  payout = (winningStake * (totalStake - settlementFee)) / winningPool;
-                }
+                payout = winnerPayout(winningStake, winningPool, totalStake, BigInt(settlementFeeBps), await feeOnProfit(managerAddress));
               }
             }
             const row = {
