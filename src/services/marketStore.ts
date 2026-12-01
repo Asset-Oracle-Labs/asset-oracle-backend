@@ -23,6 +23,10 @@ export type StoredMarketProposal = MarketProposalInput & {
   reviewNote?: string | null;
   /** When a reviewer asked for changes. The proposer has a limited time from this moment to resubmit. */
   changesRequestedAt?: string | null;
+  /** OWNER: reviewed by people. BOT: a Regional creator proposal, pre-checked by the bot, approved only by the owner. */
+  reviewPath?: "OWNER" | "BOT";
+  /** When the bot's pre-check passed (BOT proposals only); the proposal then waits for the owner. */
+  botCheckedAt?: string | null;
 };
 
 type MarketProposalRow = {
@@ -45,6 +49,8 @@ type MarketProposalRow = {
   visibility?: "PRIVATE" | "PUBLIC";
   review_note?: string | null;
   changes_requested_at?: string | Date | null;
+  review_path?: "OWNER" | "BOT";
+  bot_checked_at?: string | Date | null;
 };
 
 function normalizeMarketCategory(category: string): MarketProposalInput["category"] {
@@ -76,6 +82,8 @@ function mapProposal(row: MarketProposalRow, options: { includeReview?: boolean 
     onchainChainId: row.onchain_chain_id ?? null,
     origin: row.origin ?? "MANUAL",
     visibility: row.visibility ?? "PRIVATE",
+    reviewPath: row.review_path ?? "OWNER",
+    botCheckedAt: row.bot_checked_at ? new Date(row.bot_checked_at).toISOString() : null,
     ...(includeReview
       ? {
           reviewNote: row.review_note ?? null,
@@ -146,6 +154,23 @@ export async function initializeMarketStore(): Promise<void> {
       ADD COLUMN IF NOT EXISTS review_note TEXT,
       ADD COLUMN IF NOT EXISTS changes_requested_at TIMESTAMPTZ
   `);
+  // Regional creator proposals are decided by the bot (BOT); everything else by the owner (OWNER).
+  await database.query(`
+    ALTER TABLE market_proposals
+      ADD COLUMN IF NOT EXISTS review_path TEXT NOT NULL DEFAULT 'OWNER'
+  `);
+  // When the bot finished its pre-check of a Regional creator proposal (it then waits for the owner).
+  await database.query(`
+    ALTER TABLE market_proposals
+      ADD COLUMN IF NOT EXISTS bot_checked_at TIMESTAMPTZ
+  `);
+  await database.query(`
+    ALTER TABLE market_proposals DROP CONSTRAINT IF EXISTS market_proposals_review_path_check
+  `);
+  await database.query(`
+    ALTER TABLE market_proposals ADD CONSTRAINT market_proposals_review_path_check
+      CHECK (review_path IN ('OWNER', 'BOT'))
+  `);
   await database.query(`
     ALTER TABLE market_proposals DROP CONSTRAINT IF EXISTS market_proposals_status_check
   `);
@@ -199,13 +224,14 @@ export async function createMarketProposal(
   input: MarketProposalInput,
   walletAddress: string,
   client?: PoolClient,
+  reviewPath: "OWNER" | "BOT" = "OWNER",
 ): Promise<StoredMarketProposal> {
   const executor = client ?? database;
   const result = await executor.query<MarketProposalRow>(
     `INSERT INTO market_proposals
   (id, question, description, category, sport, "closesAt", "resolvesAt",
-   "resolutionRule", "walletAddress", status)
- VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'PENDING_APPROVAL')
+   "resolutionRule", "walletAddress", status, review_path)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'PENDING_APPROVAL', $10)
  RETURNING *`,
     [
   randomUUID(),
@@ -217,6 +243,7 @@ export async function createMarketProposal(
   input.resolvesAt,
   JSON.stringify(input.resolutionRule),
   walletAddress.toLowerCase(),
+  reviewPath,
 ],
   );
 
@@ -750,4 +777,73 @@ export async function updateMarketPublicationAttempt(input: {
     [input.id, input.status, input.transactionHash ?? null, input.marketId ?? null, input.failureReason ?? null],
   );
   if (result.rowCount === 0) throw new Error(`Publication attempt ${input.id} was not found while updating its state.`);
+}
+
+
+// ------------------------------------------------------------------ Regional creator proposals (bot review)
+
+/** Regional creator proposals the bot has not pre-checked yet, oldest first. */
+export async function listBotReviewProposals(limit = 50): Promise<StoredMarketProposal[]> {
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+  const result = await database.query<MarketProposalRow>(
+    `SELECT * FROM market_proposals
+      WHERE review_path = 'BOT' AND status = 'PENDING_APPROVAL' AND origin = 'MANUAL' AND bot_checked_at IS NULL
+      ORDER BY "submittedAt" ASC LIMIT $1`,
+    [safeLimit],
+  );
+  return result.rows.map((row) => mapProposal(row));
+}
+
+/** Pending bot-review proposals from one wallet, for the per-wallet limit. */
+export async function countPendingBotReviewProposals(walletAddress: string): Promise<number> {
+  const result = await database.query<{ count: string }>(
+    `SELECT COUNT(*)::text AS count FROM market_proposals
+      WHERE review_path = 'BOT' AND status = 'PENDING_APPROVAL' AND lower("walletAddress") = lower($1)`,
+    [walletAddress],
+  );
+  return Number(result.rows[0]?.count ?? 0);
+}
+
+/** True when another live proposal (waiting or approved, not yet closed) already asks the same question. */
+export async function hasOpenProposalWithQuestion(question: string, excludeId: string): Promise<boolean> {
+  const result = await database.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM market_proposals
+        WHERE id <> $2
+          AND lower(btrim(question)) = lower(btrim($1))
+          AND status IN ('PENDING_APPROVAL', 'APPROVED')
+          AND "closesAt" > NOW()
+     ) AS exists`,
+    [question, excludeId],
+  );
+  return Boolean(result.rows[0]?.exists);
+}
+
+/**
+ * The bot's pre-check passed: the proposal stays PENDING_APPROVAL and now waits for the owner wallet. The bot never
+ * approves. Only a proposal still waiting for its check changes, so an owner decision is never overwritten.
+ */
+export async function markBotCheckPassed(id: string): Promise<StoredMarketProposal | undefined> {
+  const result = await database.query<MarketProposalRow>(
+    `UPDATE market_proposals
+        SET bot_checked_at = NOW()
+      WHERE id = $1 AND review_path = 'BOT' AND origin = 'MANUAL'
+        AND status = 'PENDING_APPROVAL' AND bot_checked_at IS NULL
+      RETURNING *`,
+    [id],
+  );
+  return result.rows[0] ? mapProposal(result.rows[0]) : undefined;
+}
+
+/** The bot's pre-check failed: rejected with the reason, which the creator sees. */
+export async function rejectBotReviewProposal(id: string, note: string): Promise<StoredMarketProposal | undefined> {
+  const result = await database.query<MarketProposalRow>(
+    `UPDATE market_proposals
+        SET status = 'REJECTED', visibility = 'PRIVATE', review_note = $2, bot_checked_at = NOW()
+      WHERE id = $1 AND review_path = 'BOT' AND origin = 'MANUAL'
+        AND status = 'PENDING_APPROVAL' AND bot_checked_at IS NULL
+      RETURNING *`,
+    [id, note],
+  );
+  return result.rows[0] ? mapProposal(result.rows[0]) : undefined;
 }

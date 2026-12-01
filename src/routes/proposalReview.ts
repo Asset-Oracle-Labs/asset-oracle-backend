@@ -66,6 +66,10 @@ router.post("/:id/request-changes", async (req, res, next) => {
   const { id, address, note } = parsed.data;
   if (!await authorizeReviewer(req, res, address)) return;
   try {
+    // Regional creators cannot edit, so a change request would only expire. The owner approves or rejects instead.
+    if ((await getMarketProposal(id))?.reviewPath === "BOT") {
+      return res.status(409).json({ error: "Regional creator proposals cannot be sent back for changes. Approve it, or reject it with a reason." });
+    }
     try {
       await assertPaidSubmissionReadyForDecision(id);
     } catch (error) {
