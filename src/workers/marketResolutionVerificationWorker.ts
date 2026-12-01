@@ -168,7 +168,7 @@ async function main(): Promise<void> {
     // Scheduled runs only (a targeted manual run announces nothing). Each market is announced at most once,
     // and a failed alert never affects the recommendations.
     if (!targetIds) {
-      await sendDigestOnce(voteRows, (item) => `recommendation:${item.key}`, buildVoteDigest)
+      await sendDigestOnce(voteRows, (item) => `recommendation:${item.key}`, buildVoteDigest, "validators")
         .catch((error) => console.error("Could not send the validator vote table:", error instanceof Error ? error.message : "Unknown error"));
     }
     if (!targetIds && manualRows.length > 0) {
@@ -176,6 +176,7 @@ async function main(): Promise<void> {
         manualRows,
         (item) => `resolution-manual:${item.key}`,
         (group) => buildManualCheckDigest(group.map((item) => ({ question: item.question }))),
+        "validators",
       ).catch((error) => console.error("Could not send the manual-check alert:", error instanceof Error ? error.message : "Unknown error"));
     }
     console.log(`Resolution verification run: ${proposed} recommendations prepared, ${skipped} already prepared, ${failed} failed.`);

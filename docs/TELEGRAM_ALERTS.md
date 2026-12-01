@@ -1,17 +1,42 @@
 # Telegram alerts
 
-Workers can post to one Telegram group. Alerts are **off until you add two secrets**. Without them nothing is sent and nothing breaks.
+Workers post to **two Telegram groups**, and only messages that need someone to act. Alerts are **off until you add the
+bot token and a chat ID**. Without them nothing is sent and nothing breaks.
+
+| Setting | Group |
+| --- | --- |
+| `TELEGRAM_VALIDATORS_CHAT_ID` | Validators: something to vote on or check |
+| `TELEGRAM_ADMIN_CHAT_ID` | Admin: something the owner must do |
+| `TELEGRAM_CHAT_ID` | Used for any group above that has no chat ID of its own (a single-group setup) |
 
 ## What gets posted
 
-| Alert | When | Sent by |
-| --- | --- | --- |
-| 🗳️ Vote needed | The API recommendation for a closed market is ready | Resolution verification worker |
-| ⏰ One hour left to vote | One hour before the validator deadline, if the market is still unresolved | Lifecycle worker |
-| ⚠️ Market is now refundable | Validators missed the deadline | Lifecycle worker |
-| ✅ Market finalized | The result is final and payouts start | Lifecycle worker |
-| 📈 Market is live | An approved market was published | Lifecycle worker |
-| 🚨 Publication failed | An approved market could not be published | Lifecycle worker (at most once an hour) |
+**Validators group**
+
+| Alert | When |
+| --- | --- |
+| 🗳️ Vote table | The bot's recommendation for closed markets is ready |
+| 🔎 Manual check | No provider result: validators research and vote by hand |
+| ⏰ Votes still missing | Near the validator deadline |
+| ⚖️ Dispute | A participant disputed a result; validators decide |
+| 🛠 Evidence missing | The bot could not collect evidence (also sent to admin) |
+| Asset Oracle Verify | A partner question is ready, needs a manual decision, or still needs votes |
+
+**Admin group**
+
+| Alert | When |
+| --- | --- |
+| 🛑 Backend crashed / bot job failing | The service restarted, or a job keeps failing |
+| ⛽ Low gas | The bot wallet is running out of RWA |
+| 🚨 Publication failed / could not close or finalize | A market is stuck |
+| Approved market expired | An approved market closed before it could be published |
+| Result differs from evidence | An on-chain result disagrees with the evidence |
+| Approvals waiting | Generated markets, Regional creator proposals and release dates waiting for the owner |
+| 🛠 Evidence missing | The bot could not collect evidence (also sent to validators) |
+
+**Not sent** (nobody has to act): market published, closed, finalized or refundable; evidence approved by the bot; a job
+working again; expired change requests closed; reclaimed fees; a Regional proposal rejected by the bot's check (the
+creator sees the reason on his page).
 
 Each alert is sent **once**. A small table, `notification_log`, remembers what was sent. If Telegram cannot be reached, the alert is retried on the next run. Times are shown in Lagos time.
 

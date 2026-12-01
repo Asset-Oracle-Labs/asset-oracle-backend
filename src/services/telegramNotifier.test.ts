@@ -8,7 +8,7 @@ const originalChat = process.env.TELEGRAM_CHAT_ID;
 process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
 
 const { database } = await import("../config/database.js");
-const { notifyOnce, sendTelegramMessage, telegramConfigured } = await import("./telegramNotifier.js");
+const { notifyOnce, sendTelegramMessage, telegramChatId, telegramConfigured } = await import("./telegramNotifier.js");
 
 if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
 else process.env.DATABASE_URL = originalDatabaseUrl;
@@ -57,9 +57,9 @@ test("nothing is sent when Telegram is not configured", async () => {
   delete process.env.TELEGRAM_BOT_TOKEN;
   let calls = 0;
   globalThis.fetch = (async () => { calls++; return new Response("{}"); }) as typeof fetch;
-  assert.equal(telegramConfigured(), false);
-  await notifyOnce("key-a", "hello");
-  assert.equal(await sendTelegramMessage("hello"), false);
+  assert.equal(telegramConfigured("validators"), false);
+  await notifyOnce("key-a", "hello", "validators");
+  assert.equal(await sendTelegramMessage("hello", { audience: "validators" }), false);
   assert.equal(calls, 0);
 });
 
@@ -71,9 +71,9 @@ test("an alert is sent to the configured group exactly once per key", async () =
     return new Response("{}", { status: 200 });
   }) as typeof fetch;
 
-  await notifyOnce("recommendation:abc", "Vote needed");
-  await notifyOnce("recommendation:abc", "Vote needed");
-  await notifyOnce("recommendation:def", "Vote needed too");
+  await notifyOnce("recommendation:abc", "Vote needed", "validators");
+  await notifyOnce("recommendation:abc", "Vote needed", "validators");
+  await notifyOnce("recommendation:def", "Vote needed too", "validators");
 
   assert.equal(bodies.length, 2);
   assert.match(bodies[0].url, /^https:\/\/api\.telegram\.org\/bot123:test-token\/sendMessage$/);
@@ -88,26 +88,26 @@ test("a failed send releases the key so the next run tries again", async () => {
     return new Response("{}", { status: attempt === 1 ? 500 : 200 });
   }) as typeof fetch;
 
-  await notifyOnce("refundable:5", "Refundable");
+  await notifyOnce("refundable:5", "Refundable", "validators");
   assert.equal(attempt, 1);
-  assert.equal(claimed.has("refundable:5"), false, "the key must be released after a failed send");
+  assert.equal(claimed.has("validators|refundable:5"), false, "the key must be released after a failed send");
 
-  await notifyOnce("refundable:5", "Refundable");
+  await notifyOnce("refundable:5", "Refundable", "validators");
   assert.equal(attempt, 2);
-  assert.equal(claimed.has("refundable:5"), true);
+  assert.equal(claimed.has("validators|refundable:5"), true);
 });
 
 test("a network error never throws", async () => {
   globalThis.fetch = (async () => { throw new TypeError("fetch failed"); }) as typeof fetch;
-  await notifyOnce("published:9", "Live");
-  assert.equal(claimed.has("published:9"), false);
+  await notifyOnce("published:9", "Live", "validators");
+  assert.equal(claimed.has("validators|published:9"), false);
 });
 
 test("a table message goes out as a rich message first", async () => {
   const urls: string[] = [];
   globalThis.fetch = (async (input: unknown) => { urls.push(String(input)); return new Response("{}", { status: 200 }); }) as typeof fetch;
   const html = '<b>Done</b>\n<table border="1" data-w="2,6"><tr><th>#</th><th>Market</th></tr><tr><td>1</td><td>Q?</td></tr></table>';
-  assert.equal(await sendTelegramMessage(html, { html: true }), true);
+  assert.equal(await sendTelegramMessage(html, { html: true, audience: "validators" }), true);
   assert.equal(urls.length, 1);
   assert.match(urls[0], /\/sendRichMessage$/);
 });
@@ -120,7 +120,7 @@ test("if the rich message is refused the same table is sent as a plain grid", as
     return new Response("{}", { status: url.endsWith("/sendRichMessage") ? 404 : 200 });
   }) as typeof fetch;
   const html = '<table border="1" data-w="2,6"><tr><th>#</th><th>Market</th></tr><tr><td>1</td><td>Q?</td></tr></table>';
-  assert.equal(await sendTelegramMessage(html, { html: true }), true);
+  assert.equal(await sendTelegramMessage(html, { html: true, audience: "validators" }), true);
   assert.equal(sent.length, 2);
   assert.match(sent[1].url, /\/sendMessage$/);
   assert.match(sent[1].body.text ?? "", /^<pre>\+/);
@@ -131,10 +131,52 @@ test("TELEGRAM_RICH_TABLES=off skips the rich attempt", async () => {
   const urls: string[] = [];
   globalThis.fetch = (async (input: unknown) => { urls.push(String(input)); return new Response("{}", { status: 200 }); }) as typeof fetch;
   try {
-    await sendTelegramMessage("<b>Hi</b>", { html: true });
+    await sendTelegramMessage("<b>Hi</b>", { html: true, audience: "validators" });
   } finally {
     delete process.env.TELEGRAM_RICH_TABLES;
   }
   assert.equal(urls.length, 1);
   assert.match(urls[0], /\/sendMessage$/);
+});
+
+test("two groups: each audience goes to its own chat, falling back to TELEGRAM_CHAT_ID", async () => {
+  assert.equal(telegramChatId("admin", { TELEGRAM_ADMIN_CHAT_ID: "-100admin", TELEGRAM_CHAT_ID: "-100old" }), "-100admin");
+  assert.equal(telegramChatId("validators", { TELEGRAM_ADMIN_CHAT_ID: "-100admin", TELEGRAM_CHAT_ID: "-100old" }), "-100old");
+  assert.equal(telegramChatId("validators", { TELEGRAM_VALIDATORS_CHAT_ID: "-100val" }), "-100val");
+  assert.equal(telegramChatId("admin", {}), null);
+
+  process.env.TELEGRAM_ADMIN_CHAT_ID = "-100admin";
+  process.env.TELEGRAM_VALIDATORS_CHAT_ID = "-100val";
+  const chats: string[] = [];
+  globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+    chats.push((JSON.parse(String(init?.body)) as { chat_id: string }).chat_id);
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  try {
+    await notifyOnce("low-gas:1", "Low gas", "admin");
+    await notifyOnce("recommendation:z", "Vote", "validators");
+    // The same key in the other group is a separate message.
+    await notifyOnce("evidence:1", "Owner: collect", "admin");
+    await notifyOnce("evidence:1", "Validators: research", "validators");
+    assert.deepEqual(chats, ["-100admin", "-100val", "-100admin", "-100val"]);
+  } finally {
+    delete process.env.TELEGRAM_ADMIN_CHAT_ID;
+    delete process.env.TELEGRAM_VALIDATORS_CHAT_ID;
+  }
+});
+
+test("a key announced before the split (no group prefix) is not announced again", async () => {
+  let calls = 0;
+  globalThis.fetch = (async () => { calls++; return new Response("{}", { status: 200 }); }) as typeof fetch;
+  const query = db.query;
+  db.query = async (sql, values = []) => {
+    if (sql.includes("SELECT 1 FROM notification_log")) return { rows: values[0] === "reminder:7" ? [{}] : [] };
+    return query(sql, values);
+  };
+  try {
+    await notifyOnce("reminder:7", "Vote soon", "validators");
+    assert.equal(calls, 0);
+  } finally {
+    db.query = query;
+  }
 });

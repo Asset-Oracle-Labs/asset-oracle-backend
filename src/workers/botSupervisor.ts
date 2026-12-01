@@ -33,7 +33,9 @@ async function report(job: string, outcome: JobOutcome, startedAt: Date, thresho
   const event = health.record(job, outcome, threshold);
   if (!event) return;
   log(healthMessage(NETWORK.name, job, event));
-  try { await sendTelegramMessage(healthMessage(NETWORK.name, job, event)); } catch { /* alerts must never stop the bot */ }
+  // Only a failing job needs the owner; "works again" needs nobody, so it is not sent.
+  if (event.kind !== "failing") return;
+  try { await sendTelegramMessage(healthMessage(NETWORK.name, job, event), { audience: "admin" }); } catch { /* alerts must never stop the bot */ }
 }
 
 function runWorker(job: Pick<BotJob, "name" | "script" | "timeoutSeconds" | "env">): Promise<JobOutcome> {

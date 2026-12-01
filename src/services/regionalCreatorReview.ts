@@ -94,9 +94,8 @@ export async function runRegionalCreatorReview(deps: RegionalReviewDeps): Promis
     if (reason) {
       const rejected = await deps.reject(proposal.id, `Rejected by the bot's check: ${reason}`);
       if (!rejected) { report.skipped++; continue; } // decided by the owner in the meantime
+      // The creator sees the reason on his page; nobody else needs to act, so nothing is announced.
       report.rejected++;
-      await deps.notifyOwner(`regional-reject:${proposal.id}`,
-        `🌍 Regional proposal rejected by the bot: ${clean(proposal.question)}\nReason: ${clean(reason)}`);
       continue;
     }
     const passed = await deps.pass(proposal.id);

@@ -4,7 +4,7 @@ import { database } from "../config/database.js";
 import { initializeMarketStore, listApprovedMarketProposalsForEvidence } from "../services/marketStore.js";
 import { selectEvidenceEligibleProposals, selectEvidenceMissedProposals } from "./marketEvidencePolicy.js";
 import { sendDigestOnce } from "../services/botAlerts.js";
-import { buildEvidenceApprovedDigest, buildEvidenceMissedDigest, buildManualCheckDigest } from "../services/evidenceAlerts.js";
+import { buildEvidenceMissedDigest, buildManualCheckDigest } from "../services/evidenceAlerts.js";
 import { approveCollectedEvidence, hasUsableOutcome } from "../services/evidenceAutoApproval.js";
 import {
   ensureAttemptColumns,
@@ -108,18 +108,7 @@ async function main(): Promise<void> {
       }
     }
 
-    // Tell the group, once per market, that the bot approved the evidence.
-    if (approvedNow.length > 0) {
-      try {
-        await sendDigestOnce(
-          approvedNow,
-          (item) => `evidence-approved:${item.id}`,
-          (group) => buildEvidenceApprovedDigest(group.map((item) => ({ question: String(item.question).replace(/[<>&]/g, "") }))),
-        );
-      } catch (error) {
-        console.error("Could not send the evidence-approved alert:", error instanceof Error ? error.message : "Unknown error");
-      }
-    }
+    // Evidence the bot approved needs nobody's action (the vote table follows), so it is not announced.
 
     // The provider answered but gave no outcome: the bot does not approve it, and the validators are asked to check by hand.
     if (noOutcome.length > 0) {
@@ -128,6 +117,7 @@ async function main(): Promise<void> {
           noOutcome,
           (item) => `evidence-no-outcome:${item.id}`,
           (group) => buildManualCheckDigest(group.map((item) => ({ question: String(item.question).replace(/[<>&]/g, "") }))),
+          "validators",
         );
       } catch (error) {
         console.error("Could not send the no-outcome alert:", error instanceof Error ? error.message : "Unknown error");
@@ -141,11 +131,10 @@ async function main(): Promise<void> {
     }
     if (missed.length > 0) {
       try {
-        await sendDigestOnce(
-          missed,
-          (item) => `evidence-needs-admin:${item.id}`,
-          (group) => buildEvidenceMissedDigest(group.map((item) => ({ question: String(item.question).replace(/[<>&]/g, "") }))),
-        );
+        // Both act on it: the owner collects the evidence, the validators research by hand.
+        const build = (group: typeof missed) => buildEvidenceMissedDigest(group.map((item) => ({ question: String(item.question).replace(/[<>&]/g, "") })));
+        await sendDigestOnce(missed, (item) => `evidence-needs-admin:${item.id}`, build, "admin");
+        await sendDigestOnce(missed, (item) => `evidence-needs-validators:${item.id}`, build, "validators");
       } catch (error) {
         console.error("Could not send the missed-evidence alert:", error instanceof Error ? error.message : "Unknown error");
       }

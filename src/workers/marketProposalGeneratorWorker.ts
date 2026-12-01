@@ -59,7 +59,7 @@ async function main(): Promise<void> {
         listPending: () => listPendingMarketCandidates(100),
         promote: (candidateId) => reviewMarketCandidate({ candidateId, decision: "PROMOTED", reviewerAddress: "automation-bot" }),
         approve: (proposalId) => decideAutomatedMarketProposal(proposalId, "APPROVED"),
-        notifyOwner: notifyOnce,
+        notifyOwner: (key, text) => notifyOnce(key, text, "admin"),
       });
       console.log("Automatic approval complete:", approval);
     } else {

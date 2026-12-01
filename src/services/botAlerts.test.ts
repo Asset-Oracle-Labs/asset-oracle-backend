@@ -153,8 +153,8 @@ test("more than twelve markets are split into several messages", async () => {
 test("sendDigestOnce announces each key once", async () => {
   const rows = [{ id: "1" }, { id: "2" }];
   const build = (group: Array<{ id: string }>) => `<b>${group.length} rows</b>`;
-  assert.equal(await sendDigestOnce(rows, (row) => `k:${row.id}`, build), 2);
-  assert.equal(await sendDigestOnce(rows, (row) => `k:${row.id}`, build), 0);
+  assert.equal(await sendDigestOnce(rows, (row) => `k:${row.id}`, build, "validators"), 2);
+  assert.equal(await sendDigestOnce(rows, (row) => `k:${row.id}`, build, "validators"), 0);
   assert.equal(sent.length, 1);
 });
 
