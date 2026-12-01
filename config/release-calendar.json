@@ -1,0 +1,78 @@
+[
+  {
+    "event": "FOMC rate decision",
+    "at": "2026-12-09T19:00:00Z",
+    "period": "December 2026",
+    "observationDate": "2026-12-10",
+    "source": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+    "note": "Statement 2:00pm Eastern (EST). New target takes effect the next day."
+  },
+  {
+    "event": "FOMC rate decision",
+    "at": "2027-01-27T19:00:00Z",
+    "period": "January 2027",
+    "observationDate": "2027-01-28",
+    "source": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261112a.htm"
+  },
+  {
+    "event": "FOMC rate decision",
+    "at": "2027-03-17T18:00:00Z",
+    "period": "March 2027",
+    "observationDate": "2027-03-18",
+    "source": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261112a.htm",
+    "note": "2:00pm Eastern (EDT from 14 March 2027)."
+  },
+  {
+    "event": "FOMC rate decision",
+    "at": "2027-04-28T18:00:00Z",
+    "period": "April 2027",
+    "observationDate": "2027-04-29",
+    "source": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261112a.htm"
+  },
+  {
+    "event": "FOMC rate decision",
+    "at": "2027-06-09T18:00:00Z",
+    "period": "June 2027",
+    "observationDate": "2027-06-10",
+    "source": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261112a.htm"
+  },
+  {
+    "event": "FOMC rate decision",
+    "at": "2027-07-28T18:00:00Z",
+    "period": "July 2027",
+    "observationDate": "2027-07-29",
+    "source": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261112a.htm"
+  },
+  {
+    "event": "FOMC rate decision",
+    "at": "2027-09-15T18:00:00Z",
+    "period": "September 2027",
+    "observationDate": "2027-09-16",
+    "source": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261112a.htm",
+    "note": "The October 26-27 meeting makes no policy decision (revised schedule, 12 November 2026)."
+  },
+  {
+    "event": "FOMC rate decision",
+    "at": "2027-11-17T19:00:00Z",
+    "period": "November 2027",
+    "observationDate": "2027-11-18",
+    "source": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261112a.htm",
+    "note": "2:00pm Eastern (EST from 7 November 2027). Replaces the December meeting."
+  },
+  {
+    "event": "US GDP advance estimate",
+    "at": "2027-01-28T13:30:00Z",
+    "period": "Q4 2026",
+    "observationDate": "2026-10-01",
+    "source": "https://www.bea.gov/node/43416",
+    "note": "BEA 27-02, 8:30am Eastern (EST). FRED files a quarter under its first day."
+  },
+  {
+    "event": "US GDP advance estimate",
+    "at": "2027-07-29T12:30:00Z",
+    "period": "Q2 2027",
+    "observationDate": "2027-04-01",
+    "source": "https://www.bea.gov/news/schedule/next-year",
+    "note": "8:30am Eastern (EDT). Add the Q1 and Q3 2027 advance dates when BEA confirms them."
+  }
+]

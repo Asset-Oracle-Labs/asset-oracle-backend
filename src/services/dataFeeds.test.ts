@@ -11,7 +11,10 @@ test("feed IDs are unique, lowercase and URL-safe, and every feed's provider is 
   for (const feed of DATA_FEEDS) {
     assert.match(feed.id, /^[a-z0-9]+(-[a-z0-9]+)*$/);
     assert.ok(feed.name.length > 3);
-    assert.deepEqual(selectProvidersForMarket({ category: feed.ruleCategory, sourceId: feed.sourceId }), [feed.sourceId]);
+    // IMF outlook feeds are data only (projections never settle a market); every other feed uses a market provider.
+    if (feed.reader !== "imf-year") {
+      assert.deepEqual(selectProvidersForMarket({ category: feed.ruleCategory, sourceId: feed.sourceId }), [feed.sourceId]);
+    }
   }
   assert.equal(findDataFeed("btc-usd")?.query.coinId, "bitcoin");
   assert.equal(findDataFeed("usd-ngn")?.unit, "NGN");
@@ -65,4 +68,13 @@ test("history ranges: last 7 days by default, checked dates, capped size", () =>
   assert.equal(parseHistoryRange({ from: "yesterday" }, now).ok, false);
   assert.equal(parseHistoryRange({ from: "2026-12-09T00:00:00Z", to: "2026-12-08T00:00:00Z" }, now).ok, false);
   assert.equal(parseHistoryRange({ limit: "0" }, now).ok, false);
+});
+
+test("economics feeds: FRED, World Bank and IMF readers, each with its own reader and refresh time", () => {
+  assert.equal(findDataFeed("us-10y-treasury-yield")?.query.seriesId, "DGS10");
+  assert.equal(findDataFeed("ng-gdp-growth-annual")?.reader, "world-bank-latest");
+  assert.equal(findDataFeed("imf-ng-inflation")?.query.indicator, "PCPIPCH");
+  for (const feed of DATA_FEEDS.filter((item) => item.sourceId === "imf")) assert.equal(feed.reader, "imf-year");
+  assert.equal(refreshMinutesFor("world-bank", {}), 1440);
+  assert.equal(refreshMinutesFor("imf", {}), 1440);
 });

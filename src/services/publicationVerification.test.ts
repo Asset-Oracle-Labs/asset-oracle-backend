@@ -72,7 +72,7 @@ test("rejects a creator address that differs only by identity", () => {
 
 test("rejects a market with a challenge period other than 3 hours (or the earlier 1-hour trial)", () => {
   assert.match(verifyPublicationEvidence({ ...validEvidence, marketChallengePeriod: 7200 }) ?? "", /challenge period.*10800 seconds/i);
-  assert.match(verifyPublicationEvidence({ ...validEvidence, marketChallengePeriod: 86400 }) ?? "", /challenge period.*10800 seconds/i);
+  assert.match(verifyPublicationEvidence({ ...validEvidence, marketChallengePeriod: 90000 }) ?? "", /challenge period.*10800 seconds/i);
   assert.match(verifyPublicationEvidence({ ...validEvidence, marketChallengePeriod: 0 }) ?? "", /challenge period.*10800 seconds/i);
 });
 
@@ -114,6 +114,9 @@ test("night rule: a voting deadline after 22:00 or before 11:00 Lagos time moves
   assert.equal(isAcceptedChallengePeriod(football, at("2026-11-22T19:50:00Z")), true);
   assert.equal(isAcceptedChallengePeriod(nba, at("2026-11-23T00:25:00Z")), true);
   assert.equal(isAcceptedChallengePeriod(football + 60, at("2026-11-22T19:50:00Z")), false);
-  assert.equal(isAcceptedChallengePeriod(86400 + 10800, at("2026-11-22T07:00:00Z")), false);
+  // Longer than any night-rule period (37 hours), even though it ends at 11:00 Lagos.
+  assert.equal(isAcceptedChallengePeriod(38 * 3600, at("2026-11-21T20:00:00Z")), false);
+  // FRED markets: 24 hours.
+  assert.equal(isAcceptedChallengePeriod(86400, null), true);
   assert.equal(isAcceptedChallengePeriod(14400, null), true);
 });

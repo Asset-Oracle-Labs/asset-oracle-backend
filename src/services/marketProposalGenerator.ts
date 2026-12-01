@@ -25,6 +25,8 @@ import { nbaSeasonFor, parseNbaGame, parseTeamPointsPerGame, selectFeaturedGames
 import { nflSeasonGames, nflStandings } from "./nflProvider.js";
 import { nflPointsLine, nflSeasonFor, parseNflGame, parseNflStandings, selectFeaturedNflGames, type NflGame, type NflTeamForm } from "./nflGames.js";
 import { TENNIS_PAGE_LIMIT, tennisUpcomingMatches } from "./tennisProvider.js";
+import { loadReleaseCalendar, nextRelease, type OfficialRelease } from "./officialReleaseCalendar.js";
+import { FRED_CHALLENGE_PERIOD_SECONDS } from "./publicationVerification.js";
 import { parseTennisMatch, selectFeaturedTennisMatches, tennisGamesLine, type TennisMatch } from "./tennisMatches.js";
 import { findActiveMatches } from "./footballCandidateStore.js";
 import {
@@ -194,18 +196,44 @@ const generationTemplateSchema = z.object({
   fixtures: fixtureSettingsSchema.optional(),
   // Makes this an official-release template (US BLS reports): one market per scheduled release, closing just before it
   // and settling just after it on the figure for the month the release covers. The question may use {{period}}.
-  release: z.object({
-    calendar: z.literal("bls"),
-    event: z.enum(BLS_RELEASES),
-    /** How far ahead a market opens before its release. */
-    lookaheadDays: z.number().int().min(1).max(31).optional(),
-  }).strict().optional(),
+  release: z.union([
+    z.object({
+      calendar: z.literal("bls"),
+      event: z.enum(BLS_RELEASES),
+      /** How far ahead a market opens before its release. */
+      lookaheadDays: z.number().int().min(1).max(31).optional(),
+    }).strict(),
+    // An announcement listed in config/release-calendar.json (FOMC decisions, BEA GDP, ...), read from FRED.
+    z.object({
+      calendar: z.literal("official"),
+      event: z.string().trim().min(3).max(80),
+      lookaheadDays: z.number().int().min(1).max(31).optional(),
+      /** Minutes before the announcement the market closes (default 10). */
+      closeBeforeMinutes: z.number().int().min(5).max(180).optional(),
+      /** Minutes after the announcement the figure is first read (default 60). FRED can take until the next day. */
+      observeAfterMinutes: z.number().int().min(5).max(1320).optional(),
+    }).strict(),
+  ]).optional(),
 }).strict().superRefine((template, context) => {
   const isSports = template.category === "Sports";
   const isFixture = template.fixtures !== undefined;
   if (template.release !== undefined) {
-    if (template.sourceId.trim().toLowerCase() !== "bls") {
-      context.addIssue({ code: "custom", path: ["release"], message: "Release templates read the BLS source." });
+    const releaseSource = template.release.calendar === "bls" ? "bls" : "fred";
+    if (template.sourceId.trim().toLowerCase() !== releaseSource) {
+      context.addIssue({ code: "custom", path: ["release"], message: template.release.calendar === "bls"
+        ? "Release templates read the BLS source."
+        : "Official-calendar release templates read the FRED source." });
+    }
+    if (template.release.calendar === "official") {
+      const close = template.release.closeBeforeMinutes ?? 10;
+      const observe = template.release.observeAfterMinutes ?? 60;
+      // The figure must be read, and the market resolved, inside the 24-hour validator window FRED markets get.
+      if (close + observe + 15 > FRED_CHALLENGE_PERIOD_SECONDS / 60 - 60) {
+        context.addIssue({ code: "custom", path: ["release", "observeAfterMinutes"], message: "The figure must be read at least an hour before the 24-hour validator window ends." });
+      }
+      if (typeof template.query.seriesId !== "string") {
+        context.addIssue({ code: "custom", path: ["query", "seriesId"], message: "Official-calendar release templates need a FRED query.seriesId." });
+      }
     }
     if (isFixture || template.closeAtUtc !== undefined) {
       context.addIssue({ code: "custom", path: ["release"], message: "A release template takes its times from the release calendar; omit fixtures and closeAtUtc." });
@@ -562,7 +590,9 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
           closesAt: now + template.closeAfterMinutes * 60_000,
           resolvesAt: now + template.resolveAfterMinutes * 60_000,
         };
-    const validationTemplate: GenerationTemplate = template.release
+    const validationTemplate: GenerationTemplate = template.release?.calendar === "official"
+      ? { ...template, query: { ...template.query, start: "2026-01-01", end: "2026-01-01" } as GenerationTemplate["query"] }
+      : template.release
       ? { ...template, query: { ...template.query, periodYear: 2026, periodMonth: 1 } as GenerationTemplate["query"] }
       : template.fixtures
       ? { ...template, query: { ...template.query, matchId: 1, homeTeam: "Home FC", awayTeam: "Away FC" } as GenerationTemplate["query"] }
@@ -708,7 +738,8 @@ export async function generateNextMarketCandidate(): Promise<{
       throw new Error(`No approved generation templates are configured for ${category}.`);
     }
     const fixtureTemplates = selected.filter((template) => template.fixtures !== undefined);
-    const releaseTemplates = selected.filter((template) => template.release !== undefined);
+    const releaseTemplates = selected.filter((template) => template.release?.calendar === "bls");
+    const officialTemplates = selected.filter((template) => template.release?.calendar === "official");
     const standardTemplates = selected.filter((template) => template.fixtures === undefined && template.release === undefined);
     let inserted = 0, duplicates = 0, invalid = 0, priceUnavailable = 0, tooLate = 0, fixturesUnavailable = 0;
     const now = Date.now();
@@ -1172,7 +1203,8 @@ export async function generateNextMarketCandidate(): Promise<{
       for (const template of releaseTemplates) {
         if (!schedule) { fixturesUnavailable++; continue; }
         const lookahead = (template.release!.lookaheadDays ?? 7) * 86_400_000;
-        const next = schedule.find((release) => release.name === template.release!.event && release.at - 60 * 60_000 > now && release.at - now <= lookahead);
+        const event = template.release!.event;
+        const next = schedule.find((release) => release.name === event && release.at - 60 * 60_000 > now && release.at - now <= lookahead);
         if (!next) continue;
         const existing = await client.query(
           `SELECT 1 FROM market_generation_candidates WHERE template_id = $1 AND proposal->>'closesAt' = $2 LIMIT 1`,
@@ -1198,6 +1230,61 @@ export async function generateNextMarketCandidate(): Promise<{
         const query = { ...template.query, periodYear: period.year, periodMonth: period.month } as GenerationTemplate["query"];
         const proposal = marketProposalSchema.safeParse(buildProposalInput({ ...template, query }, times, {
           value, question: fill(template.question), description: fill(template.description),
+        }));
+        if (!proposal.success) { invalid++; continue; }
+        const saved = await saveMarketCandidate({
+          templateId: template.id,
+          proposal: proposal.data,
+          closeAfterMinutes: template.closeAfterMinutes,
+          resolveAfterMinutes: template.resolveAfterMinutes,
+        }, client);
+        if (saved.inserted) inserted++; else duplicates++;
+      }
+    }
+
+    // Official-calendar templates (config/release-calendar.json): one market for the next listed announcement of each
+    // event, opened up to lookaheadDays before it. It closes closeBeforeMinutes before the announcement, reads the FRED
+    // figure for the entry's observation date observeAfterMinutes after it, and resolves 15 minutes later. The target is
+    // the newest value FRED has now (today's rate, or the previous quarter's growth).
+    if (officialTemplates.length > 0) {
+      let calendar: OfficialRelease[] = [];
+      try { calendar = loadReleaseCalendar(); } catch (error) {
+        console.error("Could not load the official release calendar; official-release templates are skipped this run:", error instanceof Error ? error.message : "Unknown error");
+        fixturesUnavailable += officialTemplates.length;
+      }
+      const due: Array<{ template: GenerationTemplate; next: OfficialRelease }> = [];
+      for (const template of calendar.length > 0 ? officialTemplates : []) {
+        const release = template.release as { event: string; lookaheadDays?: number; closeBeforeMinutes?: number };
+        const next = nextRelease(calendar, release.event, now, (release.lookaheadDays ?? 7) * 86_400_000);
+        if (!next) continue;
+        const closesAt = next.at - (release.closeBeforeMinutes ?? 10) * 60_000;
+        const existing = await client.query(
+          `SELECT 1 FROM market_generation_candidates WHERE template_id = $1 AND proposal->>'closesAt' = $2 LIMIT 1`,
+          [template.id, new Date(closesAt).toISOString()],
+        );
+        if ((existing.rowCount ?? existing.rows.length) > 0) { duplicates++; continue; }
+        due.push({ template, next });
+      }
+      const spots = due.length > 0
+        ? await fetchFredSpots(due.map(({ template }) => ({ id: template.id, seriesId: String(template.query.seriesId ?? "") })))
+        : new Map<string, number>();
+      for (const { template, next } of due) {
+        const release = template.release as { closeBeforeMinutes?: number; observeAfterMinutes?: number };
+        const spot = spots.get(template.id);
+        if (spot === undefined) { priceUnavailable++; continue; }
+        const value = template.targetRounding
+          ? Number((Math.round(spot / template.targetRounding) * template.targetRounding).toFixed(4))
+          : spot;
+        const fill = (text: string) => applyTargetToText(text.replaceAll("{{period}}", next.period), value);
+        const observationAt = next.at + (release.observeAfterMinutes ?? 60) * 60_000;
+        const times: MarketTimes = {
+          closesAt: next.at - (release.closeBeforeMinutes ?? 10) * 60_000,
+          observationAt,
+          resolvesAt: observationAt + 15 * 60_000,
+        };
+        const query = { ...template.query, start: next.observationDate, end: next.observationDate } as GenerationTemplate["query"];
+        const proposal = marketProposalSchema.safeParse(buildProposalInput({ ...template, query }, times, {
+          value, question: fill(template.question), description: `${fill(template.description)} Date source: ${next.source}`.slice(0, 2000),
         }));
         if (!proposal.success) { invalid++; continue; }
         const saved = await saveMarketCandidate({
