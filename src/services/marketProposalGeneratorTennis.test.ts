@@ -43,7 +43,7 @@ test("format_line is only for tennis total games, and the line must be in the qu
   const games = fileTemplates().find((template) => template.id === "tennis-total-games")!;
   const winner = fileTemplates().find((template) => template.id === "tennis-match-winner")!;
   assert.throws(() => generator.parseGenerationTemplates(JSON.stringify([{ ...winner, targetMode: "format_line", targetValue: undefined }])), /format_line/);
-  assert.throws(() => generator.parseGenerationTemplates(JSON.stringify([{ ...games, question: "Will this tennis match have many games in it?" }])), /targetValue|line/);
+  assert.throws(() => generator.parseGenerationTemplates(JSON.stringify([{ ...games, question: "Will {{homeTeam}} and {{awayTeam}} play a lot of games?" }])), /targetValue|line/);
   assert.throws(() => generator.parseGenerationTemplates(JSON.stringify([{ ...games, sport: "football" }])), /sport/);
 });
 

@@ -239,7 +239,7 @@ const generationTemplateSchema = z.object({
       context.addIssue({ code: "custom", path: ["fixtures"], message: "fixtures is only valid for Sports templates." });
     }
     if (!(templateSource in FIXTURE_SPORT_BY_SOURCE)) {
-      context.addIssue({ code: "custom", path: ["sourceId"], message: "Match templates must use the football-data (football), api-nba (NBA), api-american-football (NFL) or livetennisapi (tennis) source." });
+      context.addIssue({ code: "custom", path: ["sourceId"], message: "Match templates must use the football-data source (football), the api-nba source (NBA), the api-american-football source (NFL) or the livetennisapi source (tennis)." });
     }
     if (templateSource === "football-data" && (template.fixtures!.competitions ?? []).length === 0) {
       context.addIssue({ code: "custom", path: ["fixtures", "competitions"], message: "Football match templates must list at least one competition." });
