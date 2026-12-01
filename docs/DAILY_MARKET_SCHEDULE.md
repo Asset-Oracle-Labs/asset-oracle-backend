@@ -1,5 +1,7 @@
 # Daily market schedule
 
+> **December 2026:** every coin-price market (BTC, ETH, BNB, SOL, XRP, RWA, TART) and every market whose question mentions 24 hours (24-hour volume, 24-hour value change) now lasts a full **24 hours**: it closes 24 hours after it is created and resolves 15 minutes later. The 19:00 close below applies to templates that still set `closeAtUtc`. Voting deadlines that fall between 22:00 and 11:00 Lagos time move to 11:00 (night rule).
+
 Ten Digital Assets markets a day: BTC, ETH, BNB, SOL and XRP, each with an **above +2%** and a **below -2%** question. Targets are worked out from the live CoinGecko price (see `DYNAMIC_THRESHOLDS_AND_LOGOS.md`). Example templates: `market-generation-templates.daily.example.json`.
 
 ## A day, in Lagos time

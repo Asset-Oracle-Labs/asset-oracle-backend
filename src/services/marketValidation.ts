@@ -84,7 +84,11 @@ const resolutionRuleSchema = z.object({
   }).optional(),
 });
 
-export const marketProposalSchema = z.object({
+/** Source of markets settled only by validator votes (no data provider reads them). */
+export const HUMAN_VALIDATION_SOURCE = "human-validation";
+export const HUMAN_VALIDATION_METRIC = "market-outcome";
+
+const marketProposalShape = z.object({
   question: z.string().trim().min(15, "The question must contain at least 15 characters").max(240, "The question cannot exceed 240 characters"),
   description: z.string().trim().min(20, "Provide at least 20 characters of description").max(2000, "The description cannot exceed 2000 characters"),
   category: z.enum(["Digital Assets", "Sports", "Economics", "RWA", "Regional"]),
@@ -92,7 +96,11 @@ export const marketProposalSchema = z.object({
   closesAt: z.string().datetime({ offset: true, message: "Use a valid ISO 8601 closing date with timezone" }),
   resolvesAt: z.string().datetime({ offset: true, message: "Use a valid ISO 8601 resolution date with timezone" }),
   resolutionRule: resolutionRuleSchema,
-}).superRefine((market, context) => {
+});
+
+type MarketProposalShape = z.infer<typeof marketProposalShape>;
+
+function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, options: { allowHumanValidation: boolean }) {
   if (market.category === "Sports" && !market.sport) {
     context.addIssue({ code: "custom", path: ["sport"], message: "Choose football, basketball, tennis or American football (NFL) for a sports market." });
   }
@@ -100,6 +108,14 @@ export const marketProposalSchema = z.object({
     context.addIssue({ code: "custom", path: ["sport"], message: "Sport can only be set for Sports markets." });
   }
   const sourceId = market.resolutionRule.sourceId.trim().toLowerCase();
+  // Validator-voted markets (Regional creators): no provider, so only the metric and the dates are checked.
+  if (options.allowHumanValidation && sourceId === HUMAN_VALIDATION_SOURCE) {
+    if (market.resolutionRule.metric.trim() !== HUMAN_VALIDATION_METRIC) {
+      context.addIssue({ code: "custom", path: ["resolutionRule", "metric"], message: `Validator-voted markets use the "${HUMAN_VALIDATION_METRIC}" metric.` });
+    }
+    checkDates(market, context);
+    return;
+  }
   try {
     selectProvidersForMarket({ category: market.category, sourceId });
   } catch {
@@ -151,12 +167,26 @@ export const marketProposalSchema = z.object({
   if (query?.startDate && query?.endDate && query.startDate > query.endDate) {
     context.addIssue({ code: "custom", path: ["resolutionRule", "query"], message: "Query start date must not be after end date." });
   }
+  checkDates(market, context);
+}
+
+function checkDates(market: MarketProposalShape, context: z.RefinementCtx) {
   if (Date.parse(market.closesAt) <= Date.now()) {
     context.addIssue({ code: "custom", path: ["closesAt"], message: "The closing date must be in the future" });
   }
   if (Date.parse(market.resolvesAt) <= Date.parse(market.closesAt)) {
     context.addIssue({ code: "custom", path: ["resolvesAt"], message: "The resolution time must be after the closing time" });
   }
-});
+}
+
+export const marketProposalSchema = marketProposalShape.superRefine((market, context) =>
+  refineMarket(market, context, { allowHumanValidation: false }));
+
+/**
+ * Regional creator proposals: the same rules, plus validator-voted markets (sourceId "human-validation"), which
+ * validators settle from the resolution criteria and the sources named in them.
+ */
+export const regionalCreatorProposalSchema = marketProposalShape.superRefine((market, context) =>
+  refineMarket(market, context, { allowHumanValidation: true }));
 
 export type MarketProposalInput = z.infer<typeof marketProposalSchema>;

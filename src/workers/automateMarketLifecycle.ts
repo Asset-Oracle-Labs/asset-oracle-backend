@@ -24,6 +24,10 @@ import { loadFeeTokenDecimals } from "../services/feeToken.js";
 import { createMarketPublicationAttempt, getLatestMarketPublicationAttempt, initializeMarketStore, listMarketProposals, listAutomatedMarketProposals, recordOnchainPublication, seedLegacyMarketPublicationAttempts, updateMarketPublicationAttempt } from "../services/marketStore.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
 import { processExpiredChangeRequests } from "../services/proposalChangeExpiry.js";
+import { minLeadMinutes, regionalAutoApprovalEnabled, runRegionalCreatorReview } from "../services/regionalCreatorReview.js";
+import { hasOpenProposalWithQuestion, listBotReviewProposals, markBotCheckPassed, rejectBotReviewProposal } from "../services/marketStore.js";
+import { regionalCreatorProposalSchema } from "../services/marketValidation.js";
+import { isRegionalCreatorWallet } from "../services/adminAuth.js";
 import { syncReclaimedProposalFees } from "../services/reclaimedProposalFees.js";
 import { notifyStakers, type MarketEvent } from "../services/personalMarketAlerts.js";
 import { buildPublicationFailureMessage, outcomeLabel } from "../services/notificationMessages.js";
@@ -351,6 +355,30 @@ async function main(): Promise<void> {
       [WORKER_KEY],
     );
     let nextPayoutMarketId = Number(workerState.rows[0]?.next_payout_market_id ?? 1);
+    // Regional creator proposals: the bot pre-checks them here (rejecting any that fail, with the reason). Those that
+    // pass wait for the owner wallet's approval; the bot never approves them. A failure here never stops settlement.
+    if (regionalAutoApprovalEnabled()) {
+      try {
+        const regional = await runRegionalCreatorReview({
+          listPending: () => listBotReviewProposals(50),
+          validate: (proposal) => {
+            const parsed = regionalCreatorProposalSchema.safeParse(proposal);
+            return parsed.success ? null : (parsed.error.issues[0]?.message ?? "it fails the current market rules.");
+          },
+          isCreator: isRegionalCreatorWallet,
+          isDuplicate: (proposal) => hasOpenProposalWithQuestion(proposal.question, proposal.id),
+          pass: (id) => markBotCheckPassed(id),
+          reject: (id, note) => rejectBotReviewProposal(id, note),
+          notifyOwner: notifyOnce,
+          minLeadMinutes: minLeadMinutes(),
+        });
+        if (regional.passed + regional.rejected + regional.skipped > 0) {
+          console.log(`Regional creator proposals: ${regional.passed} sent to the owner, ${regional.rejected} rejected, ${regional.skipped} already decided.`);
+        }
+      } catch (error) {
+        console.error("Could not review Regional creator proposals:", error instanceof Error ? error.message : "Unknown error");
+      }
+    }
     const [manualProposals, automatedProposals] = await Promise.all([listMarketProposals({ includeStale: true }), listAutomatedMarketProposals({ includeStale: true })]);
     const proposals = [...manualProposals, ...automatedProposals];
     let marketCount = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "marketCount" });
