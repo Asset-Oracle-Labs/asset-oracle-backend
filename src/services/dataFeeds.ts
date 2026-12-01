@@ -28,6 +28,11 @@ export const DEFAULT_REFRESH_MINUTES: Readonly<Record<string, number>> = {
   "api-nba": 180,
   // NFL results: two requests a run, every 6 hours (8 a day of the 100-a-day free American Football plan).
   "api-american-football": 360,
+  // Economics: FRED daily series change once a day (120 requests a minute allowed); World Bank and IMF figures change
+  // a few times a year, so once a day is plenty (both free, no key).
+  fred: 360,
+  "world-bank": 1440,
+  imf: 1440,
 };
 const FALLBACK_REFRESH_MINUTES = 360;
 /** After a failed reading, the feed waits this long before it is tried again. */

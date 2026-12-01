@@ -203,6 +203,36 @@ export function coingeckoMarkets(vsCurrency = "usd", page = 1, perPage = 100) {
   return getJson("coingecko", url, { [plan === "pro" ? "x-cg-pro-api-key" : "x-cg-demo-api-key"]: requiredEnv("COINGECKO_API_KEY") });
 }
 
+/**
+ * Asset Oracle Data: a World Bank indicator's most recent published (non-empty) year for one country. Free, no key.
+ * Markets keep using worldBankIndicator (a fixed year or range), so a missing year never settles on an older one.
+ */
+export function worldBankLatest(country: string, indicator: string) {
+  if (!/^[A-Z]{2,3}$/i.test(country) || !/^[A-Z0-9._-]+$/i.test(indicator)) throw new Error("Invalid World Bank country or indicator query.");
+  const url = new URL(`https://api.worldbank.org/v2/country/${country.toUpperCase()}/indicator/${encodeURIComponent(indicator)}`);
+  url.searchParams.set("format", "json");
+  url.searchParams.set("mrnev", "1");
+  return getJson("world-bank", url);
+}
+
+/** IMF DataMapper (World Economic Outlook figures and projections) for one indicator and country. Free, no key. */
+export function imfDataMapper(indicator: string, country: string) {
+  if (!/^[A-Z0-9_]{2,40}$/.test(indicator) || !/^[A-Z]{3}$/.test(country)) throw new Error("Invalid IMF indicator or country.");
+  return getJson("imf", new URL(`https://www.imf.org/external/datamapper/api/v1/${indicator}/${country}`));
+}
+
+/** FRED: the newest few observations of a series (newest first), so a holiday's missing value can be skipped. */
+export function fredRecentObservations(seriesId: string) {
+  if (!/^[a-zA-Z0-9_-]+$/.test(seriesId)) throw new Error("Invalid FRED series ID.");
+  const url = new URL("https://api.stlouisfed.org/fred/series/observations");
+  url.searchParams.set("series_id", seriesId);
+  url.searchParams.set("api_key", requiredEnv("FRED_API_KEY"));
+  url.searchParams.set("file_type", "json");
+  url.searchParams.set("sort_order", "desc");
+  url.searchParams.set("limit", "10");
+  return getJson("fred", url);
+}
+
 export function worldBankIndicator(country: string, indicator: string, dateRange?: string) {
   if (!/^[A-Z]{2,3}$/i.test(country) || !/^[A-Z0-9._-]+$/i.test(indicator) ||
       (dateRange && !/^\d{4}:\d{4}$/.test(dateRange))) throw new Error("Invalid World Bank country or indicator query.");

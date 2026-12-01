@@ -4,7 +4,8 @@
  * public API: never rename one, only add new feeds (or retire one by removing it).
  */
 export type DataFeedGroup = "Crypto prices" | "Stablecoins" | "Regional tokens" | "Exchange rates"
-  | "RWA" | "Tokenized stocks" | "Tokenized treasuries" | "US economic releases";
+  | "RWA" | "Tokenized stocks" | "Tokenized treasuries" | "US economic releases"
+  | "US rates and commodities" | "African economies (World Bank)" | "IMF outlook";
 
 export type DataFeed = {
   id: string;
@@ -19,6 +20,14 @@ export type DataFeed = {
   ruleCategory: "Digital Assets" | "Economics" | "RWA";
   /** For monthly releases: the value applies to a month, and observedAt is that month's first day (UTC). */
   monthly?: boolean;
+  /**
+   * Economics feeds read by their own reader, dated to the provider's own date:
+   *  - "fred": the newest FRED observation with a value (a holiday's "." is skipped), dated to its day;
+   *  - "world-bank-latest": the most recent published year (World Bank, annual), dated 1 January;
+   *  - "imf-year": the IMF World Economic Outlook figure for the current year (a projection until the year's data is
+   *    final), dated 1 January. Data only: IMF projections never settle a market.
+   */
+  reader?: "fred" | "world-bank-latest" | "imf-year";
 };
 
 export const DATA_FEEDS: readonly DataFeed[] = [
@@ -94,6 +103,38 @@ export const DATA_FEEDS: readonly DataFeed[] = [
   {id:"us-unemployment-rate", name: "US unemployment rate", group: "US economic releases", unit: "percent", sourceId: "bls", metric: "level", query: {seriesId: "LNS14000000"}, ruleCategory: "Economics", monthly: true},
   {id:"us-nonfarm-payrolls-change", name: "US nonfarm payrolls, monthly change", group: "US economic releases", unit: "thousand jobs", sourceId: "bls", metric: "monthly_change", query: {seriesId: "CES0000000001"}, ruleCategory: "Economics", monthly: true},
   {id:"us-ppi-mom", name: "US producer prices (final demand), month-on-month", group: "US economic releases", unit: "percent", sourceId: "bls", metric: "mom_percent", query: {seriesId: "WPSFD4"}, ruleCategory: "Economics", monthly: true},
+  // Economics (December 2026): FRED daily rates and commodities, World Bank annual figures, IMF outlook.
+  {id: "us-10y-treasury-yield", name: "US 10-year Treasury yield", group: "US rates and commodities", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "DGS10"}, ruleCategory: "Economics", reader: "fred"},
+  {id: "us-2y-treasury-yield", name: "US 2-year Treasury yield", group: "US rates and commodities", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "DGS2"}, ruleCategory: "Economics", reader: "fred"},
+  {id: "us-fed-funds-effective-rate", name: "US effective federal funds rate", group: "US rates and commodities", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "DFF"}, ruleCategory: "Economics", reader: "fred"},
+  {id: "us-fed-funds-target-upper", name: "US federal funds target range, upper limit", group: "US rates and commodities", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "DFEDTARU"}, ruleCategory: "Economics", reader: "fred"},
+  {id: "wti-crude-oil-usd", name: "WTI crude oil price (Cushing, spot)", group: "US rates and commodities", unit: "USD per barrel", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "DCOILWTICO"}, ruleCategory: "Economics", reader: "fred"},
+  {id: "brent-crude-oil-usd", name: "Brent crude oil price (Europe, spot)", group: "US rates and commodities", unit: "USD per barrel", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "DCOILBRENTEU"}, ruleCategory: "Economics", reader: "fred"},
+  {id: "vix-volatility-index", name: "CBOE Volatility Index (VIX), close", group: "US rates and commodities", unit: "index", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "VIXCLS"}, ruleCategory: "Economics", reader: "fred"},
+  {id: "us-dollar-index-broad", name: "US dollar index (broad, goods and services)", group: "US rates and commodities", unit: "index", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "DTWEXBGS"}, ruleCategory: "Economics", reader: "fred"},
+  {id: "us-real-gdp-growth-quarterly", name: "US real GDP growth, quarter on quarter (annualized)", group: "US rates and commodities", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "A191RL1Q225SBEA"}, ruleCategory: "Economics", reader: "fred"},
+  {id: "ng-gdp-growth-annual", name: "Nigeria real GDP growth (annual, World Bank)", group: "African economies (World Bank)", unit: "percent", sourceId: "world-bank", metric: "1.0.value", query: {country: "NGA", indicator: "NY.GDP.MKTP.KD.ZG"}, ruleCategory: "Economics", reader: "world-bank-latest"},
+  {id: "ng-inflation-annual", name: "Nigeria inflation, consumer prices (annual, World Bank)", group: "African economies (World Bank)", unit: "percent", sourceId: "world-bank", metric: "1.0.value", query: {country: "NGA", indicator: "FP.CPI.TOTL.ZG"}, ruleCategory: "Economics", reader: "world-bank-latest"},
+  {id: "gh-gdp-growth-annual", name: "Ghana real GDP growth (annual, World Bank)", group: "African economies (World Bank)", unit: "percent", sourceId: "world-bank", metric: "1.0.value", query: {country: "GHA", indicator: "NY.GDP.MKTP.KD.ZG"}, ruleCategory: "Economics", reader: "world-bank-latest"},
+  {id: "gh-inflation-annual", name: "Ghana inflation, consumer prices (annual, World Bank)", group: "African economies (World Bank)", unit: "percent", sourceId: "world-bank", metric: "1.0.value", query: {country: "GHA", indicator: "FP.CPI.TOTL.ZG"}, ruleCategory: "Economics", reader: "world-bank-latest"},
+  {id: "ke-gdp-growth-annual", name: "Kenya real GDP growth (annual, World Bank)", group: "African economies (World Bank)", unit: "percent", sourceId: "world-bank", metric: "1.0.value", query: {country: "KEN", indicator: "NY.GDP.MKTP.KD.ZG"}, ruleCategory: "Economics", reader: "world-bank-latest"},
+  {id: "ke-inflation-annual", name: "Kenya inflation, consumer prices (annual, World Bank)", group: "African economies (World Bank)", unit: "percent", sourceId: "world-bank", metric: "1.0.value", query: {country: "KEN", indicator: "FP.CPI.TOTL.ZG"}, ruleCategory: "Economics", reader: "world-bank-latest"},
+  {id: "za-gdp-growth-annual", name: "South Africa real GDP growth (annual, World Bank)", group: "African economies (World Bank)", unit: "percent", sourceId: "world-bank", metric: "1.0.value", query: {country: "ZAF", indicator: "NY.GDP.MKTP.KD.ZG"}, ruleCategory: "Economics", reader: "world-bank-latest"},
+  {id: "za-inflation-annual", name: "South Africa inflation, consumer prices (annual, World Bank)", group: "African economies (World Bank)", unit: "percent", sourceId: "world-bank", metric: "1.0.value", query: {country: "ZAF", indicator: "FP.CPI.TOTL.ZG"}, ruleCategory: "Economics", reader: "world-bank-latest"},
+  {id: "imf-ng-gdp-growth", name: "Nigeria real GDP growth, this year (IMF outlook)", group: "IMF outlook", unit: "percent", sourceId: "imf", metric: "NGDP_RPCH", query: {country: "NGA", indicator: "NGDP_RPCH"}, ruleCategory: "Economics", reader: "imf-year"},
+  {id: "imf-ng-inflation", name: "Nigeria inflation, this year (IMF outlook)", group: "IMF outlook", unit: "percent", sourceId: "imf", metric: "PCPIPCH", query: {country: "NGA", indicator: "PCPIPCH"}, ruleCategory: "Economics", reader: "imf-year"},
+  {id: "imf-gh-gdp-growth", name: "Ghana real GDP growth, this year (IMF outlook)", group: "IMF outlook", unit: "percent", sourceId: "imf", metric: "NGDP_RPCH", query: {country: "GHA", indicator: "NGDP_RPCH"}, ruleCategory: "Economics", reader: "imf-year"},
+  {id: "imf-gh-inflation", name: "Ghana inflation, this year (IMF outlook)", group: "IMF outlook", unit: "percent", sourceId: "imf", metric: "PCPIPCH", query: {country: "GHA", indicator: "PCPIPCH"}, ruleCategory: "Economics", reader: "imf-year"},
+  {id: "imf-ke-gdp-growth", name: "Kenya real GDP growth, this year (IMF outlook)", group: "IMF outlook", unit: "percent", sourceId: "imf", metric: "NGDP_RPCH", query: {country: "KEN", indicator: "NGDP_RPCH"}, ruleCategory: "Economics", reader: "imf-year"},
+  {id: "imf-ke-inflation", name: "Kenya inflation, this year (IMF outlook)", group: "IMF outlook", unit: "percent", sourceId: "imf", metric: "PCPIPCH", query: {country: "KEN", indicator: "PCPIPCH"}, ruleCategory: "Economics", reader: "imf-year"},
+  {id: "imf-za-gdp-growth", name: "South Africa real GDP growth, this year (IMF outlook)", group: "IMF outlook", unit: "percent", sourceId: "imf", metric: "NGDP_RPCH", query: {country: "ZAF", indicator: "NGDP_RPCH"}, ruleCategory: "Economics", reader: "imf-year"},
+  {id: "imf-za-inflation", name: "South Africa inflation, this year (IMF outlook)", group: "IMF outlook", unit: "percent", sourceId: "imf", metric: "PCPIPCH", query: {country: "ZAF", indicator: "PCPIPCH"}, ruleCategory: "Economics", reader: "imf-year"},
+  {id: "imf-us-gdp-growth", name: "United States real GDP growth, this year (IMF outlook)", group: "IMF outlook", unit: "percent", sourceId: "imf", metric: "NGDP_RPCH", query: {country: "USA", indicator: "NGDP_RPCH"}, ruleCategory: "Economics", reader: "imf-year"},
+  {id: "imf-us-inflation", name: "United States inflation, this year (IMF outlook)", group: "IMF outlook", unit: "percent", sourceId: "imf", metric: "PCPIPCH", query: {country: "USA", indicator: "PCPIPCH"}, ruleCategory: "Economics", reader: "imf-year"},
+  {id: "imf-ng-government-debt", name: "Nigeria government debt, this year (IMF outlook)", group: "IMF outlook", unit: "percent of GDP", sourceId: "imf", metric: "GGXWDG_NGDP", query: {country: "NGA", indicator: "GGXWDG_NGDP"}, ruleCategory: "Economics", reader: "imf-year"},
+  {id: "imf-gh-government-debt", name: "Ghana government debt, this year (IMF outlook)", group: "IMF outlook", unit: "percent of GDP", sourceId: "imf", metric: "GGXWDG_NGDP", query: {country: "GHA", indicator: "GGXWDG_NGDP"}, ruleCategory: "Economics", reader: "imf-year"},
+  {id: "imf-ke-government-debt", name: "Kenya government debt, this year (IMF outlook)", group: "IMF outlook", unit: "percent of GDP", sourceId: "imf", metric: "GGXWDG_NGDP", query: {country: "KEN", indicator: "GGXWDG_NGDP"}, ruleCategory: "Economics", reader: "imf-year"},
+  {id: "imf-za-government-debt", name: "South Africa government debt, this year (IMF outlook)", group: "IMF outlook", unit: "percent of GDP", sourceId: "imf", metric: "GGXWDG_NGDP", query: {country: "ZAF", indicator: "GGXWDG_NGDP"}, ruleCategory: "Economics", reader: "imf-year"},
 ];
 
 export function findDataFeed(id: string): DataFeed | undefined {
