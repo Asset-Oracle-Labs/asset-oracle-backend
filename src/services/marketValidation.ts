@@ -147,6 +147,7 @@ function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, opt
     "football-data": ["matchId"],
     "api-nba": ["matchId"],
     "api-american-football": ["matchId"],
+    livetennisapi: ["matchId"],
     // Tokenized stocks use the RWA slug; treasury funds listed as coins use the coin slug.
     "coinmarketcap-rwa": market.resolutionRule.metric.trim() === "market_cap" ? ["cmcSlug"] : ["rwaSlug"],
     rwapipe: ["fundSymbol"],

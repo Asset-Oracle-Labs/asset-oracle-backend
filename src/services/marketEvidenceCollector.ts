@@ -14,6 +14,7 @@ import { exchangeRateLatest } from "./exchangeRateProvider.js";
 import { footballDataMatch } from "./footballDataProvider.js";
 import { nbaGame } from "./nbaProvider.js";
 import { nflGame } from "./nflProvider.js";
+import { tennisMatch } from "./tennisProvider.js";
 import { assetChainTokenEvidence } from "./assetChainTokens.js";
 import { cmcCoinQuoteEvidence, cmcRwaQuoteEvidence } from "./coinmarketcapRwa.js";
 import { rwaPipeFundEvidence } from "./rwaPipe.js";
@@ -106,6 +107,10 @@ export async function fetchRuleEvidence(input: {
     case "api-american-football":
       if (!query.matchId) throw new Error("NFL evidence requires query.matchId.");
       result = await nflGame(query.matchId);
+      break;
+    case "livetennisapi":
+      if (!query.matchId) throw new Error("Tennis evidence requires query.matchId.");
+      result = await tennisMatch(query.matchId);
       break;
     case "coinmarketcap-rwa":
       // Both check that the quote is fresh for the observation time; a stale or late quote is refused.
@@ -241,6 +246,9 @@ export async function fetchRuleEvidence(input: {
   }
   if (selected === "api-nba" && normalizedValue === null) {
     throw new Error("The NBA game has no final result yet; no evidence was recorded.");
+  }
+  if (selected === "livetennisapi" && normalizedValue === null) {
+    throw new Error("The tennis match has no settled result for this market yet (not finished, walkover, retirement for a games or sets market, or cancelled); no evidence was recorded.");
   }
   if (selected === "api-american-football" && normalizedValue === null) {
     throw new Error("The NFL game has no final result yet (not finished, postponed or cancelled); no evidence was recorded.");

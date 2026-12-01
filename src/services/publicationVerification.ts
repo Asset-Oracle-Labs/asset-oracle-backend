@@ -11,12 +11,13 @@ export const REQUIRED_CHALLENGE_PERIOD_SECONDS = 10800;
  */
 export const SPORTS_CHALLENGE_PERIOD_SECONDS = 14400;
 /**
- * NFL markets get 6 hours: a game lasts about 3 hours 15 minutes (longer with overtime), so 4 hours after close would
- * leave validators almost no time. Most NFL games end at night in Lagos, where the night rule moves the deadline anyway.
+ * NFL and tennis markets get 6 hours. An NFL game lasts about 3 hours 15 minutes (longer with overtime); a tennis
+ * match can run 3 to 5 hours and often starts after its estimated time. 4 hours after close would leave validators
+ * almost no time. Late deadlines still move to 11:00 Lagos under the night rule.
  */
 export const LONG_SPORTS_CHALLENGE_PERIOD_SECONDS = 21600;
-const SPORTS_SOURCES = new Set(["football-data", "api-nba", "api-football", "api-american-football"]);
-const LONG_SPORTS_SOURCES = new Set(["api-american-football"]);
+const SPORTS_SOURCES = new Set(["football-data", "api-nba", "api-football", "api-american-football", "livetennisapi"]);
+const LONG_SPORTS_SOURCES = new Set(["api-american-football", "livetennisapi"]);
 
 export function isSportsSource(sourceId: string | null | undefined): boolean {
   return SPORTS_SOURCES.has(String(sourceId ?? "").trim().toLowerCase());
