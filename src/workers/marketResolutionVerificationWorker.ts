@@ -13,7 +13,7 @@ import {
   saveResolutionRecommendation,
 } from "../services/marketResolutionVerification.js";
 import { buildVoteDigest, voteByMs, type VoteItem } from "../services/botDigests.js";
-import { buildManualCheckDigest } from "../services/evidenceAlerts.js";
+import { buildManualCheckDigest, buildUnchangedRefundDigest } from "../services/evidenceAlerts.js";
 import { validatorWindowMs, isResolutionStillUseful, shouldAskForManualCheck } from "./resolutionPolicy.js";
 import { sendDigestOnce } from "../services/botAlerts.js";
 
@@ -84,6 +84,7 @@ async function main(): Promise<void> {
     // Recommendations prepared in this run are announced to the validators as one table at the end.
     const voteRows: Array<VoteItem & { key: string }> = [];
     const manualRows: Array<{ key: string; question: string }> = [];
+    const unchangedRows: Array<{ key: string; question: string; value: number }> = [];
     let proposed = 0;
     let skipped = 0;
     let failed = 0;
@@ -126,6 +127,14 @@ async function main(): Promise<void> {
         }
         if (evidence.metric !== market.resolutionRule.metric) {
           throw new Error("Stored evidence metric does not match the market's configured resolution metric.");
+        }
+        // "Up or down since it opened" markets that did not move at all: neither side won, so the validators refund it.
+        const observed = Number(evidence.normalizedValue);
+        if ((market.resolutionRule as { refundIfUnchanged?: boolean }).refundIfUnchanged && observed === market.resolutionRule.targetValue) {
+          unchangedRows.push({ key: market.id, question: market.question.replace(/[<>&]/g, ""), value: observed });
+          skipped++;
+          console.log(`Market ${market.onchainMarketId} is unchanged at ${observed}; validators are asked to refund it (INVALID).`);
+          continue;
         }
         const recommendation = await saveResolutionRecommendation({
           proposalId: market.id,
@@ -170,6 +179,14 @@ async function main(): Promise<void> {
     if (!targetIds) {
       await sendDigestOnce(voteRows, (item) => `recommendation:${item.key}`, buildVoteDigest, "validators")
         .catch((error) => console.error("Could not send the validator vote table:", error instanceof Error ? error.message : "Unknown error"));
+    }
+    if (!targetIds && unchangedRows.length > 0) {
+      await sendDigestOnce(
+        unchangedRows,
+        (item) => `resolution-unchanged:${item.key}`,
+        (group) => buildUnchangedRefundDigest(group.map((item) => ({ question: item.question, value: item.value }))),
+        "validators",
+      ).catch((error) => console.error("Could not send the unchanged-market alert:", error instanceof Error ? error.message : "Unknown error"));
     }
     if (!targetIds && manualRows.length > 0) {
       await sendDigestOnce(

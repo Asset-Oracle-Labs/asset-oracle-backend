@@ -16,8 +16,11 @@ test("handles fractional rounding steps without floating point noise", () => {
   assert.equal(computeDynamicTarget(2.87, 3, 0.1), 3);
 });
 
-test("keeps four significant digits when no rounding step is given", () => {
-  assert.equal(computeDynamicTarget(2.87, 3), 2.956);
+test("keeps six significant digits when no rounding step is given, so small offsets stay exact", () => {
+  assert.equal(computeDynamicTarget(2.87, 3), 2.9561);
+  // +0.1% on a large market cap lands within 0.001% of the exact value.
+  const target = computeDynamicTarget(185_432_100_000, 0.1);
+  assert.ok(Math.abs(target / (185_432_100_000 * 1.001) - 1) < 0.00001);
 });
 
 test("rejects invalid inputs", () => {

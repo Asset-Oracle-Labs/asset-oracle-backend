@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { supplyFromMarketCap } from "./coinQuote.js";
 
 export type DataSourceResult<T = unknown> = {
   provider: string;
@@ -128,7 +129,15 @@ export function defiLlamaDexOverview() {
   return getJson("defillama", new URL("https://api.llama.fi/overview/dexs"));
 }
 
-export async function coingeckoHistoricalPrice(coinId: string, vsCurrency: string, observationTime: string) {
+/** Readings needed for a 24-hour average (CoinGecko gives hourly points for ranges over a day). */
+export const MIN_AVERAGE_POINTS = 18;
+
+export async function coingeckoHistoricalPrice(
+  coinId: string,
+  vsCurrency: string,
+  observationTime: string,
+  options: { averageWindowMs?: number } = {},
+) {
   if (!/^[a-z0-9-]{1,100}$/i.test(coinId) || !/^[a-z0-9-]{2,12}$/i.test(vsCurrency)) {
     throw new Error("Invalid CoinGecko coin ID or quote currency.");
   }
@@ -139,7 +148,8 @@ export async function coingeckoHistoricalPrice(coinId: string, vsCurrency: strin
   const base = plan === "pro" ? "https://pro-api.coingecko.com/api/v3/coins/" : "https://api.coingecko.com/api/v3/coins/";
   const url = new URL(`${encodeURIComponent(coinId)}/market_chart/range`, base);
   url.searchParams.set("vs_currency", vsCurrency.toLowerCase());
-  url.searchParams.set("from", String(Math.floor((observedAt - 60 * 60_000) / 1000)));
+  const windowMs = options.averageWindowMs ?? 0;
+  url.searchParams.set("from", String(Math.floor((observedAt - windowMs - 60 * 60_000) / 1000)));
   url.searchParams.set("to", String(Math.ceil((observedAt + 60_000) / 1000)));
   const result = await getJson<{ prices?: [number, number][]; market_caps?: [number, number][]; total_volumes?: [number, number][] }>("coingecko", url,
     { [plan === "pro" ? "x-cg-pro-api-key" : "x-cg-demo-api-key"]: requiredEnv("COINGECKO_API_KEY") });
@@ -158,6 +168,21 @@ export async function coingeckoHistoricalPrice(coinId: string, vsCurrency: strin
   const currency = vsCurrency.toLowerCase();
   const marketCap = latestBefore(result.data.market_caps);
   const totalVolume = latestBefore(result.data.total_volumes);
+  // Coins in circulation at the same data point as the price (market cap / price).
+  const capAtPoint = (result.data.market_caps ?? []).find((item) => Array.isArray(item) && item[0] === point[0])?.[1];
+  const supply = capAtPoint !== undefined ? supplyFromMarketCap(capAtPoint, point[1]) : null;
+  // The average of every price in the window: a pump for a few minutes barely moves it.
+  let averagePrice: number | undefined;
+  if (windowMs > 0) {
+    const inWindow = (result.data.prices ?? [])
+      .filter((item) => Array.isArray(item) && Number.isFinite(item[0]) && Number.isFinite(item[1]) && item[1] > 0 &&
+        item[0] <= observedAt && item[0] >= observedAt - windowMs)
+      .map((item) => item[1]);
+    if (inWindow.length < MIN_AVERAGE_POINTS) {
+      throw new Error(`CoinGecko returned ${inWindow.length} prices for the averaging window; at least ${MIN_AVERAGE_POINTS} are needed.`);
+    }
+    averagePrice = inWindow.reduce((sum, value) => sum + value, 0) / inWindow.length;
+  }
   return {
     ...result,
     data: {
@@ -165,6 +190,8 @@ export async function coingeckoHistoricalPrice(coinId: string, vsCurrency: strin
         current_price: { [currency]: point[1] },
         ...(marketCap !== undefined ? { market_cap: { [currency]: marketCap } } : {}),
         ...(totalVolume !== undefined ? { total_volume: { [currency]: totalVolume } } : {}),
+        ...(averagePrice !== undefined ? { average_price_24h: { [currency]: averagePrice } } : {}),
+        ...(supply !== null ? { circulating_supply: { [currency]: supply } } : {}),
       },
       historical_observation_time: new Date(point[0]).toISOString(),
       requested_observation_time: new Date(observedAt).toISOString(),

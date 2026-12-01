@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import test, { after, before } from "node:test";
-import { coinMetricKind, groupByQuoteCurrency, metricQuoteCurrency, quoteCurrencyOf } from "./coinQuote.js";
+import { coinMetricKind, groupByQuoteCurrency, metricQuoteCurrency, quoteCurrencyOf, supplyFromMarketCap } from "./coinQuote.js";
 import { isSupportedMetric } from "./marketEvidenceMetrics.js";
 
 let parseGenerationTemplates: typeof import("./marketProposalGenerator.js").parseGenerationTemplates;
@@ -60,4 +60,38 @@ test("quote currency and metric kind helpers", () => {
   assert.equal(coinMetricKind("market_data.current_price.usd"), "price");
   assert.equal(coinMetricKind("market_data.market_cap.usd"), "market_cap");
   assert.equal(coinMetricKind("market_data.total_volume.usd"), "total_volume");
+});
+
+test("24-hour average price and supply metrics are accepted and read as price and supply", () => {
+  assert.equal(isSupportedMetric("coingecko", "market_data.average_price_24h.usd"), true);
+  assert.equal(isSupportedMetric("coingecko", "market_data.circulating_supply.usd"), true);
+  assert.equal(coinMetricKind("market_data.average_price_24h.usd"), "price");
+  assert.equal(coinMetricKind("market_data.circulating_supply.usd"), "supply");
+  assert.equal(metricQuoteCurrency("market_data.average_price_24h.usd"), "usd");
+});
+
+test("supply is market cap / price to 6 significant figures, so tiny price noise does not look like a mint", () => {
+  assert.equal(supplyFromMarketCap(185_000_000_000, 1.0002), 184963000000);
+  assert.equal(supplyFromMarketCap(185_000_000_000.4, 1.0002), 184963000000);
+  assert.equal(supplyFromMarketCap(0, 1), null);
+  assert.equal(supplyFromMarketCap(100, 0), null);
+});
+
+test("every template in the live config is valid", () => {
+  const live = parseGenerationTemplates(readFileSync(new URL("../../config/market-generation-templates.json", import.meta.url), "utf8"));
+  assert.ok(live.length >= 100);
+  // Small tokens settle on the 24-hour average; their volume and market-cap markets are gone.
+  assert.ok(live.some((template) => template.id === "wkc-avg-price-above-5"));
+  assert.ok(!live.some((template) => template.id === "wkc-volume" || template.id === "wkc-market-cap"));
+  // "Unchanged" markets start from the exact value and are refunded when nothing moved.
+  const unchanged = live.filter((template) => template.refundIfUnchanged);
+  assert.ok(unchanged.length > 0);
+  assert.ok(unchanged.every((template) => template.targetOffsetPercent === 0 && template.targetRounding === undefined));
+  // No fixed Ondo line any more.
+  assert.ok(!live.some((template) => template.id === "ondo-finance-protocol-tvl-above-3b"));
+});
+
+test("refundIfUnchanged is refused with a non-zero offset", () => {
+  const [first] = JSON.parse(example) as Array<Record<string, unknown>>;
+  assert.throws(() => parseGenerationTemplates(JSON.stringify([{ ...first, refundIfUnchanged: true, targetOffsetPercent: 0.1 }])), /refundIfUnchanged/);
 });
