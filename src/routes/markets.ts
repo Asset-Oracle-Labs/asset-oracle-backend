@@ -122,8 +122,8 @@ marketsRouter.post("/proposals/session", async (req, res, next) => {
   } catch (error) { return next(error); }
 });
 
-// Regional creators: free Regional proposals, checked and approved by the bot (see regionalCreatorReview.ts), then
-// published by the lifecycle bot as ordinary markets that validators vote on. No fee, no owner approval.
+// Regional creators: free Regional proposals. The bot pre-checks them (see regionalCreatorReview.ts) and the owner
+// wallet approves them; the lifecycle bot then publishes them as ordinary markets that validators vote on.
 marketsRouter.post("/proposals/regional/session", async (req, res, next) => {
   try {
     const parsed = z.object({
@@ -145,7 +145,7 @@ marketsRouter.post("/proposals/regional/session", async (req, res, next) => {
     }
     const stored = await createMarketProposal(proposal, address, undefined, "BOT");
     return res.status(201).json({
-      message: "Regional proposal submitted. The bot checks it within a few minutes; once approved it is published and validators settle it.",
+      message: "Regional proposal submitted. The bot checks it within a few minutes, then it waits for the owner's approval. Once approved it is published and validators settle it.",
       proposal: stored,
     });
   } catch (error) { return next(error); }
@@ -288,6 +288,11 @@ marketsRouter.post("/admin/proposals/:id/decision/session", async (req, res, nex
     const { address, status, transactionHash } = parsed.data;
     if (!await verifyWalletSession(sessionToken(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
     if (!isAdminWallet(address) && !isMarketCreatorWallet(address)) return res.status(403).json({ error: "Only configured admin or market creator wallets can decide proposals." });
+    // Regional creator proposals: the bot only pre-checks them; the final decision belongs to the owner wallet.
+    if (!isAdminWallet(address)) {
+      const target = await getMarketProposal(idResult.data);
+      if (target?.reviewPath === "BOT") return res.status(403).json({ error: "Only the owner wallet can approve or reject Regional creator proposals." });
+    }
 
     const paidEscrow = await getPaidProposalEscrowContext(idResult.data);
     if (paidEscrow) {

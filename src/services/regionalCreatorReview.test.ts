@@ -19,13 +19,13 @@ function proposal(overrides: Partial<ReviewableProposal> = {}): ReviewablePropos
 }
 
 function deps(list: ReviewableProposal[], overrides: Partial<RegionalReviewDeps> = {}) {
-  const calls = { approved: [] as string[], rejected: [] as Array<[string, string]>, notified: [] as string[] };
+  const calls = { passed: [] as string[], rejected: [] as Array<[string, string]>, notified: [] as string[] };
   const d: RegionalReviewDeps = {
     listPending: async () => list,
     validate: () => null,
     isCreator: (wallet) => wallet === CREATOR,
     isDuplicate: async () => false,
-    approve: async (id) => { calls.approved.push(id); return { id }; },
+    pass: async (id) => { calls.passed.push(id); return { id }; },
     reject: async (id, note) => { calls.rejected.push([id, note]); return { id }; },
     notifyOwner: async (key) => { calls.notified.push(key); },
     now: NOW,
@@ -35,18 +35,20 @@ function deps(list: ReviewableProposal[], overrides: Partial<RegionalReviewDeps>
   return { d, calls };
 }
 
-test("approves a valid Regional proposal from a current creator", async () => {
+test("a valid proposal passes the check and goes to the owner (the bot never approves)", async () => {
   const { d, calls } = deps([proposal()]);
-  assert.deepEqual(await runRegionalCreatorReview(d), { approved: 1, rejected: 0, skipped: 0 });
-  assert.deepEqual(calls.approved, ["p1"]);
-  assert.deepEqual(calls.notified, ["regional-approve:p1"]);
+  assert.deepEqual(await runRegionalCreatorReview(d), { passed: 1, rejected: 0, skipped: 0 });
+  assert.deepEqual(calls.passed, ["p1"]);
+  assert.equal(calls.rejected.length, 0);
+  assert.deepEqual(calls.notified, ["regional-check:p1"]);
+  assert.equal("approve" in d, false);
 });
 
 test("rejects a proposal outside the Regional category", async () => {
   const { d, calls } = deps([proposal({ category: "Sports" })]);
   assert.equal((await runRegionalCreatorReview(d)).rejected, 1);
   assert.match(calls.rejected[0][1], /only propose Regional markets/);
-  assert.equal(calls.approved.length, 0);
+  assert.equal(calls.passed.length, 0);
 });
 
 test("rejects when the wallet was removed from the creator list", async () => {
@@ -75,10 +77,10 @@ test("rejects a duplicate question", async () => {
 
 test("skips without alerting when the owner decided first", async () => {
   const { d, calls } = deps([proposal(), proposal({ id: "p2", category: "Sports" })], {
-    approve: async () => undefined,
+    pass: async () => undefined,
     reject: async () => undefined,
   });
-  assert.deepEqual(await runRegionalCreatorReview(d), { approved: 0, rejected: 0, skipped: 2 });
+  assert.deepEqual(await runRegionalCreatorReview(d), { passed: 0, rejected: 0, skipped: 2 });
   assert.equal(calls.notified.length, 0);
 });
 

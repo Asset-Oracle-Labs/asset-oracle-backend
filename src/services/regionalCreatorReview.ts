@@ -1,18 +1,18 @@
 /**
- * Bot review of Regional creator proposals.
+ * Bot pre-check of Regional creator proposals.
  *
- * A Regional creator (REGIONAL_CREATOR_WALLET_ADDRESSES) proposes Regional markets for free. Nobody approves them by
- * hand: on every lifecycle run the bot checks each waiting proposal and approves it or rejects it with a reason. An
- * approved proposal is published by the same run as an ordinary market (createMarket), so it resolves by validator
- * votes like any other manual market.
+ * A Regional creator (REGIONAL_CREATOR_WALLET_ADDRESSES) proposes Regional markets for free. On every lifecycle run
+ * the bot pre-checks each new proposal: one that fails is rejected with the reason; one that passes waits for the
+ * owner wallet, which alone approves it. The bot never approves. Once the owner approves, the lifecycle bot publishes
+ * it as an ordinary market (createMarket), so it resolves by validator votes like any other manual market.
  *
- * The checks repeat what a careful reviewer would look at:
+ * The checks:
  *  - it is still a Regional market and still passes the current market rules (provider, metric, query, dates);
  *  - its wallet is still a Regional creator (removing an address stops its waiting proposals);
  *  - it closes far enough ahead for the bot to publish it and for people to stake (REGIONAL_CREATOR_MIN_LEAD_MINUTES);
  *  - it does not repeat a question that is already waiting or live.
  *
- * REGIONAL_CREATOR_AUTO_APPROVE_ENABLED=false pauses the bot: proposals then wait for the owner.
+ * REGIONAL_CREATOR_AUTO_APPROVE_ENABLED=false skips the pre-check: proposals then go to the owner unchecked.
  *
  * No database or network imports here: the worker passes the real functions in, so the flow can be tested.
  */
@@ -36,14 +36,15 @@ export type RegionalReviewDeps = {
   validate: (proposal: ReviewableProposal) => string | null;
   isCreator: (wallet: string) => boolean;
   isDuplicate: (proposal: ReviewableProposal) => Promise<boolean>;
-  approve: (id: string) => Promise<unknown | undefined>;
+  /** The pre-check passed: record it; the proposal now waits for the owner. */
+  pass: (id: string) => Promise<unknown | undefined>;
   reject: (id: string, note: string) => Promise<unknown | undefined>;
   notifyOwner: (key: string, text: string) => Promise<void>;
   now?: number;
   minLeadMinutes?: number;
 };
 
-export type RegionalReviewReport = { approved: number; rejected: number; skipped: number };
+export type RegionalReviewReport = { passed: number; rejected: number; skipped: number };
 
 /** On unless REGIONAL_CREATOR_AUTO_APPROVE_ENABLED is "false". */
 export function regionalAutoApprovalEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -76,7 +77,7 @@ export function checkRegionalBasics(
   if (!Number.isFinite(closesAt)) return { ok: false, reason: "The closing time is not a valid date." };
   if (closesAt < now + leadMinutes * 60_000) {
     const hours = leadMinutes % 60 === 0 ? `${leadMinutes / 60} hour${leadMinutes === 60 ? "" : "s"}` : `${leadMinutes} minutes`;
-    return { ok: false, reason: `The market must close at least ${hours} after it is checked, so it can be published and people can stake.` };
+    return { ok: false, reason: `The market must close at least ${hours} after it is checked, so the owner can approve it and people can stake.` };
   }
   return { ok: true };
 }
@@ -84,25 +85,25 @@ export function checkRegionalBasics(
 const clean = (text: string) => text.replace(/[<>&]/g, "").slice(0, 200);
 
 export async function runRegionalCreatorReview(deps: RegionalReviewDeps): Promise<RegionalReviewReport> {
-  const report: RegionalReviewReport = { approved: 0, rejected: 0, skipped: 0 };
+  const report: RegionalReviewReport = { passed: 0, rejected: 0, skipped: 0 };
   const now = deps.now ?? Date.now();
   const lead = deps.minLeadMinutes ?? DEFAULT_MIN_LEAD_MINUTES;
 
   for (const proposal of await deps.listPending()) {
     const reason = await rejectionReason(proposal, deps, now, lead);
     if (reason) {
-      const rejected = await deps.reject(proposal.id, `Not approved by the bot: ${reason}`);
+      const rejected = await deps.reject(proposal.id, `Rejected by the bot's check: ${reason}`);
       if (!rejected) { report.skipped++; continue; } // decided by the owner in the meantime
       report.rejected++;
       await deps.notifyOwner(`regional-reject:${proposal.id}`,
         `🌍 Regional proposal rejected by the bot: ${clean(proposal.question)}\nReason: ${clean(reason)}`);
       continue;
     }
-    const approved = await deps.approve(proposal.id);
-    if (approved) {
-      report.approved++;
-      await deps.notifyOwner(`regional-approve:${proposal.id}`,
-        `🌍 Regional proposal approved by the bot and queued for publishing: ${clean(proposal.question)}`);
+    const passed = await deps.pass(proposal.id);
+    if (passed) {
+      report.passed++;
+      await deps.notifyOwner(`regional-check:${proposal.id}`,
+        `🌍 Regional proposal passed the bot's check and needs the owner's approval: ${clean(proposal.question)}\nApprove or reject it in the Admin dashboard.`);
     } else {
       report.skipped++;
     }
