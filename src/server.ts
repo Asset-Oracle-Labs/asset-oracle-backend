@@ -9,6 +9,8 @@ import { createSharedRateLimiter } from "./middleware/sharedRateLimit.js";
 import { createPublicMarketsCache } from "./middleware/publicMarketsCache.js";
 import { ownerOnlyActionGuard } from "./middleware/ownerOnlyActions.js";
 import marketsRouter from "./routes/markets.js";
+import releaseCalendarRouter from "./routes/releaseCalendar.js";
+import { initializeReleaseCalendarStore } from "./services/releaseCalendarStore.js";
 import paidSubmissionsRouter from "./routes/paidSubmissions.js";
 import proposalReviewRouter from "./routes/proposalReview.js";
 import validatorEvidenceRouter from "./routes/validatorEvidence.js";
@@ -133,6 +135,7 @@ app.use("/api/markets/public", createRateLimiter({ windowMs: 60_000, max: 60 }))
 app.use("/api/markets/public", createPublicMarketsCache({ ttlMs: 15_000 }));
 app.use("/api/stats/wallet", createRateLimiter({ windowMs: 60_000, max: 6 }));
 app.use("/api/faucet/claim", createRateLimiter({ windowMs: 60_000, max: 5, message: "Too many faucet requests. Wait a minute and try again." }));
+app.use("/api/release-calendar", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many requests. Wait a minute and try again." }));
 app.use("/api/telegram", createRateLimiter({ windowMs: 60_000, max: 20, message: "Too many requests. Wait a minute and try again." }));
 // The home page statistics make several chain reads; every visitor can share one answer for 30 seconds.
 app.use("/api/stats/dashboard", createPublicMarketsCache({ ttlMs: 30_000 }));
@@ -151,6 +154,7 @@ app.use("/api/stats", statsRouter);
 app.use("/api/data-sources", dataSourcesRouter);
 app.use("/api/faucet", faucetRouter);
 app.use("/api/telegram", telegramRouter);
+app.use("/api/release-calendar", releaseCalendarRouter);
 // The developer API (keys and /v1 data) also runs here, so the website needs no second server.
 app.use("/api/developer", developerRouter);
 
@@ -182,6 +186,7 @@ async function startServer(): Promise<void> {
     // A batch transaction can finalise many markets: the hash is unique per market.
     await database.query("CREATE UNIQUE INDEX IF NOT EXISTS market_lifecycle_transactions_hash_market_idx ON market_lifecycle_transactions (transaction_hash, market_id)");
     await initializeMarketGenerationStore();
+    await initializeReleaseCalendarStore();
     await initializeWalletAuth();
     await initializeReferralStore();
     await initializePointsStore();

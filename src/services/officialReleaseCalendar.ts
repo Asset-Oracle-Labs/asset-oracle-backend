@@ -17,7 +17,7 @@ import { z } from "zod";
  */
 export const RELEASE_CALENDAR_FILE = "config/release-calendar.json";
 
-const releaseEntrySchema = z.object({
+export const releaseEntrySchema = z.object({
   event: z.string().trim().min(3).max(80),
   at: z.string().datetime({ offset: false, message: "at must be a UTC time such as 2027-01-27T19:00:00Z" }),
   period: z.string().trim().min(3).max(60),
@@ -43,6 +43,42 @@ export function parseReleaseCalendar(raw: string): OfficialRelease[] {
     seen.add(key);
     return { ...entry, at: Date.parse(entry.at) };
   }).sort((a, b) => a.at - b.at);
+}
+
+/**
+ * Events, the official sites their dates must come from, and who may submit them on the site. Regional creators submit
+ * the Regional events; the owner can submit any. A submitted date waits for the owner's approval.
+ */
+export const RELEASE_EVENTS: Readonly<Record<string, { hosts: readonly string[]; regional: boolean; observationIsReleaseDay: boolean }>> = {
+  "FOMC rate decision": { hosts: ["federalreserve.gov"], regional: false, observationIsReleaseDay: false },
+  "US GDP advance estimate": { hosts: ["bea.gov"], regional: false, observationIsReleaseDay: false },
+  "CBN MPC decision": { hosts: ["cbn.gov.ng"], regional: true, observationIsReleaseDay: true },
+  "NBS CPI release": { hosts: ["nigerianstat.gov.ng"], regional: true, observationIsReleaseDay: true },
+  "GSS CPI release": { hosts: ["statsghana.gov.gh"], regional: true, observationIsReleaseDay: true },
+  "KNBS CPI release": { hosts: ["knbs.or.ke"], regional: true, observationIsReleaseDay: true },
+  "Stats SA CPI release": { hosts: ["statssa.gov.za"], regional: true, observationIsReleaseDay: true },
+};
+
+/** True when the source link is on the event's official site (the site itself or a subdomain). */
+export function isOfficialSource(event: string, source: string): boolean {
+  const rule = RELEASE_EVENTS[event];
+  if (!rule) return false;
+  let host: string;
+  try { host = new URL(source).hostname.toLowerCase(); } catch { return false; }
+  return rule.hosts.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
+}
+
+/** Merge entries from several places (the file and approved submissions); the first copy of an event and time wins. */
+export function mergeReleaseCalendars(...lists: OfficialRelease[][]): OfficialRelease[] {
+  const seen = new Set<string>();
+  const merged: OfficialRelease[] = [];
+  for (const entry of lists.flat()) {
+    const key = `${entry.event}|${entry.at}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(entry);
+  }
+  return merged.sort((a, b) => a.at - b.at);
 }
 
 /** The calendar from the repository; an empty list when the file is missing. Throws on an invalid file. */
