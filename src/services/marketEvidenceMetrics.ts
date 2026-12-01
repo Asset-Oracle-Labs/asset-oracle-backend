@@ -3,6 +3,7 @@ import { RWAPIPE_METRICS } from "./rwaPipe.js";
 import { ASSET_CHAIN_POOL_METRICS } from "./assetChainPool.js";
 import { FOOTBALL_MATCH_METRICS, footballDataMetricValue } from "./footballDataMatches.js";
 import { NBA_GAME_METRICS, nbaMetricValue } from "./nbaGames.js";
+import { NFL_GAME_METRICS, nflMetricValue } from "./nflGames.js";
 
 const FORBIDDEN_PATH_PARTS = new Set(["__proto__", "prototype", "constructor"]);
 
@@ -52,6 +53,8 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
     "football-data": [...FOOTBALL_MATCH_METRICS],
     // API-Sports NBA: the result of one finished game, from its final score (overtime included).
     "api-nba": [...NBA_GAME_METRICS],
+    // API-Sports American Football (NFL): the result of one finished game, overtime included.
+    "api-american-football": [...NFL_GAME_METRICS],
     // CoinMarketCap RWA: one tokenized asset's latest quote, prepared by the CoinMarketCap RWA provider.
     "coinmarketcap-rwa": [...CMC_RWA_METRICS, ...CMC_COIN_METRICS],
     // RWA Pipe: one treasury fund across its chains (24-hour value change, total value, yield).
@@ -94,6 +97,7 @@ export function extractMetricValue(provider: string, data: unknown, metric: stri
   }
   if (provider === "football-data") return footballDataMetricValue(data, metric);
   if (provider === "api-nba") return nbaMetricValue(data, metric);
+  if (provider === "api-american-football") return nflMetricValue(data, metric);
   if (provider === "api-football" && metric === "response.length") {
     const response = objectValue(data, "response");
     return Array.isArray(response) ? response.length : null;

@@ -10,10 +10,20 @@ export const REQUIRED_CHALLENGE_PERIOD_SECONDS = 10800;
  * after close left validators 30 to 45 minutes to vote.
  */
 export const SPORTS_CHALLENGE_PERIOD_SECONDS = 14400;
-const SPORTS_SOURCES = new Set(["football-data", "api-nba", "api-football"]);
+/**
+ * NFL markets get 6 hours: a game lasts about 3 hours 15 minutes (longer with overtime), so 4 hours after close would
+ * leave validators almost no time. Most NFL games end at night in Lagos, where the night rule moves the deadline anyway.
+ */
+export const LONG_SPORTS_CHALLENGE_PERIOD_SECONDS = 21600;
+const SPORTS_SOURCES = new Set(["football-data", "api-nba", "api-football", "api-american-football"]);
+const LONG_SPORTS_SOURCES = new Set(["api-american-football"]);
 
 export function isSportsSource(sourceId: string | null | undefined): boolean {
   return SPORTS_SOURCES.has(String(sourceId ?? "").trim().toLowerCase());
+}
+
+export function isLongSportsSource(sourceId: string | null | undefined): boolean {
+  return LONG_SPORTS_SOURCES.has(String(sourceId ?? "").trim().toLowerCase());
 }
 
 /**
@@ -41,7 +51,9 @@ export function isNightDeadline(deadlineSeconds: number): boolean {
  * (3 hours; sports 4 hours). With one: extended by the night rule so the deadline is 11:00 Lagos time.
  */
 export function challengePeriodSecondsFor(sourceId: string | null | undefined, closeTimeSeconds?: number | bigint): number {
-  const base = isSportsSource(sourceId) ? SPORTS_CHALLENGE_PERIOD_SECONDS : REQUIRED_CHALLENGE_PERIOD_SECONDS;
+  const base = isLongSportsSource(sourceId)
+    ? LONG_SPORTS_CHALLENGE_PERIOD_SECONDS
+    : isSportsSource(sourceId) ? SPORTS_CHALLENGE_PERIOD_SECONDS : REQUIRED_CHALLENGE_PERIOD_SECONDS;
   if (closeTimeSeconds === undefined) return base;
   const close = Number(closeTimeSeconds);
   if (!Number.isFinite(close)) return base;
@@ -52,13 +64,16 @@ export function challengePeriodSecondsFor(sourceId: string | null | undefined, c
   return morning - close;
 }
 
-/** Longest period the night rule can give: a 4-hour market closing just after 18:00 waits until 11:00. */
-export const LONGEST_CHALLENGE_PERIOD_SECONDS = 18 * 3600;
+/**
+ * Longest period the night rule can give: a 6-hour NFL market closing just after 16:00 Lagos would end after 22:00, so
+ * it waits until 11:00 the next morning (just under 19 hours).
+ */
+export const LONGEST_CHALLENGE_PERIOD_SECONDS = 19 * 3600;
 
 /** True for a period new markets may have: a normal one, the old 1-hour trial one, or a night-rule one. */
 export function isAcceptedChallengePeriod(periodSeconds: number, closeTimeSeconds: number | bigint | null): boolean {
   if (periodSeconds === REQUIRED_CHALLENGE_PERIOD_SECONDS || periodSeconds === SPORTS_CHALLENGE_PERIOD_SECONDS ||
-      periodSeconds === LEGACY_CHALLENGE_PERIOD_SECONDS) return true;
+      periodSeconds === LONG_SPORTS_CHALLENGE_PERIOD_SECONDS || periodSeconds === LEGACY_CHALLENGE_PERIOD_SECONDS) return true;
   if (closeTimeSeconds === null || periodSeconds < REQUIRED_CHALLENGE_PERIOD_SECONDS || periodSeconds > LONGEST_CHALLENGE_PERIOD_SECONDS) return false;
   return lagosSecondOfDay(Number(closeTimeSeconds) + periodSeconds) === MORNING_DEADLINE_SECONDS;
 }
@@ -86,7 +101,7 @@ export type PublicationEvidence = {
 
 export function verifyPublicationEvidence(evidence: PublicationEvidence): string | null {
   if (!isAcceptedChallengePeriod(evidence.marketChallengePeriod, evidence.eventCloseTime ?? evidence.expectedCloseTime)) {
-    return `On-chain market challenge period must be ${REQUIRED_CHALLENGE_PERIOD_SECONDS} seconds (sports ${SPORTS_CHALLENGE_PERIOD_SECONDS}), or end at 11:00 Lagos time under the night rule.`;
+    return `On-chain market challenge period must be ${REQUIRED_CHALLENGE_PERIOD_SECONDS} seconds (sports ${SPORTS_CHALLENGE_PERIOD_SECONDS}, NFL ${LONG_SPORTS_CHALLENGE_PERIOD_SECONDS}), or end at 11:00 Lagos time under the night rule.`;
   }
   if (evidence.expectedChainId !== NETWORK.chainId || evidence.actualChainId !== NETWORK.chainId ||
       evidence.actualChainId !== evidence.expectedChainId) {

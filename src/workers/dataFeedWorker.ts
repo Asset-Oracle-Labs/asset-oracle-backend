@@ -8,7 +8,8 @@ import { blsLatestEvidence, type BlsMeasure } from "../services/blsData.js";
 import { footballDataMatchesBetween } from "../services/footballDataProvider.js";
 import { FOOTBALL_DATA_COMPETITION_CODES } from "../services/footballDataMatches.js";
 import { nbaGamesOnDate } from "../services/nbaProvider.js";
-import { footballResult, nbaResult, resultDates, type SportResult } from "../services/dataSportsResults.js";
+import { nflGamesOnDate } from "../services/nflProvider.js";
+import { footballResult, nbaResult, nflResult, resultDates, type SportResult } from "../services/dataSportsResults.js";
 import { fetchRuleEvidence, type RuleEvidence } from "../services/marketEvidenceCollector.js";
 import { extractMetricValue } from "../services/marketEvidenceMetrics.js";
 import { safeReason } from "../services/evidenceAttempts.js";
@@ -61,7 +62,7 @@ async function readFeed(feed: DataFeed, observationTime: string, cache: Map<stri
 
 /**
  * Final results of yesterday's and today's games (UTC). Football: one request for every covered competition.
- * NBA: one request per date. Each sport has its own refresh time (dataFeeds.ts), tracked like a feed.
+ * NBA and NFL: one request per date. Each sport has its own refresh time (dataFeeds.ts), tracked like a feed.
  */
 async function collectSportsResults(states: Awaited<ReturnType<typeof loadFeedStates>>, now: number) {
   const [yesterday, today] = resultDates(now);
@@ -80,6 +81,17 @@ async function collectSportsResults(states: Awaited<ReturnType<typeof loadFeedSt
         for (const date of [yesterday, today]) {
           const answer = await nbaGamesOnDate(date);
           results.push(...(answer.data.response ?? []).flatMap((raw) => nbaResult(raw, answer) ?? []));
+        }
+        return results;
+      },
+    },
+    {
+      key: "sports:nfl", sourceId: "api-american-football",
+      read: async () => {
+        const results: SportResult[] = [];
+        for (const date of [yesterday, today]) {
+          const answer = await nflGamesOnDate(date);
+          results.push(...(answer.data.response ?? []).flatMap((raw) => nflResult(raw, answer) ?? []));
         }
         return results;
       },

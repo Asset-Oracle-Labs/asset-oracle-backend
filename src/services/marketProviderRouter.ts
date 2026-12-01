@@ -3,9 +3,9 @@ export type MarketDataCategory = "Digital Assets" | "Sports" | "Economics" | "RW
 export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly string[]> = {
   // CoinGecko prices; Asset Chain tokens (the Regional Tokens tab) read on-chain facts.
   "Digital Assets": ["coingecko", "assetchain"],
-  // Football match markets read football-data.org; NBA game markets read API-Sports (api-nba).
-  // API-Football and Sportmonks stay disabled for now.
-  Sports: ["football-data", "api-nba"],
+  // Football match markets read football-data.org; NBA game markets read API-Sports (api-nba); NFL game markets
+  // read API-Sports American Football (api-american-football). API-Football and Sportmonks stay disabled for now.
+  Sports: ["football-data", "api-nba", "api-american-football"],
   // World Bank stays allowed so any market already open on it can still resolve; new templates do not use it.
   // BLS: official US releases (CPI, jobs, PPI), settled on the published figure.
   Economics: ["world-bank", "fred", "exchangerate", "bls"],
