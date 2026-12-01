@@ -25,7 +25,8 @@ import { nbaSeasonFor, parseNbaGame, parseTeamPointsPerGame, selectFeaturedGames
 import { nflSeasonGames, nflStandings } from "./nflProvider.js";
 import { nflPointsLine, nflSeasonFor, parseNflGame, parseNflStandings, selectFeaturedNflGames, type NflGame, type NflTeamForm } from "./nflGames.js";
 import { TENNIS_PAGE_LIMIT, tennisUpcomingMatches } from "./tennisProvider.js";
-import { loadReleaseCalendar, nextRelease, type OfficialRelease } from "./officialReleaseCalendar.js";
+import { loadReleaseCalendar, mergeReleaseCalendars, nextRelease, type OfficialRelease } from "./officialReleaseCalendar.js";
+import { listApprovedReleaseEntries } from "./releaseCalendarStore.js";
 import { FRED_CHALLENGE_PERIOD_SECONDS } from "./publicationVerification.js";
 import { parseTennisMatch, selectFeaturedTennisMatches, tennisGamesLine, type TennisMatch } from "./tennisMatches.js";
 import { findActiveMatches } from "./footballCandidateStore.js";
@@ -1257,6 +1258,13 @@ export async function generateNextMarketCandidate(): Promise<{
       try { calendar = loadReleaseCalendar(); } catch (error) {
         console.error("Could not load the official release calendar; official-release templates are skipped this run:", error instanceof Error ? error.message : "Unknown error");
         fixturesUnavailable += officialTemplates.length;
+      }
+      // Dates submitted on the site and approved by the owner join the file's entries. If they cannot be read (for
+      // example before the server has created the table), the file alone is used.
+      try {
+        calendar = mergeReleaseCalendars(calendar, await listApprovedReleaseEntries(client));
+      } catch (error) {
+        console.error("Could not read approved release dates; using the calendar file only:", error instanceof Error ? error.message : "Unknown error");
       }
       const due: Array<{ template: GenerationTemplate; next: OfficialRelease }> = [];
       for (const template of calendar.length > 0 ? officialTemplates : []) {

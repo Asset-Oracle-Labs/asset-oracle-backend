@@ -1,0 +1,117 @@
+import { Router, type Request } from "express";
+import { isAddress } from "viem";
+import { z } from "zod";
+import { isAdminWallet, isRegionalCreatorWallet } from "../services/adminAuth.js";
+import { bearerToken, verifyWalletSession } from "../services/walletAuth.js";
+import { RELEASE_EVENTS } from "../services/officialReleaseCalendar.js";
+import { checkReleaseSubmission } from "../services/releaseSubmissionRules.js";
+import {
+  countPendingReleaseSubmissions,
+  createReleaseSubmission,
+  decideReleaseSubmission,
+  listReleaseSubmissionsBy,
+  listReleaseSubmissionsForReview,
+} from "../services/releaseCalendarStore.js";
+import { notifyOnce } from "../services/telegramNotifier.js";
+
+/**
+ * Release dates for the official calendar, submitted on the site. Regional creators submit Regional events (CBN, NBS,
+ * GSS, KNBS, Stats SA); the owner wallet approves or rejects every submission. Approved dates join the calendar the
+ * market generator reads.
+ */
+const router = Router();
+const addressSchema = z.string().refine(isAddress, "Invalid wallet address");
+const MAX_PENDING_PER_WALLET = 20;
+
+const token = (req: Request) => bearerToken(req.header("authorization"));
+const clean = (text: string) => text.replace(/[<>&]/g, "").slice(0, 200);
+
+/** The events a wallet may submit, for the form. */
+router.post("/events/session", async (req, res, next) => {
+  try {
+    const parsed = z.object({ address: addressSchema }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "A valid wallet address is required." });
+    const { address } = parsed.data;
+    if (!await verifyWalletSession(token(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    const owner = isAdminWallet(address);
+    if (!owner && !isRegionalCreatorWallet(address)) return res.status(403).json({ error: "Only Regional creators and the owner can submit release dates." });
+    const events = Object.entries(RELEASE_EVENTS)
+      .filter(([, rule]) => owner || rule.regional)
+      .map(([event, rule]) => ({ event, officialSites: rule.hosts, needsObservationDate: !rule.observationIsReleaseDay }));
+    return res.status(200).json({ events });
+  } catch (error) { return next(error); }
+});
+
+router.post("/submissions/session", async (req, res, next) => {
+  try {
+    const parsed = z.object({
+      address: addressSchema,
+      entry: z.object({
+        event: z.string().max(80),
+        at: z.string().max(40),
+        period: z.string().max(60),
+        observationDate: z.string().max(10).optional(),
+        source: z.string().max(500),
+        note: z.string().max(300).optional(),
+      }),
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "A valid wallet address and release date are required." });
+    const { address, entry } = parsed.data;
+    if (!await verifyWalletSession(token(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    const owner = isAdminWallet(address);
+    if (!owner && !isRegionalCreatorWallet(address)) return res.status(403).json({ error: "Only Regional creators and the owner can submit release dates." });
+    const checked = checkReleaseSubmission(entry, { isOwner: owner });
+    if (!checked.ok) return res.status(400).json({ error: checked.error });
+    if (!owner && await countPendingReleaseSubmissions(address) >= MAX_PENDING_PER_WALLET) {
+      return res.status(429).json({ error: `You already have ${MAX_PENDING_PER_WALLET} dates waiting for approval.` });
+    }
+    const stored = await createReleaseSubmission({ ...checked.entry, submittedBy: address });
+    if (stored === "DUPLICATE") return res.status(409).json({ error: "This event already has a date at that time (waiting or approved)." });
+    await notifyOnce(`release-date:${stored.id}`,
+      `🗓️ Release date submitted for approval: ${clean(stored.event)}, ${clean(stored.period)} on ${stored.at}.\nSource: ${clean(stored.source)}\nApprove or reject it in the Admin dashboard (Release dates).`)
+      .catch(() => undefined);
+    return res.status(201).json({ message: "Date submitted. It goes into the calendar once the owner approves it.", submission: stored });
+  } catch (error) { return next(error); }
+});
+
+router.post("/submissions/mine/session", async (req, res, next) => {
+  try {
+    const parsed = z.object({ address: addressSchema }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "A valid wallet address is required." });
+    const { address } = parsed.data;
+    if (!await verifyWalletSession(token(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    return res.status(200).json({ submissions: await listReleaseSubmissionsBy(address) });
+  } catch (error) { return next(error); }
+});
+
+router.post("/submissions/review/session", async (req, res, next) => {
+  try {
+    const parsed = z.object({ address: addressSchema }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "A valid wallet address is required." });
+    const { address } = parsed.data;
+    if (!await verifyWalletSession(token(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    if (!isAdminWallet(address)) return res.status(403).json({ error: "Only the owner wallet can review release dates." });
+    return res.status(200).json({ submissions: await listReleaseSubmissionsForReview() });
+  } catch (error) { return next(error); }
+});
+
+router.post("/submissions/:id/decision/session", async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    const parsed = z.object({
+      address: addressSchema,
+      status: z.enum(["APPROVED", "REJECTED"]),
+      note: z.string().trim().max(300).optional(),
+    }).safeParse(req.body);
+    if (!id.success || !parsed.success) return res.status(400).json({ error: "A valid submission, wallet and decision are required." });
+    const { address, status, note } = parsed.data;
+    if (!await verifyWalletSession(token(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    if (!isAdminWallet(address)) return res.status(403).json({ error: "Only the owner wallet can approve or reject release dates." });
+    if (status === "REJECTED" && !note) return res.status(400).json({ error: "Add a short reason when rejecting, so the submitter can fix it." });
+    const decided = await decideReleaseSubmission(id.data, status, note ?? null);
+    if (!decided) return res.status(409).json({ error: "This date was already decided, or its release time has passed." });
+    return res.status(200).json({ message: `Release date ${status.toLowerCase()}.`, submission: decided });
+  } catch (error) { return next(error); }
+});
+
+export default router;
