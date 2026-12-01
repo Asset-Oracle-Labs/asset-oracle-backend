@@ -40,11 +40,30 @@ jobs:
             }
           }
           if (!selected) throw new Error('Could not locate compiler input containing both V5 contracts.');
+          // One file per contract, holding only that contract and the files it imports, so explorers and scanners
+          // (SolidityScan) see that contract alone and not every contract compiled with the same settings.
+          const closure = (entry) => {
+            const keep = new Set();
+            const visit = (name) => {
+              if (keep.has(name) || !selected.sources[name]) return;
+              keep.add(name);
+              for (const match of selected.sources[name].content.matchAll(/import\s+(?:[^'"]*from\s+)?["']([^"']+)["']/g)) {
+                let target = match[1];
+                if (target.startsWith('.')) target = path.posix.normalize(path.posix.join(path.posix.dirname(name), target));
+                visit(target);
+              }
+            };
+            visit(entry);
+            return keep;
+          };
           fs.mkdirSync('verification-json', { recursive: true });
           for (const name of ['AssetOracleVerify', 'AssetOracleMarketManagerV5']) {
-            fs.writeFileSync(path.join('verification-json', name + '-standard-input.json'), JSON.stringify(selected, null, 2));
+            const entry = Object.keys(selected.sources).find((source) => source.endsWith(`/${name}.sol`));
+            const keep = closure(entry);
+            const input = { ...selected, sources: Object.fromEntries(Object.entries(selected.sources).filter(([source]) => keep.has(source))) };
+            fs.writeFileSync(path.join('verification-json', name + '-standard-input.json'), JSON.stringify(input, null, 2));
+            console.log(`${name}: ${keep.size} source files (${[...keep].join(', ')})`);
           }
-          console.log('Exported Standard JSON compiler input for both V5 contracts.');
           NODE
       - name: Upload verification files
         uses: actions/upload-artifact@v4
