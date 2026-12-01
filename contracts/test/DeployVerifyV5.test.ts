@@ -53,6 +53,7 @@ describe("deploy-verify-v5 (deploy and hand-over steps)", function () {
     await manager.connect(bot).finalizeMarket(1);
     const before = await usdt.balanceOf(alice.address);
     await manager.connect(alice).claim(1);
-    expect((await usdt.balanceOf(alice.address)) - before).to.equal(18_000_000n);
+    // 10 v 10 USDT, YES won: the 10% fee is charged on the 10 USDT profit, so the winner gets 10 + 9.
+    expect((await usdt.balanceOf(alice.address)) - before).to.equal(19_000_000n);
   });
 });
