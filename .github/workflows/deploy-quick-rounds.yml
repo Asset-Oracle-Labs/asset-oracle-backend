@@ -1,0 +1,60 @@
+name: Deploy Asset Oracle Quick Rounds
+
+# Manual only. Deploys Quick Rounds (5-minute BTC up/down) on the Enugu testnet, owned by the testnet owner wallet
+# from the start. The operator is a dedicated bot wallet that only records prices.
+on:
+  workflow_dispatch:
+    inputs:
+      operator:
+        description: "Quick Rounds operator (bot) wallet's public address. A new wallet used only for this."
+        required: true
+        type: string
+      confirm:
+        description: "Type deploy-quick-rounds"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-quick-rounds
+  cancel-in-progress: false
+
+jobs:
+  enugu:
+    name: Enugu testnet
+    if: github.ref == 'refs/heads/main'
+    environment: enugu-testnet-deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: contracts
+    env:
+      ASSET_CHAIN_RPC_URL: https://enugu-rpc.assetchain.org
+      QUICK_ROUNDS_OPERATOR_ADDRESS: ${{ inputs.operator }}
+    steps:
+      - name: Check the confirmation phrase
+        working-directory: .
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM" != "deploy-quick-rounds" ]; then
+            echo "::error::Confirmation phrase missing or wrong. Nothing was sent."
+            exit 1
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: npm run compile
+      - name: Run contract tests before deployment
+        run: npx hardhat test test/QuickRounds.test.ts
+      - name: Deploy
+        env:
+          DEPLOYER_PRIVATE_KEY: ${{ secrets.ENUGU_DEPLOYER_PRIVATE_KEY }}
+        run: npm run deploy:quick-rounds:enugu
