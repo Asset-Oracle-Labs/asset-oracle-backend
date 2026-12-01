@@ -27,7 +27,7 @@ import { processExpiredChangeRequests } from "../services/proposalChangeExpiry.j
 import { minLeadMinutes, regionalAutoApprovalEnabled, runRegionalCreatorReview } from "../services/regionalCreatorReview.js";
 import { hasOpenProposalWithQuestion, listBotReviewProposals, markBotCheckPassed, rejectBotReviewProposal } from "../services/marketStore.js";
 import { regionalCreatorProposalSchema } from "../services/marketValidation.js";
-import { isRegionalCreatorWallet } from "../services/adminAuth.js";
+import { activeValidatorAddresses, isRegionalCreatorWallet } from "../services/adminAuth.js";
 import { syncReclaimedProposalFees } from "../services/reclaimedProposalFees.js";
 import { notifyStakers, type MarketEvent } from "../services/personalMarketAlerts.js";
 import { buildPublicationFailureMessage, outcomeLabel } from "../services/notificationMessages.js";
@@ -839,7 +839,7 @@ async function main(): Promise<void> {
           publicClient.readContract({ address: manager, abi: managerAbi, functionName: "validatorRewardPool" }),
         ]);
         const minimum = FEE_SWEEP_MIN_WHOLE_TOKENS * 10n ** BigInt(feeTokenDecimals);
-        const recipients = [...new Set([treasury, pool, ...HUMAN_VALIDATOR_ADDRESSES].map((value) => getAddress(value)))];
+        const recipients = [...new Set([treasury, pool, ...HUMAN_VALIDATOR_ADDRESSES, ...activeValidatorAddresses()].map((value) => getAddress(value)))];
         for (const recipient of recipients) {
           const owed = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "withdrawable", args: [recipient, FEE_TOKEN] });
           if (owed < minimum) continue;
