@@ -181,6 +181,8 @@ const managerAbi = [
   // Version 4: refunds sent in batches; held trading fees (also used to detect version 4).
   { type: "function", name: "distributeRefunds", stateMutability: "nonpayable", inputs: [{ name: "marketId", type: "uint256" }, { name: "startIndex", type: "uint256" }, { name: "batchSize", type: "uint256" }], outputs: [] },
   { type: "function", name: "heldTradingFeeByMarket", stateMutability: "view", inputs: [{ name: "marketId", type: "uint256" }], outputs: [{ type: "uint256" }] },
+  // Paused contracts take no new markets (claims, closing and payouts still work).
+  { type: "function", name: "paused", stateMutability: "view", inputs: [], outputs: [{ type: "bool" }] },
 ] as const;
 
 /** Asset Oracle Verify (version 5 markets only): the bot reads each question and closes voting after 48 hours. */
@@ -426,7 +428,16 @@ async function main(): Promise<void> {
       return rows;
     };
     const currentTemplates = loadCurrentTemplateKeys();
-    for (const proposal of proposals.filter((item) => item.status === "APPROVED" && !item.onchainTxHash && !item.onchainMarketId)) {
+    // The owner paused new markets on the contract: approved proposals wait (they are not failures, so no alert),
+    // and everything else (closing, results, payouts) still runs.
+    const contractPaused = await publicClient
+      .readContract({ address: manager, abi: managerAbi, functionName: "paused" })
+      .catch(() => false);
+    const waitingToPublish = proposals.filter((item) => item.status === "APPROVED" && !item.onchainTxHash && !item.onchainMarketId);
+    if (contractPaused && waitingToPublish.length > 0) {
+      console.log(`New markets are paused on the contract; ${waitingToPublish.length} approved proposal(s) wait to be published.`);
+    }
+    for (const proposal of contractPaused ? [] : waitingToPublish) {
       try {
       const closeTime = BigInt(Math.floor(Date.parse(proposal.closesAt) / 1000));
       const rules = JSON.stringify({
