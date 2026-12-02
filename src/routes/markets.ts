@@ -11,7 +11,7 @@ import {
   createMarketProposal,
   updateOwnedMarketProposal,
   getMarketProposal,
-  MAX_PUBLISHED_MARKETS, listPublishedMarkets,
+  MAX_PUBLISHED_MARKETS, listPublishedMarkets, listMarketsAwaitingResult,
   listMarketProposals,
   listApprovedMarketProposalsForEvidence,
   listMarketProposalsByWallet,
@@ -543,6 +543,17 @@ async function mapWithConcurrency<T, R>(items: T[], limit: number, work: (item: 
   await Promise.all(runners);
   return results;
 }
+
+// Closed markets on the current contract with no result recorded yet. Public: the same facts are on-chain.
+marketsRouter.get("/public/awaiting-result", async (_req, res, next) => {
+  try {
+    const markets = await listMarketsAwaitingResult();
+    res.set("Cache-Control", "public, max-age=30");
+    return res.json({ manager: CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS ?? null, markets });
+  } catch (error) {
+    return next(error);
+  }
+});
 
 marketsRouter.get("/public", async (_req, res, next) => {
   try {

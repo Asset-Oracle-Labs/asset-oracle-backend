@@ -481,6 +481,41 @@ export async function getMarketProposal(
 /** Safety ceiling for one read of the published markets. */
 export const MAX_PUBLISHED_MARKETS = 5000;
 
+/**
+ * Published markets on the current contract that have closed in the last `days` days and have no recorded
+ * finalization yet: the ones validators may still need to vote on. The validator page reads only these from
+ * the chain instead of scanning every market. Newest closing time first, at most 200.
+ */
+export async function listMarketsAwaitingResult(options: { days?: number } = {}): Promise<Array<{ marketId: string; closesAt: string }>> {
+  const days = Math.min(60, Math.max(1, Math.trunc(Number(options.days ?? 14)) || 14));
+  const result = await database.query<{ onchain_market_id: string; closesAt: Date | string }>(
+    `SELECT p.onchain_market_id, p."closesAt"
+     FROM market_proposals p
+     WHERE p.status = 'APPROVED'
+       AND p.onchain_market_id ~ '^[1-9][0-9]*$'
+       AND p.onchain_manager_address ~ '^0x[0-9a-fA-F]{40}$'
+       AND p.onchain_chain_id = ${NETWORK.chainId}
+       AND p.visibility = 'PUBLIC'
+       AND ${currentContractCondition("p")}
+       AND p."closesAt" <= NOW()
+       AND p."closesAt" > NOW() - make_interval(days => $1)
+       AND NOT EXISTS (
+         SELECT 1 FROM market_lifecycle_transactions t
+         WHERE t.chain_id = ${NETWORK.chainId}
+           AND t.manager_address = lower(p.onchain_manager_address)
+           AND t.market_id = p.onchain_market_id
+           AND t.transaction_type = 'FINALIZATION'
+       )
+     ORDER BY p."closesAt" DESC
+     LIMIT 200`,
+    [days],
+  );
+  return result.rows.map((row) => ({
+    marketId: String(row.onchain_market_id),
+    closesAt: new Date(row.closesAt).toISOString(),
+  }));
+}
+
 export async function listPublishedMarkets(options: { limit?: number; category?: string } = {}): Promise<
   StoredMarketProposal[]
 > {
