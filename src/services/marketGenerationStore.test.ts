@@ -102,6 +102,36 @@ test("duplicate candidate persistence returns inserted false without creating an
   assert.equal(result.candidate, null);
 });
 
+test("MARKET_GENERATION_DAILY_LIMIT stops a category once its share of today's limit is used", async () => {
+  const previous = process.env.MARKET_GENERATION_DAILY_LIMIT;
+  process.env.MARKET_GENERATION_DAILY_LIMIT = "20"; // 4 per category
+  try {
+    let todayCount = 4;
+    const inserts: string[] = [];
+    db.query = async (sql, values = []) => {
+      if (sql.includes("COUNT(*)")) {
+        assert.equal(values[0], "Digital Assets");
+        assert.match(sql, /Africa\/Lagos/);
+        return { rows: [{ count: todayCount }] };
+      }
+      inserts.push(sql);
+      return { rows: [{ id: "00000000-0000-4000-8000-000000000001", template_id: "t", category: "Digital Assets", proposal, status: "PENDING_REVIEW", created_at: new Date() }], rowCount: 1 };
+    };
+    const full = await saveMarketCandidate({ templateId: "btc-usd-threshold", proposal, closeAfterMinutes: 60, resolveAfterMinutes: 120 });
+    assert.equal(full.inserted, false);
+    assert.equal(full.limited, true);
+    assert.equal(inserts.length, 0);
+
+    todayCount = 3;
+    const room = await saveMarketCandidate({ templateId: "btc-usd-threshold", proposal, closeAfterMinutes: 60, resolveAfterMinutes: 120 });
+    assert.equal(room.inserted, true);
+    assert.equal(inserts.length, 1);
+  } finally {
+    if (previous === undefined) delete process.env.MARKET_GENERATION_DAILY_LIMIT;
+    else process.env.MARKET_GENERATION_DAILY_LIMIT = previous;
+  }
+});
+
 test("category cursor advances only after the candidate batch succeeds", async () => {
   let stateIndex = 0;
   const statements: string[] = [];

@@ -4,6 +4,7 @@ import { database } from "../config/database.js";
 import type { MarketProposalInput } from "./marketValidation.js";
 import { validateCandidateForPromotion } from "./marketCandidateEligibility.js";
 import { createAutomatedMarketProposal, type StoredMarketProposal } from "./marketStore.js";
+import { CREATED_TODAY_LAGOS_SQL, dailyGenerationLimit, perCategoryDailyLimit } from "./generationLimit.js";
 
 export type MarketCandidate = {
   id: string;
@@ -122,14 +123,24 @@ export async function saveMarketCandidate(
     dynamicKey?: string;
   },
   executor?: CandidateQueryExecutor,
-): Promise<{ candidate: MarketCandidate | null; inserted: boolean }> {
+): Promise<{ candidate: MarketCandidate | null; inserted: boolean; limited?: boolean }> {
+  const queryExecutor = executor ?? database as unknown as CandidateQueryExecutor;
+  // MARKET_GENERATION_DAILY_LIMIT: stop adding markets in this category once its share of today's limit is used.
+  const limit = dailyGenerationLimit();
+  if (limit !== null) {
+    const today = await queryExecutor.query(
+      `SELECT COUNT(*)::int AS count FROM market_generation_candidates WHERE category = $1 AND ${CREATED_TODAY_LAGOS_SQL}`,
+      [input.proposal.category],
+    );
+    const count = Number((today.rows[0] as { count?: number } | undefined)?.count ?? 0);
+    if (count >= perCategoryDailyLimit(limit)) return { candidate: null, inserted: false, limited: true };
+  }
   const hash = createMarketCandidateHash(input.proposal, {
     closeAfterMinutes: input.closeAfterMinutes,
     resolveAfterMinutes: input.resolveAfterMinutes,
     ...(input.dynamicKey ? { dynamicKey: input.dynamicKey } : {}),
   });
   const id = randomUUID();
-  const queryExecutor = executor ?? database as unknown as CandidateQueryExecutor;
   const result = await queryExecutor.query(
     `INSERT INTO market_generation_candidates
       (id, template_id, category, proposal, proposal_hash)
