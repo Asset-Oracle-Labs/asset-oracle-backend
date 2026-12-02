@@ -4,7 +4,8 @@ import { privateKeyToAccount } from "viem/accounts";
 
 process.env.DATABASE_URL ??= "postgresql://test:test@127.0.0.1:5432/test";
 const { database } = await import("../config/database.js");
-const { createWalletNonce, verifyWalletSignature, buildSignInMessage, resolveSignInOrigin } = await import("./walletAuth.js");
+process.env.WALLET_AUTH_CONTRACT_WALLETS = "false";
+const { createWalletNonce, createWalletSession, PRIVILEGED_SESSION_HOURS, verifyWalletSignature, buildSignInMessage, resolveSignInOrigin } = await import("./walletAuth.js");
 
 type Row = Record<string, unknown>;
 type Query = (sql: string, values?: unknown[]) => Promise<{ rows: Row[]; rowCount?: number | null }>;
@@ -113,4 +114,18 @@ test("a signature over any message other than the one issued is rejected", async
   // Issued message signed by a different wallet: must not be accepted.
   const other = privateKeyToAccount(`0x${"44".repeat(32)}`);
   assert.equal(await verifyWalletSignature(account.address, await other.signMessage({ message: issued.message }), issued.message), false);
+});
+
+test("privileged sessions are created with a 12-hour limit; normal ones without", async () => {
+  const inserts: Array<{ sql: string; values: unknown[] }> = [];
+  (database as unknown as { query: (sql: string, values?: unknown[]) => Promise<unknown> }).query = async (sql, values) => {
+    inserts.push({ sql, values: values ?? [] });
+    return { rows: [{ expires_at: new Date() }], rowCount: 1 };
+  };
+  await createWalletSession("0x00000000000000000000000000000000000000a1", { privileged: true });
+  await createWalletSession("0x00000000000000000000000000000000000000a2");
+  assert.match(inserts[0]!.sql, /max_hours/);
+  assert.equal(inserts[0]!.values[2], PRIVILEGED_SESSION_HOURS);
+  assert.equal(PRIVILEGED_SESSION_HOURS, 12);
+  assert.doesNotMatch(inserts[1]!.sql, /max_hours/);
 });
