@@ -84,8 +84,10 @@ marketsRouter.post("/auth/session", async (req, res, next) => {
     if (!result.success) return res.status(400).json({ error: "Valid wallet authentication is required" });
     const { address, message, signature } = result.data;
     if (!await verifyWalletSignature(address, signature as `0x${string}`, message)) return res.status(401).json({ error: "Wallet verification failed. Request a new nonce and sign again." });
-    const session = await createWalletSession(address);
-    return res.status(201).json({ address, token: session.token, expiresAt: session.expiresAt, role: getWalletRole(address) });
+    const role = getWalletRole(address);
+    // Wallets with admin powers in the app get short sessions (12 hours).
+    const session = await createWalletSession(address, { privileged: role !== "USER" });
+    return res.status(201).json({ address, token: session.token, expiresAt: session.expiresAt, role });
   } catch (error) { return next(error); }
 });
 

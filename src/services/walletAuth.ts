@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { getAddress, isAddress, verifyMessage } from "viem";
+import { createPublicClient, getAddress, http, isAddress, verifyMessage } from "viem";
 import { database } from "../config/database.js";
-import { NETWORK, getAllowedOrigins } from "../config/network.js";
+import { NETWORK, getAllowedOrigins, getRpcUrl } from "../config/network.js";
 
 /** How long a sign-in request stays valid. 30 minutes, so a multi-approval wallet (MPCVault 2-of-3) has time to collect its approvals. Each request is single-use and tied to one wallet. */
 const NONCE_TTL_MS = 30 * 60_000;
@@ -9,6 +9,8 @@ const NONCE_TTL_MS = 30 * 60_000;
 const SESSION_IDLE_DAYS = 7;
 /** A session can never live longer than this, however often it is used. */
 const SESSION_MAX_AGE_DAYS = 30;
+/** Owner, validator and creator sessions (admin powers in the app) last at most 12 hours, then sign in again. */
+export const PRIVILEGED_SESSION_HOURS = 12;
 
 function hashSessionToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -28,6 +30,8 @@ export async function initializeWalletAuth(): Promise<void> {
   await database.query("ALTER TABLE wallet_sessions ALTER COLUMN expires_at SET DEFAULT (NOW() + INTERVAL '7 days')");
   await database.query("ALTER TABLE wallet_sessions ALTER COLUMN expires_at SET NOT NULL");
   await database.query("CREATE INDEX IF NOT EXISTS wallet_sessions_address_idx ON wallet_sessions (address)");
+  // Set for privileged sessions: their idle and maximum life in hours (normal sessions: NULL, days below).
+  await database.query("ALTER TABLE wallet_sessions ADD COLUMN IF NOT EXISTS max_hours INTEGER");
 
   await database.query(`
     CREATE TABLE IF NOT EXISTS wallet_auth_nonces (
@@ -158,8 +162,10 @@ export async function verifyWalletSignature(
   try {
     valid = await verifyMessage({ address: getAddress(address), message, signature });
   } catch {
-    return false;
+    valid = false;
   }
+  // Smart-contract wallets (a Safe, some MPC wallets) sign through their contract (EIP-1271): ask the chain.
+  if (!valid) valid = await verifyContractWalletSignature(getAddress(address), message, signature);
   if (!valid) return false;
 
   // Consume the nonce. A concurrent second use of the same signature loses this race.
@@ -170,16 +176,40 @@ export async function verifyWalletSignature(
   return (consumed.rowCount ?? 0) === 1;
 }
 
-/** Issue an opaque session after a one-time wallet signature. */
-export async function createWalletSession(address: string): Promise<{ token: string; expiresAt: string }> {
+/** EIP-1271 / EIP-6492 check through the chain, only for an address that is a contract. Never throws. */
+async function verifyContractWalletSignature(address: `0x${string}`, message: string, signature: `0x${string}`): Promise<boolean> {
+  // WALLET_AUTH_CONTRACT_WALLETS=false turns the on-chain check off (tests; or an RPC outage at sign-in).
+  if (process.env.WALLET_AUTH_CONTRACT_WALLETS?.trim().toLowerCase() === "false") return false;
+  try {
+    const client = createPublicClient({ transport: http(getRpcUrl(), { timeout: 8_000, retryCount: 1 }) });
+    const code = await client.getCode({ address });
+    if (!code || code === "0x") return false;
+    return await client.verifyMessage({ address, message, signature });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Issue an opaque session after a one-time wallet signature. A privileged wallet (owner, validator, market or
+ * Regional creator) gets a session of at most PRIVILEGED_SESSION_HOURS; everyone else keeps the normal days.
+ */
+export async function createWalletSession(address: string, options: { privileged?: boolean } = {}): Promise<{ token: string; expiresAt: string }> {
   const normalized = address.toLowerCase();
   const token = randomBytes(32).toString("base64url");
-  const created = await database.query<{ expires_at: string | Date }>(
-    `INSERT INTO wallet_sessions (token_hash, address, expires_at)
-     VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 day'))
-     RETURNING expires_at`,
-    [hashSessionToken(token), normalized, SESSION_IDLE_DAYS],
-  );
+  const created = options.privileged
+    ? await database.query<{ expires_at: string | Date }>(
+      `INSERT INTO wallet_sessions (token_hash, address, expires_at, max_hours)
+       VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 hour'), $3)
+       RETURNING expires_at`,
+      [hashSessionToken(token), normalized, PRIVILEGED_SESSION_HOURS],
+    )
+    : await database.query<{ expires_at: string | Date }>(
+      `INSERT INTO wallet_sessions (token_hash, address, expires_at)
+       VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 day'))
+       RETURNING expires_at`,
+      [hashSessionToken(token), normalized, SESSION_IDLE_DAYS],
+    );
   return { token, expiresAt: new Date(created.rows[0].expires_at).toISOString() };
 }
 
@@ -191,9 +221,11 @@ export async function verifyWalletSession(token: string, address: string): Promi
   if (!token || !address || !isAddress(address)) return false;
   const result = await database.query(
     `UPDATE wallet_sessions
-     SET expires_at = LEAST(NOW() + ($3 * INTERVAL '1 day'), created_at + ($4 * INTERVAL '1 day'))
+     SET expires_at = CASE WHEN max_hours IS NULL
+       THEN LEAST(NOW() + ($3 * INTERVAL '1 day'), created_at + ($4 * INTERVAL '1 day'))
+       ELSE created_at + (max_hours * INTERVAL '1 hour') END
      WHERE token_hash = $1 AND address = $2 AND expires_at > NOW()
-       AND created_at > NOW() - ($4 * INTERVAL '1 day')
+       AND created_at > NOW() - CASE WHEN max_hours IS NULL THEN ($4 * INTERVAL '1 day') ELSE (max_hours * INTERVAL '1 hour') END
      RETURNING 1`,
     [hashSessionToken(token), address.toLowerCase(), SESSION_IDLE_DAYS, SESSION_MAX_AGE_DAYS],
   );
