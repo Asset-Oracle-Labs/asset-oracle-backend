@@ -27,6 +27,9 @@ export async function initializeApiKeyStore(): Promise<void> {
       revoked_at TIMESTAMPTZ
     )`);
   await database.query(`CREATE INDEX IF NOT EXISTS api_keys_wallet_idx ON api_keys (wallet_address)`);
+  // Which version of the API Terms of Use the key was created under, and when (docs/api-terms.md on the site).
+  await database.query(`ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS terms_version TEXT`);
+  await database.query(`ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMPTZ`);
   // Paid plan purchases: one row per on-chain payment. A transaction can only ever be used once.
   await database.query(`
     CREATE TABLE IF NOT EXISTS api_plan_payments (
@@ -99,6 +102,10 @@ export async function recordPlanPayment(input: {
   }
 }
 
+/** Current API Terms of Use version (docs.assetoracleapp.xyz/api-terms). A new key must be created under it. */
+export const API_TERMS_VERSION = "v1";
+export const API_TERMS_URL = "https://docs.assetoracleapp.xyz/api-terms";
+
 export async function createApiKey(wallet: string, label: string): Promise<{ key: string; record: ApiKeyRecord } | null> {
   const owner = wallet.toLowerCase();
   const { plan } = await getWalletPlan(owner);
@@ -106,9 +113,9 @@ export async function createApiKey(wallet: string, label: string): Promise<{ key
   if (active.rows[0].n >= plan.maxKeysPerWallet) return null;
   const { key, prefix } = generateApiKey();
   const r = await database.query(
-    `INSERT INTO api_keys (key_hash, prefix, wallet_address, label) VALUES ($1,$2,$3,$4)
+    `INSERT INTO api_keys (key_hash, prefix, wallet_address, label, terms_version, terms_accepted_at) VALUES ($1,$2,$3,$4,$5,NOW())
      RETURNING id, prefix, label, plan, created_at, revoked_at`,
-    [hashApiKey(key), prefix, owner, label.slice(0, 60)],
+    [hashApiKey(key), prefix, owner, label.slice(0, 60), API_TERMS_VERSION],
   );
   return { key, record: mapKey(r.rows[0]) };
 }

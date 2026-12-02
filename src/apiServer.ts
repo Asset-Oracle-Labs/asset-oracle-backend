@@ -18,7 +18,7 @@ import { managerScope } from "./services/currentContract.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "./config/assetOracle.js";
 import { initializeMarketResolutionVerificationStore } from "./services/marketResolutionVerification.js";
 import { bearerToken, initializeWalletAuth, createWalletNonce, createWalletSession, verifyWalletSession, verifyWalletSignature, revokeWalletSession } from "./services/walletAuth.js";
-import { FREE_PLAN, createApiKey, getWalletPlan, initializeApiKeyStore, listApiKeys, recordPlanPayment, revokeApiKey } from "./services/apiKeys.js";
+import { FREE_PLAN, createApiKey, getWalletPlan, initializeApiKeyStore, listApiKeys, recordPlanPayment, revokeApiKey, API_TERMS_URL, API_TERMS_VERSION } from "./services/apiKeys.js";
 import { ALLOWED_MONTHS, API_PLANS, PAID_PLAN_NAMES, isPaidPlan, priceAtomic } from "./services/apiPlans.js";
 import { getPaidSubmissionConfig } from "./services/paidSubmissionConfig.js";
 import { getFeeTokenDecimals } from "./services/feeToken.js";
@@ -208,6 +208,9 @@ developerRouter.post("/keys/plan", keyAuth, walletSession, async (req, res, next
 developerRouter.post("/keys", keyAuth, walletSession, async (req, res, next) => {
   try {
     const label = typeof req.body?.label === "string" ? req.body.label.trim() : "";
+    if (req.body?.acceptedTerms !== API_TERMS_VERSION) {
+      return res.status(400).json({ error: `Accept the API Terms of Use (${API_TERMS_VERSION}) to create a key: ${API_TERMS_URL}`, code: "TERMS_NOT_ACCEPTED" });
+    }
     const made = await createApiKey(res.locals.wallet, label);
     if (!made) {
       const { plan } = await getWalletPlan(res.locals.wallet);
