@@ -6,6 +6,7 @@ import {
   MAINNET_DEPLOYER,
   MAINNET_MARKET_CREATORS,
   MAINNET_OWNER,
+  MAINNET_QUICK_ROUNDS_OPERATOR,
   MAINNET_TREASURY,
   MAINNET_USDT,
   MAINNET_VALIDATOR_POOL,
@@ -46,6 +47,7 @@ async function main() {
   if (!same(deployer.address, MAINNET_DEPLOYER)) throw new Error(`Refusing deployment: the deployer must be ${MAINNET_DEPLOYER}.`);
 
   const operator = ethers.getAddress(required("QUICK_ROUNDS_OPERATOR_ADDRESS"));
+  if (!same(operator, MAINNET_QUICK_ROUNDS_OPERATOR)) throw new Error(`Refusing deployment: QUICK_ROUNDS_OPERATOR_ADDRESS must be ${MAINNET_QUICK_ROUNDS_OPERATOR}.`);
   const verifyValidators = (process.env.VERIFY_VALIDATOR_WALLETS ?? "").split(",").map((value) => value.trim()).filter(Boolean);
   const reserved = [
     MAINNET_OWNER, MAINNET_DEPLOYER, MAINNET_AUTOMATION_WALLET, MAINNET_TREASURY, MAINNET_VALIDATOR_POOL,
