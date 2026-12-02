@@ -19,7 +19,8 @@ Testnet owner of all three: `0x3d3724d20d9d5db5a40819869057b37465a0c67d`. Treasu
 test USDC `0xc33741fddEBeA854d265db6F9707900Efb0211a2` (6 decimals). All three are verified on the explorer.
 
 **Older versions, kept for the record only:** `AssetOracleMarketManager.sol` (V3, the retired testnet contract
-`0x1Cdc…19D3`) and `AssetOracleMarketManagerV4.sol` (prepared for mainnet, never deployed). New work targets V5.
+`0x1Cdc…19D3`) and `AssetOracleMarketManagerV4.sol` (deployed on mainnet at
+`0xA7a1d6fd9a3A18Dae2bB88A5f5e6fb4Ff55e74e6` but never opened: no market was ever created on it). New work targets V5.
 
 ## Asset Oracle Verify
 
@@ -96,7 +97,8 @@ Mainnet will get Verify, Markets V5 and Quick Rounds, deployed fresh, with USDT 
   with the wallets pinned in `scripts/mainnet-config.ts` (owner, treasury, validator pool, deployer, bot wallet, USDT)
   and the five validators given at deploy time. Confirm every pinned wallet before launch.
 - **Quick Rounds:** a mainnet deploy script (USDT, MPCVault owner, new operator wallet) is still to be written.
-- The older mainnet scripts (`deploy-mainnet.ts`, `preflight-mainnet.ts`) target V4 and are no longer the plan.
+- The older mainnet scripts (`deploy-mainnet.ts`, `preflight-mainnet.ts`) deployed the unused V4 contract and are no
+  longer the plan. The mainnet site will be pointed at the new V5 address once it is deployed.
 - Mainnet deploys run `scripts/audit-gate.mjs` first: any high or critical dependency advisory blocks the deploy
   unless it is listed in `audit-exceptions.json` with a reason and a review date.
 
