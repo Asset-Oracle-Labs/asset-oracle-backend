@@ -114,11 +114,14 @@ if (!process.env.DATABASE_URL?.trim()) {
 }
 log("Bot started.");
 // Fly.io and similar hosts expect a web port. This page only says the bot is alive; it shows no data and no secrets.
-const port = Number(process.env.PORT) || 8080;
-createServer((_request, response) => {
-  response.writeHead(200, { "content-type": "text/plain" });
-  response.end("asset-oracle bot is running\n");
-}).listen(port, "0.0.0.0", () => log(`Health page listening on port ${port}.`));
+// Inside the combined service (serverWithBot) the API owns the port, so the bot opens none.
+if (process.env.BOT_EMBEDDED !== "true") {
+  const port = Number(process.env.PORT) || 8080;
+  createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/plain" });
+    response.end("asset-oracle bot is running\n");
+  }).listen(port, "0.0.0.0", () => log(`Health page listening on port ${port}.`));
+}
 // Master switch: when the bot is off, keep the health page up but run no jobs and send nothing.
 log(botAutomationStatus(process.env, NETWORK.name));
 if (!botAutomationEnabled(process.env, NETWORK.name)) {
