@@ -92,9 +92,11 @@ export function buildPublishedMessage(input: { marketId: string; question: strin
 }
 
 /** One or more approved markets could not be published. */
-export function buildPublicationFailureMessage(count: number): string {
+export function buildPublicationFailureMessage(count: number, reasons: Array<[string, number]> = []): string {
+  const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return [
-    `🚨 ${count} approved market${count === 1 ? "" : "s"} could not be published and need${count === 1 ? "s" : ""} manual review.`,
-    "Other markets are unaffected. Check the lifecycle workflow logs on GitHub for details.",
+    `🚨 ${count} approved market${count === 1 ? "" : "s"} could not be published.`,
+    ...reasons.slice(0, 3).map(([reason, n]) => `• ${n}× ${escape(reason)}`),
+    "Other markets are unaffected. Details are in the bot service's logs on Render (search \"needs attention\").",
   ].join("\n");
 }

@@ -21,7 +21,7 @@ import {
 } from "../config/assetOracle.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { loadFeeTokenDecimals } from "../services/feeToken.js";
-import { createMarketPublicationAttempt, getLatestMarketPublicationAttempt, initializeMarketStore, listMarketProposals, listAutomatedMarketProposals, recordOnchainPublication, seedLegacyMarketPublicationAttempts, updateMarketPublicationAttempt } from "../services/marketStore.js";
+import { createMarketPublicationAttempt, getLatestMarketPublicationAttempt, initializeMarketStore, listMarketProposals, listAutomatedMarketProposals, recordOnchainPublication, dropWronglySeededBacklog, updateMarketPublicationAttempt } from "../services/marketStore.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
 import { processExpiredChangeRequests } from "../services/proposalChangeExpiry.js";
 import { minLeadMinutes, regionalAutoApprovalEnabled, runRegionalCreatorReview } from "../services/regionalCreatorReview.js";
@@ -211,6 +211,16 @@ function requiredPrivateKey(): Hex {
   return raw as Hex;
 }
 
+/** A failure reason short enough for a Telegram line: ids and hashes removed so equal causes group together. */
+function shortReason(message: string): string {
+  return message
+    .replace(/0x[0-9a-fA-F]{8,}/g, "0x…")
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "…")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 160);
+}
+
 async function main(): Promise<void> {
   if (!botAutomationEnabled(process.env, NETWORK.name)) {
     console.log(`${botAutomationStatus(process.env, NETWORK.name)} No transaction was submitted.`);
@@ -311,11 +321,13 @@ async function main(): Promise<void> {
     } catch (error) {
       console.warn("Could not check the bot wallet balance:", error instanceof Error ? error.message : "Unknown error");
     }
-    // Legacy reconciliation only applies to markets broadcast on testnet before attempts were tracked.
-    const legacyAttemptsSeeded = NETWORK.name === "testnet"
-      ? await seedLegacyMarketPublicationAttempts({ chainId: actualChainId, managerAddress: manager })
-      : 0;
-    if (legacyAttemptsSeeded > 0) console.warn(`Seeded ${legacyAttemptsSeeded} legacy publication attempts for one-time on-chain reconciliation.`);
+    // The V3-era legacy seeding is retired (it wrongly marked V5's whole queue "verify before retrying"). Undo that once.
+    if (NETWORK.name === "testnet") {
+      const repair = await dropWronglySeededBacklog({ chainId: actualChainId, managerAddress: manager });
+      if (repair.dropped + repair.retried > 0) {
+        console.warn(`Repaired the publication queue: set aside ${repair.dropped} generated proposal(s) from the stuck backlog; ${repair.retried} person-made proposal(s) will be published normally.`);
+      }
+    }
     await database.query(`CREATE TABLE IF NOT EXISTS market_lifecycle_transactions (id BIGSERIAL PRIMARY KEY, chain_id INTEGER NOT NULL CHECK (chain_id = ${NETWORK.chainId}), manager_address TEXT NOT NULL, market_id TEXT NOT NULL, transaction_type TEXT NOT NULL, transaction_hash TEXT NOT NULL, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
     // One batch transaction can finalise many markets, so a hash is unique per market, not overall.
     await database.query("ALTER TABLE market_lifecycle_transactions DROP CONSTRAINT IF EXISTS market_lifecycle_transactions_transaction_hash_key");
@@ -397,6 +409,14 @@ async function main(): Promise<void> {
     // A proposal that cannot be published safely is reported and skipped; it must never
     // stop the settlement loop below, which closes, finalizes and pays out other markets.
     let publicationFailures = 0;
+    /** Why publications failed this run (short reason → count), for the Telegram alert. */
+    const publicationReasons = new Map<string, number>();
+    let pendingCheck: Promise<boolean> | null = null;
+    /** True when the bot wallet has no transaction waiting (pending nonce equals the mined nonce). Checked once per run. */
+    const walletHasNoPendingTransaction = () => pendingCheck ??= Promise.all([
+      publicClient.getTransactionCount({ address: account.address, blockTag: "pending" }),
+      publicClient.getTransactionCount({ address: account.address, blockTag: "latest" }),
+    ]).then(([pending, latest]) => pending === latest).catch(() => false);
     // Collected during this run and announced as one table per kind at the end of the settlement loop.
     const publishedThisRun: PublishedItem[] = [];
     const expiredThisRun: Array<ExpiredItem & { id: string }> = [];
@@ -517,8 +537,17 @@ async function main(): Promise<void> {
             failureReason: "No transaction was recorded and the market closed before it could be published. Closed out automatically.",
           });
           attempt = undefined;
+        } else if (await walletHasNoPendingTransaction()) {
+          // No transaction hash, no matching market anywhere on the contract (scanned above), and the bot wallet has
+          // nothing waiting in the mempool: nothing was ever sent, so a fresh attempt cannot create a duplicate.
+          await updateMarketPublicationAttempt({
+            id: attempt.id,
+            status: "FAILED",
+            failureReason: `Never sent on-chain (no transaction, no market, nothing pending); retried automatically. Earlier reason: ${attempt.failureReason ?? "unknown"}`.slice(0, 1000),
+          });
+          attempt = undefined;
         } else {
-          throw new Error(`Publication attempt ${attempt.id} for proposal ${proposal.id} has no transaction hash and no matching market. Manual reconciliation is required; refusing to submit a duplicate.`);
+          throw new Error(`Publication attempt ${attempt.id} for proposal ${proposal.id} has no transaction hash and no matching market, and the bot wallet has a transaction pending. Waiting for it before retrying. Earlier reason: ${attempt.failureReason ?? "unknown"}`);
         }
       }
 
@@ -607,7 +636,9 @@ async function main(): Promise<void> {
       });
       } catch (error) {
         publicationFailures++;
-        console.error(`Publication for proposal ${proposal.id} needs attention; continuing so other markets can still be settled:`, error instanceof Error ? error.message : "Unknown error");
+        const reason = error instanceof Error ? error.message : "Unknown error";
+        publicationReasons.set(shortReason(reason), (publicationReasons.get(shortReason(reason)) ?? 0) + 1);
+        console.error(`Publication for proposal ${proposal.id} needs attention; continuing so other markets can still be settled:`, reason);
       }
     }
 
@@ -930,7 +961,7 @@ async function main(): Promise<void> {
     if (publicationFailures > 0) {
       console.error(`${publicationFailures} approved proposal(s) could not be published and need manual review. Settlement of other markets still ran.`);
       // At most one alert per hour, however often the worker runs.
-      await notifyOnce(`publication-failure:${Math.floor(Date.now() / 3_600_000)}`, buildPublicationFailureMessage(publicationFailures), "admin");
+      await notifyOnce(`publication-failure:${Math.floor(Date.now() / 3_600_000)}`, buildPublicationFailureMessage(publicationFailures, [...publicationReasons].sort((a, b) => b[1] - a[1])), "admin");
       process.exitCode = 1;
     }
   } finally {
