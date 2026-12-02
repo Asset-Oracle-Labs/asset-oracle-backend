@@ -631,6 +631,9 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
       ? { ...template, query: { ...template.query, periodYear: 2026, periodMonth: 1 } as GenerationTemplate["query"] }
       : template.fixtures
       ? { ...template, query: { ...template.query, matchId: 1, homeTeam: "Home FC", awayTeam: "Away FC" } as GenerationTemplate["query"] }
+      // AssetClaw median-price templates get their pool when each market opens; validate with a sample pool.
+      : isAssetClawMedianTemplate(template)
+      ? { ...template, query: { ...template.query, poolAddress: `0x${"1".repeat(40)}` } as GenerationTemplate["query"] }
       : template;
     const proposal = marketProposalSchema.safeParse(buildProposalInput(validationTemplate, validationTimes, validationTarget));
     if (!proposal.success) {
