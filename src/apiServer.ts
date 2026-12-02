@@ -12,13 +12,13 @@ import { NETWORK, getAllowedOrigins } from "./config/network.js";
 import { createRateLimiter } from "./middleware/rateLimit.js";
 import { createSharedRateLimiter } from "./middleware/sharedRateLimit.js";
 import { errorHandler } from "./middleware/errorHandler.js";
-import { requireApiKey } from "./middleware/apiKeyAuth.js";
+import { API_DOCS_URL, requireApiKey } from "./middleware/apiKeyAuth.js";
 import { initializeMarketStore, listPublishedMarkets, getPublishedMarketByOnchainId } from "./services/marketStore.js";
 import { managerScope } from "./services/currentContract.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "./config/assetOracle.js";
 import { initializeMarketResolutionVerificationStore } from "./services/marketResolutionVerification.js";
 import { bearerToken, initializeWalletAuth, createWalletNonce, createWalletSession, verifyWalletSession, verifyWalletSignature, revokeWalletSession } from "./services/walletAuth.js";
-import { FREE_PLAN, createApiKey, getWalletPlan, initializeApiKeyStore, listApiKeys, recordPlanPayment, revokeApiKey, API_TERMS_URL, API_TERMS_VERSION } from "./services/apiKeys.js";
+import { FREE_PLAN, createApiKey, getApiKeyDetails, getWalletPlan, initializeApiKeyStore, listApiKeys, recordPlanPayment, revokeApiKey, API_TERMS_URL, API_TERMS_VERSION } from "./services/apiKeys.js";
 import { ALLOWED_MONTHS, API_PLANS, PAID_PLAN_NAMES, isPaidPlan, priceAtomic } from "./services/apiPlans.js";
 import { getPaidSubmissionConfig } from "./services/paidSubmissionConfig.js";
 import { getFeeTokenDecimals } from "./services/feeToken.js";
@@ -63,7 +63,7 @@ developerRouter.get("/v1", (_req, res) => res.json({
   limits: Object.fromEntries(Object.values(API_PLANS).map((plan) => [plan.name, { perMinute: plan.perMinute, perDay: plan.dailyLimit }])),
   plans: "GET /plans",
   endpoints: [
-    "GET /v1/markets?category=&limit=", "GET /v1/markets/:id", "GET /v1/markets/:id/result",
+    "GET /v1/me", "GET /v1/markets?category=&limit=", "GET /v1/markets/:id", "GET /v1/markets/:id/result",
     "GET /v1/data/feeds?group=", "GET /v1/data/feeds/:id", "GET /v1/data/feeds/:id/history?from=&to=&limit=",
     "GET /v1/data/sports/:sport/results?date=&competition=", "GET /v1/data/sports/:sport/results/:matchId",
   ],
@@ -232,6 +232,21 @@ v1.use(requireApiKey);
 // Asset Oracle Verify pilot. The key is already checked above; pilot access rules live in the router.
 v1.use("/verify", verifyRouter);
 
+// The calling key: its plan, limits and today's usage (this request included).
+v1.get("/me", async (_req, res, next) => {
+  try {
+    const details = await getApiKeyDetails(String(res.locals.apiKeyId ?? ""));
+    const usage = res.locals.apiUsage as { plan: typeof FREE_PLAN; usedToday: number; dailyLimit: number; usedThisMinute: number };
+    res.json({
+      key: details ? { prefix: details.prefix, label: details.label, wallet: details.wallet, createdAt: details.createdAt, termsVersion: details.termsVersion } : null,
+      plan: { name: usage.plan.name, label: usage.plan.label, perMinute: usage.plan.perMinute, perDay: usage.dailyLimit },
+      usage: { today: usage.usedToday, thisMinute: usage.usedThisMinute, dayResetsAt: "00:00 UTC" },
+      network: NETWORK.label,
+      terms: API_TERMS_URL,
+    });
+  } catch (e) { next(e); }
+});
+
 function publicMarket(m: Awaited<ReturnType<typeof listPublishedMarkets>>[number]) {
   return {
     id: m.onchainMarketId, question: m.question, description: m.description, category: m.category,
@@ -303,10 +318,22 @@ function publicReading(value: StoredDataValue) {
   };
 }
 
+/** The latest value of every feed changes at most every few minutes: one read serves every request for 15 seconds. */
+let latestCache: { expiresAt: number; value: Promise<Awaited<ReturnType<typeof latestDataValues>>> } | null = null;
+function cachedLatestDataValues() {
+  const now = Date.now();
+  if (!latestCache || latestCache.expiresAt <= now) {
+    const value = latestDataValues();
+    latestCache = { expiresAt: now + 15_000, value };
+    value.catch(() => { latestCache = null; });
+  }
+  return latestCache.value;
+}
+
 v1.get("/data/feeds", async (req, res, next) => {
   try {
     const group = typeof req.query.group === "string" ? req.query.group.trim().toLowerCase() : "";
-    const latest = await latestDataValues();
+    const latest = await cachedLatestDataValues();
     const feeds = DATA_FEEDS.filter((feed) => !group || feed.group.toLowerCase() === group);
     res.json({ format: DATA_FORMAT, count: feeds.length, feeds: feeds.map((feed) => publicFeed(feed, latest.get(feed.id))) });
   } catch (e) { next(e); }
@@ -316,7 +343,7 @@ v1.get("/data/feeds/:id", async (req, res, next) => {
   try {
     const feed = findDataFeed(String(req.params.id));
     if (!feed) return res.status(404).json({ error: "Feed not found. GET /v1/data/feeds lists them.", code: "NOT_FOUND" });
-    const latest = await latestDataValues();
+    const latest = await cachedLatestDataValues();
     return res.json({ format: DATA_FORMAT, ...publicFeed(feed, latest.get(feed.id)) });
   } catch (e) { return next(e); }
 });
@@ -376,7 +403,7 @@ v1.get("/data/sports/:sport/results/:matchId", async (req, res, next) => {
 developerRouter.use("/v1", v1);
 
 app.use(developerRouter);
-app.use((_req, res) => res.status(404).json({ error: "Endpoint not found" }));
+app.use((_req, res) => res.status(404).json({ error: "Endpoint not found", code: "NOT_FOUND", docs: API_DOCS_URL }));
 app.use(errorHandler);
 
 async function start(): Promise<void> {

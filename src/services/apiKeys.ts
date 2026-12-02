@@ -93,6 +93,7 @@ export async function recordPlanPayment(input: {
       [owner, input.plan, input.months, input.chainId, input.txHash.toLowerCase(), input.tokenAddress.toLowerCase(), input.amountAtomic, new Date(expiresAt)],
     );
     await client.query("COMMIT");
+    forgetCachedApiKeys();
     return { expiresAt: new Date(expiresAt).toISOString() };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
@@ -136,30 +137,76 @@ export async function listApiKeys(wallet: string): Promise<(ApiKeyRecord & { use
   return r.rows.map((row: any) => ({ ...mapKey(row), usedToday: Number(row.used) }));
 }
 
+/** The calling key's own details, for GET /v1/me. */
+export async function getApiKeyDetails(id: string): Promise<{ prefix: string; label: string; wallet: string; termsVersion: string | null; createdAt: string } | null> {
+  if (!/^[0-9]{1,18}$/.test(id)) return null;
+  const r = await database.query(`SELECT prefix, label, wallet_address, terms_version, created_at FROM api_keys WHERE id=$1`, [id]);
+  const row = r.rows[0];
+  return row ? { prefix: row.prefix, label: row.label, wallet: row.wallet_address, termsVersion: row.terms_version ?? null, createdAt: new Date(row.created_at).toISOString() } : null;
+}
+
 export async function revokeApiKey(wallet: string, id: string): Promise<boolean> {
   if (!/^[0-9]{1,18}$/.test(id)) return false;
   const r = await database.query(
     `UPDATE api_keys SET revoked_at=NOW() WHERE id=$1 AND wallet_address=$2 AND revoked_at IS NULL`, [id, wallet.toLowerCase()]);
+  forgetCachedApiKeys();
   return (r.rowCount ?? 0) === 1;
 }
 
-/** Looks up an active key and counts this request against its wallet's plan for today, in one step. */
-export async function useApiKey(key: string): Promise<
-  { ok: true; keyId: string; used: number; limit: number; plan: ApiPlan } | { ok: false; reason: "invalid" | "limit"; plan?: ApiPlan }
-> {
-  if (!/^ao_[A-Za-z0-9_-]{20,64}$/.test(key)) return { ok: false, reason: "invalid" };
+const API_KEY_FORMAT = /^ao_[A-Za-z0-9_-]{20,64}$/;
+export function isWellFormedApiKey(key: string): boolean {
+  return API_KEY_FORMAT.test(key);
+}
+
+/**
+ * A key's ID and plan are remembered for KEY_CACHE_MS, so a busy key costs one database write per request (its usage)
+ * instead of two. A revoked key, or a plan change, takes effect within that time. Unknown keys are remembered too, so
+ * guessing keys cannot load the database.
+ */
+const KEY_CACHE_MS = 30_000;
+const KEY_CACHE_MAX = 10_000;
+const keyCache = new Map<string, { expiresAt: number; id: string | null; plan: ApiPlan }>();
+
+/** Forget a key's cached lookup at once (used when a key is revoked or a plan is bought). */
+export function forgetCachedApiKeys(): void {
+  keyCache.clear();
+}
+
+async function lookUpKey(hash: string): Promise<{ id: string | null; plan: ApiPlan }> {
+  const now = Date.now();
+  const cached = keyCache.get(hash);
+  if (cached && cached.expiresAt > now) return cached;
   const k = await database.query(
     `SELECT k.id, (SELECT p.plan FROM api_plan_payments p WHERE p.wallet_address = k.wallet_address AND p.expires_at > NOW()
                    ORDER BY p.expires_at DESC LIMIT 1) AS plan
-       FROM api_keys k WHERE k.key_hash=$1 AND k.revoked_at IS NULL`, [hashApiKey(key)]);
-  if (!k.rows[0]) return { ok: false, reason: "invalid" };
-  const id = k.rows[0].id;
-  const plan = planOrFree(k.rows[0].plan);
+       FROM api_keys k WHERE k.key_hash=$1 AND k.revoked_at IS NULL`, [hash]);
+  const entry = { expiresAt: now + KEY_CACHE_MS, id: k.rows[0] ? String(k.rows[0].id) : null, plan: planOrFree(k.rows[0]?.plan) };
+  if (keyCache.size >= KEY_CACHE_MAX) {
+    for (const [key, value] of keyCache) if (value.expiresAt <= now) keyCache.delete(key);
+    if (keyCache.size >= KEY_CACHE_MAX) keyCache.clear();
+  }
+  keyCache.set(hash, entry);
+  return entry;
+}
+
+/**
+ * Looks up an active key and, unless it is over its plan's minute limit (minuteCount = requests already let through
+ * this minute), counts this request against its wallet's plan for today.
+ */
+export async function useApiKey(key: string, options: { minuteCount?: number } = {}): Promise<
+  | { ok: true; keyId: string; used: number; limit: number; plan: ApiPlan }
+  | { ok: false; reason: "invalid" | "limit"; plan?: ApiPlan }
+  | { ok: false; reason: "minute"; plan: ApiPlan }
+> {
+  if (!isWellFormedApiKey(key)) return { ok: false, reason: "invalid" };
+  const { id, plan } = await lookUpKey(hashApiKey(key));
+  if (!id) return { ok: false, reason: "invalid" };
+  if ((options.minuteCount ?? 0) >= plan.perMinute) return { ok: false, reason: "minute", plan };
   const u = await database.query(
     `INSERT INTO api_key_usage (key_id, day, requests) VALUES ($1, CURRENT_DATE, 1)
      ON CONFLICT (key_id, day) DO UPDATE SET requests = api_key_usage.requests + 1
      RETURNING requests`, [id]);
   const used = Number(u.rows[0].requests);
   if (used > plan.dailyLimit) return { ok: false, reason: "limit", plan };
-  return { ok: true, keyId: String(id), used, limit: plan.dailyLimit, plan };
+  return { ok: true, keyId: id, used, limit: plan.dailyLimit, plan };
 }
