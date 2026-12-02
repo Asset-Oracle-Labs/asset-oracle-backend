@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { binanceCloseAt, coinbaseCloseAt, dueBoundaries, toPrice8 } from "./quickRoundsPrice.js";
+import { binanceCloseAt, coinbaseCloseAt, dueBoundaries, priceJumpTooLarge, toPrice8 } from "./quickRoundsPrice.js";
 
 const T = 1_796_000_100; // a 5-minute boundary (divisible by 300)
 
@@ -33,4 +33,15 @@ test("Binance: the close of the 1-minute kline that opens a minute before the bo
   const body = [[(T - 60) * 1000, "84000.00", "84200.00", "83900.00", "84111.10", "3.2"]];
   assert.equal(binanceCloseAt(body, T), 8_411_110_000_000n);
   assert.throws(() => binanceCloseAt([[T * 1000, "1", "1", "1", "1"]], T), /no 1-minute candle/);
+});
+
+test("a move of more than 5% between neighbouring boundaries is refused as a bad reading", () => {
+  const p = 9_000_000_000_000n; // 90,000 USD with 8 decimals
+  assert.equal(priceJumpTooLarge(p, p), false);
+  assert.equal(priceJumpTooLarge(p, (p * 105n) / 100n), false); // exactly 5% up is allowed
+  assert.equal(priceJumpTooLarge(p, (p * 95n) / 100n), false); // exactly 5% down is allowed
+  assert.equal(priceJumpTooLarge(p, (p * 1051n) / 1000n), true);
+  assert.equal(priceJumpTooLarge(p, (p * 949n) / 1000n), true);
+  assert.equal(priceJumpTooLarge(p, 1n), true);
+  assert.equal(priceJumpTooLarge(0n, p), false); // no previous price: nothing to compare
 });

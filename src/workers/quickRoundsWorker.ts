@@ -4,7 +4,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
-import { dueBoundaries, readQuickPrice, ROUND_SECONDS, type QuickPrice } from "../services/quickRoundsPrice.js";
+import { dueBoundaries, MAX_MOVE_BPS, priceJumpTooLarge, readQuickPrice, ROUND_SECONDS, type QuickPrice } from "../services/quickRoundsPrice.js";
 
 /**
  * Quick Rounds bot (5-minute BTC up/down). Each run records the BTC/USD price for every 5-minute boundary that is at
@@ -60,9 +60,33 @@ async function main(): Promise<void> {
   }
 
   const ready: QuickPrice[] = [];
+  // Each new price is compared with the boundary 5 minutes before it (already on-chain, or read in this run).
+  const known = new Map<number, bigint>();
+  const previousPrice = async (time: number): Promise<bigint> => {
+    if (known.has(time)) return known.get(time)!;
+    const [price] = await publicClient.readContract({ address: contract, abi, functionName: "priceAt", args: [BigInt(time)] });
+    known.set(time, price);
+    return price;
+  };
   for (const time of missing) {
     try {
-      ready.push(await readQuickPrice(time));
+      const reading = await readQuickPrice(time);
+      const previous = await previousPrice(time - ROUND_SECONDS);
+      if (priceJumpTooLarge(previous, reading.price)) {
+        const when = new Date(time * 1000).toISOString().slice(11, 16);
+        const move = (Number(reading.price - previous) / Number(previous)) * 100;
+        console.error(`Quick Rounds: refused ${when} UTC price ${Number(reading.price) / 1e8} USD (${move.toFixed(2)}% from the boundary before).`);
+        await notifyOnce(
+          `quick-rounds-jump:${time}`,
+          `<b>⚠️ Quick Rounds: BTC price for ${when} UTC not recorded</b>\n` +
+            `It moved ${move.toFixed(2)}% in 5 minutes (limit ${Number(MAX_MOVE_BPS) / 100}%), so it looks like a bad reading. ` +
+            "The bot keeps checking; if no believable price comes within 30 minutes, the rounds that need it are refunded.",
+          "admin",
+        ).catch(() => undefined);
+        continue;
+      }
+      known.set(time, reading.price);
+      ready.push(reading);
     } catch (error) {
       const age = now - time;
       const when = new Date(time * 1000).toISOString().slice(11, 16);
