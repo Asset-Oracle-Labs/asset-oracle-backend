@@ -113,7 +113,7 @@ describe("QuickRounds", function () {
     const next = f.round + 2 * ROUND;
     await f.quick.connect(f.alice).bet(next, true, USDC(10));
     await f.quick.connect(f.bob).bet(next, false, USDC(10));
-    await settle(f, next, 90_000, 95_000, [COINBASE, BINANCE]);
+    await settle(f, next, 90_000, 91_000, [COINBASE, BINANCE]);
     expect(await f.quick.stateOf(next)).to.equal(S.REFUND);
 
     // One side only: refundable as soon as betting closes.
@@ -150,9 +150,9 @@ describe("QuickRounds", function () {
     await expect(f.quick.connect(f.bot).recordPrice(f.round + 7, PRICE(1), COINBASE)).to.be.revertedWithCustomError(f.quick, "InvalidRound");
     await expect(f.quick.connect(f.bot).recordPrice(f.round, 0, COINBASE)).to.be.revertedWithCustomError(f.quick, "InvalidPrice");
     await expect(f.quick.connect(f.bot).recordPrice(f.round, PRICE(1), 9)).to.be.revertedWithCustomError(f.quick, "InvalidPrice");
-    await f.quick.connect(f.bot).recordPrices([f.round, f.round + ROUND, f.round + 2 * ROUND], [PRICE(1), PRICE(2), PRICE(3)], [1, 1, 1]);
+    await f.quick.connect(f.bot).recordPrices([f.round, f.round + ROUND, f.round + 2 * ROUND], [PRICE(90_000), PRICE(90_100), PRICE(90_200)], [1, 1, 1]);
     await expect(f.quick.connect(f.bot).recordPrice(f.round, PRICE(9), COINBASE)).to.be.revertedWithCustomError(f.quick, "PriceAlreadyRecorded");
-    expect((await f.quick.priceAt(f.round + ROUND)).price).to.equal(PRICE(2));
+    expect((await f.quick.priceAt(f.round + ROUND)).price).to.equal(PRICE(90_100));
   });
 
   it("pausing stops new bets only; a fee change never touches a round already taking bets", async function () {
@@ -162,7 +162,7 @@ describe("QuickRounds", function () {
     await f.quick.setFeeBps(0);
     await f.quick.setPaused(true);
     await expect(f.quick.connect(f.carol).bet(f.round, true, USDC(10))).to.be.revertedWithCustomError(f.quick, "BetsPaused");
-    await settle(f, f.round, 1, 2);
+    await settle(f, f.round, 90_000, 90_100);
     await f.quick.connect(f.alice).claim([f.round]); // still pays with the round's 10% fee
     expect(await f.quick.feesOwed()).to.equal(USDC(1));
     await expect(f.quick.setFeeBps(1_001)).to.be.revertedWithCustomError(f.quick, "InvalidFee");
@@ -178,5 +178,49 @@ describe("QuickRounds", function () {
     expect(await f.quick.owner()).to.equal(f.owner.address);
     await f.quick.connect(f.outsider).acceptOwnership();
     expect(await f.quick.owner()).to.equal(f.outsider.address);
+  });
+
+  it("refuses a price more than 5% away from the boundary before it; the round is then refunded", async function () {
+    const f = await fixture();
+    await f.quick.connect(f.alice).bet(f.round, true, USDC(10));
+    await f.quick.connect(f.bob).bet(f.round, false, USDC(10));
+    await time.increaseTo(f.round + 90);
+    await f.quick.connect(f.bot).recordPrice(f.round, PRICE(90_000), COINBASE);
+    await time.increaseTo(f.round + ROUND + 90);
+    await expect(f.quick.connect(f.bot).recordPrice(f.round + ROUND, PRICE(94_501), COINBASE))
+      .to.be.revertedWithCustomError(f.quick, "PriceJumpTooLarge");
+    await expect(f.quick.connect(f.bot).recordPrice(f.round + ROUND, PRICE(85_499), COINBASE))
+      .to.be.revertedWithCustomError(f.quick, "PriceJumpTooLarge");
+    // Exactly 5% is still accepted.
+    await f.quick.connect(f.bot).recordPrice(f.round + ROUND, PRICE(94_500), COINBASE);
+    expect(await f.quick.stateOf(f.round)).to.equal(S.UP);
+
+    // A refused end price leaves the next round without its end price: refunded after 30 minutes.
+    const next = f.round + ROUND;
+    await time.increaseTo(next + ROUND + 90);
+    await expect(f.quick.connect(f.bot).recordPrice(next + ROUND, PRICE(50_000), COINBASE))
+      .to.be.revertedWithCustomError(f.quick, "PriceJumpTooLarge");
+    // With no price just before it, a boundary has nothing to be compared with (catch-up after a gap).
+    await time.increaseTo(next + 3 * ROUND + 90);
+    await f.quick.connect(f.bot).recordPrice(next + 3 * ROUND, PRICE(50_000), COINBASE);
+  });
+
+  it("a new operator takes over only 48 hours after the owner announces it", async function () {
+    const f = await fixture();
+    expect(f.quick.interface.getFunction("setOperator")).to.equal(null);
+    await expect(f.quick.connect(f.outsider).announceOperator(f.carol.address)).to.be.revertedWithCustomError(f.quick, "OwnableUnauthorizedAccount");
+    await expect(f.quick.announceOperator(f.bot.address)).to.be.revertedWithCustomError(f.quick, "InvalidAddress");
+    await expect(f.quick.applyOperatorChange()).to.be.revertedWithCustomError(f.quick, "NoPendingOperator");
+    await f.quick.announceOperator(f.carol.address);
+    expect(await f.quick.pendingOperator()).to.equal(f.carol.address);
+    await expect(f.quick.connect(f.outsider).applyOperatorChange()).to.be.revertedWithCustomError(f.quick, "OperatorChangeNotReady");
+    expect(await f.quick.operator()).to.equal(f.bot.address);
+    await f.quick.cancelOperatorChange();
+    await expect(f.quick.cancelOperatorChange()).to.be.revertedWithCustomError(f.quick, "NoPendingOperator");
+    await f.quick.announceOperator(f.carol.address);
+    await time.increase(48 * 3600);
+    await f.quick.connect(f.outsider).applyOperatorChange();
+    expect(await f.quick.operator()).to.equal(f.carol.address);
+    expect(await f.quick.pendingOperator()).to.equal(ethers.ZeroAddress);
   });
 });

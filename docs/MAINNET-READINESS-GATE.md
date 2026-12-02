@@ -51,9 +51,11 @@ Testnet runs Quick Rounds only (`0x74faA2af3EA7b04ccf5f7B1737C7d4a36fbc3607`, op
 markets hidden (`VITE_TESTNET_QUICK_ROUNDS_ONLY=true`). Mainnet gets both normal markets and Quick Rounds, deployed
 fresh with new wallets. Upgrades agreed after the SolidityScan review (1 Dec 2026), for the mainnet version:
 
-- [ ] **Price sanity check:** refuse a recorded price more than about 5% away from the previous boundary's price.
-- [ ] **48-hour delay on changing the operator** (announce, then apply), so a fake price recorder cannot be swapped in quietly.
-- [ ] **Pin the compiler:** `pragma solidity 0.8.28;` (exact).
+- [x] **Price sanity check:** the contract refuses a price more than 5% away from the previous boundary (`PriceJumpTooLarge`); the bot
+      skips such a reading first and alerts the admins. Built 2 Dec 2026; redeploy on testnet to try it before mainnet.
+- [x] **48-hour delay on changing the operator:** `announceOperator` → wait 48 h → `applyOperatorChange` (owner can
+      `cancelOperatorChange`). `setOperator` is gone.
+- [x] **Pin the compiler:** `pragma solidity 0.8.28;` (exact).
 - [ ] Owner = MPCVault; a new operator wallet used only for Quick Rounds; mainnet deploy script and workflow (USDT).
 - [ ] Bot on a paid Render plan (no sleeping or random restarts); check the operator's gas use (about 288 transactions a day).
 - [ ] Before mainnet: one internal end-to-end test of normal markets on V5 (stake, close, 3 of 5 votes, fee on profit, claim).
