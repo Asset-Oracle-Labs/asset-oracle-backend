@@ -1,18 +1,58 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { dailyGenerationLimit, perCategoryDailyLimit } from "./generationLimit.js";
+import { readFileSync } from "node:fs";
+import { dailyPerGroupLimit, groupQuotaFor, lagosDayIndex, quotaGroupOf, rotateTemplatesForDay, type QuotaTemplate } from "./generationLimit.js";
 
-test("the daily limit is off unless a positive number is set", () => {
-  assert.equal(dailyGenerationLimit({}), null);
-  assert.equal(dailyGenerationLimit({ MARKET_GENERATION_DAILY_LIMIT: "" }), null);
-  assert.equal(dailyGenerationLimit({ MARKET_GENERATION_DAILY_LIMIT: "0" }), null);
-  assert.equal(dailyGenerationLimit({ MARKET_GENERATION_DAILY_LIMIT: "abc" }), null);
-  assert.equal(dailyGenerationLimit({ MARKET_GENERATION_DAILY_LIMIT: "20" }), 20);
-  assert.equal(dailyGenerationLimit({ MARKET_GENERATION_DAILY_LIMIT: "20.7" }), 20);
+const templates: QuotaTemplate[] = (() => {
+  const raw = JSON.parse(readFileSync("config/market-generation-templates.json", "utf8"));
+  return (Array.isArray(raw) ? raw : raw.templates) as QuotaTemplate[];
+})();
+
+test("the per-group quota is off unless a positive number is set", () => {
+  assert.equal(dailyPerGroupLimit({}), null);
+  assert.equal(dailyPerGroupLimit({ MARKET_GENERATION_DAILY_PER_GROUP: "0" }), null);
+  assert.equal(dailyPerGroupLimit({ MARKET_GENERATION_DAILY_PER_GROUP: "x" }), null);
+  assert.equal(dailyPerGroupLimit({ MARKET_GENERATION_DAILY_PER_GROUP: "4" }), 4);
 });
 
-test("the limit is shared evenly between the five categories", () => {
-  assert.equal(perCategoryDailyLimit(20), 4);
-  assert.equal(perCategoryDailyLimit(21), 5);
-  assert.equal(perCategoryDailyLimit(3), 1);
+test("templates fall into the ten groups the site shows", () => {
+  const groups = new Map<string, number>();
+  for (const template of templates) groups.set(quotaGroupOf(template), (groups.get(quotaGroupOf(template)) ?? 0) + 1);
+  assert.deepEqual([...groups.keys()].sort(), [
+    "Digital Assets:major", "Digital Assets:regional", "Digital Assets:stablecoin", "Economics", "RWA", "Regional",
+    "Sports:american-football", "Sports:basketball", "Sports:football", "Sports:tennis",
+  ]);
+  assert.equal(groups.get("Digital Assets:major"), 10);
+  assert.equal(groups.get("Digital Assets:stablecoin"), 10);
+  assert.equal(groups.get("Digital Assets:regional"), 16);
+  assert.equal(quotaGroupOf({ id: "x", category: "Digital Assets", sourceId: "coingecko", query: { coinId: "xend-finance" } }), "Digital Assets:regional");
+  assert.equal(quotaGroupOf({ id: "x", category: "Sports", sourceId: "livetennisapi" }), "Sports:tennis");
+});
+
+test("each day starts a group further along its list, so every template gets a turn", () => {
+  const majors = templates.filter((t) => quotaGroupOf(t) === "Digital Assets:major");
+  const firstFour = (day: number) => rotateTemplatesForDay(majors, day, 4).slice(0, 4).map((t) => t.id);
+  assert.deepEqual(firstFour(0), majors.slice(0, 4).map((t) => t.id));
+  assert.deepEqual(firstFour(1), majors.slice(4, 8).map((t) => t.id));
+  const seen = new Set([0, 1, 2, 3, 4].flatMap(firstFour));
+  assert.equal(seen.size, majors.length);
+  // Rotation never moves a template into another group's place.
+  const all = rotateTemplatesForDay(templates, 7, 4);
+  assert.equal(all.length, templates.length);
+  assert.equal(new Set(all.map((t) => t.id)).size, templates.length);
+});
+
+test("one template may take only its share of the group's quota", () => {
+  const football = groupQuotaFor("football-home-win", templates, 4)!;
+  assert.equal(football.groupLimit, 4);
+  assert.equal(football.templateLimit, 2); // 4 slots over 3 football templates
+  assert.equal(football.groupTemplateIds.length, 3);
+  assert.equal(groupQuotaFor("btc-above-spot-plus-2", templates, 4)!.templateLimit, 1);
+  assert.equal(groupQuotaFor("nba-home-win", templates, 4)!.templateLimit, 2);
+  assert.equal(groupQuotaFor("missing", templates, 4), undefined);
+});
+
+test("Lagos days start at 23:00 UTC", () => {
+  assert.equal(lagosDayIndex(Date.UTC(2026, 11, 2, 22, 59)), lagosDayIndex(Date.UTC(2026, 11, 2, 0, 0)));
+  assert.equal(lagosDayIndex(Date.UTC(2026, 11, 2, 23, 0)), lagosDayIndex(Date.UTC(2026, 11, 2, 0, 0)) + 1);
 });

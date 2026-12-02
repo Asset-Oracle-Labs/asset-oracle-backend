@@ -25,7 +25,7 @@ free plan can be kept awake with an outside pinger.
 | verify | 2 min | Asset Oracle Verify partner questions. Does nothing unless `VERIFY_ENABLED=true`. | `BOT_VERIFY_INTERVAL_SECONDS` (30) |
 | data | 5 min | Asset Oracle Data feeds. Does nothing unless `DATA_FEEDS_ENABLED=true`. | `BOT_DATA_INTERVAL_SECONDS` (60) |
 | quick-rounds | 30 s | Records the BTC price at each 5-minute mark, about 90 s after it. Does nothing unless both Quick Rounds settings are set. | `BOT_QUICK_ROUNDS_INTERVAL_SECONDS` (15) |
-| generator | 06:00–08:30 Lagos, every 30 min | Creates the day's market proposals. On unless `MARKET_PROPOSAL_GENERATOR_ENABLED=false`. `MARKET_GENERATION_DAILY_LIMIT` (e.g. 20) caps them per day, split evenly between the five categories. | `BOT_GENERATOR_TIMES` |
+| generator | 06:00–08:30 Lagos, every 30 min | Creates the day's market proposals. On unless `MARKET_PROPOSAL_GENERATOR_ENABLED=false`. `MARKET_GENERATION_DAILY_PER_GROUP` (testnet: 4) caps each of the 10 groups per day (major coins, stablecoins, regional tokens, football, basketball, NFL, tennis, RWA, Economics, Regional), rotating templates daily. | `BOT_GENERATOR_TIMES` |
 
 Do not make the resolution job faster: every run uses the free data-provider plans.
 

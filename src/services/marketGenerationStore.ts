@@ -4,7 +4,7 @@ import { database } from "../config/database.js";
 import type { MarketProposalInput } from "./marketValidation.js";
 import { validateCandidateForPromotion } from "./marketCandidateEligibility.js";
 import { createAutomatedMarketProposal, type StoredMarketProposal } from "./marketStore.js";
-import { CREATED_TODAY_LAGOS_SQL, dailyGenerationLimit, perCategoryDailyLimit } from "./generationLimit.js";
+import { CREATED_TODAY_LAGOS_SQL, type GroupQuota } from "./generationLimit.js";
 
 export type MarketCandidate = {
   id: string;
@@ -121,19 +121,23 @@ export async function saveMarketCandidate(
     resolveAfterMinutes: number;
     /** Set for price-relative templates: identifies the template, since the question text changes with the price. */
     dynamicKey?: string;
+    /** MARKET_GENERATION_DAILY_PER_GROUP: today's quota for this template's group (see generationLimit.ts). */
+    quota?: GroupQuota;
   },
   executor?: CandidateQueryExecutor,
 ): Promise<{ candidate: MarketCandidate | null; inserted: boolean; limited?: boolean }> {
   const queryExecutor = executor ?? database as unknown as CandidateQueryExecutor;
-  // MARKET_GENERATION_DAILY_LIMIT: stop adding markets in this category once its share of today's limit is used.
-  const limit = dailyGenerationLimit();
-  if (limit !== null) {
+  // MARKET_GENERATION_DAILY_PER_GROUP: stop once the group, or this template's share of it, is used up for today.
+  if (input.quota) {
     const today = await queryExecutor.query(
-      `SELECT COUNT(*)::int AS count FROM market_generation_candidates WHERE category = $1 AND ${CREATED_TODAY_LAGOS_SQL}`,
-      [input.proposal.category],
+      `SELECT COUNT(*)::int AS group_count, COUNT(*) FILTER (WHERE template_id = $2)::int AS template_count
+         FROM market_generation_candidates WHERE template_id = ANY($1::text[]) AND ${CREATED_TODAY_LAGOS_SQL}`,
+      [input.quota.groupTemplateIds, input.templateId],
     );
-    const count = Number((today.rows[0] as { count?: number } | undefined)?.count ?? 0);
-    if (count >= perCategoryDailyLimit(limit)) return { candidate: null, inserted: false, limited: true };
+    const row = (today.rows[0] ?? {}) as { group_count?: number; template_count?: number };
+    if (Number(row.group_count ?? 0) >= input.quota.groupLimit || Number(row.template_count ?? 0) >= input.quota.templateLimit) {
+      return { candidate: null, inserted: false, limited: true };
+    }
   }
   const hash = createMarketCandidateHash(input.proposal, {
     closeAfterMinutes: input.closeAfterMinutes,
