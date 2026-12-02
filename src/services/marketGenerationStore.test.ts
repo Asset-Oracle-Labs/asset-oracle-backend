@@ -102,34 +102,35 @@ test("duplicate candidate persistence returns inserted false without creating an
   assert.equal(result.candidate, null);
 });
 
-test("MARKET_GENERATION_DAILY_LIMIT stops a category once its share of today's limit is used", async () => {
-  const previous = process.env.MARKET_GENERATION_DAILY_LIMIT;
-  process.env.MARKET_GENERATION_DAILY_LIMIT = "20"; // 4 per category
-  try {
-    let todayCount = 4;
-    const inserts: string[] = [];
-    db.query = async (sql, values = []) => {
-      if (sql.includes("COUNT(*)")) {
-        assert.equal(values[0], "Digital Assets");
-        assert.match(sql, /Africa\/Lagos/);
-        return { rows: [{ count: todayCount }] };
-      }
-      inserts.push(sql);
-      return { rows: [{ id: "00000000-0000-4000-8000-000000000001", template_id: "t", category: "Digital Assets", proposal, status: "PENDING_REVIEW", created_at: new Date() }], rowCount: 1 };
-    };
-    const full = await saveMarketCandidate({ templateId: "btc-usd-threshold", proposal, closeAfterMinutes: 60, resolveAfterMinutes: 120 });
-    assert.equal(full.inserted, false);
-    assert.equal(full.limited, true);
-    assert.equal(inserts.length, 0);
+test("a group quota stops a template once its group or its own share is used up today", async () => {
+  const quota = { groupTemplateIds: ["btc-usd-threshold", "eth-usd-threshold"], groupLimit: 4, templateLimit: 2 };
+  let counts = { group_count: 4, template_count: 0 };
+  const inserts: string[] = [];
+  db.query = async (sql, values = []) => {
+    if (sql.includes("COUNT(*)")) {
+      assert.deepEqual(values[0], quota.groupTemplateIds);
+      assert.equal(values[1], "btc-usd-threshold");
+      assert.match(sql, /Africa\/Lagos/);
+      return { rows: [counts] };
+    }
+    inserts.push(sql);
+    return { rows: [{ id: "11111111-1111-4111-8111-111111111111", template_id: "btc-usd-threshold", category: "Digital Assets", proposal, status: "PENDING_REVIEW", created_at: "2027-01-01T00:00:00.000Z" }], rowCount: 1 };
+  };
+  const input = { templateId: "btc-usd-threshold", proposal, closeAfterMinutes: 60, resolveAfterMinutes: 120, quota };
+  assert.deepEqual(await saveMarketCandidate(input), { candidate: null, inserted: false, limited: true }); // group full
+  counts = { group_count: 2, template_count: 2 };
+  assert.equal((await saveMarketCandidate(input)).limited, true); // this template's share used
+  assert.equal(inserts.length, 0);
+  counts = { group_count: 3, template_count: 1 };
+  assert.equal((await saveMarketCandidate(input)).inserted, true);
+  assert.equal(inserts.length, 1);
+});
 
-    todayCount = 3;
-    const room = await saveMarketCandidate({ templateId: "btc-usd-threshold", proposal, closeAfterMinutes: 60, resolveAfterMinutes: 120 });
-    assert.equal(room.inserted, true);
-    assert.equal(inserts.length, 1);
-  } finally {
-    if (previous === undefined) delete process.env.MARKET_GENERATION_DAILY_LIMIT;
-    else process.env.MARKET_GENERATION_DAILY_LIMIT = previous;
-  }
+test("without a quota no count is made", async () => {
+  const statements: string[] = [];
+  db.query = async (sql) => { statements.push(sql); return { rows: [], rowCount: 0 }; };
+  await saveMarketCandidate({ templateId: "btc-usd-threshold", proposal, closeAfterMinutes: 60, resolveAfterMinutes: 120 });
+  assert.equal(statements.filter((sql) => sql.includes("COUNT(*)")).length, 0);
 });
 
 test("category cursor advances only after the candidate batch succeeds", async () => {

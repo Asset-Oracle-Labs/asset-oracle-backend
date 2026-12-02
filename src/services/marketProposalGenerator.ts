@@ -1,3 +1,4 @@
+import { dailyPerGroupLimit, groupQuotaFor, lagosDayIndex, rotateTemplatesForDay } from "./generationLimit.js";
 import { z } from "zod";
 import { NETWORK } from "../config/network.js";
 import { marketProposalSchema, type MarketProposalInput } from "./marketValidation.js";
@@ -734,7 +735,7 @@ export async function generateNextMarketCandidate(): Promise<{
   priceUnavailable: number;
   tooLate: number;
   fixturesUnavailable: number;
-  /** Skipped because the category reached its share of MARKET_GENERATION_DAILY_LIMIT today. */
+  /** Skipped because the template's group reached its MARKET_GENERATION_DAILY_PER_GROUP quota today. */
   limited: number;
 }> {
   // MARKET_GENERATION_SKIP_SOURCES (e.g. "api-nba") stops new markets from those sources on this network only, so a
@@ -751,10 +752,14 @@ export async function generateNextMarketCandidate(): Promise<{
   }
   const enabledCategories = [...new Set(templates.map((template) => template.category))];
   const { category, result } = await generateWithinNextCategory(async (category, client) => {
-    const selected = templates.filter((template) => template.category === category);
+    // MARKET_GENERATION_DAILY_PER_GROUP: each group's templates are rotated by day and capped (see generationLimit.ts).
+    const perGroup = dailyPerGroupLimit();
+    const inCategory = templates.filter((template) => template.category === category);
+    const selected = perGroup ? rotateTemplatesForDay(inCategory, lagosDayIndex(), perGroup) : inCategory;
     if (selected.length === 0) {
       throw new Error(`No approved generation templates are configured for ${category}.`);
     }
+    const quotaFor = (templateId: string) => perGroup ? groupQuotaFor(templateId, selected, perGroup) : undefined;
     const fixtureTemplates = selected.filter((template) => template.fixtures !== undefined);
     const releaseTemplates = selected.filter((template) => template.release?.calendar === "bls");
     const officialTemplates = selected.filter((template) => template.release?.calendar === "official");
@@ -1023,6 +1028,7 @@ export async function generateNextMarketCandidate(): Promise<{
       // template definition. Otherwise every price move would look like a brand new candidate.
       const saved = await saveMarketCandidate({
         templateId: template.id,
+        quota: quotaFor(template.id),
         proposal: proposal.data,
         closeAfterMinutes: template.closeAfterMinutes,
         resolveAfterMinutes: template.resolveAfterMinutes,
@@ -1206,6 +1212,7 @@ export async function generateNextMarketCandidate(): Promise<{
         }
         const saved = await saveMarketCandidate({
           templateId: template.id,
+          quota: quotaFor(template.id),
           proposal: proposal.data,
           closeAfterMinutes: template.closeAfterMinutes,
           resolveAfterMinutes: template.resolveAfterMinutes,
@@ -1258,6 +1265,7 @@ export async function generateNextMarketCandidate(): Promise<{
         if (!proposal.success) { invalid++; continue; }
         const saved = await saveMarketCandidate({
           templateId: template.id,
+          quota: quotaFor(template.id),
           proposal: proposal.data,
           closeAfterMinutes: template.closeAfterMinutes,
           resolveAfterMinutes: template.resolveAfterMinutes,
@@ -1325,6 +1333,7 @@ export async function generateNextMarketCandidate(): Promise<{
         if (!proposal.success) { invalid++; continue; }
         const saved = await saveMarketCandidate({
           templateId: template.id,
+          quota: quotaFor(template.id),
           proposal: proposal.data,
           closeAfterMinutes: template.closeAfterMinutes,
           resolveAfterMinutes: template.resolveAfterMinutes,

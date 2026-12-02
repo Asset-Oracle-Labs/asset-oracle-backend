@@ -1,20 +1,109 @@
 /**
- * Optional daily limit on generated markets (MARKET_GENERATION_DAILY_LIMIT, e.g. 20). Unset or 0: no limit.
+ * Optional daily quota on generated markets, per market group (MARKET_GENERATION_DAILY_PER_GROUP, e.g. 4).
+ * Unset or 0: no quota (every template generates as before).
  *
- * The limit is shared evenly between the five categories (20 → 4 each), so one busy category (crypto has 36 templates)
- * can never use up the day. A category that produces fewer markets leaves its slots unused. The day is the Lagos day
- * (UTC+1), matching the generator's 06:00–08:30 Lagos run times. Markets already generated are never removed.
+ * Groups follow the site's tabs: Digital Assets splits into major coins, stablecoins and regional tokens; Sports into
+ * football, basketball, NFL and tennis; RWA, Economics and Regional are one group each. Ten groups × 4 = at most 40 new
+ * markets a day. A quiet group (no games, no release due) simply makes fewer.
+ *
+ * Fairness inside a group:
+ * - the group's templates are rotated by day, so a different part of the list goes first each day and every template
+ *   gets its turn over a few days;
+ * - one template may use at most its share of the group's quota (4 over 3 football templates → at most 2 each), so a
+ *   template with many matches (football home win) cannot take every slot.
+ *
+ * Days are Lagos days (UTC+1), matching the generator's 06:00–08:30 Lagos run times. Nothing already generated is removed.
  */
-export const GENERATION_CATEGORY_COUNT = 5;
 
-export function dailyGenerationLimit(env: NodeJS.ProcessEnv = process.env): number | null {
-  const value = Math.floor(Number(env.MARKET_GENERATION_DAILY_LIMIT));
+export type QuotaTemplate = {
+  id: string;
+  category: string;
+  sourceId: string;
+  sport?: string | null;
+  query?: Record<string, unknown> | null;
+};
+
+export type GroupQuota = {
+  /** Every template id in the same group (counted together against groupLimit). */
+  groupTemplateIds: string[];
+  groupLimit: number;
+  /** The most one template may add in a day. */
+  templateLimit: number;
+};
+
+/** Same lists as the site's Digital Assets tabs (src/utils/marketGroups.ts in the frontend). */
+const STABLECOIN_IDS = new Set([
+  "tether", "usd-coin", "dai", "ethena-usde", "compliant-naira", "zarp-stablecoin", "celo-kenyan-shilling", "cghs",
+]);
+const REGIONAL_COIN_IDS = new Set([
+  "phoenix-token-2", "wiki-cat", "ocicat-token", "water-rabbit", "giant-token", "crepe-2", "tartswap", "xend-finance",
+]);
+
+const SPORT_BY_SOURCE: Record<string, string> = {
+  "football-data": "football",
+  "api-football": "football",
+  "api-nba": "basketball",
+  "api-american-football": "american-football",
+  "livetennisapi": "tennis",
+};
+
+export function dailyPerGroupLimit(env: NodeJS.ProcessEnv = process.env): number | null {
+  const value = Math.floor(Number(env.MARKET_GENERATION_DAILY_PER_GROUP));
   return Number.isFinite(value) && value > 0 ? value : null;
 }
 
-/** Each category's share of the daily limit, at least 1. */
-export function perCategoryDailyLimit(limit: number, categories: number = GENERATION_CATEGORY_COUNT): number {
-  return Math.max(1, Math.ceil(limit / Math.max(1, categories)));
+/** The quota group a template belongs to, e.g. "Digital Assets:stablecoin", "Sports:tennis", "RWA". */
+export function quotaGroupOf(template: QuotaTemplate): string {
+  const source = template.sourceId.trim().toLowerCase();
+  if (template.category === "Digital Assets") {
+    if (source === "dexscreener" || source === "assetchain") return "Digital Assets:regional";
+    const coinId = typeof template.query?.coinId === "string" ? template.query.coinId.trim().toLowerCase() : "";
+    if (REGIONAL_COIN_IDS.has(coinId)) return "Digital Assets:regional";
+    if (STABLECOIN_IDS.has(coinId)) return "Digital Assets:stablecoin";
+    return "Digital Assets:major";
+  }
+  if (template.category === "Sports") {
+    const sport = (template.sport ?? "").trim().toLowerCase() || SPORT_BY_SOURCE[source] || "other";
+    return `Sports:${sport}`;
+  }
+  return template.category;
+}
+
+/** Days since 1970-01-01 in Lagos time (UTC+1, no daylight saving). */
+export function lagosDayIndex(nowMs: number = Date.now()): number {
+  return Math.floor((nowMs + 3_600_000) / 86_400_000);
+}
+
+/**
+ * Rotates each group's templates by day: the group starts `day × perGroup` places further along its list (wrapping),
+ * so consecutive days use consecutive slices. Groups keep their original order relative to each other.
+ */
+export function rotateTemplatesForDay<T extends QuotaTemplate>(templates: readonly T[], day: number, perGroup: number): T[] {
+  const groups = new Map<string, T[]>();
+  for (const template of templates) {
+    const key = quotaGroupOf(template);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(template);
+  }
+  const rotated: T[] = [];
+  for (const list of groups.values()) {
+    const start = ((day * perGroup) % list.length + list.length) % list.length;
+    rotated.push(...list.slice(start), ...list.slice(0, start));
+  }
+  return rotated;
+}
+
+/** The quota for one template, given every template in its category. */
+export function groupQuotaFor(templateId: string, templates: readonly QuotaTemplate[], perGroup: number): GroupQuota | undefined {
+  const template = templates.find((item) => item.id === templateId);
+  if (!template) return undefined;
+  const key = quotaGroupOf(template);
+  const groupTemplateIds = templates.filter((item) => quotaGroupOf(item) === key).map((item) => item.id);
+  return {
+    groupTemplateIds,
+    groupLimit: perGroup,
+    templateLimit: Math.max(1, Math.ceil(perGroup / groupTemplateIds.length)),
+  };
 }
 
 /** SQL for "created today, Lagos time" on market_generation_candidates.created_at. */
