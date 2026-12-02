@@ -17,7 +17,8 @@ let bot: ReturnType<typeof spawn> | null = null;
 let stopping = false;
 
 function startBot(): void {
-  bot = spawn(process.execPath, [supervisor], { stdio: "inherit", env: process.env });
+  // BOT_EMBEDDED: the API below listens on PORT, so the bot must not open its own health page there.
+  bot = spawn(process.execPath, [supervisor], { stdio: "inherit", env: { ...process.env, BOT_EMBEDDED: "true" } });
   bot.on("exit", (code, signal) => {
     if (stopping) return;
     console.error(`Bot supervisor stopped (code ${code ?? "none"}, signal ${signal ?? "none"}); restarting in 30 seconds.`);
