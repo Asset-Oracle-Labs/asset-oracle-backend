@@ -75,6 +75,28 @@ async function main() {
   checkEnvAddress("VALIDATOR_REWARD_POOL_ADDRESS", MAINNET_VALIDATOR_POOL);
   checkEnvAddress("USDT_TOKEN_ADDRESS", MAINNET_USDT);
   MAINNET_VALIDATORS.forEach((address, i) => checkEnvAddress(`VALIDATOR_WALLET_${i + 1}`, address));
+  // Gas: read the pinned deployer's balance (no key needed) and estimate what the mainnet deploys cost.
+  {
+    const fees = await ethers.provider.getFeeData();
+    const gasPrice = fees.gasPrice ?? fees.maxFeePerGas ?? 0n;
+    const balance = await ethers.provider.getBalance(MAINNET_DEPLOYER);
+    // A contract deploy costs about 200 gas per byte of code stored, plus its calldata and the base fee. Setup calls
+    // after the deploys (roles, validators, ownership offers) are covered by the margin below.
+    let gas = 0n;
+    for (const name of ["AssetOracleVerify", "AssetOracleMarketManagerV5", "ProposalFeeEscrow", "QuickRounds"]) {
+      const artifact = await artifacts.readArtifact(name);
+      const runtime = BigInt((artifact.deployedBytecode.length - 2) / 2);
+      const init = BigInt((artifact.bytecode.length - 2) / 2);
+      gas += 53_000n + runtime * 200n + init * 16n + 300_000n;
+    }
+    gas += 12n * 80_000n;
+    const needed = gas * gasPrice;
+    const recommended = (needed * 3n) / 2n;
+    console.log(`INFO deployer ${MAINNET_DEPLOYER} balance: ${ethers.formatEther(balance)} RWA`);
+    console.log(`INFO network gas price: ${gasPrice} wei${gasPrice === 0n ? " (zero: transactions are free)" : ""}`);
+    console.log(`INFO estimated gas for Verify + Markets V5 + escrow + Quick Rounds: about ${gas} gas = ${ethers.formatEther(needed)} RWA`);
+    console.log(`${balance >= recommended ? "PASS" : "WARN"} deployer needs about ${ethers.formatEther(recommended)} RWA with a 50% margin${balance >= recommended ? "" : `: top up about ${ethers.formatEther(recommended - balance)} RWA`}`);
+  }
   const [deployer] = await ethers.getSigners();
   if (deployer) {
     if (deployer.address.toLowerCase() === MAINNET_OWNER.toLowerCase()) throw new Error("DEPLOYER_PRIVATE_KEY must be a dedicated deployment wallet, not the owner.");
