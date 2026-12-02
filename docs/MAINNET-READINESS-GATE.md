@@ -57,6 +57,10 @@ fresh with new wallets. Upgrades agreed after the SolidityScan review (1 Dec 202
 - [ ] Owner = MPCVault; a new operator wallet used only for Quick Rounds; mainnet deploy script and workflow (USDT).
 - [ ] Bot on a paid Render plan (no sleeping or random restarts); check the operator's gas use (about 288 transactions a day).
 - [ ] Before mainnet: one internal end-to-end test of normal markets on V5 (stake, close, 3 of 5 votes, fee on profit, claim).
+- [ ] SolidityScan of Verify + Markets V5 (testnet `0x0AA4…0290` / `0x3636…e08d`, 2 Dec 2026): Critical/High items reviewed as
+      false positives (open-by-design functions with time/status/self checks; every fund-moving function is `nonReentrant`).
+      Optional polish for mainnet: zero-address checks on the remaining setters, events on the remaining state changes.
+      A professional audit is still required before real money.
 
 ## Deployment and launch
 
