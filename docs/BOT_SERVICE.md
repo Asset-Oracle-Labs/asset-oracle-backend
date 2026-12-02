@@ -1,0 +1,65 @@
+# The bot service
+
+Asset Oracle runs as **two services** from this repository, each with its own settings:
+
+| Service | Starts | `BOT_ENABLED` | Holds bot keys? |
+| --- | --- | --- | --- |
+| Backend web service (the API) | `node dist/server.js` | `false` | No |
+| Bot service (always on) | `node dist/workers/botSupervisor.js` (the `Dockerfile` does this) | `true` | Yes |
+
+All bot work happens on the bot service and only there. **On testnet a missing `BOT_ENABLED` counts as on**, so the
+web service must have `BOT_ENABLED=false`, or both services run every job (double transactions, double Telegram
+alerts). On mainnet a missing `BOT_ENABLED` counts as off; the bot only starts once it is set to `true`.
+
+Both services share one database. The bot service also serves a small health page on `PORT` (8080 by default), so a
+free plan can be kept awake with an outside pinger.
+
+## Jobs
+
+| Job | Runs every | What it does | Interval setting (minimum) |
+| --- | --- | --- | --- |
+| lifecycle | 60 s | Publishes approved markets; closes, finalises, pays out and refunds them; Telegram alerts. Skips publishing while the contract is paused. | `BOT_LIFECYCLE_INTERVAL_SECONDS` (30) |
+| resolution | 5 min | Reads results from the data providers and prepares validator recommendations. | `BOT_RESOLUTION_INTERVAL_SECONDS` (120) |
+| evidence | 2 min | Collects evidence for markets that are closing. | `BOT_EVIDENCE_INTERVAL_SECONDS` (30) |
+| telegram | 10 s | Reads Start / Stop messages so people can connect personal alerts. | `BOT_TELEGRAM_INTERVAL_SECONDS` (5) |
+| verify | 2 min | Asset Oracle Verify partner questions. Does nothing unless `VERIFY_ENABLED=true`. | `BOT_VERIFY_INTERVAL_SECONDS` (30) |
+| data | 5 min | Asset Oracle Data feeds. Does nothing unless `DATA_FEEDS_ENABLED=true`. | `BOT_DATA_INTERVAL_SECONDS` (60) |
+| quick-rounds | 30 s | Records the BTC price at each 5-minute mark, about 90 s after it. Does nothing unless both Quick Rounds settings are set. | `BOT_QUICK_ROUNDS_INTERVAL_SECONDS` (15) |
+| generator | 06:00–08:30 Lagos, every 30 min | Creates the day's market proposals. Does nothing unless `MARKET_PROPOSAL_GENERATOR_ENABLED=true`. | `BOT_GENERATOR_TIMES` |
+
+Do not make the resolution job faster: every run uses the free data-provider plans.
+
+## Settings the bot service needs
+
+Set them in the hosting provider's environment settings, never in the repository. 🔒 = secret.
+
+- Everything the web service has (`NETWORK`, `DATABASE_URL` 🔒, `ASSET_ORACLE_NEW_CONTRACT_VERIFIED=true`,
+  `ASSET_ORACLE_MARKET_MANAGER_ADDRESS`, `ADMIN_WALLET_ADDRESS`, `AUTOMATION_WALLET_ADDRESS`,
+  `VERIFY_VALIDATOR_ADDRESSES`, `TELEGRAM_BOT_TOKEN` 🔒 …), but with `BOT_ENABLED=true`.
+- `AUTOMATION_PRIVATE_KEY` 🔒: the wallet that publishes and settles markets (it must have the creator roles on the
+  market contract, and some RWA for gas).
+- `QUICK_ROUNDS_ADDRESS` and `QUICK_ROUNDS_OPERATOR_PRIVATE_KEY` 🔒: the Quick Rounds contract and its operator wallet
+  (a separate wallet that only records prices; about 288 transactions a day).
+- Telegram groups: `TELEGRAM_ADMIN_CHAT_ID`, `TELEGRAM_VALIDATORS_CHAT_ID`, and `TELEGRAM_CHAT_ID` set to the admin
+  group (see [TELEGRAM_ALERTS.md](TELEGRAM_ALERTS.md)).
+- Worker switches: `MARKET_EVIDENCE_WORKER_ENABLED`, `MARKET_RESOLUTION_VERIFICATION_WORKER_ENABLED`,
+  `MARKET_PROPOSAL_GENERATOR_ENABLED`.
+- Data-provider keys (only needed for normal markets; Quick Rounds uses free Coinbase and Binance prices): see
+  [MARKET_DATA_PROVIDERS.md](MARKET_DATA_PROVIDERS.md).
+
+The web service must **not** have `AUTOMATION_PRIVATE_KEY` or `QUICK_ROUNDS_OPERATOR_PRIVATE_KEY`: nothing there uses
+them, and every extra copy of a key is one more place it can leak.
+
+## Quick Rounds safety limits
+
+- The bot refuses a BTC price more than **5%** away from the price 5 minutes earlier (a bad reading). The admins are
+  told once; if no believable price arrives within 30 minutes, the contract refunds the rounds that need it.
+- The contract enforces the same 5% limit, and a new operator wallet can only take over **48 hours** after the owner
+  announces it (`announceOperator`, then anyone calls `applyOperatorChange`).
+- Telegram (admin group only): a price missing for 15 minutes, a price refused, or the job failing. Normal rounds send
+  nothing.
+
+## Emergency stop
+
+Set `BOT_ENABLED=false` on the bot service and save. Every job stops; no code change is needed. Claims and refunds on
+the contracts keep working without the bot.

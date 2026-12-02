@@ -46,20 +46,15 @@ Each alert is sent **once**. A small table, `notification_log`, remembers what w
 2. **Add the bot to your group.** In the group, tap Add member and search for the bot's username.
 3. **Find the group's chat ID.** Send any message in the group. Then open this address in a browser, replacing `TOKEN` with your token: `https://api.telegram.org/botTOKEN/getUpdates`. Look for `"chat":{"id":-100...`. The number, including the minus sign, is the chat ID. If the result is empty, send another message in the group and reload.
 4. **Test it.** Open `https://api.telegram.org/botTOKEN/sendMessage?chat_id=CHATID&text=test`. The word "test" should appear in the group.
-5. **Add two secrets** to the GitHub Environment **asset-oracle-testnet** (Settings, Environments, asset-oracle-testnet, Environment secrets):
-   - `TELEGRAM_BOT_TOKEN`
-   - `TELEGRAM_CHAT_ID`
-6. **Pass them to the two workflows.** Add these two lines to the `env:` block of the final step in each file, with the same indentation as the lines above them:
+5. **Add the settings to the bot service** (in the hosting provider's environment settings, never in Git):
+   - `TELEGRAM_BOT_TOKEN` and `TELEGRAM_BOT_USERNAME` (without the @)
+   - `TELEGRAM_ADMIN_CHAT_ID` and `TELEGRAM_VALIDATORS_CHAT_ID`
+   - `TELEGRAM_CHAT_ID` set to the **admin** group (the fallback for any message without its own group)
 
-   ```yaml
-             TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-             TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-   ```
+   The backend web service needs `TELEGRAM_BOT_TOKEN` and `TELEGRAM_BOT_USERNAME` too, so people can connect personal
+   alerts from the site. Only the bot service sends messages and listens for Start / Stop.
 
-   - `.github/workflows/market-resolution-verification.yml`: after the `FRED_API_KEY` line.
-   - `.github/workflows/testnet-market-lifecycle.yml`: in the step **Run testnet lifecycle worker** (the second job), after the `AUTOMATION_WALLET_ADDRESS` line.
-
-The next scheduled run then starts posting.
+The bot starts posting on its next run.
 
 ## Local development
 
