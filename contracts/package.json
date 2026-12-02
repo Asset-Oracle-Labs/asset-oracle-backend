@@ -17,7 +17,9 @@
     "deploy:verify-v5:enugu": "hardhat run scripts/deploy-verify-v5.ts --network enugu",
     "deploy:quick-rounds:enugu": "hardhat run scripts/deploy-quick-rounds.ts --network enugu",
     "predeploy:verify-v5:mainnet": "node scripts/audit-gate.mjs",
-    "deploy:verify-v5:mainnet": "hardhat run scripts/deploy-verify-v5.ts --network assetchain"
+    "deploy:verify-v5:mainnet": "hardhat run scripts/deploy-verify-v5.ts --network assetchain",
+    "predeploy:quick-rounds:mainnet": "node scripts/audit-gate.mjs",
+    "deploy:quick-rounds:mainnet": "hardhat run scripts/deploy-quick-rounds-mainnet.ts --network assetchain"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-toolbox": "^5.0.0",
