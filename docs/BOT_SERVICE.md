@@ -29,6 +29,10 @@ free plan can be kept awake with an outside pinger.
 
 Do not make the resolution job faster: every run uses the free data-provider plans.
 
+**Market volume standard (decided 2 Dec 2026):** testnet runs with `MARKET_GENERATION_DAILY_PER_GROUP=4` (at most 4
+new markets per group per day, about 40, rotating). Mainnet leaves it unset, so every template generates (about 80 a
+day).
+
 On the bot service, the generator, evidence and resolution jobs are **on when their switch is not set**
 (`MARKET_PROPOSAL_GENERATOR_ENABLED`, `MARKET_EVIDENCE_WORKER_ENABLED`, `MARKET_RESOLUTION_VERIFICATION_WORKER_ENABLED`).
 Set one to `false` to stop that job.

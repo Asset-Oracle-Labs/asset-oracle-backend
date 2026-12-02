@@ -58,6 +58,7 @@ fresh with new wallets. Upgrades agreed after the SolidityScan review (1 Dec 202
 - [x] **Pin the compiler:** `pragma solidity 0.8.28;` (exact).
 - [ ] Owner = MPCVault; a new operator wallet used only for Quick Rounds; mainnet deploy script and workflow (USDT).
 - [x] Testnet: all bot work runs only on the bot service (`BOT_ENABLED=true`); the backend web service has `BOT_ENABLED=false` and no bot keys.
+- [ ] Mainnet bot settings: do **not** set `MARKET_GENERATION_DAILY_PER_GROUP` (testnet keeps it at 4); mainnet runs every template.
 - [ ] Bot on a paid Render plan (no sleeping or random restarts); check the operator's gas use (about 288 transactions a day).
 - [ ] Before mainnet: one internal end-to-end test of normal markets on V5 (stake, close, 3 of 5 votes, fee on profit, claim).
 - [ ] SolidityScan of Verify + Markets V5 (testnet `0x0AA4…0290` / `0x3636…e08d`, 2 Dec 2026): Critical/High items reviewed as
