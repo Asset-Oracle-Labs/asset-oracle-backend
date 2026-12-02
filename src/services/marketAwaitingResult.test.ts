@@ -33,3 +33,12 @@ test("awaiting-result defaults to 14 days", async () => {
   assert.deepEqual(await listMarketsAwaitingResult(), []);
   assert.deepEqual(values, [14]);
 });
+
+test("awaiting-result filters by the contract the caller names", async () => {
+  let seen: { sql: string; values?: unknown[] } | null = null;
+  db.query = async (sql, values) => { seen = { sql, values }; return { rows: [] }; };
+  await listMarketsAwaitingResult({ manager: "0x3636eb0cFB9C5D335A8907F31a7b98E78e25e08d" });
+  const { sql, values } = seen as unknown as { sql: string; values: unknown[] };
+  assert.deepEqual(values, [14, "0x3636eb0cfb9c5d335a8907f31a7b98e78e25e08d"]);
+  assert.match(sql, /lower\(p\.onchain_manager_address\) = \$2/);
+});

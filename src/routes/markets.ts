@@ -545,11 +545,13 @@ async function mapWithConcurrency<T, R>(items: T[], limit: number, work: (item: 
 }
 
 // Closed markets on the current contract with no result recorded yet. Public: the same facts are on-chain.
-marketsRouter.get("/public/awaiting-result", async (_req, res, next) => {
+marketsRouter.get("/public/awaiting-result", async (req, res, next) => {
   try {
-    const markets = await listMarketsAwaitingResult();
+    const requested = typeof req.query.manager === "string" && isAddress(req.query.manager.trim()) ? req.query.manager.trim() : null;
+    const manager = requested ?? (CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS || null);
+    const markets = await listMarketsAwaitingResult({ manager });
     res.set("Cache-Control", "public, max-age=30");
-    return res.json({ manager: CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS ?? null, markets });
+    return res.json({ manager, markets });
   } catch (error) {
     return next(error);
   }
