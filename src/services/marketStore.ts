@@ -723,6 +723,58 @@ export async function seedLegacyMarketPublicationAttempts(input: {
   }
 }
 
+/** The retired testnet V3 manager: the only contract that had markets broadcast before attempts were tracked. */
+export const LEGACY_V3_MANAGER_ADDRESS = "0x1cdc838bff36b3af7b4af0243bc01f3c3ae319d3";
+export const LEGACY_SEED_REASON = "Legacy proposal: verify prior on-chain publication before retrying.";
+export const DROPPED_BACKLOG_REASON = "Set aside: marked by the retired V3 safety step for a newer contract; never sent on-chain.";
+
+/**
+ * One-time repair (owner's decision, 2 Dec 2026). When testnet moved to Markets V5, the V3-only legacy seeding also ran
+ * for the V5 address and marked every approved-but-unpublished proposal "verify before retrying", so none could be
+ * published. Nothing was ever sent to V5 for them. Generated (AUTOMATED) proposals in that backlog are set aside
+ * (REJECTED, private) and never published; a person's proposal keeps its approval and is simply retried. Their seeded
+ * attempts are closed as FAILED. Never touches the V3 address, and runs once per chain and manager.
+ */
+export async function dropWronglySeededBacklog(input: { chainId: number; managerAddress: string }): Promise<{ dropped: number; retried: number }> {
+  const manager = input.managerAddress.toLowerCase();
+  if (manager === LEGACY_V3_MANAGER_ADDRESS) return { dropped: 0, retried: 0 };
+  const client = await database.connect();
+  const migrationKey = `drop_wrongly_seeded_backlog_${input.chainId}_${manager}`;
+  try {
+    await client.query("BEGIN");
+    const migration = await client.query(
+      "INSERT INTO market_store_migrations (migration_key) VALUES ($1) ON CONFLICT DO NOTHING RETURNING migration_key",
+      [migrationKey],
+    );
+    if (migration.rows.length === 0) {
+      await client.query("COMMIT");
+      return { dropped: 0, retried: 0 };
+    }
+    const closed = await client.query(
+      `UPDATE market_publish_attempts SET status = 'FAILED', failure_reason = $4, updated_at = NOW()
+        WHERE chain_id = $1 AND manager_address = $2 AND status = 'RECONCILIATION_REQUIRED'
+          AND transaction_hash IS NULL AND failure_reason = $3
+        RETURNING proposal_id`,
+      [input.chainId, manager, LEGACY_SEED_REASON, DROPPED_BACKLOG_REASON],
+    );
+    const ids = closed.rows.map((row: { proposal_id: string }) => row.proposal_id);
+    const dropped = ids.length === 0 ? { rowCount: 0 } : await client.query(
+      `UPDATE market_proposals SET status = 'REJECTED', visibility = 'PRIVATE'
+        WHERE id = ANY($1::uuid[]) AND origin = 'AUTOMATED' AND status = 'APPROVED'
+          AND onchain_tx_hash IS NULL AND onchain_market_id IS NULL`,
+      [ids],
+    );
+    await client.query("COMMIT");
+    const droppedCount = Number(dropped.rowCount ?? 0);
+    return { dropped: droppedCount, retried: ids.length - droppedCount };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 export async function getLatestMarketPublicationAttempt(input: {
   proposalId: string;
   chainId: number;
