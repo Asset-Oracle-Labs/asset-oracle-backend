@@ -25,7 +25,10 @@ const RUN_BUDGET_MS = 4 * 60_000;
 
 /** One provider answer can serve several feeds (a CoinGecko coin gives price, market cap and volume together). */
 function readingKey(feed: DataFeed): string {
-  return feed.sourceId === "coingecko" ? `coingecko:${feed.query.coinId}` : `${feed.sourceId}:${feed.metric}:${JSON.stringify(feed.query)}`;
+  if (feed.sourceId === "coingecko") return `coingecko:${feed.query.coinId}`;
+  // One AssetClaw token answer gives its price, volume, liquidity and holders together.
+  if (feed.sourceId === "assetclaw") return `assetclaw:${feed.query.tokenAddress}`;
+  return `${feed.sourceId}:${feed.metric}:${JSON.stringify(feed.query)}`;
 }
 
 /** A monthly US release: the newest published month, dated to that month's first day. */

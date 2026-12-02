@@ -136,3 +136,16 @@ These endpoints require the same wallet session and admin authorization as other
 - `POST /api/data-sources/asset-chain/contract-events` — raw logs emitted by a contract.
 
 The SubQuery starter template `asset-chain-testnet-starter` is a separate local-development route. No hosted SubQuery GraphQL endpoint has been verified, so this implementation uses the official RPC directly and leaves hosted SubQuery connectivity for when a real endpoint and schema are supplied.
+
+## AssetClaw Markets (partner)
+
+`ASSETCLAW_API_KEY` (header `x-api-key`; free plan: 20 requests a minute, 2,000 a day). Asset Chain tokens from
+Asset Chain Swap. Source id `assetclaw`.
+
+- **Markets:** SHALOM and WNT, two a day each (`*-median-price-up-5`, `*-median-price-down-5`), always generated and
+  outside the daily group quota. Metric `median_price_change_24h_pct`: the median of the token's 24 hourly closes in its
+  main pool (pinned when the market opens) over the last 24 hours, against the 24 hours before. Read from hourly candles,
+  which AssetClaw keeps for the life of the pool, so evidence can be collected and checked at any time after close.
+- **Data feeds:** price, 24-hour volume, pool liquidity and holders for each token, read hourly (one request per token).
+- Credit "Data: AssetClaw Markets" (assetclaw.xyz/markets). Using it in our data feeds is agreed with AssetClaw as a
+  partner.

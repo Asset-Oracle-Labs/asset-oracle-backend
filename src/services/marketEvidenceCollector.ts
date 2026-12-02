@@ -18,6 +18,7 @@ import { tennisMatch } from "./tennisProvider.js";
 import { assetChainTokenEvidence } from "./assetChainTokens.js";
 import { cmcCoinQuoteEvidence, cmcRwaQuoteEvidence } from "./coinmarketcapRwa.js";
 import { rwaPipeFundEvidence } from "./rwaPipe.js";
+import { assetClawEvidence } from "./assetClaw.js";
 import { ASSET_CHAIN_POOL_METRICS, assetChainPoolEvidence } from "./assetChainPool.js";
 import { blsEvidence, type BlsMeasure } from "./blsData.js";
 
@@ -129,6 +130,12 @@ export async function fetchRuleEvidence(input: {
       if (!query.fundSymbol) throw new Error("RWA Pipe evidence requires query.fundSymbol.");
       // Refused when read too long after the observation time: RWA Pipe has no timestamps or history.
       result = await rwaPipeFundEvidence(query.fundSymbol, observationTime);
+      break;
+    case "assetclaw":
+      if (!query.tokenAddress) throw new Error("AssetClaw evidence requires query.tokenAddress.");
+      // Median-price markets read hourly candles (history kept), so they can be read any time after the window;
+      // live figures (price, volume, liquidity, holders) are refused when read too far from the observation time.
+      result = await assetClawEvidence({ metric: rule.metric, tokenAddress: query.tokenAddress, poolAddress: query.poolAddress, observationMs: observationTime });
       break;
     case "assetchain":
       if (!query.tokenAddress) throw new Error("Asset Chain evidence requires query.tokenAddress.");
@@ -261,6 +268,9 @@ export async function fetchRuleEvidence(input: {
   }
   if (selected === "coinmarketcap-rwa" && normalizedValue === null) {
     throw new Error("CoinMarketCap has no value for this metric right now; no evidence was recorded.");
+  }
+  if (selected === "assetclaw" && normalizedValue === null) {
+    throw new Error("AssetClaw has no value for this token and metric (no recent trades in its pool, or no figure); no evidence was recorded.");
   }
   if (selected === "assetchain" && normalizedValue === null) {
     throw new Error("The token has no readable on-chain value for this metric; no evidence was recorded.");

@@ -1,4 +1,5 @@
 import { dailyPerGroupLimit, groupQuotaFor, lagosDayIndex, rotateTemplatesForDay } from "./generationLimit.js";
+import { fetchAssetClawMainPools } from "./assetClaw.js";
 import { z } from "zod";
 import { NETWORK } from "../config/network.js";
 import { marketProposalSchema, type MarketProposalInput } from "./marketValidation.js";
@@ -189,6 +190,9 @@ const generationTemplateSchema = z.object({
   refundIfUnchanged: z.boolean().optional(),
   currency: z.string().trim().min(1).max(12).optional(),
   query: z.record(z.string(), z.unknown()),
+  // Generated every day whatever MARKET_GENERATION_DAILY_PER_GROUP says, and not counted in its group's quota
+  // (owner's decision for the AssetClaw partner tokens SHALOM and WNT).
+  alwaysGenerate: z.boolean().optional(),
   // For football match templates (see `fixtures`) the close and resolution times come from each match's
   // kickoff, so these two numbers are not used to schedule it; they only identify the template.
   closeAfterMinutes: z.number().int().min(5).max(525600),
@@ -413,6 +417,20 @@ function isDynamicTemplate(template: Pick<GenerationTemplate, "targetMode">): bo
   return template.targetMode === "percent_from_spot";
 }
 
+/** AssetClaw median-price markets: the pool is pinned when the market is created. */
+function isAssetClawMedianTemplate(template: Pick<GenerationTemplate, "sourceId" | "metric">): boolean {
+  return template.sourceId.trim().toLowerCase() === "assetclaw" && template.metric.trim() === "median_price_change_24h_pct";
+}
+
+/**
+ * Templates identified by their definition rather than their exact wording and times, so the generator's half-hourly
+ * runs make one market per template until it closes: price-relative templates, and AssetClaw median-price templates
+ * (whose question is fixed but whose pinned pool and close time change from run to run).
+ */
+function hasTemplateIdentity(template: GenerationTemplate): boolean {
+  return isDynamicTemplate(template) || isAssetClawMedianTemplate(template);
+}
+
 type ResolvedTarget = { value: number; question: string; description: string };
 /** observationAt defaults to the closing time; match markets read the result after the match instead. */
 type MarketTimes = { closesAt: number; resolvesAt: number; observationAt?: number };
@@ -613,6 +631,9 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
       ? { ...template, query: { ...template.query, periodYear: 2026, periodMonth: 1 } as GenerationTemplate["query"] }
       : template.fixtures
       ? { ...template, query: { ...template.query, matchId: 1, homeTeam: "Home FC", awayTeam: "Away FC" } as GenerationTemplate["query"] }
+      // AssetClaw median-price templates get their pool when each market opens; validate with a sample pool.
+      : isAssetClawMedianTemplate(template)
+      ? { ...template, query: { ...template.query, poolAddress: `0x${"1".repeat(40)}` } as GenerationTemplate["query"] }
       : template;
     const proposal = marketProposalSchema.safeParse(buildProposalInput(validationTemplate, validationTimes, validationTarget));
     if (!proposal.success) {
@@ -759,7 +780,10 @@ export async function generateNextMarketCandidate(): Promise<{
     if (selected.length === 0) {
       throw new Error(`No approved generation templates are configured for ${category}.`);
     }
-    const quotaFor = (templateId: string) => perGroup ? groupQuotaFor(templateId, selected, perGroup) : undefined;
+    // alwaysGenerate templates are outside the quota: they never use, or count towards, their group's slots.
+    const quotaTemplates = selected.filter((template) => !template.alwaysGenerate);
+    const quotaFor = (templateId: string) => perGroup && quotaTemplates.some((template) => template.id === templateId)
+      ? groupQuotaFor(templateId, quotaTemplates, perGroup) : undefined;
     const fixtureTemplates = selected.filter((template) => template.fixtures !== undefined);
     const releaseTemplates = selected.filter((template) => template.release?.calendar === "bls");
     const officialTemplates = selected.filter((template) => template.release?.calendar === "official");
@@ -782,7 +806,7 @@ export async function generateNextMarketCandidate(): Promise<{
     // Checking first means the retries scheduled through the morning cost nothing once the day's batch exists.
     const hashByTemplate = new Map<string, string>();
     for (const { template } of due) {
-      if (!isDynamicTemplate(template)) continue;
+      if (!hasTemplateIdentity(template)) continue;
       hashByTemplate.set(template.id, createDynamicCandidateHash({
         category: template.category,
         dynamicKey: dynamicKeyFor(template),
@@ -983,6 +1007,11 @@ export async function generateNextMarketCandidate(): Promise<{
       }
     }
 
+    // AssetClaw median-price markets: each token's deepest pool now, pinned into the market so it settles on the same pool.
+    const assetClawTokens = pending.map(({ template }) => template).filter(isAssetClawMedianTemplate)
+      .map((template) => String(template.query.tokenAddress ?? "").toLowerCase());
+    const assetClawPools = assetClawTokens.length > 0 ? await fetchAssetClawMainPools(assetClawTokens) : new Map<string, string>();
+
     for (const { template, times } of pending) {
       let target: ResolvedTarget = { value: template.targetValue ?? 0, question: template.question, description: template.description };
       let proposalTemplate: GenerationTemplate = template;
@@ -1019,6 +1048,15 @@ export async function generateNextMarketCandidate(): Promise<{
         };
         proposalTemplate = { ...template, query: { ...template.query, snapshot } as GenerationTemplate["query"] };
       }
+      if (isAssetClawMedianTemplate(template)) {
+        const pool = assetClawPools.get(String(template.query.tokenAddress ?? "").toLowerCase());
+        if (!pool) {
+          console.log(`No AssetClaw pool for template ${template.id}; skipped this run.`);
+          priceUnavailable++;
+          continue;
+        }
+        proposalTemplate = { ...proposalTemplate, query: { ...proposalTemplate.query, poolAddress: pool } as GenerationTemplate["query"] };
+      }
       const proposal = marketProposalSchema.safeParse(buildProposalInput(proposalTemplate, times, target));
       if (!proposal.success) {
         invalid++;
@@ -1032,7 +1070,7 @@ export async function generateNextMarketCandidate(): Promise<{
         proposal: proposal.data,
         closeAfterMinutes: template.closeAfterMinutes,
         resolveAfterMinutes: template.resolveAfterMinutes,
-        ...(isDynamicTemplate(template) ? { dynamicKey: dynamicKeyFor(template) } : {}),
+        ...(hasTemplateIdentity(template) ? { dynamicKey: dynamicKeyFor(template) } : {}),
       }, client);
       if (saved.inserted) inserted++; else if (saved.limited) limited++; else duplicates++;
     }
