@@ -29,6 +29,7 @@ import { hasOpenProposalWithQuestion, listBotReviewProposals, markBotCheckPassed
 import { regionalCreatorProposalSchema } from "../services/marketValidation.js";
 import { activeValidatorAddresses, isRegionalCreatorWallet } from "../services/adminAuth.js";
 import { syncReclaimedProposalFees } from "../services/reclaimedProposalFees.js";
+import { retentionDays, runRetention } from "../services/dataRetention.js";
 import { notifyStakers, type MarketEvent } from "../services/personalMarketAlerts.js";
 import { buildPublicationFailureMessage, outcomeLabel } from "../services/notificationMessages.js";
 import {
@@ -333,6 +334,22 @@ async function main(): Promise<void> {
     await database.query("ALTER TABLE market_lifecycle_transactions DROP CONSTRAINT IF EXISTS market_lifecycle_transactions_transaction_hash_key");
     await database.query("CREATE UNIQUE INDEX IF NOT EXISTS market_lifecycle_transactions_hash_market_idx ON market_lifecycle_transactions (transaction_hash, market_id)");
     await database.query("CREATE TABLE IF NOT EXISTS bot_periodic_tasks (task_key TEXT PRIMARY KEY, ran_at TIMESTAMPTZ NOT NULL DEFAULT NOW())");
+
+    // Once a day: delete old working records (testnet: after 15 days) so the database never fills up.
+    try {
+      const days = retentionDays(process.env, NETWORK.name);
+      if (days > 0) {
+        const dayKey = `retention:${new Date().toISOString().slice(0, 10)}`;
+        const claimed = await database.query("INSERT INTO bot_periodic_tasks (task_key) VALUES ($1) ON CONFLICT (task_key) DO NOTHING", [dayKey]);
+        if (claimed.rowCount === 1) {
+          const deleted = await runRetention(days);
+          console.log(`Clean-up (older than ${days} days):`, JSON.stringify(deleted));
+          await database.query("DELETE FROM bot_periodic_tasks WHERE task_key LIKE 'retention:%' AND task_key <> $1", [dayKey]);
+        }
+      }
+    } catch (error) {
+      console.log("Clean-up skipped:", error instanceof Error ? error.message : "Unknown error");
+    }
 
     await database.query(`
       CREATE TABLE IF NOT EXISTS market_lifecycle_refund_progress (

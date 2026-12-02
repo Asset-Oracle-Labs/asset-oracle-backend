@@ -12,10 +12,15 @@ if (!process.env.DATABASE_URL) {
 const rejectUnauthorized =
   process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== "false";
 
+// Providers with their own certificate authority (Supabase) give a CA certificate to trust. Paste the whole PEM
+// text into DATABASE_SSL_CA (literal "\n" sequences are accepted). Verification stays on.
+const ca = process.env.DATABASE_SSL_CA?.trim().replace(/\\n/g, "\n") || undefined;
+
 export const database = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: {
     rejectUnauthorized,
+    ...(ca ? { ca } : {}),
   },
   max: Math.min(10, Math.max(1, Number(process.env.DB_POOL_MAX) || 10)),
   idleTimeoutMillis: 10000,
