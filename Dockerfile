@@ -1,4 +1,4 @@
-# Always-on bot image (Fly.io, Render or any server). Build once, then the bot starts instantly.
+# Always-on bot image (the Render bot service, or any server). Build once, then the bot starts instantly.
 FROM node:22-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
