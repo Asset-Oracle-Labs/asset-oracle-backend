@@ -1,6 +1,6 @@
 import express from "express";
-import { DATA_FEEDS, findDataFeed, type DataFeed } from "./services/dataFeedCatalog.js";
-import { DATA_FORMAT, parseHistoryRange } from "./services/dataFeeds.js";
+import { DATA_FEEDS, findDataFeed, isThinMarketFeed, type DataFeed } from "./services/dataFeedCatalog.js";
+import { DATA_FORMAT, feedQuality, parseHistoryRange } from "./services/dataFeeds.js";
 import { dataHistory, initializeDataFeedStore, latestDataValues, sportResult, sportResultsOn, type StoredDataValue, type StoredSportResult } from "./services/dataFeedStore.js";
 import { SPORTS, parseResultDate, type Sport } from "./services/dataSportsResults.js";
 import cors from "cors";
@@ -314,6 +314,7 @@ function publicFeed(feed: DataFeed, latest: StoredDataValue | undefined) {
   return {
     id: feed.id, name: feed.name, group: feed.group, unit: feed.unit, provider: feed.sourceId,
     latest: latest ? publicReading(latest) : null,
+    quality: feedQuality(feed, latest, Date.now(), { thinMarket: isThinMarketFeed(feed) }),
   };
 }
 function publicReading(value: StoredDataValue) {

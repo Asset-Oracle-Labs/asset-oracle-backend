@@ -176,7 +176,23 @@ export function openApiDocument(serverUrls: readonly string[] = ["https://api-te
         },
         Feed: {
           type: "object",
-          properties: { id: { type: "string" }, name: { type: "string" }, group: { type: "string" }, unit: { type: "string" }, provider: { type: "string" }, latest: { oneOf: [ref("Reading"), { type: "null" }] } },
+          properties: {
+            id: { type: "string" }, name: { type: "string" }, group: { type: "string" }, unit: { type: "string" }, provider: { type: "string" },
+            latest: { oneOf: [ref("Reading"), { type: "null" }] },
+            quality: ref("Quality"),
+          },
+        },
+        Quality: {
+          type: "object",
+          description: "How far to trust the latest value right now.",
+          properties: {
+            level: { type: "string", enum: ["ok", "caution", "stale", "no_data"] },
+            flags: { type: "array", items: { type: "string", enum: ["stale", "thin_market", "single_source", "no_data"] } },
+            ageMinutes: { type: ["integer", "null"], description: "Minutes since the value was last read from its provider." },
+            refreshMinutes: { type: "integer", description: "How often the feed is meant to be read." },
+            sources: { type: "integer", description: "Independent providers behind the value." },
+            notes: { type: "array", items: { type: "string" } },
+          },
         },
         SportResult: {
           type: "object",
