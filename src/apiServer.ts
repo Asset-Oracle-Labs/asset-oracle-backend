@@ -26,6 +26,7 @@ import { verifyErc20SubmissionPayment } from "./services/verifyErc20SubmissionPa
 import type { SubmissionQuote } from "./services/paidSubmissionQuote.js";
 import { createPublicClient, http as viemHttp } from "viem";
 import verifyRouter from "./routes/verify.js";
+import { openApiDocument } from "./openapi.js";
 import { initializeVerifyStore } from "./services/verifyStore.js";
 
 /**
@@ -58,8 +59,13 @@ app.use(createRateLimiter({ windowMs: 60_000, max: 300 }));
 
 developerRouter.get("/", (_req, res) => res.json({ name: "Asset Oracle API", version: "v1", network: NETWORK.label, plan: FREE_PLAN.name, docs: "/v1" }));
 developerRouter.get("/health", (_req, res) => res.json({ status: "ok", network: NETWORK.label }));
+// The API's OpenAPI 3.1 description, for Postman, Insomnia and client generators. No key needed.
+developerRouter.get("/openapi.json", (_req, res) => {
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.json(openApiDocument());
+});
 developerRouter.get("/v1", (_req, res) => res.json({
-  version: "v1", network: NETWORK.label, auth: "Send your key as the X-API-Key header.",
+  version: "v1", network: NETWORK.label, auth: "Send your key as the X-API-Key header.", openapi: "/openapi.json",
   limits: Object.fromEntries(Object.values(API_PLANS).map((plan) => [plan.name, { perMinute: plan.perMinute, perDay: plan.dailyLimit }])),
   plans: "GET /plans",
   endpoints: [
