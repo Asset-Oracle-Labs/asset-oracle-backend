@@ -78,3 +78,20 @@ test("economics feeds: FRED, World Bank and IMF readers, each with its own reade
   assert.equal(refreshMinutesFor("world-bank", {}), 1440);
   assert.equal(refreshMinutesFor("imf", {}), 1440);
 });
+
+test("feed quality: ok, caution for thin markets, stale when not read on time, no_data before the first reading", async () => {
+  const { feedQuality } = await import("./dataFeeds.js");
+  const now = Date.parse("2026-12-02T12:00:00Z");
+  const at = (minutesAgo: number) => ({ retrievedAt: new Date(now - minutesAgo * 60_000).toISOString() });
+  const btc = { sourceId: "coingecko", group: "Crypto prices" }; // read every 360 minutes
+  assert.equal(feedQuality(btc, at(30), now, { thinMarket: false, env: {} }).level, "ok");
+  assert.deepEqual(feedQuality(btc, at(30), now, { thinMarket: false, env: {} }).flags, ["single_source"]);
+  const stale = feedQuality(btc, at(800), now, { thinMarket: false, env: {} });
+  assert.equal(stale.level, "stale");
+  assert.ok(stale.flags.includes("stale"));
+  assert.equal(stale.ageMinutes, 800);
+  const shalom = feedQuality({ sourceId: "assetclaw", group: "Regional tokens" }, at(20), now, { thinMarket: true, env: {} });
+  assert.equal(shalom.level, "caution");
+  assert.deepEqual(shalom.flags, ["thin_market", "single_source"]);
+  assert.equal(feedQuality(btc, undefined, now, { thinMarket: false, env: {} }).level, "no_data");
+});

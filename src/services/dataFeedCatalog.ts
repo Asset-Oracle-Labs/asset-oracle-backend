@@ -30,6 +30,14 @@ export type DataFeed = {
   reader?: "fred" | "world-bank-latest" | "imf-year";
 };
 
+/**
+ * Feeds read from small markets (the Regional tokens: Asset Chain tokens priced from thin pools). Their values can move a
+ * lot on one trade, so every response marks them with the "thin_market" quality flag.
+ */
+export function isThinMarketFeed(feed: Pick<DataFeed, "group">): boolean {
+  return feed.group === "Regional tokens";
+}
+
 export const DATA_FEEDS: readonly DataFeed[] = [
   {id: "btc-usd", name: "Bitcoin (BTC) price", group: "Crypto prices", unit: "USD", sourceId: "coingecko", metric: "market_data.current_price.usd", query: {"coinId": "bitcoin", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
   {id: "eth-usd", name: "Ethereum (ETH) price", group: "Crypto prices", unit: "USD", sourceId: "coingecko", metric: "market_data.current_price.usd", query: {"coinId": "ethereum", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},

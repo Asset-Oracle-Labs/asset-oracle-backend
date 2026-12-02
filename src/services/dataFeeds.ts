@@ -112,3 +112,47 @@ export function parseHistoryRange(query: { from?: unknown; to?: unknown; limit?:
   if (!Number.isInteger(limitRaw) || limitRaw < 1) return { ok: false, error: `limit must be a whole number from 1 to ${MAX_HISTORY_POINTS}.` };
   return { ok: true, from, to, limit: Math.min(MAX_HISTORY_POINTS, limitRaw) };
 }
+
+export type FeedQuality = {
+  /** ok: fresh, normal market. caution: fresh but see flags. stale: not refreshed on time. no_data: never read yet. */
+  level: "ok" | "caution" | "stale" | "no_data";
+  flags: Array<"stale" | "thin_market" | "single_source" | "no_data">;
+  /** Minutes since the value was last read from its provider. */
+  ageMinutes: number | null;
+  /** How often this feed is meant to be read. */
+  refreshMinutes: number;
+  /** How many independent providers the value comes from. */
+  sources: number;
+  notes: string[];
+};
+
+/**
+ * Pure: how far to trust a feed's latest value right now. Stale means it has not been read for more than twice its
+ * refresh interval plus half an hour (a failed provider, a paused bot). Every feed currently has one provider, so
+ * "single_source" is always set; it is there so apps can require several sources once feeds have them.
+ */
+export function feedQuality(
+  feed: { sourceId: string; group: string },
+  latest: { retrievedAt: string } | undefined,
+  now: number,
+  options: { thinMarket: boolean; env?: NodeJS.ProcessEnv },
+): FeedQuality {
+  const refreshMinutes = refreshMinutesFor(feed.sourceId, options.env);
+  const flags: FeedQuality["flags"] = [];
+  const notes: string[] = [];
+  if (!latest) {
+    return { level: "no_data", flags: ["no_data"], ageMinutes: null, refreshMinutes, sources: 1, notes: ["No reading has been recorded for this feed yet."] };
+  }
+  const ageMinutes = Math.max(0, Math.round((now - Date.parse(latest.retrievedAt)) / 60_000));
+  const stale = ageMinutes > refreshMinutes * 2 + 30;
+  if (stale) {
+    flags.push("stale");
+    notes.push(`Last read ${ageMinutes} minutes ago; it is meant to be read every ${refreshMinutes} minutes.`);
+  }
+  if (options.thinMarket) {
+    flags.push("thin_market");
+    notes.push("Priced from a small market: one trade can move it a lot.");
+  }
+  flags.push("single_source");
+  return { level: stale ? "stale" : options.thinMarket ? "caution" : "ok", flags, ageMinutes, refreshMinutes, sources: 1, notes };
+}
