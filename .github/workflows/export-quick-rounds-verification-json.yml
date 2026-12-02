@@ -8,7 +8,7 @@ on:
       address:
         description: "Deployed Quick Rounds address"
         required: true
-        default: "0x74faA2af3EA7b04ccf5f7B1737C7d4a36fbc3607"
+        default: "0x8476E5dE5f083b3547A1F7f5D1a84C348B5984b2"
         type: string
       operator:
         description: "Operator (bot) wallet given at deployment"

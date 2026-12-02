@@ -47,7 +47,7 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 
 ## Quick Rounds (5-minute BTC up/down) before mainnet
 
-Testnet runs Quick Rounds only (`0x74faA2af3EA7b04ccf5f7B1737C7d4a36fbc3607`, operator `0x7043…458b`), with normal
+Testnet runs Quick Rounds only (v2 `0x8476E5dE5f083b3547A1F7f5D1a84C348B5984b2`, block 4596267, deployed 2 Dec 2026; operator `0x7043…458b`; the first contract `0x74fa…3607` is retired), with normal
 markets hidden (`VITE_TESTNET_QUICK_ROUNDS_ONLY=true`). Mainnet gets both normal markets and Quick Rounds, deployed
 fresh with new wallets. Upgrades agreed after the SolidityScan review (1 Dec 2026), for the mainnet version:
 
@@ -57,6 +57,7 @@ fresh with new wallets. Upgrades agreed after the SolidityScan review (1 Dec 202
       `cancelOperatorChange`). `setOperator` is gone.
 - [x] **Pin the compiler:** `pragma solidity 0.8.28;` (exact).
 - [ ] Owner = MPCVault; a new operator wallet used only for Quick Rounds; mainnet deploy script and workflow (USDT).
+- [x] Testnet: all bot work runs only on the bot service (`BOT_ENABLED=true`); the backend web service has `BOT_ENABLED=false` and no bot keys.
 - [ ] Bot on a paid Render plan (no sleeping or random restarts); check the operator's gas use (about 288 transactions a day).
 - [ ] Before mainnet: one internal end-to-end test of normal markets on V5 (stake, close, 3 of 5 votes, fee on profit, claim).
 - [ ] SolidityScan of Verify + Markets V5 (testnet `0x0AA4…0290` / `0x3636…e08d`, 2 Dec 2026): Critical/High items reviewed as
