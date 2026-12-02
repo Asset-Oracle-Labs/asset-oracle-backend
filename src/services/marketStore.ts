@@ -486,8 +486,13 @@ export const MAX_PUBLISHED_MARKETS = 5000;
  * finalization yet: the ones validators may still need to vote on. The validator page reads only these from
  * the chain instead of scanning every market. Newest closing time first, at most 200.
  */
-export async function listMarketsAwaitingResult(options: { days?: number } = {}): Promise<Array<{ marketId: string; closesAt: string }>> {
+export async function listMarketsAwaitingResult(options: { days?: number; manager?: string | null } = {}): Promise<Array<{ marketId: string; closesAt: string }>> {
   const days = Math.min(60, Math.max(1, Math.trunc(Number(options.days ?? 14)) || 14));
+  // The caller names the contract it reads (the site sends its own), so the market numbers always belong to it.
+  const manager = typeof options.manager === "string" && /^0x[0-9a-fA-F]{40}$/.test(options.manager.trim()) ? options.manager.trim().toLowerCase() : null;
+  const values: unknown[] = [days];
+  if (manager) values.push(manager);
+  const contractFilter = manager ? "lower(p.onchain_manager_address) = $2" : currentContractCondition("p");
   const result = await database.query<{ onchain_market_id: string; closesAt: Date | string }>(
     `SELECT p.onchain_market_id, p."closesAt"
      FROM market_proposals p
@@ -496,7 +501,7 @@ export async function listMarketsAwaitingResult(options: { days?: number } = {})
        AND p.onchain_manager_address ~ '^0x[0-9a-fA-F]{40}$'
        AND p.onchain_chain_id = ${NETWORK.chainId}
        AND p.visibility = 'PUBLIC'
-       AND ${currentContractCondition("p")}
+       AND ${contractFilter}
        AND p."closesAt" <= NOW()
        AND p."closesAt" > NOW() - make_interval(days => $1)
        AND NOT EXISTS (
@@ -508,7 +513,7 @@ export async function listMarketsAwaitingResult(options: { days?: number } = {})
        )
      ORDER BY p."closesAt" DESC
      LIMIT 200`,
-    [days],
+    values,
   );
   return result.rows.map((row) => ({
     marketId: String(row.onchain_market_id),
