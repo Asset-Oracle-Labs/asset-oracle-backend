@@ -1,0 +1,45 @@
+import { strict as assert } from "node:assert";
+import test from "node:test";
+import { medianChangePercent, medianPrice24h, parseAssetClawToken, parseCandles } from "./assetClaw.js";
+
+const H = 3_600_000;
+const T = Date.UTC(2026, 11, 3, 10, 0); // observation time
+
+test("candles parse from seconds or milliseconds and sort by time", () => {
+  const candles = parseCandles([{ t: T / 1000, c: 2 }, { t: T - H, c: "1.5" }, { t: T, c: 0 }, { foo: 1 }]);
+  assert.deepEqual(candles, [{ t: T - H, c: 1.5 }, { t: T, c: 2 }]);
+  assert.deepEqual(parseCandles({ candles: [{ t: T, c: 3 }] }), [{ t: T, c: 3 }]);
+});
+
+test("the 24-hour median carries the last traded price through quiet hours", () => {
+  // Price 1 for the first 12 hours of the window, then one trade at 3 that holds for the last 12.
+  const candles = [{ t: T - 30 * H, c: 1 }, { t: T - 12 * H, c: 3 }];
+  assert.equal(medianPrice24h(candles, T, true), 2);
+  // token1: prices are inverted (1/1 and 1/3).
+  assert.ok(Math.abs(medianPrice24h(candles, T, false)! - (1 + 1 / 3) / 2) < 1e-12);
+});
+
+test("pumping the price for a few hours cannot move the median", () => {
+  const steady = Array.from({ length: 48 }, (_, i) => ({ t: T - (48 - i) * H, c: 1 }));
+  const pumped = [...steady.slice(0, 42), ...Array.from({ length: 6 }, (_, i) => ({ t: T - (6 - i) * H, c: 10 }))];
+  assert.equal(medianChangePercent(pumped, T, true).median_price_change_24h_pct, 0);
+  assert.equal(medianChangePercent(steady, T, true).median_price_change_24h_pct, 0);
+  // A move that lasts most of the day does count.
+  const realMove = [...steady.slice(0, 30), ...Array.from({ length: 18 }, (_, i) => ({ t: T - (18 - i) * H, c: 1.2 }))];
+  assert.ok(Math.abs(medianChangePercent(realMove, T, true).median_price_change_24h_pct! - 20) < 1e-9);
+});
+
+test("no recent trades, or too short a history, gives no value", () => {
+  assert.equal(medianPrice24h([{ t: T - 20 * 24 * H, c: 1 }], T, true), null);
+  assert.equal(medianPrice24h([{ t: T - 2 * H, c: 1 }], T, true), null); // only 2 of 24 hours priced
+  assert.equal(medianChangePercent([{ t: T - 10 * H, c: 1 }], T, true).median_price_change_24h_pct, null);
+});
+
+test("token fields map from AssetClaw's names", () => {
+  const token = parseAssetClawToken({ address: "0xF20F989CAF263C513F9183B4FED88F14FC04C8DB", symbol: "SHALOM", mainPool: "0x" + "a".repeat(40), thinLiquidity: true, priceUsd: 0.01, volume24h: "50", liquidityUsd: 300, holders: 120, marketCap: null });
+  assert.equal(token.address, "0xf20f989caf263c513f9183b4fed88f14fc04c8db");
+  assert.equal(token.mainPool, "0x" + "a".repeat(40));
+  assert.equal(token.thinLiquidity, true);
+  assert.equal(token.volume_24h_usd, 50);
+  assert.equal(token.market_cap_usd, null);
+});

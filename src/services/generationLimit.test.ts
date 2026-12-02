@@ -24,7 +24,7 @@ test("templates fall into the ten groups the site shows", () => {
   ]);
   assert.equal(groups.get("Digital Assets:major"), 10);
   assert.equal(groups.get("Digital Assets:stablecoin"), 10);
-  assert.equal(groups.get("Digital Assets:regional"), 16);
+  assert.equal(groups.get("Digital Assets:regional"), 20); // 16 + SHALOM and WNT (always generated)
   assert.equal(quotaGroupOf({ id: "x", category: "Digital Assets", sourceId: "coingecko", query: { coinId: "xend-finance" } }), "Digital Assets:regional");
   assert.equal(quotaGroupOf({ id: "x", category: "Sports", sourceId: "livetennisapi" }), "Sports:tennis");
 });

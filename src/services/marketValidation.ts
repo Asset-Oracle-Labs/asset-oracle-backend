@@ -153,6 +153,7 @@ function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, opt
     // Tokenized stocks use the RWA slug; treasury funds listed as coins use the coin slug.
     "coinmarketcap-rwa": market.resolutionRule.metric.trim() === "market_cap" ? ["cmcSlug"] : ["rwaSlug"],
     rwapipe: ["fundSymbol"],
+    assetclaw: market.resolutionRule.metric.trim() === "median_price_change_24h_pct" ? ["tokenAddress", "poolAddress"] : ["tokenAddress"],
     assetchain: ["market_cap_usd", "volume_24h_usd", "price_usd"].includes(market.resolutionRule.metric.trim())
       ? ["chain", "tokenAddress", "poolAddress", "quoteCoinId"]
       : ["chain", "tokenAddress"],

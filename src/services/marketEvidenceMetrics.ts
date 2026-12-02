@@ -1,5 +1,6 @@
 import { CMC_COIN_METRICS, CMC_RWA_METRICS } from "./coinmarketcapRwa.js";
 import { RWAPIPE_METRICS } from "./rwaPipe.js";
+import { ASSETCLAW_METRICS } from "./assetClaw.js";
 import { ASSET_CHAIN_POOL_METRICS } from "./assetChainPool.js";
 import { FOOTBALL_MATCH_METRICS, footballDataMetricValue } from "./footballDataMatches.js";
 import { NBA_GAME_METRICS, nbaMetricValue } from "./nbaGames.js";
@@ -64,6 +65,8 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
     "coinmarketcap-rwa": [...CMC_RWA_METRICS, ...CMC_COIN_METRICS],
     // RWA Pipe: one treasury fund across its chains (24-hour value change, total value, yield).
     rwapipe: [...RWAPIPE_METRICS],
+    // AssetClaw Markets (partner): Asset Chain tokens (24-hour median price change, live price, volume, liquidity, holders).
+    assetclaw: [...ASSETCLAW_METRICS],
     "world-bank": ["1.0.value"],
     "api-football": ["response.length"],
     sportmonks: ["data.length"],
