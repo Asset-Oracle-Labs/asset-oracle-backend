@@ -38,11 +38,14 @@ async function main() {
     ["token is test USDC", (await quick.token()).toLowerCase() === ENUGU.usdc.toLowerCase()],
     ["stakes 1 to 100", (await quick.minStake()) === 1_000_000n && (await quick.maxStake()) === 100_000_000n],
     ["fee 10% of profit", (await quick.feeBps()) === 1_000n],
+    ["5% price limit between boundaries", (await quick.MAX_MOVE_BPS()) === 500n],
+    ["48-hour delay to change the operator", (await quick.OPERATOR_CHANGE_DELAY()) === 172_800n],
   ];
   for (const [label, ok] of checks) console.log(`${ok ? "PASS" : "FAIL"} ${label}`);
   if (checks.some(([, ok]) => !ok)) throw new Error("Post-deploy checks failed.");
   console.log(`Asset Oracle Quick Rounds: ${address} (deployed in block ${receipt?.blockNumber} )`);
-  console.log("NEXT STEP: set QUICK_ROUNDS_ADDRESS and QUICK_ROUNDS_OPERATOR_PRIVATE_KEY on the testnet backend, and VITE_TESTNET_QUICK_ROUNDS_ADDRESS on the testnet frontend.");
+  console.log(`Start block for the site's history: VITE_TESTNET_QUICK_ROUNDS_START_BLOCK=${receipt?.blockNumber}`);
+  console.log("NEXT STEP: set QUICK_ROUNDS_ADDRESS and QUICK_ROUNDS_OPERATOR_PRIVATE_KEY on the testnet backend, and VITE_TESTNET_QUICK_ROUNDS_ADDRESS plus VITE_TESTNET_QUICK_ROUNDS_START_BLOCK on the testnet frontend.");
 }
 
 main().catch((error) => {
