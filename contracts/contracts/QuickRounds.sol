@@ -24,6 +24,10 @@ import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IER
  *         when only one side was staked, the start and end prices come from different sources, the prices are
  *         equal, or a price was not recorded within 30 minutes of its time.
  *
+ *         Safety limits on the bot: a price more than 5% away from the boundary just before it is refused (Bitcoin
+ *         almost never moves that much in 5 minutes, so it is treated as a bad reading), and a new operator can only
+ *         take over 48 hours after the owner announces it, so a fake price recorder cannot be swapped in quietly.
+ *
  * @dev The operator (bot) only records prices; it can never move funds and cannot bet. A price can only be recorded
  *      for a past boundary and only within 30 minutes of it; once that window has passed the round is refundable,
  *      so a late price can never race a refund. Claims and refunds are never paused.
@@ -38,6 +42,10 @@ contract QuickRounds is Ownable2Step, ReentrancyGuard {
     uint256 public constant MAX_FEE_BPS = 1_000; // 10% of the winners' profit
     uint256 internal constant MAX_STAKE_WHOLE_TOKENS = 1_000;
     uint256 internal constant MAX_BATCH = 50;
+    /// @notice Largest accepted move between two neighbouring boundaries: 5% (in basis points).
+    uint256 public constant MAX_MOVE_BPS = 500;
+    /// @notice Time between announcing a new operator and it taking over.
+    uint64 public constant OPERATOR_CHANGE_DELAY = 48 hours;
 
     /// @notice Price sources (recorded with each price so a round never mixes two exchanges).
     uint8 public constant SOURCE_COINBASE = 1;
@@ -68,6 +76,8 @@ contract QuickRounds is Ownable2Step, ReentrancyGuard {
     uint8 public immutable tokenDecimals;
 
     address public operator;
+    address public pendingOperator;
+    uint64 public pendingOperatorEffectiveAt;
     address public treasury;
     uint256 public feeBps = 1_000;
     uint256 public minStake;
@@ -84,6 +94,8 @@ contract QuickRounds is Ownable2Step, ReentrancyGuard {
     event Claimed(uint64 indexed round, address indexed account, uint256 payout, uint256 fee, bool refund);
     event FeesWithdrawn(address indexed treasury, uint256 amount);
     event OperatorSet(address operator);
+    event OperatorChangeAnnounced(address indexed current, address indexed next, uint64 effectiveAt);
+    event OperatorChangeCancelled(address indexed next);
     event TreasurySet(address treasury);
     event FeeSet(uint256 feeBps);
     event StakeLimitsSet(uint256 minStake, uint256 maxStake);
@@ -104,6 +116,9 @@ contract QuickRounds is Ownable2Step, ReentrancyGuard {
     error NothingToClaim();
     error InvalidFee();
     error BatchTooLarge();
+    error PriceJumpTooLarge();
+    error NoPendingOperator();
+    error OperatorChangeNotReady();
 
     modifier onlyOperator() {
         if (msg.sender != operator) revert NotOperator();
@@ -159,6 +174,11 @@ contract QuickRounds is Ownable2Step, ReentrancyGuard {
         if (price == 0 || price > type(uint128).max) revert InvalidPrice();
         if (source != SOURCE_COINBASE && source != SOURCE_BINANCE) revert InvalidPrice();
         if (_prices[time].price != 0) revert PriceAlreadyRecorded();
+        uint256 previous = _prices[time - ROUND_SECONDS].price;
+        if (previous != 0) {
+            uint256 diff = price > previous ? price - previous : previous - price;
+            if (diff * BPS > previous * MAX_MOVE_BPS) revert PriceJumpTooLarge();
+        }
         _prices[time] = PricePoint(uint128(price), source, uint64(block.timestamp));
         emit PriceRecorded(time, price, source);
     }
@@ -273,10 +293,33 @@ contract QuickRounds is Ownable2Step, ReentrancyGuard {
 
     // ---------------------------------------------------------------- owner
 
-    function setOperator(address operator_) external onlyOwner {
-        if (operator_ == address(0)) revert InvalidAddress();
-        operator = operator_;
-        emit OperatorSet(operator_);
+    /// @notice Announces a new price recorder. It takes over only after OPERATOR_CHANGE_DELAY (48 hours), so
+    ///         everyone can see the change coming. A new announcement replaces the pending one and restarts the delay.
+    function announceOperator(address operator_) external onlyOwner {
+        if (operator_ == address(0) || operator_ == operator) revert InvalidAddress();
+        uint64 effectiveAt = uint64(block.timestamp) + OPERATOR_CHANGE_DELAY;
+        pendingOperator = operator_;
+        pendingOperatorEffectiveAt = effectiveAt;
+        emit OperatorChangeAnnounced(operator, operator_, effectiveAt);
+    }
+
+    function cancelOperatorChange() external onlyOwner {
+        address next = pendingOperator;
+        if (next == address(0)) revert NoPendingOperator();
+        delete pendingOperator;
+        delete pendingOperatorEffectiveAt;
+        emit OperatorChangeCancelled(next);
+    }
+
+    /// @notice Applies an announced operator once its delay has passed. Anyone may call it.
+    function applyOperatorChange() external {
+        address next = pendingOperator;
+        if (next == address(0)) revert NoPendingOperator();
+        if (block.timestamp < pendingOperatorEffectiveAt) revert OperatorChangeNotReady();
+        operator = next;
+        delete pendingOperator;
+        delete pendingOperatorEffectiveAt;
+        emit OperatorSet(next);
     }
 
     function setTreasury(address treasury_) external onlyOwner {
