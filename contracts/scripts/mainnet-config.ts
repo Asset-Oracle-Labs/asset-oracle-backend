@@ -1,10 +1,11 @@
 // Pinned values for the Asset Chain mainnet deployment. Mainnet scripts refuse to
 // run if the environment or chain disagree with anything here.
 //
-// Mainnet wallets, confirmed by the project owner on 18 November 2026:
-// - New for mainnet: the MPCVault owner (2 of 3), the deployer, the bot (automation) wallet and the
-//   validator reward pool.
-// - Reused from the Enugu testnet: the treasury, the three validators and the market makers.
+// Mainnet wallets, confirmed by the project owner on 18 November 2026 and updated on 2 December 2026:
+// - MPCVault: the owner (2 of 3); the treasury and the validator reward pool are also held there.
+// - Deployer: the testnet deployer, reused (it holds no role after deploying).
+// - New on 2 December 2026: the Markets bot and the Quick Rounds operator.
+// - Verify validators: the same five as testnet (passed to the deploy as VERIFY_VALIDATOR_WALLETS).
 
 export const MAINNET_CHAIN_ID = 42420n;
 /** MPCVault owner wallet (2-of-3). Also the proposal-fee reviewer and the backend admin wallet. */
@@ -12,9 +13,11 @@ export const MAINNET_OWNER = "0x6b55baE548C14Ee48295981348bAcb2b2AC3dCCf";
 export const MAINNET_TREASURY = "0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77";
 export const MAINNET_VALIDATOR_POOL = "0x327c074c13E399186E5B0535Ef57AbCC90fd4CDD";
 /** Dedicated deployment wallet: used once for the mainnet deploys, then emptied. */
-export const MAINNET_DEPLOYER = "0xe8b521742bfa9b8aef7ce031768f17a12928f736";
+export const MAINNET_DEPLOYER = "0xa785ceba7db4ec6326d63783a896f15824009b17";
 /** Dedicated bot (automation) wallet: publishes, closes, finalises, pays out. Never votes. */
-export const MAINNET_AUTOMATION_WALLET = "0xe42295e7ca4ca91740e74fef3d9ae58cfd38e012";
+export const MAINNET_AUTOMATION_WALLET = "0x0d48B111C0B5Aa20a54fb1F02Cd7473f3d7E1353";
+/** Quick Rounds operator: only records BTC prices for Quick Rounds. Its own wallet, so it never clashes with the bot. */
+export const MAINNET_QUICK_ROUNDS_OPERATOR = "0x9713d332890aAD0703c80270Efe3BECc7aa332c4";
 /**
  * Market creators on mainnet: none (owner's decision, 1 Dec 2026). 0x96adb1…691a is now the Regional creator's wallet
  * and 0x8b8a…9459 is not used on mainnet.
@@ -54,9 +57,9 @@ export function assertOwnerPinned(): void {
   if (MAINNET_VALIDATORS.some((validator) => validator.toLowerCase() === MAINNET_OWNER.toLowerCase())) {
     throw new Error("The mainnet owner must not also be a validator.");
   }
-  const roles = [MAINNET_OWNER, MAINNET_DEPLOYER, MAINNET_AUTOMATION_WALLET, MAINNET_TREASURY, MAINNET_VALIDATOR_POOL, ...MAINNET_VALIDATORS];
+  const roles = [MAINNET_OWNER, MAINNET_DEPLOYER, MAINNET_AUTOMATION_WALLET, MAINNET_QUICK_ROUNDS_OPERATOR, MAINNET_TREASURY, MAINNET_VALIDATOR_POOL, ...MAINNET_VALIDATORS];
   if (new Set(roles.map((address) => address.toLowerCase())).size !== roles.length) {
-    throw new Error("Owner, deployer, bot, treasury, reward pool and validators must all be different wallets.");
+    throw new Error("Owner, deployer, bot, Quick Rounds operator, treasury, reward pool and validators must all be different wallets.");
   }
   if (MAINNET_MARKET_CREATORS.some((creator) => [MAINNET_DEPLOYER, ...MAINNET_VALIDATORS].some((other) => other.toLowerCase() === creator.toLowerCase()))) {
     throw new Error("A market maker must not also be the deployer or a validator.");
