@@ -25,9 +25,13 @@ free plan can be kept awake with an outside pinger.
 | verify | 2 min | Asset Oracle Verify partner questions. Does nothing unless `VERIFY_ENABLED=true`. | `BOT_VERIFY_INTERVAL_SECONDS` (30) |
 | data | 5 min | Asset Oracle Data feeds. Does nothing unless `DATA_FEEDS_ENABLED=true`. | `BOT_DATA_INTERVAL_SECONDS` (60) |
 | quick-rounds | 30 s | Records the BTC price at each 5-minute mark, about 90 s after it. Does nothing unless both Quick Rounds settings are set. | `BOT_QUICK_ROUNDS_INTERVAL_SECONDS` (15) |
-| generator | 06:00–08:30 Lagos, every 30 min | Creates the day's market proposals. Does nothing unless `MARKET_PROPOSAL_GENERATOR_ENABLED=true`. | `BOT_GENERATOR_TIMES` |
+| generator | 06:00–08:30 Lagos, every 30 min | Creates the day's market proposals. On unless `MARKET_PROPOSAL_GENERATOR_ENABLED=false`. | `BOT_GENERATOR_TIMES` |
 
 Do not make the resolution job faster: every run uses the free data-provider plans.
+
+On the bot service, the generator, evidence and resolution jobs are **on when their switch is not set**
+(`MARKET_PROPOSAL_GENERATOR_ENABLED`, `MARKET_EVIDENCE_WORKER_ENABLED`, `MARKET_RESOLUTION_VERIFICATION_WORKER_ENABLED`).
+Set one to `false` to stop that job.
 
 ## Settings the bot service needs
 
@@ -42,7 +46,7 @@ Set them in the hosting provider's environment settings, never in the repository
   (a separate wallet that only records prices; about 288 transactions a day).
 - Telegram groups: `TELEGRAM_ADMIN_CHAT_ID`, `TELEGRAM_VALIDATORS_CHAT_ID`, and `TELEGRAM_CHAT_ID` set to the admin
   group (see [TELEGRAM_ALERTS.md](TELEGRAM_ALERTS.md)).
-- Worker switches: `MARKET_EVIDENCE_WORKER_ENABLED`, `MARKET_RESOLUTION_VERIFICATION_WORKER_ENABLED`,
+- Worker switches (unset = on): `MARKET_EVIDENCE_WORKER_ENABLED`, `MARKET_RESOLUTION_VERIFICATION_WORKER_ENABLED`,
   `MARKET_PROPOSAL_GENERATOR_ENABLED`.
 - Data-provider keys (only needed for normal markets; Quick Rounds uses free Coinbase and Binance prices): see
   [MARKET_DATA_PROVIDERS.md](MARKET_DATA_PROVIDERS.md).
