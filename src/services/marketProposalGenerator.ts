@@ -734,6 +734,8 @@ export async function generateNextMarketCandidate(): Promise<{
   priceUnavailable: number;
   tooLate: number;
   fixturesUnavailable: number;
+  /** Skipped because the category reached its share of MARKET_GENERATION_DAILY_LIMIT today. */
+  limited: number;
 }> {
   // MARKET_GENERATION_SKIP_SOURCES (e.g. "api-nba") stops new markets from those sources on this network only, so a
   // free provider plan can serve the other network. Markets already open still collect evidence and settle normally.
@@ -757,7 +759,7 @@ export async function generateNextMarketCandidate(): Promise<{
     const releaseTemplates = selected.filter((template) => template.release?.calendar === "bls");
     const officialTemplates = selected.filter((template) => template.release?.calendar === "official");
     const standardTemplates = selected.filter((template) => template.fixtures === undefined && template.release === undefined);
-    let inserted = 0, duplicates = 0, invalid = 0, priceUnavailable = 0, tooLate = 0, fixturesUnavailable = 0;
+    let inserted = 0, duplicates = 0, invalid = 0, priceUnavailable = 0, tooLate = 0, fixturesUnavailable = 0, limited = 0;
     const now = Date.now();
 
     // Work out each template's close and resolve times; a fixed daily close that is too close is skipped.
@@ -1026,7 +1028,7 @@ export async function generateNextMarketCandidate(): Promise<{
         resolveAfterMinutes: template.resolveAfterMinutes,
         ...(isDynamicTemplate(template) ? { dynamicKey: dynamicKeyFor(template) } : {}),
       }, client);
-      if (saved.inserted) inserted++; else duplicates++;
+      if (saved.inserted) inserted++; else if (saved.limited) limited++; else duplicates++;
     }
 
     // Match templates: one market per featured upcoming football match or NBA game. Each UTC start day has
@@ -1208,7 +1210,7 @@ export async function generateNextMarketCandidate(): Promise<{
           closeAfterMinutes: template.closeAfterMinutes,
           resolveAfterMinutes: template.resolveAfterMinutes,
         }, client);
-        if (saved.inserted) inserted++; else duplicates++;
+        if (saved.inserted) inserted++; else if (saved.limited) limited++; else duplicates++;
       }
     }
 
@@ -1260,7 +1262,7 @@ export async function generateNextMarketCandidate(): Promise<{
           closeAfterMinutes: template.closeAfterMinutes,
           resolveAfterMinutes: template.resolveAfterMinutes,
         }, client);
-        if (saved.inserted) inserted++; else duplicates++;
+        if (saved.inserted) inserted++; else if (saved.limited) limited++; else duplicates++;
       }
     }
 
@@ -1327,11 +1329,11 @@ export async function generateNextMarketCandidate(): Promise<{
           closeAfterMinutes: template.closeAfterMinutes,
           resolveAfterMinutes: template.resolveAfterMinutes,
         }, client);
-        if (saved.inserted) inserted++; else duplicates++;
+        if (saved.inserted) inserted++; else if (saved.limited) limited++; else duplicates++;
       }
     }
 
-    return { considered: selected.length, inserted, duplicates, invalid, priceUnavailable, tooLate, fixturesUnavailable };
+    return { considered: selected.length, inserted, duplicates, invalid, priceUnavailable, tooLate, fixturesUnavailable, limited };
   }, enabledCategories);
 
   return { category, ...result };
