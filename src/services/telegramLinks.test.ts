@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseBotCommand } from "./telegramCommands.js";
 import { personalAlertText } from "./personalAlertText.js";
-import { readFaucetConfig } from "./faucetConfig.js";
 
 test("bot commands: Start with a code links, Start alone or Help explains, Stop unlinks", () => {
   assert.deepEqual(parseBotCommand("/start abcDEF123_-xyz"), { kind: "link", code: "abcDEF123_-xyz" });
@@ -24,11 +23,3 @@ test("personal alerts say win, loss, refund and close in plain words, with HTML 
   assert.match(personalAlertText({ marketId: "7", question: "Q", kind: "closed" }, { yes: 5n, no: 0n }, site)!, /has closed/);
 });
 
-test("faucet is testnet-only and needs its wallet key; the amount is bounded", () => {
-  const key = "0x" + "1".repeat(64);
-  assert.equal(readFaucetConfig({ TEST_USDC_FAUCET_PRIVATE_KEY: key }, true).enabled, true);
-  assert.equal(readFaucetConfig({ TEST_USDC_FAUCET_PRIVATE_KEY: key }, false).enabled, false);
-  assert.equal(readFaucetConfig({}, true).enabled, false);
-  assert.equal(readFaucetConfig({ TEST_USDC_FAUCET_PRIVATE_KEY: key, TEST_USDC_FAUCET_AMOUNT: "5000" }, true).amountWhole, 100);
-  assert.equal(readFaucetConfig({ TEST_USDC_FAUCET_PRIVATE_KEY: key }, true).amountWhole, 10);
-});

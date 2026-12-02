@@ -18,7 +18,6 @@ import verifyValidatorsRouter from "./routes/verifyValidators.js";
 import referralsRouter from "./routes/referrals.js";
 import statsRouter from "./routes/stats.js";
 import dataSourcesRouter from "./routes/dataSources.js";
-import faucetRouter from "./routes/faucet.js";
 import telegramRouter from "./routes/telegram.js";
 import { developerRouter } from "./apiServer.js";
 import { developerApiHosts, isDeveloperApiHost } from "./services/developerHost.js";
@@ -26,7 +25,6 @@ import { API_PLANS } from "./services/apiPlans.js";
 import { initializeApiKeyStore } from "./services/apiKeys.js";
 import { initializeVerifyStore } from "./services/verifyStore.js";
 import { initializeDataFeedStore } from "./services/dataFeedStore.js";
-import { initializeFaucetStore } from "./services/testUsdcFaucet.js";
 import { initializeTelegramLinkStore } from "./services/telegramLinks.js";
 import { database } from "./config/database.js";
 import { initializeReferralStore } from "./services/referralStore.js";
@@ -126,7 +124,6 @@ app.use("/api/markets/paid-submissions", createRateLimiter({ windowMs: 60_000, m
 // more than one server never multiplies what one visitor may send. Only these routes pay for it.
 app.use("/api/markets/auth", createSharedRateLimiter({ name: "wallet-auth", windowMs: 60_000, max: 40, message: "Too many wallet verification attempts. Wait a minute and try again.", db: database }));
 app.use("/api/markets/paid-submissions", createSharedRateLimiter({ name: "paid-submissions", windowMs: 60_000, max: 20, message: "Too many payment requests. Wait a minute and try again.", db: database }));
-app.use("/api/faucet/claim", createSharedRateLimiter({ name: "faucet-claims", windowMs: 60_000, max: 5, message: "Too many faucet requests. Wait a minute and try again.", db: database }));
 app.use("/api/referrals", createRateLimiter({ windowMs: 60_000, max: 40, message: "Too many referral requests. Wait a minute and try again." }));
 app.use("/api/validator-evidence", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many requests. Wait a minute and try again." }));
 app.use("/api/verify-validators", createRateLimiter({ windowMs: 60_000, max: 60, message: "Too many requests. Wait a minute and try again." }));
@@ -134,7 +131,6 @@ app.use("/api/verify-validators", createRateLimiter({ windowMs: 60_000, max: 60,
 app.use("/api/markets/public", createRateLimiter({ windowMs: 60_000, max: 60 }));
 app.use("/api/markets/public", createPublicMarketsCache({ ttlMs: 15_000 }));
 app.use("/api/stats/wallet", createRateLimiter({ windowMs: 60_000, max: 6 }));
-app.use("/api/faucet/claim", createRateLimiter({ windowMs: 60_000, max: 5, message: "Too many faucet requests. Wait a minute and try again." }));
 app.use("/api/release-calendar", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many requests. Wait a minute and try again." }));
 app.use("/api/telegram", createRateLimiter({ windowMs: 60_000, max: 20, message: "Too many requests. Wait a minute and try again." }));
 // The home page statistics make several chain reads; every visitor can share one answer for 30 seconds.
@@ -152,7 +148,6 @@ app.use("/api/market-candidates", marketCandidatesRouter);
 app.use("/api/referrals", referralsRouter);
 app.use("/api/stats", statsRouter);
 app.use("/api/data-sources", dataSourcesRouter);
-app.use("/api/faucet", faucetRouter);
 app.use("/api/telegram", telegramRouter);
 app.use("/api/release-calendar", releaseCalendarRouter);
 // The developer API (keys and /v1 data) also runs here, so the website needs no second server.
@@ -192,7 +187,6 @@ async function startServer(): Promise<void> {
     await initializePointsStore();
     await initializePaidSubmissionStore();
     await initializeSubmissionQuoteStore();
-    await initializeFaucetStore();
     await initializeTelegramLinkStore();
     await initializeApiKeyStore();
     await initializeVerifyStore();

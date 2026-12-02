@@ -12,6 +12,21 @@ export const LAST_TRY_SECONDS = PRICE_DEADLINE_SECONDS - 60;
 
 export const SOURCE_COINBASE = 1;
 export const SOURCE_BINANCE = 2;
+
+/**
+ * The largest move the bot accepts between two neighbouring 5-minute boundaries: 5%. Bitcoin almost never moves
+ * that much in 5 minutes, so a bigger jump is treated as a bad reading (an exchange glitch or a broken response).
+ * That price is not recorded, and if no believable price arrives within 30 minutes the rounds that need it are
+ * refunded by the contract, instead of being settled on a wrong number.
+ */
+export const MAX_MOVE_BPS = 500n;
+
+/** True when `next` differs from `previous` by more than `maxBps` (basis points of `previous`). */
+export function priceJumpTooLarge(previous: bigint, next: bigint, maxBps: bigint = MAX_MOVE_BPS): boolean {
+  if (previous <= 0n) return false;
+  const diff = next > previous ? next - previous : previous - next;
+  return diff * 10_000n > previous * maxBps;
+}
 export type QuickPrice = { time: number; price: bigint; source: 1 | 2; sourceUrl: string };
 
 const TIMEOUT_MS = 8_000;
