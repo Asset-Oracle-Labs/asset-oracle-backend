@@ -16,9 +16,16 @@ const rejectUnauthorized =
 // text into DATABASE_SSL_CA (literal "\n" sequences are accepted). Verification stays on.
 const ca = process.env.DATABASE_SSL_CA?.trim().replace(/\\n/g, "\n") || undefined;
 
+// Render's internal database URL runs on the account's private network, where Render uses self-signed certificates.
+// DATABASE_SSL=disable turns TLS off for that private link only. Never use it with a URL that crosses the internet.
+const sslDisabled = process.env.DATABASE_SSL?.trim().toLowerCase() === "disable";
+if (sslDisabled && /\.(com|net|org|io|tech|co|dev|xyz|cloud)(:|\/|$)/i.test(new URL(process.env.DATABASE_URL).hostname)) {
+  throw new Error("DATABASE_SSL=disable is only for a private internal database host (for example Render's internal URL).");
+}
+
 export const database = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: {
+  ssl: sslDisabled ? false : {
     rejectUnauthorized,
     ...(ca ? { ca } : {}),
   },
