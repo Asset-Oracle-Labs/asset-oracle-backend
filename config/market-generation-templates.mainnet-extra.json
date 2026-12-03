@@ -452,5 +452,159 @@
     },
     "closeAfterMinutes": 10080,
     "resolveAfterMinutes": 10095
+  },
+  {
+    "id": "eth-vs-btc-week",
+    "category": "Digital Assets",
+    "question": "Will Ethereum beat Bitcoin this week (1 ETH worth more than {{targetValue}} BTC in 7 days)?",
+    "description": "Head-to-head, resolved from CoinGecko's Ethereum price in bitcoin seven days after the market opens. YES if one ETH is worth more bitcoin than when the market was created ({{targetValue}} BTC); if the ratio has not changed at all, the market is refunded.",
+    "sourceId": "coingecko",
+    "metric": "market_data.current_price.btc",
+    "comparison": "ABOVE",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": 0,
+    "refundIfUnchanged": true,
+    "currency": "BTC",
+    "query": {
+      "coinId": "ethereum",
+      "vsCurrency": "btc"
+    },
+    "closeAfterMinutes": 10080,
+    "resolveAfterMinutes": 10095
+  },
+  {
+    "id": "sol-vs-eth-week",
+    "category": "Digital Assets",
+    "question": "Will Solana beat Ethereum this week (1 SOL worth more than {{targetValue}} ETH in 7 days)?",
+    "description": "Head-to-head, resolved from CoinGecko's Solana price in ether seven days after the market opens. YES if one SOL is worth more ether than when the market was created ({{targetValue}} ETH); if the ratio has not changed at all, the market is refunded.",
+    "sourceId": "coingecko",
+    "metric": "market_data.current_price.eth",
+    "comparison": "ABOVE",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": 0,
+    "refundIfUnchanged": true,
+    "currency": "ETH",
+    "query": {
+      "coinId": "solana",
+      "vsCurrency": "eth"
+    },
+    "closeAfterMinutes": 10080,
+    "resolveAfterMinutes": 10095
+  },
+  {
+    "id": "btc-vs-gold-week",
+    "category": "Digital Assets",
+    "question": "Will Bitcoin beat gold this week (1 BTC worth more than {{targetValue}} ounces of gold in 7 days)?",
+    "description": "Head-to-head, resolved from CoinGecko's Bitcoin price in troy ounces of gold (XAU) seven days after the market opens. YES if one BTC buys more gold than when the market was created ({{targetValue}} oz); if the ratio has not changed at all, the market is refunded.",
+    "sourceId": "coingecko",
+    "metric": "market_data.current_price.xau",
+    "comparison": "ABOVE",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": 0,
+    "refundIfUnchanged": true,
+    "currency": "XAU",
+    "query": {
+      "coinId": "bitcoin",
+      "vsCurrency": "xau"
+    },
+    "closeAfterMinutes": 10080,
+    "resolveAfterMinutes": 10095
+  },
+  {
+    "id": "paxg-week-above-plus-2",
+    "category": "Digital Assets",
+    "question": "Will gold (PAX Gold) trade above {{targetValue}} USD one week from now?",
+    "description": "Resolved from CoinGecko's PAX Gold (PAXG, one token per troy ounce of gold) USD price seven days after the market opens. Target is about 2% above the price when the market was created.",
+    "sourceId": "coingecko",
+    "metric": "market_data.current_price.usd",
+    "comparison": "ABOVE",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": 2,
+    "targetRounding": 10,
+    "currency": "USD",
+    "query": {
+      "coinId": "pax-gold",
+      "vsCurrency": "usd"
+    },
+    "closeAfterMinutes": 10080,
+    "resolveAfterMinutes": 10095
+  },
+  {
+    "id": "paxg-week-below-minus-2",
+    "category": "Digital Assets",
+    "question": "Will gold (PAX Gold) trade below {{targetValue}} USD one week from now?",
+    "description": "Resolved from CoinGecko's PAX Gold (PAXG, one token per troy ounce of gold) USD price seven days after the market opens. Target is about 2% below the price when the market was created.",
+    "sourceId": "coingecko",
+    "metric": "market_data.current_price.usd",
+    "comparison": "BELOW",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": -2,
+    "targetRounding": 10,
+    "currency": "USD",
+    "query": {
+      "coinId": "pax-gold",
+      "vsCurrency": "usd"
+    },
+    "closeAfterMinutes": 10080,
+    "resolveAfterMinutes": 10095
+  },
+  {
+    "id": "fx-naira-vs-cedi-next-day",
+    "category": "Economics",
+    "question": "Will the naira lose ground to the cedi on the next daily rate (one cedi buys more than {{targetValue}} naira)?",
+    "description": "Head-to-head, resolved from ExchangeRate-API's GHS to NGN rate. The market closes at 23:30 UTC and settles on the next daily update, which ExchangeRate-API publishes just after 00:00 UTC; an older rate is never used. YES if one Ghanaian cedi buys more naira than when the market was created ({{targetValue}} NGN), meaning the naira lost ground; if the rate has not changed at all, the market is refunded.",
+    "sourceId": "exchangerate",
+    "metric": "rate",
+    "comparison": "ABOVE",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": 0,
+    "refundIfUnchanged": true,
+    "currency": "NGN",
+    "query": {
+      "base": "GHS",
+      "quote": "NGN"
+    },
+    "closeAfterMinutes": 1080,
+    "resolveAfterMinutes": 1125,
+    "closeAtUtc": "23:30"
+  },
+  {
+    "id": "fx-naira-vs-rand-next-day",
+    "category": "Economics",
+    "question": "Will the naira lose ground to the rand on the next daily rate (one rand buys more than {{targetValue}} naira)?",
+    "description": "Head-to-head, resolved from ExchangeRate-API's ZAR to NGN rate. The market closes at 23:30 UTC and settles on the next daily update, which ExchangeRate-API publishes just after 00:00 UTC; an older rate is never used. YES if one South African rand buys more naira than when the market was created ({{targetValue}} NGN), meaning the naira lost ground; if the rate has not changed at all, the market is refunded.",
+    "sourceId": "exchangerate",
+    "metric": "rate",
+    "comparison": "ABOVE",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": 0,
+    "refundIfUnchanged": true,
+    "currency": "NGN",
+    "query": {
+      "base": "ZAR",
+      "quote": "NGN"
+    },
+    "closeAfterMinutes": 1080,
+    "resolveAfterMinutes": 1125,
+    "closeAtUtc": "23:30"
+  },
+  {
+    "id": "assetchain-usdt-transfers-busier",
+    "category": "Digital Assets",
+    "question": "Will USDT on Asset Chain be busier over the next 24 hours (more than {{targetValue}} transfers)?",
+    "description": "An Asset Chain network market, read straight from the chain: the number of USDT transfers on Asset Chain in the 24 hours before the market closes, counted from the token's Transfer events between fixed block numbers (anyone can repeat the count). YES if there are more than in the 24 hours before the market opened ({{targetValue}}); if the count is exactly the same, the market is refunded.",
+    "sourceId": "assetchain",
+    "metric": "transfers_24h",
+    "comparison": "ABOVE",
+    "targetMode": "percent_from_spot",
+    "targetOffsetPercent": 0,
+    "refundIfUnchanged": true,
+    "currency": "transfers",
+    "query": {
+      "tokenAddress": "0x26E490d30e73c36800788DC6d6315946C4BbEa24",
+      "tokenSymbol": "USDT"
+    },
+    "closeAfterMinutes": 1440,
+    "resolveAfterMinutes": 1455
   }
 ]
