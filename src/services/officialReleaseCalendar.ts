@@ -60,6 +60,12 @@ export const RELEASE_EVENTS: Readonly<Record<string, { hosts: readonly string[];
   "SARB MPC decision": { hosts: ["resbank.co.za"], regional: true, observationIsReleaseDay: true },
   "CBK MPC decision": { hosts: ["centralbank.go.ke"], regional: true, observationIsReleaseDay: true },
   "BoG MPC decision": { hosts: ["bog.gov.gh"], regional: true, observationIsReleaseDay: true },
+  // Official African figures on a fixed rhythm (usually set as a repeating schedule).
+  "CBN external reserves (weekly)": { hosts: ["cbn.gov.ng"], regional: true, observationIsReleaseDay: true },
+  "NGX All-Share Index weekly close": { hosts: ["ngxgroup.com"], regional: true, observationIsReleaseDay: true },
+  "EPRA fuel price review (Kenya)": { hosts: ["epra.go.ke"], regional: true, observationIsReleaseDay: true },
+  "South Africa fuel price adjustment": { hosts: ["energy.gov.za", "dmre.gov.za"], regional: true, observationIsReleaseDay: true },
+  "NBS GDP release": { hosts: ["nigerianstat.gov.ng"], regional: true, observationIsReleaseDay: true },
 };
 
 /** True when the source link is on the event's official site (the site itself or a subdomain). */

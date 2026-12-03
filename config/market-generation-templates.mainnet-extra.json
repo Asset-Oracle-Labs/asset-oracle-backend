@@ -707,5 +707,105 @@
     "closeAtUtc": "23:30",
     "closeAfterMinutes": 1080,
     "resolveAfterMinutes": 2640
+  },
+  {
+    "id": "cbn-reserves-up-week",
+    "question": "Will Nigeria's gross external reserves rise in the {{period}}? (CBN)",
+    "description": "Decided by validators from the Central Bank of Nigeria's published gross external reserves (cbn.gov.ng). YES if the latest figure at the end of the {{period}} is higher than the figure seven days earlier; NO if it is the same or lower, or if the figure is not published within the validators' 24-hour window.",
+    "category": "Regional",
+    "sourceId": "official-release",
+    "metric": "market-outcome",
+    "comparison": "EQUALS",
+    "targetValue": 1,
+    "query": {},
+    "closeAfterMinutes": 10080,
+    "resolveAfterMinutes": 10120,
+    "release": {
+      "calendar": "official",
+      "event": "CBN external reserves (weekly)",
+      "lookaheadDays": 6,
+      "closeBeforeMinutes": 10,
+      "observeAfterMinutes": 60
+    }
+  },
+  {
+    "id": "ngx-asi-up-week",
+    "question": "Will the NGX All-Share Index rise in the {{period}}?",
+    "description": "Decided by validators from Nigerian Exchange Group's official All-Share Index close (ngxgroup.com). YES if the index closes the {{period}} higher than it closed the week before; NO if it is the same or lower, or if the figure is not published within the validators' 24-hour window.",
+    "category": "Regional",
+    "sourceId": "official-release",
+    "metric": "market-outcome",
+    "comparison": "EQUALS",
+    "targetValue": 1,
+    "query": {},
+    "closeAfterMinutes": 10080,
+    "resolveAfterMinutes": 10120,
+    "release": {
+      "calendar": "official",
+      "event": "NGX All-Share Index weekly close",
+      "lookaheadDays": 6,
+      "closeBeforeMinutes": 10,
+      "observeAfterMinutes": 60
+    }
+  },
+  {
+    "id": "ke-petrol-price-up",
+    "question": "Will Kenya's super petrol price in Nairobi rise in EPRA's {{period}} review?",
+    "description": "Decided by validators from the Energy and Petroleum Regulatory Authority's monthly maximum retail prices (epra.go.ke). YES if the Nairobi maximum pump price of super petrol is set higher than in the previous review; NO if it is unchanged or lower, or if the figure is not published within the validators' 24-hour window.",
+    "category": "Regional",
+    "sourceId": "official-release",
+    "metric": "market-outcome",
+    "comparison": "EQUALS",
+    "targetValue": 1,
+    "query": {},
+    "closeAfterMinutes": 10080,
+    "resolveAfterMinutes": 10120,
+    "release": {
+      "calendar": "official",
+      "event": "EPRA fuel price review (Kenya)",
+      "lookaheadDays": 10,
+      "closeBeforeMinutes": 10,
+      "observeAfterMinutes": 60
+    }
+  },
+  {
+    "id": "za-petrol-price-up",
+    "question": "Will South Africa's 95 petrol price rise in the {{period}} fuel price adjustment?",
+    "description": "Decided by validators from the government's official monthly fuel price announcement (energy.gov.za). YES if the inland price of 95 unleaded petrol goes up; NO if it is unchanged or goes down, or if the figure is not published within the validators' 24-hour window.",
+    "category": "Regional",
+    "sourceId": "official-release",
+    "metric": "market-outcome",
+    "comparison": "EQUALS",
+    "targetValue": 1,
+    "query": {},
+    "closeAfterMinutes": 10080,
+    "resolveAfterMinutes": 10120,
+    "release": {
+      "calendar": "official",
+      "event": "South Africa fuel price adjustment",
+      "lookaheadDays": 10,
+      "closeBeforeMinutes": 10,
+      "observeAfterMinutes": 60
+    }
+  },
+  {
+    "id": "ng-gdp-growth-higher",
+    "question": "Will Nigeria's real GDP growth for {{period}} be higher than the quarter before? (NBS)",
+    "description": "Decided by validators from the National Bureau of Statistics' GDP report for {{period}} (nigerianstat.gov.ng). YES if year-on-year real GDP growth is higher than the previous quarter's rate as stated in that report; NO if it is the same or lower, or if the figure is not published within the validators' 24-hour window.",
+    "category": "Regional",
+    "sourceId": "official-release",
+    "metric": "market-outcome",
+    "comparison": "EQUALS",
+    "targetValue": 1,
+    "query": {},
+    "closeAfterMinutes": 10080,
+    "resolveAfterMinutes": 10120,
+    "release": {
+      "calendar": "official",
+      "event": "NBS GDP release",
+      "lookaheadDays": 10,
+      "closeBeforeMinutes": 10,
+      "observeAfterMinutes": 60
+    }
   }
 ]
