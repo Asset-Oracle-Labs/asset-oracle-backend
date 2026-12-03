@@ -222,3 +222,66 @@ export async function assetClawEvidence(input: {
     data: { ...reading, credit: "Data: AssetClaw Markets (assetclaw.xyz/markets)" },
   };
 }
+
+/** What a median-price market's card shows from the moment it is listed. Never used to resolve the market. */
+export type AssetClawListingSnapshot = {
+  /** Median of the last 24 hourly prices at listing, in US dollars: the price the market compares against. */
+  value: number;
+  /** How that median moved against the 24 hours before it, in percent. */
+  change24h?: number;
+  /** The last 24 hourly prices in US dollars (oldest first), for the card's chart. */
+  trend?: number[];
+  at: string;
+  basis: "median_24h_usd";
+};
+
+/**
+ * Pure: the card snapshot from a pool's hourly candles. Pool prices are in the pool's own units, so they are turned
+ * into US dollars with the token's live USD price (ratio to the latest pool price). Null without a USD price or enough
+ * history.
+ */
+export function listingSnapshotFromCandles(
+  candles: readonly Candle[],
+  nowMs: number,
+  tokenIsToken0: boolean,
+  priceUsd: number | null,
+): AssetClawListingSnapshot | null {
+  if (priceUsd === null || !(priceUsd > 0)) return null;
+  const inWindow = candles.filter((candle) => candle.t < nowMs);
+  if (inWindow.length === 0) return null;
+  const toToken = (c: number) => (tokenIsToken0 ? c : 1 / c);
+  const latest = toToken(inWindow[inWindow.length - 1].c);
+  if (!(latest > 0)) return null;
+  const usdPerUnit = priceUsd / latest;
+  const { median_last_24h: median, median_price_change_24h_pct: change } = medianChangePercent(inWindow, nowMs, tokenIsToken0);
+  if (median === null) return null;
+  // One price per hour over the last day, carrying the last traded price through quiet hours.
+  const trend: number[] = [];
+  let index = 0;
+  let last: number | null = null;
+  for (let hourEnd = nowMs - DAY_MS + HOUR_MS; hourEnd <= nowMs; hourEnd += HOUR_MS) {
+    while (index < inWindow.length && inWindow[index].t < hourEnd) { last = inWindow[index].c; index++; }
+    if (last !== null) trend.push(Number((toToken(last) * usdPerUnit).toPrecision(6)));
+  }
+  return {
+    value: Number((median * usdPerUnit).toPrecision(6)),
+    ...(change !== null ? { change24h: Number(change.toFixed(2)) } : {}),
+    ...(trend.length >= 2 ? { trend } : {}),
+    at: new Date(nowMs).toISOString(),
+    basis: "median_24h_usd",
+  };
+}
+
+/** The card snapshot for a token's pinned pool, read live from AssetClaw. Null when anything is missing. */
+export async function fetchAssetClawListingSnapshot(tokenAddress: string, poolAddress: string, nowMs: number): Promise<AssetClawListingSnapshot | null> {
+  const token = checkAddress(tokenAddress, "token");
+  const pool = checkAddress(poolAddress, "pool");
+  const [{ token: reading }, pair] = await Promise.all([fetchAssetClawToken(token), getJson(`/pairs/${pool}`)]);
+  const pairRow = (pair.body && typeof pair.body === "object" ? pair.body : {}) as Record<string, unknown>;
+  const token0 = String(pairRow.token0 ?? "").toLowerCase();
+  const token1 = String(pairRow.token1 ?? "").toLowerCase();
+  if (token0 !== token && token1 !== token) return null;
+  const from = Math.floor((nowMs - 2 * DAY_MS - MAX_PRICE_AGE_MS) / 1000);
+  const candles = await getJson(`/pairs/${pool}/candles?interval=1h&limit=2000&from=${from}`);
+  return listingSnapshotFromCandles(parseCandles(candles.body), nowMs, token0 === token, reading.price_usd);
+}

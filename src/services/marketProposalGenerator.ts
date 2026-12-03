@@ -1,5 +1,5 @@
 import { dailyPerGroupLimit, groupQuotaFor, lagosDayIndex, rotateTemplatesForDay } from "./generationLimit.js";
-import { fetchAssetClawMainPools } from "./assetClaw.js";
+import { fetchAssetClawListingSnapshot, fetchAssetClawMainPools, type AssetClawListingSnapshot } from "./assetClaw.js";
 import { z } from "zod";
 import { NETWORK } from "../config/network.js";
 import { marketProposalSchema, type MarketProposalInput } from "./marketValidation.js";
@@ -1011,6 +1011,18 @@ export async function generateNextMarketCandidate(): Promise<{
     const assetClawTokens = pending.map(({ template }) => template).filter(isAssetClawMedianTemplate)
       .map((template) => String(template.query.tokenAddress ?? "").toLowerCase());
     const assetClawPools = assetClawTokens.length > 0 ? await fetchAssetClawMainPools(assetClawTokens) : new Map<string, string>();
+    // The card's snapshot (median price at listing, its 24-hour move, the last day's prices), once per token per run.
+    const assetClawSnapshots = new Map<string, Promise<AssetClawListingSnapshot | null>>();
+    const assetClawSnapshot = (token: string, pool: string) => {
+      const key = `${token}:${pool}`;
+      if (!assetClawSnapshots.has(key)) {
+        assetClawSnapshots.set(key, fetchAssetClawListingSnapshot(token, pool, now).catch((error) => {
+          console.log(`No AssetClaw card snapshot for ${token}:`, error instanceof Error ? error.message : "Unknown error");
+          return null;
+        }));
+      }
+      return assetClawSnapshots.get(key)!;
+    };
 
     for (const { template, times } of pending) {
       let target: ResolvedTarget = { value: template.targetValue ?? 0, question: template.question, description: template.description };
@@ -1055,7 +1067,12 @@ export async function generateNextMarketCandidate(): Promise<{
           priceUnavailable++;
           continue;
         }
-        proposalTemplate = { ...proposalTemplate, query: { ...proposalTemplate.query, poolAddress: pool } as GenerationTemplate["query"] };
+        // Shown on the card for context only; the market still resolves from AssetClaw's candles at resolution time.
+        const snapshot = await assetClawSnapshot(String(template.query.tokenAddress ?? "").toLowerCase(), pool);
+        proposalTemplate = {
+          ...proposalTemplate,
+          query: { ...proposalTemplate.query, poolAddress: pool, ...(snapshot ? { snapshot } : {}) } as GenerationTemplate["query"],
+        };
       }
       const proposal = marketProposalSchema.safeParse(buildProposalInput(proposalTemplate, times, target));
       if (!proposal.success) {
