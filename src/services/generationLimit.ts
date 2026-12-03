@@ -66,6 +66,7 @@ export function quotaGroupOf(template: QuotaTemplate): string {
     const sport = (template.sport ?? "").trim().toLowerCase() || SPORT_BY_SOURCE[source] || "other";
     return `Sports:${sport}`;
   }
+  if (source === "open-meteo") return `${template.category}:weather`;
   return template.category;
 }
 

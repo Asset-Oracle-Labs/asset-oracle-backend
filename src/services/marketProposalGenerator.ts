@@ -55,6 +55,13 @@ export const SPORTS_MAX_RESOLUTION_DELAY_MINUTES = 150;
 /** NFL and tennis markets: long games, and a 6-hour validator window (see LONG_SPORTS_CHALLENGE_PERIOD_SECONDS). */
 export const LONG_SPORTS_MAX_RESOLUTION_DELAY_MINUTES = 330;
 export const NFL_MAX_RESOLUTION_DELAY_MINUTES = LONG_SPORTS_MAX_RESOLUTION_DELAY_MINUTES;
+/**
+ * Weather markets (Open-Meteo) are about tomorrow's whole day (UTC): they close at 23:30 UTC the night before and are
+ * read once the day is over, at most 26.5 hours later. They get the 24-hour validator window, which the night rule
+ * always moves to 11:00 Lagos the morning after (a 23:30 close puts the deadline in the night).
+ */
+export const WEATHER_MAX_RESOLUTION_DELAY_MINUTES = 1590;
+const WEATHER_SOURCE = "open-meteo";
 const NFL_SOURCE = "api-american-football";
 const TENNIS_SOURCE = "livetennisapi";
 /** Both tennis players must be ranked in this top group, and one in its top half (top 100, one in the top 50). */
@@ -273,8 +280,12 @@ const generationTemplateSchema = z.object({
   if (isSports && template.query.date && template.dateOffsetDays !== undefined) {
     context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "Use either a fixed query.date or dateOffsetDays, not both." });
   }
-  if (!isSports && template.dateOffsetDays !== undefined) {
-    context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "dateOffsetDays is only valid for Sports templates." });
+  const isWeather = templateSource === WEATHER_SOURCE;
+  if (!isSports && !isWeather && template.dateOffsetDays !== undefined) {
+    context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "dateOffsetDays is only valid for Sports and weather (Open-Meteo) templates." });
+  }
+  if (isWeather && (template.dateOffsetDays !== 1 || template.closeAtUtc !== "23:30" || !template.question.includes("{{weatherDate}}"))) {
+    context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "Weather templates are about tomorrow: dateOffsetDays 1, closeAtUtc 23:30 and {{weatherDate}} in the question." });
   }
   if (isFixture) {
     const settings = normalizeFixtureSettings(template.fixtures!, template.metric.trim(), templateSource);
@@ -310,6 +321,11 @@ const generationTemplateSchema = z.object({
         path: ["fixtures", "resolveMinutesAfterKickoff"],
         message: `A match market from this source must resolve within ${maxDelay} minutes of closing, inside the validators' window.`,
       });
+    }
+  } else if (templateSource === WEATHER_SOURCE) {
+    if (template.resolveAfterMinutes - template.closeAfterMinutes > WEATHER_MAX_RESOLUTION_DELAY_MINUTES ||
+        template.resolveAfterMinutes - template.closeAfterMinutes < 24 * 60 + 30) {
+      context.addIssue({ code: "custom", path: ["resolveAfterMinutes"], message: `A weather market resolves between 24.5 hours (after its day ends) and ${WEATHER_MAX_RESOLUTION_DELAY_MINUTES} minutes after closing.` });
     }
   } else if (template.resolveAfterMinutes > template.closeAfterMinutes &&
       template.resolveAfterMinutes - template.closeAfterMinutes > MAX_RESOLUTION_DELAY_MINUTES) {
@@ -504,11 +520,18 @@ function resolveTemplate(template: z.infer<typeof generationTemplateSchema>, now
       query.season = date.getUTCMonth() >= 7 ? date.getUTCFullYear() : date.getUTCFullYear() - 1;
     }
   }
+  let weatherDate = "";
+  if (template.sourceId.trim().toLowerCase() === WEATHER_SOURCE && template.dateOffsetDays !== undefined) {
+    const day = utcDateOffset(now, template.dateOffsetDays);
+    query.startDate = day;
+    query.endDate = day;
+    weatherDate = new Date(`${day}T00:00:00.000Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+  }
   const fixtureDate = template.category === "Sports" ? String(query.date ?? "") : "";
   return {
     ...template,
-    question: template.question.replaceAll("{{fixtureDate}}", fixtureDate),
-    description: template.description.replaceAll("{{fixtureDate}}", fixtureDate),
+    question: template.question.replaceAll("{{fixtureDate}}", fixtureDate).replaceAll("{{weatherDate}}", weatherDate),
+    description: template.description.replaceAll("{{fixtureDate}}", fixtureDate).replaceAll("{{weatherDate}}", weatherDate),
     query: query as GenerationTemplate["query"],
   };
 }

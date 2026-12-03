@@ -276,7 +276,10 @@ export function openMeteoHistorical(latitude: number, longitude: number, startDa
       !validDate(startDate) || !validDate(endDate) || startDate > endDate) {
     throw new Error("Invalid Open-Meteo coordinates or date range.");
   }
-  const url = new URL("https://archive-api.open-meteo.com/v1/archive");
+  // The archive (ERA5) lags about five days; the last weeks come from the forecast API's past days, which is what
+  // one-day weather markets settle on the morning after.
+  const recent = Date.parse(`${endDate}T00:00:00Z`) >= Date.now() - 60 * 86_400_000;
+  const url = new URL(recent ? "https://api.open-meteo.com/v1/forecast" : "https://archive-api.open-meteo.com/v1/archive");
   url.searchParams.set("latitude", String(latitude));
   url.searchParams.set("longitude", String(longitude));
   url.searchParams.set("start_date", startDate);
