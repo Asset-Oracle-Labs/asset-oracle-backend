@@ -1,5 +1,6 @@
 import { database } from "../config/database.js";
 import { plainHtml, richHtml } from "./botDigests.js";
+import { withNetworkLabel } from "./telegramNetworkLabel.js";
 
 const TELEGRAM_API = "https://api.telegram.org";
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -57,8 +58,9 @@ async function callTelegram(method: string, body: Record<string, unknown>): Prom
  * HTML messages with tables are tried as a rich message first (real bordered tables); if Telegram does not accept that,
  * the same message goes out as a normal message with each table drawn as a monospace grid. Set TELEGRAM_RICH_TABLES=off to skip the rich attempt.
  */
-export async function sendTelegramMessage(text: string, options: { html?: boolean; audience: TelegramAudience }): Promise<boolean> {
+export async function sendTelegramMessage(message: string, options: { html?: boolean; audience: TelegramAudience }): Promise<boolean> {
   const chatId = telegramChatId(options.audience);
+  const text = withNetworkLabel(message, Boolean(options.html));
   if (!process.env.TELEGRAM_BOT_TOKEN?.trim() || !chatId) return false;
   if (options.html && process.env.TELEGRAM_RICH_TABLES?.trim().toLowerCase() !== "off") {
     const rich = await callTelegram("sendRichMessage", { chat_id: chatId, rich_message: { html: richHtml(text) } });

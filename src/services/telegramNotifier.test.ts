@@ -78,7 +78,7 @@ test("an alert is sent to the configured group exactly once per key", async () =
   assert.equal(bodies.length, 2);
   assert.match(bodies[0].url, /^https:\/\/api\.telegram\.org\/bot123:test-token\/sendMessage$/);
   assert.equal(bodies[0].chat_id, "-1001234567890");
-  assert.equal(bodies[0].text, "Vote needed");
+  assert.match(bodies[0].text, /^(🧪 TESTNET|🟢 MAINNET)\nVote needed$/);
 });
 
 test("a failed send releases the key so the next run tries again", async () => {
@@ -123,7 +123,7 @@ test("if the rich message is refused the same table is sent as a plain grid", as
   assert.equal(await sendTelegramMessage(html, { html: true, audience: "validators" }), true);
   assert.equal(sent.length, 2);
   assert.match(sent[1].url, /\/sendMessage$/);
-  assert.match(sent[1].body.text ?? "", /^<pre>\+/);
+  assert.match(sent[1].body.text ?? "", /^<b>(🧪 TESTNET|🟢 MAINNET)<\/b>\n<pre>\+/);
 });
 
 test("TELEGRAM_RICH_TABLES=off skips the rich attempt", async () => {

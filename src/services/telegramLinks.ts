@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { getAddress } from "viem";
 import { database } from "../config/database.js";
 import { parseBotCommand } from "./telegramCommands.js";
+import { withNetworkLabel } from "./telegramNetworkLabel.js";
 
 export { parseBotCommand };
 
@@ -129,7 +130,7 @@ export async function unlinkTelegram(walletInput: string): Promise<void> {
 }
 
 async function sendToChat(chatId: string | number, text: string): Promise<boolean> {
-  const sent = await call("sendMessage", { chat_id: chatId, text, parse_mode: "HTML", disable_web_page_preview: true });
+  const sent = await call("sendMessage", { chat_id: chatId, text: withNetworkLabel(text, true), parse_mode: "HTML", disable_web_page_preview: true });
   if (!sent.ok && sent.status === 403) {
     // The person blocked the bot: stop sending to that chat.
     await database.query("DELETE FROM telegram_wallet_links WHERE chat_id = $1", [chatId]).catch(() => undefined);
