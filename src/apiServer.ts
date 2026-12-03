@@ -20,6 +20,7 @@ import { loadReleaseCalendar, mergeReleaseCalendars } from "./services/officialR
 import { listApprovedReleaseEntries } from "./services/releaseCalendarStore.js";
 import { listScheduledReleaseEntries } from "./services/releaseSchedules.js";
 import { toCsv } from "./services/csv.js";
+import { listVerifiedIndicators } from "./services/verifiedIndicators.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "./config/assetOracle.js";
 import { initializeMarketResolutionVerificationStore } from "./services/marketResolutionVerification.js";
 import { bearerToken, initializeWalletAuth, createWalletNonce, createWalletSession, verifyWalletSession, verifyWalletSignature, revokeWalletSession } from "./services/walletAuth.js";
@@ -77,6 +78,7 @@ developerRouter.get("/v1", (_req, res) => res.json({
     "GET /v1/me", "GET /v1/markets?category=&limit=", "GET /v1/markets/:id", "GET /v1/markets/:id/result",
     "GET /v1/data/feeds?group=", "GET /v1/data/feeds/:id", "GET /v1/data/feeds/:id/history?from=&to=&limit=",
     "GET /v1/markets/:id/odds/history?from=&to=&limit=", "GET /v1/outcomes?since=&limit=", "GET /v1/calendar?days=",
+    "GET /v1/data/indicators?since=&limit=&format=",
     "GET /v1/data/sports/:sport/results?date=&competition=", "GET /v1/data/sports/:sport/results/:matchId",
   ],
   formats: "History endpoints also return CSV with ?format=csv.",
@@ -471,6 +473,23 @@ v1.get("/data/feeds/:id/history", async (req, res, next) => {
       format: DATA_FORMAT, id: feed.id, name: feed.name, unit: feed.unit,
       from: range.from.toISOString(), to: range.to.toISOString(), count: points.length, points: points.map(publicReading),
     });
+  } catch (e) { return next(e); }
+});
+
+// Verified African Indicators: official figures that at least three validators read on the publisher's own page.
+v1.get("/data/indicators", async (req, res, next) => {
+  try {
+    const manager = currentManager();
+    if (!manager) return res.json({ format: DATA_FORMAT, count: 0, indicators: [] });
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
+    const since = req.query.since === undefined ? new Date(Date.now() - 365 * 86_400_000) : new Date(String(req.query.since));
+    if (Number.isNaN(since.getTime())) return res.status(400).json({ error: "since must be an ISO 8601 date.", code: "INVALID_REQUEST" });
+    const indicators = await listVerifiedIndicators(manager, since, limit);
+    if (req.query.format === "csv") {
+      return sendCsv(res, "verified-african-indicators", ["marketId", "question", "closedAt", "value", "validatorsAgreeing", "sources", "recordedAt"],
+        indicators.map((item) => ({ ...item, sources: item.sources.join(" ") })));
+    }
+    return res.json({ format: DATA_FORMAT, since: since.toISOString(), count: indicators.length, indicators });
   } catch (e) { return next(e); }
 });
 

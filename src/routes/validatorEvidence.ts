@@ -85,6 +85,8 @@ router.post("/", async (req, res, next) => {
       outcome: z.number().int().min(1).max(3),
       sourceUrl: urlSchema,
       transactionHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
+      // Official-figure markets: the number read on the publisher's page (optional; feeds Verified African Indicators).
+      figure: z.number().finite().min(-1e15).max(1e15).optional(),
     }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "A valid market, vote outcome, source URL, transaction hash, and wallet are required." });
     const input = parsed.data;
@@ -158,6 +160,7 @@ router.post("/", async (req, res, next) => {
       validatorAddress: getAddress(input.address),
       outcome: input.outcome,
       sourceUrl: input.sourceUrl,
+      figure: input.figure ?? null,
       transactionHash: input.transactionHash,
     });
     return res.status(201).json({ link });

@@ -47,3 +47,10 @@ test("mainnet publishes the extra African currencies; testnet keeps its original
   assert.ok(testnet.some((feed) => feed.id === "usd-ngn"));
   assert.equal(new Set(mainnet.map((feed) => feed.id)).size, mainnet.length, "feed ids are unique");
 });
+
+test("an official figure is verified only when three validators entered the same number", async () => {
+  const { consensusFigure } = await import("./verifiedIndicators.js");
+  assert.deepEqual(consensusFigure([45.21, 45.21, 45.210000001, 45.3]), { value: 45.21, agreeing: 3 });
+  assert.equal(consensusFigure([45.21, 45.21, 45.3, null]), null);
+  assert.equal(consensusFigure([]), null);
+});
