@@ -56,3 +56,38 @@ export function checkReleaseSubmission(
   }
   return { ok: true, entry: { ...parsed.data, at: new Date(at).toISOString(), note: parsed.data.note ?? null } };
 }
+
+export type ScheduleInput = { event: string; kind: string; weekday?: number; monthDay?: number; timeLagos: string; source: string; note?: string };
+export type CheckedSchedule = { event: string; kind: "WEEKLY" | "MONTHLY"; weekday: number | null; monthDay: number | null; timeLagos: string; source: string; note: string | null };
+
+/**
+ * Checks a repeating schedule: a listed event the wallet may submit, only for validator-decided events (released on
+ * the day they are filed under), weekly on a weekday or monthly on day 1 to 28, a Lagos time, and the publisher's link.
+ */
+export function checkReleaseSchedule(input: ScheduleInput, options: { isOwner: boolean }): { ok: true; schedule: CheckedSchedule } | { ok: false; error: string } {
+  const rule = RELEASE_EVENTS[input.event];
+  if (!rule) return { ok: false, error: "Choose one of the listed events." };
+  if (!rule.regional && !options.isOwner) return { ok: false, error: "Only the owner can set a schedule for this event." };
+  if (!rule.observationIsReleaseDay) return { ok: false, error: "This event needs its dates entered one by one." };
+  if (input.kind !== "WEEKLY" && input.kind !== "MONTHLY") return { ok: false, error: "Choose weekly or monthly." };
+  if (input.kind === "WEEKLY" && !(Number.isInteger(input.weekday) && input.weekday! >= 0 && input.weekday! <= 6)) {
+    return { ok: false, error: "Choose the day of the week." };
+  }
+  if (input.kind === "MONTHLY" && !(Number.isInteger(input.monthDay) && input.monthDay! >= 1 && input.monthDay! <= 28)) {
+    return { ok: false, error: "Choose a day of the month from 1 to 28." };
+  }
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(input.timeLagos)) return { ok: false, error: "Enter the time as HH:MM (Lagos time)." };
+  if (!/^https:\/\//.test(input.source) || !isOfficialSource(input.event, input.source)) {
+    return { ok: false, error: `The link must be on the publisher's own site (${rule.hosts.join(" or ")}).` };
+  }
+  const note = input.note?.trim() ? input.note.trim().slice(0, 300) : null;
+  return {
+    ok: true,
+    schedule: {
+      event: input.event, kind: input.kind,
+      weekday: input.kind === "WEEKLY" ? input.weekday! : null,
+      monthDay: input.kind === "MONTHLY" ? input.monthDay! : null,
+      timeLagos: input.timeLagos, source: input.source.trim(), note,
+    },
+  };
+}

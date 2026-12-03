@@ -18,6 +18,7 @@ import { managerScope } from "./services/currentContract.js";
 import { currentManager, finalResult, oddsHistory, publicCrowd, readMarketPools, type MarketPools } from "./services/crowdOdds.js";
 import { loadReleaseCalendar, mergeReleaseCalendars } from "./services/officialReleaseCalendar.js";
 import { listApprovedReleaseEntries } from "./services/releaseCalendarStore.js";
+import { listScheduledReleaseEntries } from "./services/releaseSchedules.js";
 import { toCsv } from "./services/csv.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "./config/assetOracle.js";
 import { initializeMarketResolutionVerificationStore } from "./services/marketResolutionVerification.js";
@@ -371,7 +372,7 @@ v1.get("/calendar", async (req, res, next) => {
   try {
     const days = Math.min(366, Math.max(1, Number(req.query.days) || 90));
     let entries = loadReleaseCalendar();
-    try { entries = mergeReleaseCalendars(entries, await listApprovedReleaseEntries()); } catch { /* the file alone */ }
+    try { entries = mergeReleaseCalendars(entries, await listApprovedReleaseEntries(), await listScheduledReleaseEntries()); } catch { /* the file alone */ }
     const now = Date.now();
     const upcoming = entries.filter((entry) => entry.at >= now && entry.at <= now + days * 86_400_000)
       .map((entry) => ({ event: entry.event, at: new Date(entry.at).toISOString(), period: entry.period, source: entry.source, ...(entry.note ? { note: entry.note } : {}) }));

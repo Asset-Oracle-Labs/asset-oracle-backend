@@ -14,6 +14,7 @@ import { ownerOnlyActionGuard } from "./middleware/ownerOnlyActions.js";
 import marketsRouter from "./routes/markets.js";
 import releaseCalendarRouter from "./routes/releaseCalendar.js";
 import { initializeReleaseCalendarStore } from "./services/releaseCalendarStore.js";
+import { initializeReleaseScheduleStore } from "./services/releaseSchedules.js";
 import paidSubmissionsRouter from "./routes/paidSubmissions.js";
 import proposalReviewRouter from "./routes/proposalReview.js";
 import validatorEvidenceRouter from "./routes/validatorEvidence.js";
@@ -191,6 +192,7 @@ async function startServer(): Promise<void> {
     await database.query("CREATE UNIQUE INDEX IF NOT EXISTS market_lifecycle_transactions_hash_market_idx ON market_lifecycle_transactions (transaction_hash, market_id)");
     await initializeMarketGenerationStore();
     await initializeReleaseCalendarStore();
+    await initializeReleaseScheduleStore();
     await initializeWalletAuth();
     await initializeReferralStore();
     await initializePointsStore();

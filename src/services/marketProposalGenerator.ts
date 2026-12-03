@@ -29,6 +29,7 @@ import { nflPointsLine, nflSeasonFor, parseNflGame, parseNflStandings, selectFea
 import { TENNIS_PAGE_LIMIT, tennisUpcomingMatches } from "./tennisProvider.js";
 import { loadReleaseCalendar, mergeReleaseCalendars, nextRelease, type OfficialRelease } from "./officialReleaseCalendar.js";
 import { listApprovedReleaseEntries } from "./releaseCalendarStore.js";
+import { listScheduledReleaseEntries } from "./releaseSchedules.js";
 import { FRED_CHALLENGE_PERIOD_SECONDS } from "./publicationVerification.js";
 import { parseTennisMatch, selectFeaturedTennisMatches, tennisGamesLine, type TennisMatch } from "./tennisMatches.js";
 import { findActiveMatches } from "./footballCandidateStore.js";
@@ -1365,7 +1366,7 @@ export async function generateNextMarketCandidate(): Promise<{
       // Dates submitted on the site and approved by the owner join the file's entries. If they cannot be read (for
       // example before the server has created the table), the file alone is used.
       try {
-        calendar = mergeReleaseCalendars(calendar, await listApprovedReleaseEntries(client));
+        calendar = mergeReleaseCalendars(calendar, await listApprovedReleaseEntries(client), await listScheduledReleaseEntries(client));
       } catch (error) {
         console.error("Could not read approved release dates; using the calendar file only:", error instanceof Error ? error.message : "Unknown error");
       }
