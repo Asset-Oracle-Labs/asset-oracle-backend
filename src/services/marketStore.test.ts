@@ -226,3 +226,21 @@ test("an expired automated proposal cannot be approved", async () => {
   assert.equal(result, undefined);
   assert.match(capturedSql, /\$2 <> 'APPROVED' OR "closesAt" > NOW\(\)/);
 });
+
+test("pinning a headline sets headline_at on a live, open market and keeps at most five", async () => {
+  const { setHeadlineMarket, MAX_HEADLINE_MARKETS } = await import("./marketStore.js");
+  const statements: string[] = [];
+  db.query = async (sql: string) => {
+    statements.push(sql);
+    return statements.length === 1 ? { rows: [{ ...proposalRow, visibility: "PUBLIC", onchain_market_id: "7", headline_at: new Date("2026-12-03T10:00:00Z") }] } : { rows: [] };
+  };
+  try {
+    const market = await setHeadlineMarket("00000000-0000-4000-8000-000000000001", true);
+    assert.equal(market?.headlineAt, "2026-12-03T10:00:00.000Z");
+    assert.match(statements[0], /headline_at = NOW\(\)/);
+    assert.match(statements[0], /"closesAt" > NOW\(\)/);
+    assert.match(statements[1], new RegExp(`LIMIT ${MAX_HEADLINE_MARKETS}`));
+  } finally {
+    db.query = originalQuery;
+  }
+});
