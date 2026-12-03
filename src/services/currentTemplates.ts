@@ -1,15 +1,16 @@
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { NETWORK, type NetworkName } from "../config/network.js";
+import { repositoryConfigJson } from "./networkConfig.js";
 
 /**
- * The market templates the owner currently allows (config/market-generation-templates.json, or the
- * MARKET_GENERATION_TEMPLATES_JSON setting when the file is absent). A generated market whose template has since
+ * The market templates the owner currently allows (config/market-generation-templates.json, plus on mainnet
+ * config/market-generation-templates.mainnet-extra.json; or the MARKET_GENERATION_TEMPLATES_JSON setting when the
+ * file is absent). A generated market whose template has since
  * been removed or changed (for example football draw or away-win markets, WNT, Shalom) must never be approved or
  * published, even if it was generated before the change.
  */
 export type TemplateKey = { id: string; sourceId: string; metric: string; query: Record<string, unknown> };
 
-const TEMPLATES_FILE = "config/market-generation-templates.json";
+export const TEMPLATES_FILE = "config/market-generation-templates.json";
 
 export function parseTemplateKeys(raw: string): TemplateKey[] {
   const parsed = JSON.parse(raw) as unknown;
@@ -22,10 +23,9 @@ export function parseTemplateKeys(raw: string): TemplateKey[] {
 }
 
 /** Null when no template list is available (then nothing is blocked, as before). */
-export function loadCurrentTemplateKeys(cwd = process.cwd(), env: NodeJS.ProcessEnv = process.env): TemplateKey[] | null {
+export function loadCurrentTemplateKeys(cwd = process.cwd(), env: NodeJS.ProcessEnv = process.env, network: NetworkName = NETWORK.name): TemplateKey[] | null {
   try {
-    const file = resolve(cwd, TEMPLATES_FILE);
-    const raw = existsSync(file) ? readFileSync(file, "utf8") : env.MARKET_GENERATION_TEMPLATES_JSON?.trim();
+    const raw = repositoryConfigJson(TEMPLATES_FILE, network, cwd) ?? env.MARKET_GENERATION_TEMPLATES_JSON?.trim();
     if (!raw) return null;
     const keys = parseTemplateKeys(raw);
     return keys.length ? keys : null;
