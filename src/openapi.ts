@@ -20,7 +20,7 @@ const idParam = { name: "id", in: "path", required: true, schema: { type: "strin
 
 export const OPENAPI_PUBLIC_PATHS = [
   "/v1", "/plans", "/v1/me", "/v1/markets", "/v1/markets/{id}", "/v1/markets/{id}/result",
-  "/v1/markets/{id}/odds/history", "/v1/outcomes", "/v1/calendar",
+  "/v1/markets/{id}/odds/history", "/v1/outcomes", "/v1/calendar", "/v1/data/indicators",
   "/v1/data/feeds", "/v1/data/feeds/{id}", "/v1/data/feeds/{id}/history",
   "/v1/data/sports/{sport}/results", "/v1/data/sports/{sport}/results/{matchId}",
 ] as const;
@@ -96,6 +96,18 @@ export function openApiDocument(serverUrls: readonly string[] = ["https://api-te
           ...keyed, tags: ["Markets"], summary: "Upcoming official releases (central-bank decisions, inflation releases)",
           parameters: [{ name: "days", in: "query", schema: { type: "integer", minimum: 1, maximum: 366, default: 90 } }],
           responses: { "200": json({ type: "object", properties: { count: { type: "integer" }, releases: { type: "array", items: ref("Release") } } }), ...errors },
+        },
+      },
+      "/v1/data/indicators": {
+        get: {
+          ...keyed, tags: ["Data"], summary: "Verified African Indicators: official figures confirmed by validators",
+          description: "Official figures (reserves, NGX All-Share, inflation, policy rates, fuel prices, GDP) that at least three validators read on the publisher's own page when settling a market.",
+          parameters: [
+            { name: "since", in: "query", schema: { type: "string", format: "date-time" }, description: "Markets that closed after this time (default: one year ago)." },
+            { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 200, default: 100 } },
+            { name: "format", in: "query", schema: { type: "string", enum: ["json", "csv"] } },
+          ],
+          responses: { "200": json({ type: "object", properties: { count: { type: "integer" }, indicators: { type: "array", items: ref("Indicator") } } }), ...errors },
         },
       },
       "/v1/data/feeds": {
@@ -203,6 +215,14 @@ export function openApiDocument(serverUrls: readonly string[] = ["https://api-te
             result: { type: "string", enum: ["YES", "NO", "INVALID", "REFUNDED", "CANCELLED"] },
             crowd: ref("Crowd"),
             evidence: { type: ["object", "null"], properties: { provider: { type: "string" }, sourceUrl: { type: "string" }, observedValue: { type: "number" }, retrievedAt: { type: "string" }, evidenceHash: { type: "string" } } },
+          },
+        },
+        Indicator: {
+          type: "object",
+          properties: {
+            marketId: { type: "string" }, question: { type: "string" }, closedAt: { type: "string", format: "date-time" },
+            value: { type: "number" }, validatorsAgreeing: { type: "integer" }, sources: { type: "array", items: { type: "string" } },
+            recordedAt: { type: "string", format: "date-time" },
           },
         },
         Release: {

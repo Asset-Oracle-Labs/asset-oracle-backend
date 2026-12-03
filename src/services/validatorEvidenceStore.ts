@@ -9,6 +9,8 @@ export type ValidatorSourceLink = {
   sourceUrl: string;
   transactionHash: string;
   recordedAt: string;
+  /** For official-figure markets: the number the validator read on the publisher's page (Verified African Indicators). */
+  figure: number | null;
 };
 
 export async function initializeValidatorEvidenceStore(): Promise<void> {
@@ -26,6 +28,7 @@ export async function initializeValidatorEvidenceStore(): Promise<void> {
       UNIQUE (chain_id, manager_address, market_id, validator_address)
     )
   `);
+  await database.query(`ALTER TABLE validator_source_links ADD COLUMN IF NOT EXISTS figure NUMERIC`);
 }
 
 export async function recordValidatorSourceLink(input: {
@@ -35,24 +38,25 @@ export async function recordValidatorSourceLink(input: {
   outcome: number;
   sourceUrl: string;
   transactionHash: string;
+  figure?: number | null;
 }): Promise<ValidatorSourceLink> {
   const result = await database.query<{
     market_id: string; manager_address: string; validator_address: string;
-    outcome: number; source_url: string; transaction_hash: string; recorded_at: Date;
+    outcome: number; source_url: string; transaction_hash: string; recorded_at: Date; figure: string | null;
   }>(`
     INSERT INTO validator_source_links
-      (chain_id, manager_address, market_id, validator_address, outcome, source_url, transaction_hash)
-    VALUES (${NETWORK.chainId}, lower($1), $2, lower($3), $4, $5, lower($6))
+      (chain_id, manager_address, market_id, validator_address, outcome, source_url, transaction_hash, figure)
+    VALUES (${NETWORK.chainId}, lower($1), $2, lower($3), $4, $5, lower($6), $7)
     ON CONFLICT (chain_id, manager_address, market_id, validator_address)
     DO NOTHING
-    RETURNING market_id, manager_address, validator_address, outcome, source_url, transaction_hash, recorded_at
-  `, [input.managerAddress, input.marketId, input.validatorAddress, input.outcome, input.sourceUrl, input.transactionHash]);
+    RETURNING market_id, manager_address, validator_address, outcome, source_url, transaction_hash, recorded_at, figure
+  `, [input.managerAddress, input.marketId, input.validatorAddress, input.outcome, input.sourceUrl, input.transactionHash, input.figure ?? null]);
   if (!result.rows[0]) {
     const existing = await database.query<{
       market_id: string; manager_address: string; validator_address: string;
-      outcome: number; source_url: string; transaction_hash: string; recorded_at: Date;
+      outcome: number; source_url: string; transaction_hash: string; recorded_at: Date; figure: string | null;
     }>(`
-      SELECT market_id, manager_address, validator_address, outcome, source_url, transaction_hash, recorded_at
+      SELECT market_id, manager_address, validator_address, outcome, source_url, transaction_hash, recorded_at, figure
       FROM validator_source_links
       WHERE chain_id = ${NETWORK.chainId} AND manager_address = lower($1)
         AND market_id = $2 AND validator_address = lower($3)
@@ -69,7 +73,7 @@ export async function recordValidatorSourceLink(input: {
 
 function mapRow(row: {
   market_id: string; manager_address: string; validator_address: string;
-  outcome: number; source_url: string; transaction_hash: string; recorded_at: Date;
+  outcome: number; source_url: string; transaction_hash: string; recorded_at: Date; figure?: string | number | null;
 }): ValidatorSourceLink {
   return {
     marketId: row.market_id,
@@ -79,15 +83,16 @@ function mapRow(row: {
     sourceUrl: row.source_url,
     transactionHash: row.transaction_hash,
     recordedAt: new Date(row.recorded_at).toISOString(),
+    figure: row.figure === null || row.figure === undefined ? null : Number(row.figure),
   };
 }
 
 export async function listValidatorSourceLinks(marketId: string, managerAddress: string): Promise<ValidatorSourceLink[]> {
   const result = await database.query<{
     market_id: string; manager_address: string; validator_address: string;
-    outcome: number; source_url: string; transaction_hash: string; recorded_at: Date;
+    outcome: number; source_url: string; transaction_hash: string; recorded_at: Date; figure: string | null;
   }>(`
-    SELECT market_id, manager_address, validator_address, outcome, source_url, transaction_hash, recorded_at
+    SELECT market_id, manager_address, validator_address, outcome, source_url, transaction_hash, recorded_at, figure
     FROM validator_source_links
     WHERE chain_id = ${NETWORK.chainId} AND manager_address = lower($1) AND market_id = $2
     ORDER BY recorded_at ASC
