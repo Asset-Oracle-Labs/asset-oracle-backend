@@ -66,8 +66,10 @@ router.post("/submissions/session", async (req, res, next) => {
     if (!owner && await countPendingReleaseSubmissions(address) >= MAX_PENDING_PER_WALLET) {
       return res.status(429).json({ error: `You already have ${MAX_PENDING_PER_WALLET} dates waiting for approval.` });
     }
-    const stored = await createReleaseSubmission({ ...checked.entry, submittedBy: address });
+    // The owner's own date needs no review: it is approved as it is added.
+    const stored = await createReleaseSubmission({ ...checked.entry, submittedBy: address }, { approved: owner });
     if (stored === "DUPLICATE") return res.status(409).json({ error: "This event already has a date at that time (waiting or approved)." });
+    if (owner) return res.status(201).json({ message: "Date added and approved. It is in the calendar now.", submission: stored });
     await notifyOnce(`release-date:${stored.id}`,
       `🗓️ Release date submitted for approval: ${clean(stored.event)}, ${clean(stored.period)} on ${stored.at}.\nSource: ${clean(stored.source)}\nApprove or reject it in the Admin dashboard (Release dates).`, "admin")
       .catch(() => undefined);
@@ -134,8 +136,10 @@ router.post("/schedules/session", async (req, res, next) => {
     if (!owner && !isRegionalCreatorWallet(address)) return res.status(403).json({ error: "Only Regional creators and the owner can set release schedules." });
     const checked = checkReleaseSchedule(schedule, { isOwner: owner });
     if (!checked.ok) return res.status(400).json({ error: checked.error });
-    const stored = await createReleaseSchedule({ ...checked.schedule, submittedBy: address });
+    // The owner's own schedule needs no review: it is approved as it is added.
+    const stored = await createReleaseSchedule({ ...checked.schedule, submittedBy: address }, { approved: owner });
     if (stored === "DUPLICATE") return res.status(409).json({ error: "This event already has a schedule (waiting or approved). Ask the owner to stop it first." });
+    if (owner) return res.status(201).json({ message: "Schedule added and approved. The bot opens a market before every release from now on.", schedule: stored });
     await notifyOnce(`release-schedule:${stored.id}`,
       `🔁 Repeating schedule submitted for approval: ${clean(stored.event)}, ${describeSchedule(stored)}.\nSource: ${clean(stored.source)}\nApprove or reject it in the Admin dashboard (Release dates).`, "admin")
       .catch(() => undefined);
