@@ -73,13 +73,16 @@ export async function initializeReleaseCalendarStore(): Promise<void> {
   `);
 }
 
-export async function createReleaseSubmission(input: Omit<ReleaseSubmission, "id" | "status" | "submittedAt" | "decidedAt" | "reviewNote">): Promise<ReleaseSubmission | "DUPLICATE"> {
+/** `approved`: the owner's own date is approved as it is added (no second step). */
+export async function createReleaseSubmission(input: Omit<ReleaseSubmission, "id" | "status" | "submittedAt" | "decidedAt" | "reviewNote">, options: { approved?: boolean } = {}): Promise<ReleaseSubmission | "DUPLICATE"> {
+  const approved = options.approved === true;
   const result = await database.query<Row>(
-    `INSERT INTO release_calendar_submissions (id, event, at, period, observation_date, source, note, submitted_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, lower($8))
+    `INSERT INTO release_calendar_submissions (id, event, at, period, observation_date, source, note, submitted_by, status, decided_at, review_note)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, lower($8), $9, $10, $11)
      ON CONFLICT (event, at) WHERE status <> 'REJECTED' DO NOTHING
      RETURNING *`,
-    [randomUUID(), input.event, input.at, input.period, input.observationDate, input.source, input.note, input.submittedBy],
+    [randomUUID(), input.event, input.at, input.period, input.observationDate, input.source, input.note, input.submittedBy,
+      approved ? "APPROVED" : "PENDING", approved ? new Date() : null, approved ? "Added by the owner" : null],
   );
   return result.rows[0] ? map(result.rows[0]) : "DUPLICATE";
 }

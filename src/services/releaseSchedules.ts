@@ -126,13 +126,16 @@ export async function initializeReleaseScheduleStore(): Promise<void> {
   await database.query(`CREATE UNIQUE INDEX IF NOT EXISTS release_schedules_live_idx ON release_schedules (event) WHERE status IN ('PENDING', 'APPROVED')`);
 }
 
-export async function createReleaseSchedule(input: Pick<ReleaseSchedule, "event" | "kind" | "weekday" | "monthDay" | "timeLagos" | "source" | "note" | "submittedBy">): Promise<ReleaseSchedule | "DUPLICATE"> {
+/** `approved`: the owner's own schedule is approved as it is added (no second step). */
+export async function createReleaseSchedule(input: Pick<ReleaseSchedule, "event" | "kind" | "weekday" | "monthDay" | "timeLagos" | "source" | "note" | "submittedBy">, options: { approved?: boolean } = {}): Promise<ReleaseSchedule | "DUPLICATE"> {
+  const approved = options.approved === true;
   const result = await database.query<Row>(
-    `INSERT INTO release_schedules (id, event, kind, weekday, month_day, time_lagos, source, note, submitted_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, lower($9))
+    `INSERT INTO release_schedules (id, event, kind, weekday, month_day, time_lagos, source, note, submitted_by, status, decided_at, review_note)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, lower($9), $10, $11, $12)
      ON CONFLICT (event) WHERE status IN ('PENDING', 'APPROVED') DO NOTHING
      RETURNING *`,
-    [randomUUID(), input.event, input.kind, input.weekday, input.monthDay, input.timeLagos, input.source, input.note, input.submittedBy],
+    [randomUUID(), input.event, input.kind, input.weekday, input.monthDay, input.timeLagos, input.source, input.note, input.submittedBy,
+      approved ? "APPROVED" : "PENDING", approved ? new Date() : null, approved ? "Added by the owner" : null],
   );
   return result.rows[0] ? map(result.rows[0]) : "DUPLICATE";
 }
