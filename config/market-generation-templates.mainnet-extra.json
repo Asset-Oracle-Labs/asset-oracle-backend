@@ -1,5 +1,53 @@
 [
   {
+    "id": "bnb-above-spot-plus-2",
+    "remove": true
+  },
+  {
+    "id": "bnb-below-spot-minus-2",
+    "remove": true
+  },
+  {
+    "id": "xrp-above-spot-plus-2",
+    "remove": true
+  },
+  {
+    "id": "xrp-below-spot-minus-2",
+    "remove": true
+  },
+  {
+    "id": "dai-volume",
+    "remove": true
+  },
+  {
+    "id": "dai-supply-grows-24h",
+    "remove": true
+  },
+  {
+    "id": "usdc-volume",
+    "remove": true
+  },
+  {
+    "id": "cmc-tesla-volume",
+    "remove": true
+  },
+  {
+    "id": "cmc-nvidia-volume",
+    "remove": true
+  },
+  {
+    "id": "cmc-apple-volume",
+    "remove": true
+  },
+  {
+    "id": "cmc-spacex-volume",
+    "remove": true
+  },
+  {
+    "id": "cmc-spy-volume",
+    "remove": true
+  },
+  {
     "id": "cbn-mpc-rate-hold",
     "question": "Will the CBN hold the Monetary Policy Rate at its {{period}} MPC meeting?",
     "description": "Decided by validators from the Central Bank of Nigeria's Monetary Policy Committee communique for the {{period}} meeting (cbn.gov.ng). YES if the Monetary Policy Rate stays exactly where it was before the meeting; NO if it is cut or raised, or if no decision is announced within the validators' 24-hour window.",

@@ -9,7 +9,7 @@ const weekly = { event: "CBN external reserves (weekly)", kind: "WEEKLY" as cons
 
 test("a weekly schedule makes one release each Friday at 17:00 Lagos (16:00 UTC)", () => {
   const from = Date.UTC(2026, 11, 3); // Thursday 3 December 2026
-  const releases = expandSchedule(weekly, from, from + 15 * 86_400_000);
+  const releases = expandSchedule(weekly, from, from + 16 * 86_400_000);
   assert.deepEqual(releases.map((r) => new Date(r.at).toISOString()), ["2026-12-04T16:00:00.000Z", "2026-12-11T16:00:00.000Z", "2026-12-18T16:00:00.000Z"]);
   assert.equal(releases[0].period, "week ending 4 December 2026");
   assert.equal(releases[0].observationDate, "2026-12-04");

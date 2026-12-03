@@ -12,13 +12,18 @@ export function mainnetExtraFile(baseFile: string): string {
 }
 
 /**
- * Pure: the shared list with the mainnet extras added. An extra with the same `id` as a shared entry replaces it.
- * Entries without an id (release dates) are simply added.
+ * Pure: the shared list with the mainnet extras added. An extra with the same `id` as a shared entry replaces it; an
+ * extra `{"id": "...", "remove": true}` takes that shared entry out (mainnet's own curation). Entries without an id
+ * (release dates) are simply added.
  */
 export function mergeConfigLists(shared: unknown[], extras: unknown[]): unknown[] {
   const idOf = (entry: unknown) => (entry && typeof entry === "object" && typeof (entry as { id?: unknown }).id === "string" ? (entry as { id: string }).id : null);
+  const isRemoval = (entry: unknown) => Boolean(entry && typeof entry === "object" && (entry as { remove?: unknown }).remove === true);
   const replaced = new Set(extras.map(idOf).filter((id): id is string => id !== null));
-  return [...shared.filter((entry) => { const id = idOf(entry); return id === null || !replaced.has(id); }), ...extras];
+  return [
+    ...shared.filter((entry) => { const id = idOf(entry); return id === null || !replaced.has(id); }),
+    ...extras.filter((entry) => !isRemoval(entry)),
+  ];
 }
 
 function readArray(file: string): unknown[] {

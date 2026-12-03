@@ -9,29 +9,32 @@ const { loadReleaseCalendar, RELEASE_EVENTS, isOfficialSource, parseReleaseCalen
 const { loadCurrentTemplateKeys, TEMPLATES_FILE } = await import("./currentTemplates.js");
 
 const shared = JSON.parse(readFileSync(TEMPLATES_FILE, "utf8")) as Array<{ id: string }>;
-const extras = JSON.parse(readFileSync(mainnetExtraFile(TEMPLATES_FILE), "utf8")) as Array<{ id: string; sourceId: string; release?: { event: string } }>;
+const extrasFile = JSON.parse(readFileSync(mainnetExtraFile(TEMPLATES_FILE), "utf8")) as Array<{ id: string; sourceId: string; remove?: boolean; release?: { event: string } }>;
+const removed = extrasFile.filter((t) => t.remove).map((t) => t.id);
+const extras = extrasFile.filter((t) => !t.remove);
 
 test("the mainnet extras file sits next to the shared file", () => {
   assert.equal(mainnetExtraFile("config/release-calendar.json"), "config/release-calendar.mainnet-extra.json");
 });
 
-test("extras are added, and an extra with the same id replaces the shared entry", () => {
-  const merged = mergeConfigLists([{ id: "a", v: 1 }, { id: "b", v: 1 }, { event: "x" }], [{ id: "b", v: 2 }, { id: "c", v: 1 }]);
+test("extras are added, an extra with the same id replaces the shared entry, and a removal takes it out", () => {
+  const merged = mergeConfigLists([{ id: "a", v: 1 }, { id: "b", v: 1 }, { id: "d", v: 1 }, { event: "x" }], [{ id: "b", v: 2 }, { id: "c", v: 1 }, { id: "d", remove: true }]);
   assert.deepEqual(merged, [{ id: "a", v: 1 }, { event: "x" }, { id: "b", v: 2 }, { id: "c", v: 1 }]);
 });
 
 test("testnet keeps exactly today's templates; mainnet gets them all plus the extras", () => {
   assert.equal(loadCurrentTemplateKeys(process.cwd(), {}, "testnet")?.length, shared.length);
   const mainnet = loadCurrentTemplateKeys(process.cwd(), {}, "mainnet") ?? [];
-  assert.equal(mainnet.length, shared.length + extras.length);
+  assert.equal(mainnet.length, shared.length - removed.length + extras.length);
   assert.equal(new Set(mainnet.map((t) => t.id)).size, mainnet.length, "template ids are unique");
+  for (const id of removed) assert.ok(!mainnet.some((t) => t.id === id), `${id} is taken out on mainnet`);
 });
 
 test("every mainnet template passes the generator's own checks", () => {
   const json = repositoryConfigJson(TEMPLATES_FILE, "mainnet");
   assert.ok(json);
   const parsed = parseGenerationTemplates(json);
-  assert.equal(parsed.length, shared.length + extras.length);
+  assert.equal(parsed.length, shared.length - removed.length + extras.length);
 });
 
 test("every release-based extra names an event the calendar knows", () => {
