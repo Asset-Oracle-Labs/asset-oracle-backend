@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { medianChangePercent, medianPrice24h, parseAssetClawToken, parseCandles } from "./assetClaw.js";
+import { listingSnapshotFromCandles, medianChangePercent, medianPrice24h, parseAssetClawToken, parseCandles } from "./assetClaw.js";
 
 const H = 3_600_000;
 const T = Date.UTC(2026, 11, 3, 10, 0); // observation time
@@ -42,4 +42,24 @@ test("token fields map from AssetClaw's names", () => {
   assert.equal(token.thinLiquidity, true);
   assert.equal(token.volume_24h_usd, 50);
   assert.equal(token.market_cap_usd, null);
+});
+
+test("the card snapshot is the listing median in US dollars, its 24-hour move and the last day's prices", () => {
+  // Pool price 2 (token units) for the day before yesterday, then 2.2 for the last day; the token is worth $0.11 now.
+  const candles = [
+    ...Array.from({ length: 24 }, (_, i) => ({ t: T - 48 * H + i * H, c: 2 })),
+    ...Array.from({ length: 24 }, (_, i) => ({ t: T - 24 * H + i * H, c: 2.2 })),
+  ];
+  const snapshot = listingSnapshotFromCandles(candles, T, true, 0.11);
+  assert.ok(snapshot);
+  assert.equal(snapshot.value, 0.11); // median 2.2 pool units = $0.11
+  assert.equal(snapshot.change24h, 10); // 2.2 vs 2
+  assert.equal(snapshot.trend?.length, 24);
+  assert.equal(snapshot.trend?.at(-1), 0.11);
+});
+
+test("no card snapshot without a USD price or enough history", () => {
+  const candles = Array.from({ length: 24 }, (_, i) => ({ t: T - 24 * H + i * H, c: 2 }));
+  assert.equal(listingSnapshotFromCandles(candles, T, true, null), null);
+  assert.equal(listingSnapshotFromCandles([{ t: T - H, c: 2 }], T, true, 0.1), null);
 });
