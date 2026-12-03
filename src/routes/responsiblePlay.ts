@@ -1,0 +1,73 @@
+import { Router, type Request } from "express";
+import { isAddress } from "viem";
+import { z } from "zod";
+import { bearerToken, verifyWalletSession } from "../services/walletAuth.js";
+import { getFeeTokenDecimals } from "../services/feeToken.js";
+import {
+  COOL_OFF_DAYS, EXCLUSION_DAYS, blockedCountries, countryBlocked, getPlaySettings, setDailyLimit, stakeAllowed, stakedToday, startBreak,
+} from "../services/responsiblePlay.js";
+
+/**
+ * Responsible play (each wallet's own limits and breaks) and the visitor's country check. Settings need the wallet's
+ * signed session, so nobody can change or read another wallet's settings; the stake check is answered for the signed
+ * wallet only.
+ */
+const router = Router();
+const token = (req: Request) => bearerToken(req.header("authorization"));
+const addressSchema = z.string().refine(isAddress, "Invalid wallet address");
+
+async function signedWallet(req: Request): Promise<string | null> {
+  const parsed = addressSchema.safeParse(req.body?.address);
+  if (!parsed.success) return null;
+  return (await verifyWalletSession(token(req), parsed.data)) ? parsed.data : null;
+}
+
+async function status(wallet: string) {
+  const settings = await getPlaySettings(wallet);
+  const today = await stakedToday(wallet, getFeeTokenDecimals());
+  return { settings, stakedToday: today, check: stakeAllowed(settings, today), coolOffDays: COOL_OFF_DAYS, exclusionDays: EXCLUSION_DAYS };
+}
+
+router.post("/session", async (req, res, next) => {
+  try {
+    const wallet = await signedWallet(req);
+    if (!wallet) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    return res.json(await status(wallet));
+  } catch (error) { return next(error); }
+});
+
+router.post("/limit/session", async (req, res, next) => {
+  try {
+    const wallet = await signedWallet(req);
+    if (!wallet) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    const parsed = z.object({ limit: z.number().int().min(1).max(1_000_000).nullable() }).safeParse({ limit: req.body?.limit });
+    if (!parsed.success) return res.status(400).json({ error: "Set a whole number from 1 to 1,000,000, or remove the limit." });
+    const { applied } = await setDailyLimit(wallet, parsed.data.limit);
+    const message = applied === "now" ? "Your daily limit is in place now."
+      : applied === "later" ? "Done. Raising or removing a limit takes effect in 24 hours."
+      : "Nothing changed.";
+    return res.json({ message, ...(await status(wallet)) });
+  } catch (error) { return next(error); }
+});
+
+router.post("/break/session", async (req, res, next) => {
+  try {
+    const wallet = await signedWallet(req);
+    if (!wallet) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    const parsed = z.object({ kind: z.enum(["cool-off", "exclusion"]), days: z.number().int() }).safeParse({ kind: req.body?.kind, days: req.body?.days });
+    if (!parsed.success) return res.status(400).json({ error: "Choose a break and its length." });
+    const allowed: readonly number[] = parsed.data.kind === "cool-off" ? COOL_OFF_DAYS : EXCLUSION_DAYS;
+    if (!allowed.includes(parsed.data.days)) return res.status(400).json({ error: "Choose one of the offered lengths." });
+    await startBreak(wallet, parsed.data.kind, parsed.data.days);
+    return res.json({ message: parsed.data.kind === "cool-off" ? "Your break has started. It can't be ended early." : "You're excluded for the period you chose. It can't be ended early.", ...(await status(wallet)) });
+  } catch (error) { return next(error); }
+});
+
+/** The visitor's country, from Cloudflare when the request comes through it, and whether the site is offered there. */
+export function geoHandler(req: Request, res: import("express").Response) {
+  const country = req.header("cf-ipcountry")?.trim().toUpperCase() || null;
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ country, blocked: countryBlocked(country ?? undefined, blockedCountries()) });
+}
+
+export default router;

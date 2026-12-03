@@ -27,6 +27,12 @@ free plan can be kept awake with an outside pinger.
 | quick-rounds | 30 s | Records the BTC price at each 5-minute mark, about 90 s after it. Does nothing unless both Quick Rounds settings are set. | `BOT_QUICK_ROUNDS_INTERVAL_SECONDS` (15) |
 | generator | 06:00–08:30 Lagos, every 30 min | Creates the day's market proposals. On unless `MARKET_PROPOSAL_GENERATOR_ENABLED=false`. `MARKET_GENERATION_DAILY_PER_GROUP` (testnet: 4) caps each of the 10 groups per day (major coins, stablecoins, regional tokens, football, basketball, NFL, tennis, RWA, Economics, Regional), rotating templates daily. | `BOT_GENERATOR_TIMES` |
 
+The lifecycle job also runs the **launch-ready checks** once an hour: every operating wallet's gas (bot, Quick Rounds
+operator, validators; low-gas warnings and, when `GAS_TOPUP_PRIVATE_KEY` is set, top-ups from the gas reserve within
+`GAS_TOPUP_DAILY_CAP_RWA`), and markets still unsettled 24 hours after their result was due. It sends the owner's daily
+summary at `OWNER_SUMMARY_HOUR_LAGOS` (21:00). The supervisor announces each start (mainnet) and warns when a job has
+stopped running. Recovery steps: [RECOVERY_PLAN.md](RECOVERY_PLAN.md).
+
 Do not make the resolution job faster: every run uses the free data-provider plans.
 
 **Market volume standard (decided 2 Dec 2026):** testnet runs with `MARKET_GENERATION_DAILY_PER_GROUP=4` (at most 4

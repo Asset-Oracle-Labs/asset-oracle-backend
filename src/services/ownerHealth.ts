@@ -1,6 +1,7 @@
 import { createPublicClient, formatEther, http, isAddress, type Address } from "viem";
 import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
+import { gasReserveAddress, readWalletGas, type WalletGas } from "./opsMonitor.js";
 
 /**
  * Owner health page: what the bot did last, which data providers are paused, what is waiting for people,
@@ -61,6 +62,10 @@ export type OwnerHealth = {
   queues: { pendingApproval: number; changesRequested: number; awaitingPublication: number; generatedCandidates: number };
   developerApi: { requestsToday: number; activeKeys: number; paidWallets: number };
   botWallet: { address: string | null; balanceRwa: string | null; lowGas: boolean | null };
+  /** Every operating wallet's gas and how many days it lasts (Milestone 1 gas dashboard). */
+  wallets: WalletGas[];
+  /** Automatic top-ups: on only when the gas reserve key is set. */
+  gasReserve: { enabled: boolean; address: string | null; balanceRwa: string | null; targetRwa: string; dailyCapRwa: string; lowRwa: string };
 };
 
 async function safeRows<T>(sql: string, params: unknown[] = []): Promise<T[]> {
@@ -86,7 +91,7 @@ async function botWallet(): Promise<OwnerHealth["botWallet"]> {
 
 export async function getOwnerHealth(): Promise<OwnerHealth> {
   await ensureJobTable().catch(() => undefined);
-  const [jobs, providers, queueRows, apiRows, paidRows, wallet] = await Promise.all([
+  const [jobs, providers, queueRows, apiRows, paidRows, wallet, wallets, reserve] = await Promise.all([
     safeRows<{ job: string; last_started_at: Date; last_finished_at: Date; last_ok: boolean; last_reason: string | null; last_success_at: Date | null; consecutive_failures: number }>(
       `SELECT job, last_started_at, last_finished_at, last_ok, last_reason, last_success_at, consecutive_failures
          FROM bot_job_runs WHERE network = $1 ORDER BY job`, [NETWORK.name]),
@@ -103,6 +108,8 @@ export async function getOwnerHealth(): Promise<OwnerHealth> {
               (SELECT COUNT(*) FROM api_keys WHERE revoked_at IS NULL) AS keys`),
     safeRows<{ wallets: string }>(`SELECT COUNT(DISTINCT wallet_address) AS wallets FROM api_plan_payments WHERE expires_at > NOW()`),
     botWallet(),
+    readWalletGas().catch(() => [] as WalletGas[]),
+    reserveStatus(),
   ]);
   const candidates = await safeRows<{ n: string }>(`SELECT COUNT(*) AS n FROM market_generation_candidates WHERE status = 'PENDING_REVIEW'`);
   const now = Date.now();
@@ -136,5 +143,26 @@ export async function getOwnerHealth(): Promise<OwnerHealth> {
       paidWallets: Number(paidRows[0]?.wallets ?? 0),
     },
     botWallet: wallet,
+    wallets,
+    gasReserve: reserve,
   };
+}
+
+async function reserveStatus(): Promise<OwnerHealth["gasReserve"]> {
+  const address = gasReserveAddress();
+  const base = {
+    enabled: Boolean(address),
+    address,
+    balanceRwa: null as string | null,
+    targetRwa: process.env.GAS_TOPUP_TO_RWA?.trim() || "2",
+    dailyCapRwa: process.env.GAS_TOPUP_DAILY_CAP_RWA?.trim() || "5",
+    lowRwa: process.env.BOT_LOW_GAS_RWA?.trim() || "0.5",
+  };
+  if (!address) return base;
+  try {
+    const client = createPublicClient({ transport: http(getRpcUrl(), { timeout: 8_000, retryCount: 1 }) });
+    return { ...base, balanceRwa: formatEther(await client.getBalance({ address })) };
+  } catch {
+    return base;
+  }
 }

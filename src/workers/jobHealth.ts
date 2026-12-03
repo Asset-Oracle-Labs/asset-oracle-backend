@@ -34,3 +34,30 @@ export function healthMessage(network: string, job: string, event: Exclude<Healt
     ? `⚠️ Bot (${network}): the ${job} job failed ${event.failures} ${event.failures === 1 ? "time" : "times in a row"} (last: ${event.reason}). Check the bot's logs on Render. You will get a message when it works again.`
     : `✅ Bot (${network}): the ${job} job works again after ${event.failures} failed ${event.failures === 1 ? "run" : "runs"}.`;
 }
+
+/**
+ * Pure: interval jobs that have not started a run for much longer than they should (three intervals, or one interval
+ * plus the run's time limit, whichever is longer, plus two minutes). Each is reported with the minutes since its last start.
+ */
+export function stalledJobs(
+  jobs: ReadonlyArray<{ name: string; everyMs: number; timeoutMs: number }>,
+  lastStart: ReadonlyMap<string, number>,
+  now: number,
+): Array<{ name: string; minutes: number }> {
+  const out: Array<{ name: string; minutes: number }> = [];
+  for (const job of jobs) {
+    const last = lastStart.get(job.name);
+    if (last === undefined) continue;
+    const allowed = Math.max(3 * job.everyMs, job.everyMs + job.timeoutMs) + 120_000;
+    if (now - last > allowed) out.push({ name: job.name, minutes: Math.floor((now - last) / 60_000) });
+  }
+  return out;
+}
+
+/** Pure: whether to announce a bot (re)start. Mainnet by default; BOT_RESTART_ALERTS=true/false overrides. */
+export function restartAlertsOn(env: NodeJS.ProcessEnv, network: string): boolean {
+  const setting = env.BOT_RESTART_ALERTS?.trim().toLowerCase();
+  if (setting === "true") return true;
+  if (setting === "false") return false;
+  return network === "mainnet";
+}
