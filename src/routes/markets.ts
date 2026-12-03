@@ -44,6 +44,7 @@ import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOrac
 import { listAcceptedFootballTeamIdentity } from "../services/marketEvidenceStore.js";
 import { getMarketAssetIdentity } from "../services/marketAssetIdentity.js";
 import { evidencePayloadForRecord } from "../services/marketResolutionVerification.js";
+import { getMarketTrend, parseTrendRequest } from "../services/marketTrends.js";
 
 const marketsRouter = Router();
 
@@ -543,6 +544,19 @@ async function mapWithConcurrency<T, R>(items: T[], limit: number, work: (item: 
   await Promise.all(runners);
   return results;
 }
+
+// The last day of a market's data for its card's chart, when the market was saved without one. Cached on the server.
+marketsRouter.get("/public/trend", async (req, res, next) => {
+  try {
+    const request = parseTrendRequest(req.query as Record<string, unknown>);
+    if (!request) return res.status(400).json({ error: "Unknown chart." });
+    const trend = await getMarketTrend(request);
+    res.set("Cache-Control", trend ? "public, max-age=600" : "public, max-age=120");
+    return res.json(trend ?? { trend: null, change24h: null });
+  } catch (error) {
+    return next(error);
+  }
+});
 
 // Closed markets on the current contract with no result recorded yet. Public: the same facts are on-chain.
 marketsRouter.get("/public/awaiting-result", async (req, res, next) => {
