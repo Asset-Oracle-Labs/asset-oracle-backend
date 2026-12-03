@@ -155,6 +155,28 @@ export async function recordOddsSnapshots(now = Date.now()): Promise<number> {
   return recorded;
 }
 
+/**
+ * The crowd's odds as they were `delayMinutes` ago (the last hourly snapshot at or before then), for plans that see
+ * odds with a delay. A market with no snapshot that old gets null.
+ */
+export async function delayedCrowds(manager: string, marketIds: readonly string[], delayMinutes: number, now = Date.now()) {
+  const result = new Map<string, ReturnType<typeof publicCrowd>>();
+  if (marketIds.length === 0) return result;
+  await initializeOddsHistoryStore();
+  const rows = await database.query<{ market_id: string; yes_pool: string; no_pool: string }>(
+    `SELECT DISTINCT ON (market_id) market_id, yes_pool::text, no_pool::text FROM market_odds_history
+     WHERE chain_id = $1 AND manager_address = lower($2) AND market_id = ANY($3::text[]) AND recorded_at <= $4
+     ORDER BY market_id, recorded_at DESC`,
+    [NETWORK.chainId, manager, [...marketIds], new Date(now - delayMinutes * 60_000)],
+  );
+  for (const row of rows.rows) {
+    const yes = BigInt(row.yes_pool.split(".")[0]);
+    const no = BigInt(row.no_pool.split(".")[0]);
+    result.set(row.market_id, publicCrowd({ yes, no, total: yes + no, outcome: 0, status: 0, resolvedAt: null }));
+  }
+  return result;
+}
+
 export async function oddsHistory(manager: string, marketId: string, from: Date, to: Date, limit: number) {
   await initializeOddsHistoryStore();
   const rows = await database.query<{ recorded_at: Date; yes_pool: string; no_pool: string; probability_yes: string | null }>(

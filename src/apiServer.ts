@@ -1,5 +1,6 @@
 import express from "express";
-import { DATA_FEEDS, findDataFeed, isThinMarketFeed, type DataFeed } from "./services/dataFeedCatalog.js";
+import { isThinMarketFeed, type DataFeed } from "./services/dataFeedCatalog.js";
+import { apiDataFeeds, findApiDataFeed } from "./services/dataApiAccess.js";
 import { DATA_FORMAT, feedQuality, parseHistoryRange } from "./services/dataFeeds.js";
 import { dataHistory, initializeDataFeedStore, latestDataValues, sportResult, sportResultsOn, type StoredDataValue, type StoredSportResult } from "./services/dataFeedStore.js";
 import { SPORTS, parseResultDate, type Sport } from "./services/dataSportsResults.js";
@@ -15,7 +16,7 @@ import { errorHandler } from "./middleware/errorHandler.js";
 import { API_DOCS_URL, requireApiKey } from "./middleware/apiKeyAuth.js";
 import { initializeMarketStore, listPublishedMarkets, getPublishedMarketByOnchainId } from "./services/marketStore.js";
 import { managerScope } from "./services/currentContract.js";
-import { currentManager, finalResult, oddsHistory, publicCrowd, readMarketPools, type MarketPools } from "./services/crowdOdds.js";
+import { currentManager, delayedCrowds, finalResult, oddsHistory, publicCrowd, readMarketPools, type MarketPools } from "./services/crowdOdds.js";
 import { listOutcomeSummaries } from "./services/settledMarketRemoval.js";
 import { loadReleaseCalendar, mergeReleaseCalendars } from "./services/officialReleaseCalendar.js";
 import { listApprovedReleaseEntries } from "./services/releaseCalendarStore.js";
@@ -26,7 +27,7 @@ import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "./config/assetOracl
 import { initializeMarketResolutionVerificationStore } from "./services/marketResolutionVerification.js";
 import { bearerToken, initializeWalletAuth, createWalletNonce, createWalletSession, verifyWalletSession, verifyWalletSignature, revokeWalletSession } from "./services/walletAuth.js";
 import { FREE_PLAN, createApiKey, getApiKeyDetails, getWalletPlan, initializeApiKeyStore, listApiKeys, recordPlanPayment, revokeApiKey, API_TERMS_URL, API_TERMS_VERSION } from "./services/apiKeys.js";
-import { ALLOWED_MONTHS, API_PLANS, PAID_PLAN_NAMES, isPaidPlan, priceAtomic } from "./services/apiPlans.js";
+import { ALLOWED_MONTHS, API_PLANS, LAUNCH_OFFER_PLANS, PAID_PLAN_NAMES, YEARLY_PAID_MONTHS, clampFrom, formatCents, isPaidPlan, launchOffer, planAccess, priceAtomic, priceCents, type ApiPlan, type PlanAccess } from "./services/apiPlans.js";
 import { getPaidSubmissionConfig } from "./services/paidSubmissionConfig.js";
 import { getFeeTokenDecimals } from "./services/feeToken.js";
 import { verifyErc20SubmissionPayment } from "./services/verifyErc20SubmissionPayment.js";
@@ -163,6 +164,8 @@ const PLAN_PAYMENT_MAX_AGE_MS = 24 * 3_600_000;
 
 developerRouter.get("/plans", (_req, res) => {
   const config = paidPlansConfig();
+  const now = Date.now();
+  const offer = launchOffer();
   res.json({
     enabled: config.enabled,
     network: NETWORK.label,
@@ -170,7 +173,21 @@ developerRouter.get("/plans", (_req, res) => {
     token: { symbol: NETWORK.feeToken.symbol, address: NETWORK.feeToken.address, decimals: config.decimals },
     treasury: config.enabled ? config.treasury : null,
     months: ALLOWED_MONTHS,
-    plans: Object.values(API_PLANS),
+    plans: Object.values(API_PLANS).map((plan) => ({
+      ...plan,
+      access: planAccess(plan.name),
+      // The exact total for each length, after the yearly saving and any launch offer running now.
+      prices: isPaidPlan(plan.name) ? Object.fromEntries(ALLOWED_MONTHS.map((months) => {
+        const cents = priceCents(plan.name as never, months, now, API_PLANS, offer);
+        return [months, {
+          amount: formatCents(cents),
+          amountAtomic: config.decimals === null ? null : priceAtomic(plan.name as never, months, config.decimals, now, API_PLANS, offer).toString(),
+        }];
+      })) : null,
+    })),
+    yearly: { months: 12, charged: YEARLY_PAID_MONTHS, note: "12 months cost 10: two months free." },
+    launchOffer: offer && now <= offer.until ? { percent: offer.percent, until: new Date(offer.until).toISOString(), plans: LAUNCH_OFFER_PLANS } : null,
+    enterprise: { label: "Enterprise", contact: "support@assetoracleapp.xyz", note: "Bulk history, the right to republish our data, and custom feeds. Priced per agreement." },
     note: "Prices are per 30 days in the token shown. Buying the same plan again extends it; switching plans starts a new period now.",
   });
 });
@@ -187,31 +204,53 @@ developerRouter.post("/keys/plan", keyAuth, walletSession, async (req, res, next
       txHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
     }).safeParse(req.body);
     if (!body.success || !isPaidPlan(body.data.plan)) return res.status(400).json({ error: "Choose a plan, a number of months, and give the payment transaction hash." });
-    const amount = priceAtomic(body.data.plan, body.data.months, config.decimals);
     const now = Date.now();
+    const decimals = config.decimals;
+    const offer = launchOffer();
+    // The price today, and, if a launch offer ended in the last 24 hours, the offer price too (for a payment sent
+    // before it ended; the block time is checked below).
+    const amounts: Array<{ atomic: bigint; offerUntil: number | null }> = [{ atomic: priceAtomic(body.data.plan, body.data.months, decimals, now, API_PLANS, offer), offerUntil: null }];
+    if (offer && now > offer.until && now - offer.until <= PLAN_PAYMENT_MAX_AGE_MS) {
+      const offerPrice = priceAtomic(body.data.plan, body.data.months, decimals, offer.until, API_PLANS, offer);
+      if (offerPrice !== amounts[0].atomic) amounts.push({ atomic: offerPrice, offerUntil: offer.until });
+    }
     // Same checks as paid proposals: success, sent by this wallet, to the stablecoin, an exact Transfer of the price
     // to the Treasury, and enough confirmations.
     let verified;
-    try {
-      verified = await verifyErc20SubmissionPayment({
-        rpcUrl: config.rpcUrl,
-        expectedChainId: NETWORK.chainId,
-        minimumConfirmations: Math.max(1, Number(process.env.API_PLAN_MIN_CONFIRMATIONS) || 3),
-        transactionHash: body.data.txHash,
-        authenticatedWallet: res.locals.wallet,
-        treasuryAddress: config.treasury,
-        quote: {
-          tokenAddress: NETWORK.feeToken.address as `0x${string}`, tokenDecimals: config.decimals,
-          amountAtomic: amount.toString(), expiresAtMs: now,
-        } as unknown as SubmissionQuote,
-      });
-      const client = createPublicClient({ transport: viemHttp(config.rpcUrl) });
-      const block = await client.getBlock({ blockNumber: verified.blockNumber });
-      if (now - Number(block.timestamp) * 1000 > PLAN_PAYMENT_MAX_AGE_MS) {
-        return res.status(400).json({ error: "That payment is more than 24 hours old. Send a new payment for this plan." });
+    const errors: unknown[] = [];
+    for (const candidate of amounts) {
+      try {
+        const checked = await verifyErc20SubmissionPayment({
+          rpcUrl: config.rpcUrl,
+          expectedChainId: NETWORK.chainId,
+          minimumConfirmations: Math.max(1, Number(process.env.API_PLAN_MIN_CONFIRMATIONS) || 3),
+          transactionHash: body.data.txHash,
+          authenticatedWallet: res.locals.wallet,
+          treasuryAddress: config.treasury,
+          quote: {
+            tokenAddress: NETWORK.feeToken.address as `0x${string}`, tokenDecimals: decimals,
+            amountAtomic: candidate.atomic.toString(), expiresAtMs: now,
+          } as unknown as SubmissionQuote,
+        });
+        const client = createPublicClient({ transport: viemHttp(config.rpcUrl) });
+        const block = await client.getBlock({ blockNumber: checked.blockNumber });
+        const paidAt = Number(block.timestamp) * 1000;
+        if (now - paidAt > PLAN_PAYMENT_MAX_AGE_MS) {
+          return res.status(400).json({ error: "That payment is more than 24 hours old. Send a new payment for this plan." });
+        }
+        if (candidate.offerUntil !== null && paidAt > candidate.offerUntil) {
+          return res.status(400).json({ error: "The launch offer had ended when this payment was sent. Send the difference as a new payment or contact support." });
+        }
+        verified = checked;
+        break;
+      } catch (error) {
+        errors.push(error);
       }
-    } catch (error) {
-      return res.status(400).json({ error: error instanceof Error ? error.message : "The payment could not be verified." });
+    }
+    if (!verified) {
+      // Report a "waiting for confirmations" error first (the site retries on it), otherwise the check against today's price.
+      const messages = errors.map((error) => error instanceof Error ? error.message : "The payment could not be verified.");
+      return res.status(400).json({ error: messages.find((message) => /confirmation/i.test(message)) ?? messages[0] ?? "The payment could not be verified." });
     }
     const saved = await recordPlanPayment({
       wallet: res.locals.wallet, plan: body.data.plan, months: body.data.months, chainId: NETWORK.chainId,
@@ -245,6 +284,34 @@ developerRouter.delete("/keys/:id", keyAuth, walletSession, async (req, res, nex
 // ---- Data: read-only, key required ----
 const v1 = express.Router();
 v1.use(requireApiKey);
+
+/** What the calling key's plan may see (set by requireApiKey). Testnet: everything. */
+function accessFor(res: express.Response): PlanAccess {
+  const plan = (res.locals.apiUsage?.plan as ApiPlan | undefined)?.name ?? "free";
+  return planAccess(plan);
+}
+
+/** Moves a requested start forward to the plan's history window and says so in a header. */
+function windowFrom(res: express.Response, requested: Date, access: PlanAccess): Date {
+  const from = clampFrom(requested, access, Date.now());
+  if (from.getTime() !== requested.getTime()) {
+    res.setHeader("X-API-History-Limited", `${access.historyDays} days on your plan; earlier data needs a paid plan.`);
+  }
+  return from;
+}
+
+/** Live crowd odds, or (plans with a delay) the odds as they were then. */
+async function crowdsFor(res: express.Response, markets: readonly PublishedMarket[], pools: ReadonlyArray<MarketPools | null>) {
+  const access = accessFor(res);
+  if (access.oddsDelayMinutes === 0) return { crowds: pools.map((p) => publicCrowd(p)), delay: 0 };
+  const manager = currentManager();
+  const ids = markets.map((m) => m.onchainMarketId).filter((id): id is string => Boolean(id));
+  const delayed = manager ? await delayedCrowds(manager, ids, access.oddsDelayMinutes).catch(() => new Map()) : new Map();
+  return {
+    crowds: markets.map((m, index) => finalResult(pools[index] ?? { outcome: 0, status: 0 }) ? publicCrowd(pools[index]) : (m.onchainMarketId ? delayed.get(m.onchainMarketId) ?? null : null)),
+    delay: access.oddsDelayMinutes,
+  };
+}
 // Asset Oracle Verify pilot. The key is already checked above; pilot access rules live in the router.
 v1.use("/verify", verifyRouter);
 
@@ -298,7 +365,12 @@ v1.get("/markets", async (req, res, next) => {
     const category = typeof req.query.category === "string" ? req.query.category.toLowerCase() : "";
     const rows = await listPublishedMarkets({ limit, ...(category ? { category } : {}) });
     const pools = await poolsFor(rows);
-    res.json({ count: rows.length, markets: rows.map((row, index) => publicMarket(row, pools[index])) });
+    const { crowds, delay } = await crowdsFor(res, rows, pools);
+    res.json({
+      count: rows.length,
+      ...(delay ? { crowdDelayMinutes: delay } : {}),
+      markets: rows.map((row, index) => ({ ...publicMarket(row, pools[index]), crowd: crowds[index] })),
+    });
   } catch (e) { next(e); }
 });
 
@@ -308,7 +380,8 @@ v1.get("/markets/:id", async (req, res, next) => {
     const market = await getPublishedMarketByOnchainId(req.params.id);
     if (!market) return res.status(404).json({ error: "Market not found." });
     const [pools] = await poolsFor([market]);
-    return res.json(publicMarket(market, pools));
+    const { crowds, delay } = await crowdsFor(res, [market], [pools]);
+    return res.json({ ...publicMarket(market, pools), crowd: crowds[0], ...(delay ? { crowdDelayMinutes: delay } : {}) });
   } catch (e) { return next(e); }
 });
 
@@ -326,6 +399,12 @@ v1.get("/markets/:id/odds/history", async (req, res, next) => {
     if (!market?.onchainManagerAddress) return res.status(404).json({ error: "Market not found.", code: "NOT_FOUND" });
     const range = parseHistoryRange(req.query, Date.now());
     if (!range.ok) return res.status(400).json({ error: range.error, code: "INVALID_REQUEST" });
+    const access = accessFor(res);
+    const latest = new Date(Date.now() - access.oddsDelayMinutes * 60_000);
+    const to = range.to > latest ? latest : range.to;
+    const from = windowFrom(res, range.from, access);
+    range.from = from > to ? to : from;
+    range.to = to;
     const points = await oddsHistory(market.onchainManagerAddress, id, range.from, range.to, range.limit);
     if (req.query.format === "csv") return sendCsv(res, `market-${id}-odds`, ["at", "probabilityYes", "yesPool", "noPool"], points);
     return res.json({ id, question: market.question, from: range.from.toISOString(), to: range.to.toISOString(), count: points.length, points });
@@ -338,8 +417,9 @@ v1.get("/outcomes", async (req, res, next) => {
     const manager = currentManager();
     if (!manager) return res.json({ count: 0, outcomes: [] });
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
-    const since = req.query.since === undefined ? new Date(Date.now() - 30 * 86_400_000) : new Date(String(req.query.since));
-    if (Number.isNaN(since.getTime())) return res.status(400).json({ error: "since must be an ISO 8601 date.", code: "INVALID_REQUEST" });
+    const asked = req.query.since === undefined ? new Date(Date.now() - 30 * 86_400_000) : new Date(String(req.query.since));
+    if (Number.isNaN(asked.getTime())) return res.status(400).json({ error: "since must be an ISO 8601 date.", code: "INVALID_REQUEST" });
+    const since = windowFrom(res, asked, accessFor(res));
     const rows = await database.query<{ id: string; onchain_market_id: string; question: string; category: string; closesAt: Date }>(
       `SELECT p.id, p.onchain_market_id, p.question, p.category, p."closesAt" FROM market_proposals p
        WHERE p.status = 'APPROVED' AND p.visibility = 'PUBLIC' AND p.onchain_chain_id = ${NETWORK.chainId}
@@ -453,14 +533,14 @@ v1.get("/data/feeds", async (req, res, next) => {
   try {
     const group = typeof req.query.group === "string" ? req.query.group.trim().toLowerCase() : "";
     const latest = await cachedLatestDataValues();
-    const feeds = DATA_FEEDS.filter((feed) => !group || feed.group.toLowerCase() === group);
+    const feeds = apiDataFeeds.filter((feed) => !group || feed.group.toLowerCase() === group);
     res.json({ format: DATA_FORMAT, count: feeds.length, feeds: feeds.map((feed) => publicFeed(feed, latest.get(feed.id))) });
   } catch (e) { next(e); }
 });
 
 v1.get("/data/feeds/:id", async (req, res, next) => {
   try {
-    const feed = findDataFeed(String(req.params.id));
+    const feed = findApiDataFeed(String(req.params.id));
     if (!feed) return res.status(404).json({ error: "Feed not found. GET /v1/data/feeds lists them.", code: "NOT_FOUND" });
     const latest = await cachedLatestDataValues();
     return res.json({ format: DATA_FORMAT, ...publicFeed(feed, latest.get(feed.id)) });
@@ -469,10 +549,12 @@ v1.get("/data/feeds/:id", async (req, res, next) => {
 
 v1.get("/data/feeds/:id/history", async (req, res, next) => {
   try {
-    const feed = findDataFeed(String(req.params.id));
+    const feed = findApiDataFeed(String(req.params.id));
     if (!feed) return res.status(404).json({ error: "Feed not found. GET /v1/data/feeds lists them.", code: "NOT_FOUND" });
     const range = parseHistoryRange(req.query, Date.now());
     if (!range.ok) return res.status(400).json({ error: range.error, code: "INVALID_REQUEST" });
+    range.from = windowFrom(res, range.from, accessFor(res));
+    if (range.from > range.to) range.from = range.to;
     const points = await dataHistory(feed.id, range.from, range.to, range.limit);
     if (req.query.format === "csv") {
       return sendCsv(res, `${feed.id}-history`, ["observedAt", "value", "unit", "provider", "sourceUrl", "retrievedAt", "contentHash"], points.map(publicReading));
@@ -490,9 +572,15 @@ v1.get("/data/indicators", async (req, res, next) => {
     const manager = currentManager();
     if (!manager) return res.json({ format: DATA_FORMAT, count: 0, indicators: [] });
     const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
-    const since = req.query.since === undefined ? new Date(Date.now() - 365 * 86_400_000) : new Date(String(req.query.since));
-    if (Number.isNaN(since.getTime())) return res.status(400).json({ error: "since must be an ISO 8601 date.", code: "INVALID_REQUEST" });
-    const indicators = await listVerifiedIndicators(manager, since, limit);
+    const asked = req.query.since === undefined ? new Date(Date.now() - 365 * 86_400_000) : new Date(String(req.query.since));
+    if (Number.isNaN(asked.getTime())) return res.status(400).json({ error: "since must be an ISO 8601 date.", code: "INVALID_REQUEST" });
+    const access = accessFor(res);
+    const since = windowFrom(res, asked, access);
+    // Plans with a delay see a figure once it has been published for that long.
+    const shownBefore = Date.now() - access.indicatorDelayHours * 3_600_000;
+    const indicators = (await listVerifiedIndicators(manager, since, limit))
+      .filter((item) => access.indicatorDelayHours === 0 || Date.parse(item.recordedAt) <= shownBefore);
+    if (access.indicatorDelayHours) res.setHeader("X-API-Delay", `Indicators appear ${access.indicatorDelayHours} hours after they are verified on your plan.`);
     if (req.query.format === "csv") {
       return sendCsv(res, "verified-african-indicators", ["marketId", "question", "closedAt", "value", "validatorsAgreeing", "sources", "recordedAt"],
         indicators.map((item) => ({ ...item, sources: item.sources.join(" ") })));
@@ -521,6 +609,10 @@ v1.get("/data/sports/:sport/results", async (req, res, next) => {
     if (!sport) return res.status(404).json({ error: `Unknown sport. Use one of: ${SPORTS.join(", ")}.`, code: "NOT_FOUND" });
     const date = parseResultDate(req.query.date, Date.now());
     if (!date) return res.status(400).json({ error: "date must be YYYY-MM-DD (UTC).", code: "INVALID_REQUEST" });
+    const sportAccess = accessFor(res);
+    if (sportAccess.historyDays !== null && Date.parse(`${date}T23:59:59Z`) < Date.now() - sportAccess.historyDays * 86_400_000) {
+      return res.status(403).json({ error: `Results older than ${sportAccess.historyDays} days need a paid plan.`, code: "PLAN_HISTORY_LIMIT" });
+    }
     const competition = typeof req.query.competition === "string" && req.query.competition.trim() ? req.query.competition.trim().slice(0, 80) : undefined;
     const results = await sportResultsOn(sport, date, competition);
     return res.json({ format: DATA_FORMAT, sport, date, count: results.length, results: results.map(publicSportResult) });

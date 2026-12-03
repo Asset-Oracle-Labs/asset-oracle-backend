@@ -48,7 +48,7 @@ export function openApiDocument(serverUrls: readonly string[] = ["https://api-te
     ],
     paths: {
       "/v1": { get: { tags: ["Account"], summary: "Service information", description: "Version, network, plan limits and the endpoint list. No key needed.", responses: { "200": json({ type: "object" }) } } },
-      "/plans": { get: { tags: ["Account"], summary: "Plans and prices", description: "Plan limits and prices, the payment token and whether paid plans are on. No key needed.", responses: { "200": json({ type: "object" }) } } },
+      "/plans": { get: { tags: ["Account"], summary: "Plans and prices", description: "Plans (Free, Starter, Builder, Pro), their limits, what each can see (history window, delays), the exact price for 1, 3, 6 and 12 months (12 cost 10), any launch offer, the payment token and whether paid plans are on. Enterprise is by contact. No key needed.", responses: { "200": json({ type: "object" }) } } },
       "/v1/me": { get: { ...keyed, tags: ["Account"], summary: "Your key, plan and today's usage", responses: { "200": json(ref("Me")), ...errors } } },
       "/v1/markets": {
         get: {
