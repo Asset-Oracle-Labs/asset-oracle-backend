@@ -2,8 +2,8 @@ import { strict as assert } from "node:assert";
 import test from "node:test";
 
 process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
-const { cardImageProblem, isCardId, newCardId, SHARE_CARD_DAYS } = await import("./shareCards.js");
-const { shareLinks } = await import("../routes/shareCards.js");
+const { cardImageProblem, isCardId, newCardId, settledCardCondition, SHARE_CARD_DAYS } = await import("./shareCards.js");
+const { cardFileName, cardPageMode, shareLinks } = await import("../routes/shareCards.js");
 
 function png(width: number, height: number): Buffer {
   const buffer = Buffer.alloc(64);
@@ -36,4 +36,31 @@ test("share links carry the card page, so the post previews the card", () => {
   assert.match(links.whatsapp, /^https:\/\/wa\.me\/\?text=My%20prediction%20https%3A/);
   assert.match(links.telegram, /^https:\/\/t\.me\/share\/url\?url=/);
   assert.match(links.facebook, /^https:\/\/www\.facebook\.com\/sharer\/sharer\.php\?u=/);
+});
+
+test("each share logo tries its app first, with the website as the fallback", () => {
+  const links = shareLinks("https://backend.assetoracleapp.xyz/s/AbCdEfGh23", "My prediction");
+  assert.match(links.apps.x, /^twitter:\/\/post\?message=My%20prediction%20https%3A/);
+  assert.match(links.apps.whatsapp, /^whatsapp:\/\/send\?text=/);
+  assert.match(links.apps.telegram, /^tg:\/\/msg_url\?url=https%3A/);
+  assert.match(links.apps.facebook, /^fb:\/\/facewebmodal\/f\?href=https%3A%2F%2Fwww\.facebook\.com%2Fsharer/);
+});
+
+test("the page has a save mode, a share mode and a plain view; one file name per card", () => {
+  assert.equal(cardPageMode("save"), "save");
+  assert.equal(cardPageMode("share"), "share");
+  assert.equal(cardPageMode(undefined), "view");
+  assert.equal(cardPageMode("<script>"), "view");
+  assert.equal(cardFileName("AbCdEfGh23"), "asset-oracle-card-AbCdEfGh23.png");
+});
+
+test("a card goes a day after its market settles or refunds, only for the current contract", () => {
+  const sql = settledCardCondition("0x334c3c70d2890b3A04e2841018697BA68177185b", 42420);
+  assert.match(sql, /manager_address = '0x334c3c70d2890b3a04e2841018697ba68177185b'/);
+  assert.match(sql, /chain_id = 42420/);
+  assert.match(sql, /'FINALIZATION', 'PAYOUT', 'REFUND'/);
+  assert.match(sql, /recorded_at <= NOW\(\) - INTERVAL '24 hours'/);
+  assert.match(sql, /c\.created_at <= NOW\(\) - INTERVAL '24 hours'/);
+  assert.equal(settledCardCondition("not-an-address", 42420), "FALSE");
+  assert.equal(settledCardCondition("0x1'; DROP TABLE x;--", 42420), "FALSE");
 });
