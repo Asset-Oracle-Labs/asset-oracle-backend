@@ -73,6 +73,8 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
     "open-meteo": [
       "daily.temperature_2m_max", "daily.temperature_2m_min",
       "daily.precipitation_sum", "daily.weather_code",
+      // One-day weather markets read the single day's value.
+      "daily.precipitation_sum.0", "daily.temperature_2m_max.0", "daily.temperature_2m_min.0",
     ],
   };
   if (fixed[provider]?.includes(metric)) return true;

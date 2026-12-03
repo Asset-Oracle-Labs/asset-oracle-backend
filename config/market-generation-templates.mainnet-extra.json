@@ -607,5 +607,105 @@
     },
     "closeAfterMinutes": 1440,
     "resolveAfterMinutes": 1455
+  },
+  {
+    "id": "weather-rain-lagos",
+    "category": "Regional",
+    "question": "Will it rain in Lagos on {{weatherDate}}?",
+    "description": "Resolved from Open-Meteo's daily rainfall for Lagos (6.5244, 3.3792) on {{weatherDate}}, the whole UTC day. YES if more than 1 mm of rain is recorded that day. The market closes at 23:30 UTC the night before and is read the morning after the day ends.",
+    "sourceId": "open-meteo",
+    "metric": "daily.precipitation_sum.0",
+    "comparison": "ABOVE",
+    "targetValue": 1,
+    "currency": "mm",
+    "query": {
+      "latitude": 6.5244,
+      "longitude": 3.3792,
+      "country": "NG"
+    },
+    "dateOffsetDays": 1,
+    "closeAtUtc": "23:30",
+    "closeAfterMinutes": 1080,
+    "resolveAfterMinutes": 2640
+  },
+  {
+    "id": "weather-rain-abuja",
+    "category": "Regional",
+    "question": "Will it rain in Abuja on {{weatherDate}}?",
+    "description": "Resolved from Open-Meteo's daily rainfall for Abuja (9.0765, 7.3986) on {{weatherDate}}, the whole UTC day. YES if more than 1 mm of rain is recorded that day. The market closes at 23:30 UTC the night before and is read the morning after the day ends.",
+    "sourceId": "open-meteo",
+    "metric": "daily.precipitation_sum.0",
+    "comparison": "ABOVE",
+    "targetValue": 1,
+    "currency": "mm",
+    "query": {
+      "latitude": 9.0765,
+      "longitude": 7.3986,
+      "country": "NG"
+    },
+    "dateOffsetDays": 1,
+    "closeAtUtc": "23:30",
+    "closeAfterMinutes": 1080,
+    "resolveAfterMinutes": 2640
+  },
+  {
+    "id": "weather-rain-accra",
+    "category": "Regional",
+    "question": "Will it rain in Accra on {{weatherDate}}?",
+    "description": "Resolved from Open-Meteo's daily rainfall for Accra (5.6037, -0.187) on {{weatherDate}}, the whole UTC day. YES if more than 1 mm of rain is recorded that day. The market closes at 23:30 UTC the night before and is read the morning after the day ends.",
+    "sourceId": "open-meteo",
+    "metric": "daily.precipitation_sum.0",
+    "comparison": "ABOVE",
+    "targetValue": 1,
+    "currency": "mm",
+    "query": {
+      "latitude": 5.6037,
+      "longitude": -0.187,
+      "country": "GH"
+    },
+    "dateOffsetDays": 1,
+    "closeAtUtc": "23:30",
+    "closeAfterMinutes": 1080,
+    "resolveAfterMinutes": 2640
+  },
+  {
+    "id": "weather-rain-nairobi",
+    "category": "Regional",
+    "question": "Will it rain in Nairobi on {{weatherDate}}?",
+    "description": "Resolved from Open-Meteo's daily rainfall for Nairobi (-1.2921, 36.8219) on {{weatherDate}}, the whole UTC day. YES if more than 1 mm of rain is recorded that day. The market closes at 23:30 UTC the night before and is read the morning after the day ends.",
+    "sourceId": "open-meteo",
+    "metric": "daily.precipitation_sum.0",
+    "comparison": "ABOVE",
+    "targetValue": 1,
+    "currency": "mm",
+    "query": {
+      "latitude": -1.2921,
+      "longitude": 36.8219,
+      "country": "KE"
+    },
+    "dateOffsetDays": 1,
+    "closeAtUtc": "23:30",
+    "closeAfterMinutes": 1080,
+    "resolveAfterMinutes": 2640
+  },
+  {
+    "id": "weather-rain-johannesburg",
+    "category": "Regional",
+    "question": "Will it rain in Johannesburg on {{weatherDate}}?",
+    "description": "Resolved from Open-Meteo's daily rainfall for Johannesburg (-26.2041, 28.0473) on {{weatherDate}}, the whole UTC day. YES if more than 1 mm of rain is recorded that day. The market closes at 23:30 UTC the night before and is read the morning after the day ends.",
+    "sourceId": "open-meteo",
+    "metric": "daily.precipitation_sum.0",
+    "comparison": "ABOVE",
+    "targetValue": 1,
+    "currency": "mm",
+    "query": {
+      "latitude": -26.2041,
+      "longitude": 28.0473,
+      "country": "ZA"
+    },
+    "dateOffsetDays": 1,
+    "closeAtUtc": "23:30",
+    "closeAfterMinutes": 1080,
+    "resolveAfterMinutes": 2640
   }
 ]

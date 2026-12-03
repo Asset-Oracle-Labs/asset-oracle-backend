@@ -52,3 +52,19 @@ test("mainnet release dates are valid, on official sites, and testnet's calendar
   assert.equal(testnet.length, JSON.parse(readFileSync("config/release-calendar.json", "utf8")).length);
   assert.equal(mainnet.length, testnet.length + extraDates.length);
 });
+
+test("weather markets are about tomorrow, close at 23:30 UTC and get the 24-hour validator window", async () => {
+  const { challengePeriodSecondsFor } = await import("./publicationVerification.js");
+  const json = repositoryConfigJson(TEMPLATES_FILE, "mainnet");
+  const weather = parseGenerationTemplates(json!).filter((t) => t.sourceId === "open-meteo");
+  assert.ok(weather.length >= 5);
+  for (const template of weather) {
+    assert.equal(template.query.startDate, template.query.endDate);
+    assert.doesNotMatch(template.question, /\{\{weatherDate\}\}/, "the date is filled in");
+  }
+  // A 23:30 UTC close: the 24-hour deadline falls in the Lagos night, so it moves to 11:00 Lagos (10:00 UTC) next morning.
+  const close = Date.UTC(2026, 11, 4, 23, 30) / 1000;
+  const period = challengePeriodSecondsFor("open-meteo", close);
+  assert.equal(new Date((close + period) * 1000).toISOString(), "2026-12-06T10:00:00.000Z");
+  assert.ok(period > 26.5 * 3600, "the market is read before the validators' deadline");
+});

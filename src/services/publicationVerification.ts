@@ -23,10 +23,11 @@ export const LONG_SPORTS_CHALLENGE_PERIOD_SECONDS = 21600;
  */
 export const FRED_CHALLENGE_PERIOD_SECONDS = 86400;
 /**
- * Sources with the 24-hour window: FRED, and validator-decided official announcements ("official-release"), whose
- * publishers (statistics offices, central banks) release at a time of day that is often not announced in advance.
+ * Sources with the 24-hour window: FRED, validator-decided official announcements ("official-release"), whose
+ * publishers (statistics offices, central banks) release at a time of day that is often not announced in advance, and
+ * Open-Meteo weather markets, which are about a whole day and can only be read after it ends.
  */
-const FRED_SOURCES = new Set(["fred", "official-release"]);
+const FRED_SOURCES = new Set(["fred", "official-release", "open-meteo"]);
 
 export function isFredSource(sourceId: string | null | undefined): boolean {
   return FRED_SOURCES.has(String(sourceId ?? "").trim().toLowerCase());
