@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { listingSnapshotFromCandles, medianChangePercent, medianPrice24h, parseAssetClawToken, parseCandles } from "./assetClaw.js";
+import { hourlyUsdTrend, listingSnapshotFromCandles, medianChangePercent, medianPrice24h, parseAssetClawToken, parseCandles } from "./assetClaw.js";
 
 const H = 3_600_000;
 const T = Date.UTC(2026, 11, 3, 10, 0); // observation time
@@ -62,4 +62,23 @@ test("no card snapshot without a USD price or enough history", () => {
   const candles = Array.from({ length: 24 }, (_, i) => ({ t: T - 24 * H + i * H, c: 2 }));
   assert.equal(listingSnapshotFromCandles(candles, T, true, null), null);
   assert.equal(listingSnapshotFromCandles([{ t: T - H, c: 2 }], T, true, 0.1), null);
+});
+
+test("the card chart works for thin tokens: hourly prices in dollars, carried through quiet hours", () => {
+  // One trade 3 days ago, one 2 hours ago: no median needed, the chart still draws.
+  const candles = [{ t: T - 72 * H, c: 2 }, { t: T - 2 * H, c: 4 }];
+  const chart = hourlyUsdTrend(candles, T, true, 0.4);
+  assert.ok(chart);
+  assert.equal(chart.trend.length, 24);
+  assert.equal(chart.trend[0], 0.2);
+  assert.equal(chart.trend.at(-1), 0.4);
+  assert.equal(chart.change24h, 100);
+  // token1 side: prices are inverted before converting to dollars.
+  const inverted = hourlyUsdTrend([{ t: T - 5 * H, c: 0.5 }], T, false, 2);
+  assert.equal(inverted?.trend.at(-1), 2);
+});
+
+test("no trades at all gives a flat line at the current price; no price gives nothing", () => {
+  assert.deepEqual(hourlyUsdTrend([], T, true, 0.123456789), { trend: [0.123457, 0.123457], change24h: 0 });
+  assert.equal(hourlyUsdTrend([{ t: T - H, c: 1 }], T, true, null), null);
 });
