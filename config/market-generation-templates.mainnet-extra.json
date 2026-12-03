@@ -601,6 +601,7 @@
     "refundIfUnchanged": true,
     "currency": "transfers",
     "query": {
+      "chain": "assetchain",
       "tokenAddress": "0x26E490d30e73c36800788DC6d6315946C4BbEa24",
       "tokenSymbol": "USDT"
     },
