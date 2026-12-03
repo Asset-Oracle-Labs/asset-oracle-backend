@@ -30,6 +30,7 @@ import { regionalCreatorProposalSchema } from "../services/marketValidation.js";
 import { activeValidatorAddresses, isRegionalCreatorWallet } from "../services/adminAuth.js";
 import { syncReclaimedProposalFees } from "../services/reclaimedProposalFees.js";
 import { retentionDays, runRetention } from "../services/dataRetention.js";
+import { removeSettledMarkets, settledRetentionDays } from "../services/settledMarketRemoval.js";
 import { deleteExpiredShareCards } from "../services/shareCards.js";
 import { oddsHistoryEnabled, recordOddsSnapshots } from "../services/crowdOdds.js";
 import { notifyStakers, type MarketEvent } from "../services/personalMarketAlerts.js";
@@ -337,7 +338,7 @@ async function main(): Promise<void> {
     await database.query("CREATE UNIQUE INDEX IF NOT EXISTS market_lifecycle_transactions_hash_market_idx ON market_lifecycle_transactions (transaction_hash, market_id)");
     await database.query("CREATE TABLE IF NOT EXISTS bot_periodic_tasks (task_key TEXT PRIMARY KEY, ran_at TIMESTAMPTZ NOT NULL DEFAULT NOW())");
 
-    // Once a day: delete old working records (testnet: after 15 days) so the database never fills up.
+    // Once a day: delete old working records (testnet: after 15 days) and settled markets (30 days) so the database stays small.
     try {
       const days = retentionDays(process.env, NETWORK.name);
       const dayKey = `retention:${new Date().toISOString().slice(0, 10)}`;
@@ -346,7 +347,13 @@ async function main(): Promise<void> {
         // Share cards always go after 10 days, on every network, whatever DB_RETENTION_DAYS says.
         const cards = await deleteExpiredShareCards().catch(() => 0);
         const deleted = days > 0 ? await runRetention(days) : {};
-        console.log(`Clean-up: ${cards} expired share cards${days > 0 ? `; older than ${days} days: ${JSON.stringify(deleted)}` : ""}`);
+        // Settled markets leave the site 30 days after they are decided (both networks; a summary is kept).
+        const settledDays = settledRetentionDays();
+        const settled = await removeSettledMarkets(settledDays).catch((error) => {
+          console.warn("Settled-market removal skipped:", error instanceof Error ? error.message : "Unknown error");
+          return 0;
+        });
+        console.log(`Clean-up: ${cards} expired share cards; ${settled} settled market(s) older than ${settledDays} days removed${days > 0 ? `; older than ${days} days: ${JSON.stringify(deleted)}` : ""}`);
         await database.query("DELETE FROM bot_periodic_tasks WHERE task_key LIKE 'retention:%' AND task_key <> $1", [dayKey]);
       }
     } catch (error) {

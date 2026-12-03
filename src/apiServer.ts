@@ -16,6 +16,7 @@ import { API_DOCS_URL, requireApiKey } from "./middleware/apiKeyAuth.js";
 import { initializeMarketStore, listPublishedMarkets, getPublishedMarketByOnchainId } from "./services/marketStore.js";
 import { managerScope } from "./services/currentContract.js";
 import { currentManager, finalResult, oddsHistory, publicCrowd, readMarketPools, type MarketPools } from "./services/crowdOdds.js";
+import { listOutcomeSummaries } from "./services/settledMarketRemoval.js";
 import { loadReleaseCalendar, mergeReleaseCalendars } from "./services/officialReleaseCalendar.js";
 import { listApprovedReleaseEntries } from "./services/releaseCalendarStore.js";
 import { listScheduledReleaseEntries } from "./services/releaseSchedules.js";
@@ -364,6 +365,13 @@ v1.get("/outcomes", async (req, res, next) => {
         result, crowd: publicCrowd(pools),
         evidence: e ? { provider: e.provider, sourceUrl: e.source_url, observedValue: Number(e.observed_value), retrievedAt: new Date(e.retrieved_at).toISOString(), evidenceHash: e.evidence_hash } : null,
       });
+    }
+    // Markets removed from the site 30 days after settlement still appear here, from their kept summary.
+    if (outcomes.length < limit) {
+      const kept = await listOutcomeSummaries(manager, since, limit - outcomes.length).catch(() => []);
+      const shown = new Set(outcomes.map((item) => (item as { id: string }).id));
+      for (const item of kept) if (!shown.has(item.id)) outcomes.push(item);
+      outcomes.sort((a, b) => String((b as { closedAt: string }).closedAt).localeCompare(String((a as { closedAt: string }).closedAt)));
     }
     return res.json({ contract: { chainId: NETWORK.chainId, manager }, since: since.toISOString(), count: outcomes.length, outcomes });
   } catch (e) { return next(e); }
