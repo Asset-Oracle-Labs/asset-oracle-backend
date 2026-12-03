@@ -547,7 +547,7 @@ const SAMPLE_MATCH: Pick<FootballMatch, "home" | "away" | "competitionName" | "k
  * Economics and Regional are capped at 40 curated templates each. Digital Assets and RWA have higher caps to support their curated pools.
  * Every CoinGecko coin, and every CoinMarketCap RWA asset, still shares one request per run.
  */
-const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 50, RWA: 40, Economics: 40, Regional: 40 };
+const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 60, RWA: 40, Economics: 40, Regional: 40 };
 
 /** Sources listed in MARKET_GENERATION_SKIP_SOURCES ("api-nba, rwapipe"), lower-case. */
 export function skippedSources(value: string | undefined): Set<string> {
