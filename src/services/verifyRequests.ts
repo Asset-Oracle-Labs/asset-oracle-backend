@@ -216,7 +216,7 @@ export function verifyAccess(input: { env?: NodeJS.ProcessEnv; network: string; 
     return { ok: false, status: 401, code: "BAD_KEY", error: "This API key is not valid or was revoked." };
   }
   if (!partnerWallets(env).has(input.wallet.toLowerCase())) {
-    return { ok: false, status: 403, code: "NOT_A_PARTNER", error: "This key's wallet is not enrolled in the Verify pilot. Contact assetoraclee@gmail.com to join." };
+    return { ok: false, status: 403, code: "NOT_A_PARTNER", error: "This key's wallet is not enrolled in the Verify pilot. Contact support@assetoracleapp.xyz to join." };
   }
   return { ok: true };
 }
