@@ -87,13 +87,15 @@ a.btn,button.btn{display:block;text-align:center;padding:13px 14px;border-radius
 .primary{background:#12D9F5 !important;color:#04161B !important;border-color:#12D9F5 !important}
 p{color:#8DA9B3;font-size:13px;line-height:1.5}
 .hidden{display:none !important}
+.tip{background:#0B2A31;border:1px solid #12D9F5;border-radius:12px;padding:12px 14px;font-size:14px;line-height:1.5;margin:0 0 14px}
+img{-webkit-touch-callout:default}
 </style></head><body><main>${body}</main>
 <script nonce="${nonce}">
 (function(){var s=document.getElementById('native-share');var c=document.getElementById('copy-link');var d=document.getElementById('card-data');
 if(!d)return;var u=d.getAttribute('data-url'),t=d.getAttribute('data-text');
 if(s&&navigator.share){s.classList.remove('hidden');s.addEventListener('click',function(){navigator.share({text:t,url:u}).catch(function(){});});}
 if(c){c.addEventListener('click',function(){(navigator.clipboard?navigator.clipboard.writeText(u):Promise.reject()).then(function(){c.textContent='Link copied';},function(){window.prompt('Copy this link',u);});});}
-var a=document.getElementById('open-chrome');if(a&&/Android/i.test(navigator.userAgent))a.classList.remove('hidden');})();
+var w=document.getElementById('wallet-tip');if(w&&/MetaMask|Trust|TokenPocket|OKApp|OKEx|Bitget|BitKeep|imToken|CoinbaseWallet|Phantom|Rabby|SafePal|; wv\\)/i.test(navigator.userAgent))w.classList.remove('hidden');})();
 </script></body></html>`);
 }
 
@@ -112,7 +114,6 @@ shareCardPagesRouter.get("/:id", async (req, res, next) => {
     const text = card.kind === "win" ? "I called it on Asset Oracle!" : "Here's my prediction on Asset Oracle. Think I'm wrong?";
     const links = shareLinks(pageUrl, text);
     const marketUrl = `${site}/markets/${card.marketId}`;
-    const host = pageUrl.replace(/^https?:\/\//, "");
     const head = `
 <title>Asset Oracle · ${card.kind === "win" ? "My win" : "My prediction"}</title>
 <meta property="og:type" content="website"><meta property="og:site_name" content="Asset Oracle">
@@ -124,10 +125,10 @@ shareCardPagesRouter.get("/:id", async (req, res, next) => {
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${escapeHtml(imageUrl)}">`;
     return page(res, 200, `<h1>${card.kind === "win" ? "Your win" : "Your prediction"}</h1>
 <span id="card-data" data-url="${escapeHtml(pageUrl)}" data-text="${escapeHtml(text)}"></span>
+<div id="wallet-tip" class="tip hidden"><strong>In a wallet app?</strong> Wallet browsers often block downloads. <strong>Press and hold the picture</strong> and choose <strong>Save image</strong>, or tap <strong>Copy link</strong> and open it in Chrome or Safari.</div>
 <img src="/s/${id}/image.png" width="${CARD_WIDTH}" height="${CARD_HEIGHT}" alt="Asset Oracle share card">
 <div class="actions">
 <a class="btn primary" href="/s/${id}/download">Download image</a>
-<a id="open-chrome" class="btn hidden" href="intent://${escapeHtml(host)}#Intent;scheme=https;package=com.android.chrome;end">Download doesn't start? Open in Chrome</a>
 <button id="native-share" class="btn hidden" type="button">Share…</button>
 <div class="row"><a class="btn" href="${escapeHtml(links.x)}" target="_blank" rel="noopener">X</a><a class="btn" href="${escapeHtml(links.whatsapp)}" target="_blank" rel="noopener">WhatsApp</a></div>
 <div class="row"><a class="btn" href="${escapeHtml(links.telegram)}" target="_blank" rel="noopener">Telegram</a><a class="btn" href="${escapeHtml(links.facebook)}" target="_blank" rel="noopener">Facebook</a></div>
