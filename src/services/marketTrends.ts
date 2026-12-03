@@ -4,11 +4,12 @@ import { loadCurrentTemplateKeys } from "./currentTemplates.js";
 /**
  * The last day of a market's data, for the card's chart when the market was saved without one: CoinGecko (price,
  * volume, market cap or supply, with our own key) and AssetClaw (Asset Chain tokens, in US dollars). Cached for
- * 30 minutes per series so a page full of cards costs a handful of requests. Display only; never used to resolve.
+ * 3 hours per series (the chart shows a day's shape) so the free CoinGecko plan is not used up by people browsing.
+ * Display only; never used to resolve.
  */
 export type Trend = { trend: number[]; change24h: number | null };
 
-const CACHE_MS = 30 * 60_000;
+const CACHE_MS = 3 * 60 * 60_000;
 const FAILED_CACHE_MS = 5 * 60_000;
 const MAX_POINTS = 48;
 const cache = new Map<string, { at: number; value: Promise<Trend | null>; failed?: boolean }>();

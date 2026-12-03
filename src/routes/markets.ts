@@ -551,7 +551,7 @@ marketsRouter.get("/public/trend", async (req, res, next) => {
     const request = parseTrendRequest(req.query as Record<string, unknown>);
     if (!request) return res.status(400).json({ error: "Unknown chart." });
     const trend = await getMarketTrend(request);
-    res.set("Cache-Control", trend ? "public, max-age=600" : "public, max-age=120");
+    res.set("Cache-Control", trend ? "public, max-age=3600" : "public, max-age=120");
     return res.json(trend ?? { trend: null, change24h: null });
   } catch (error) {
     return next(error);
