@@ -1,15 +1,44 @@
 {
   "owners": [
-    { "name": "Dreazyempire", "id": 5037198274 }
+    {
+      "name": "Dreazyempire",
+      "id": 5037198274
+    }
   ],
   "creators": [
-    { "name": "Oluwatomi", "id": 867443255 },
-    { "name": "Tobexton", "id": 6902178916 },
-    { "name": "Dreazyempire", "id": 5037198274 }
+    {
+      "name": "Oluwatomi",
+      "id": 867443255
+    },
+    {
+      "name": "Tobexton",
+      "id": 6902178916
+    },
+    {
+      "name": "Dreazyempire",
+      "id": 5037198274
+    }
   ],
   "validators": [
-    { "name": "Riskiyat", "id": 5084319632 },
-    { "name": "XendArmy", "id": 5704141163 },
-    { "name": "Dreazyempire", "id": 5037198274 }
+    {
+      "name": "Riskiyat",
+      "id": 5084319632
+    },
+    {
+      "name": "XendArmy",
+      "id": 5704141163
+    },
+    {
+      "name": "Oluwatomi",
+      "id": 867443255
+    },
+    {
+      "name": "Tobexton",
+      "id": 6902178916
+    },
+    {
+      "name": "TeeBee",
+      "id": 5409139880
+    }
   ]
 }
