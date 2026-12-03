@@ -12,9 +12,9 @@ import { NETWORK, getRpcUrl, type NetworkName } from "../config/network.js";
  */
 const HEX_KEY = /^0x[0-9a-fA-F]{64}$/;
 
-export function gasSponsorOn(env: NodeJS.ProcessEnv = process.env, network: NetworkName = NETWORK.name): boolean {
+export function gasSponsorOn(env: NodeJS.ProcessEnv = process.env, _network: NetworkName = NETWORK.name): boolean {
   const setting = env.GAS_SPONSOR_ENABLED?.trim().toLowerCase();
-  const switchedOn = setting === "true" ? true : setting === "false" ? false : network === "mainnet";
+  const switchedOn = setting !== "false"; // on for testnet and mainnet once the key is set; "false" turns it off
   return switchedOn && HEX_KEY.test(env.GAS_SPONSOR_PRIVATE_KEY?.trim() ?? "");
 }
 
