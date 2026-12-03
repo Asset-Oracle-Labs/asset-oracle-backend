@@ -1,12 +1,11 @@
 import "dotenv/config";
 import { NETWORK } from "../config/network.js";
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { database } from "../config/database.js";
 import { initializeMarketGenerationStore } from "../services/marketGenerationStore.js";
 import { generateNextMarketCandidate } from "../services/marketProposalGenerator.js";
 import { expireRemovedTemplateCandidates, listPendingMarketCandidates, reviewMarketCandidate } from "../services/marketGenerationStore.js";
-import { loadCurrentTemplateKeys } from "../services/currentTemplates.js";
+import { loadCurrentTemplateKeys, TEMPLATES_FILE } from "../services/currentTemplates.js";
+import { repositoryConfigJson } from "../services/networkConfig.js";
 import { decideAutomatedMarketProposal } from "../services/marketStore.js";
 import { autoApprovalEnabled, runAutoApproval } from "../services/marketAutoApproval.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
@@ -18,13 +17,12 @@ const LOCK_ID = NETWORK.name === "testnet" ? 4242184 : 4242184 + 100_000;
 
 // The approved templates live in the repository (they hold market wording only, no credentials).
 // When this file exists it is the source of truth and replaces the MARKET_GENERATION_TEMPLATES_JSON secret.
-const TEMPLATES_FILE = "config/market-generation-templates.json";
-
+// Mainnet also adds config/market-generation-templates.mainnet-extra.json (its richer market set).
 function loadRepositoryTemplates(): void {
-  const file = resolve(process.cwd(), TEMPLATES_FILE);
-  if (!existsSync(file)) return;
-  process.env.MARKET_GENERATION_TEMPLATES_JSON = readFileSync(file, "utf8");
-  console.log(`Using market templates from ${TEMPLATES_FILE}.`);
+  const json = repositoryConfigJson(TEMPLATES_FILE, NETWORK.name);
+  if (!json) return;
+  process.env.MARKET_GENERATION_TEMPLATES_JSON = json;
+  console.log(`Using market templates from ${TEMPLATES_FILE}${NETWORK.name === "mainnet" ? " with the mainnet extras" : ""}.`);
 }
 
 async function main(): Promise<void> {

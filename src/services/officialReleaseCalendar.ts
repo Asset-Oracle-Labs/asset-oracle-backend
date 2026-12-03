@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { z } from "zod";
+import { NETWORK, type NetworkName } from "../config/network.js";
+import { repositoryConfigJson } from "./networkConfig.js";
 
 /**
  * Official release calendar (config/release-calendar.json): the dates of scheduled official announcements that
@@ -57,6 +57,9 @@ export const RELEASE_EVENTS: Readonly<Record<string, { hosts: readonly string[];
   "GSS CPI release": { hosts: ["statsghana.gov.gh"], regional: true, observationIsReleaseDay: true },
   "KNBS CPI release": { hosts: ["knbs.or.ke"], regional: true, observationIsReleaseDay: true },
   "Stats SA CPI release": { hosts: ["statssa.gov.za"], regional: true, observationIsReleaseDay: true },
+  "SARB MPC decision": { hosts: ["resbank.co.za"], regional: true, observationIsReleaseDay: true },
+  "CBK MPC decision": { hosts: ["centralbank.go.ke"], regional: true, observationIsReleaseDay: true },
+  "BoG MPC decision": { hosts: ["bog.gov.gh"], regional: true, observationIsReleaseDay: true },
 };
 
 /** True when the source link is on the event's official site (the site itself or a subdomain). */
@@ -81,11 +84,13 @@ export function mergeReleaseCalendars(...lists: OfficialRelease[][]): OfficialRe
   return merged.sort((a, b) => a.at - b.at);
 }
 
-/** The calendar from the repository; an empty list when the file is missing. Throws on an invalid file. */
-export function loadReleaseCalendar(cwd = process.cwd()): OfficialRelease[] {
-  const file = resolve(cwd, RELEASE_CALENDAR_FILE);
-  if (!existsSync(file)) return [];
-  return parseReleaseCalendar(readFileSync(file, "utf8"));
+/**
+ * The calendar from the repository (on mainnet with config/release-calendar.mainnet-extra.json added); an empty list
+ * when the file is missing. Throws on an invalid file.
+ */
+export function loadReleaseCalendar(cwd = process.cwd(), network: NetworkName = NETWORK.name): OfficialRelease[] {
+  const json = repositoryConfigJson(RELEASE_CALENDAR_FILE, network, cwd);
+  return json === null ? [] : parseReleaseCalendar(json);
 }
 
 /**
