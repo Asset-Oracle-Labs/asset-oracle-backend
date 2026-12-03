@@ -31,6 +31,7 @@ import { activeValidatorAddresses, isRegionalCreatorWallet } from "../services/a
 import { syncReclaimedProposalFees } from "../services/reclaimedProposalFees.js";
 import { retentionDays, runRetention } from "../services/dataRetention.js";
 import { deleteExpiredShareCards } from "../services/shareCards.js";
+import { oddsHistoryEnabled, recordOddsSnapshots } from "../services/crowdOdds.js";
 import { notifyStakers, type MarketEvent } from "../services/personalMarketAlerts.js";
 import { buildPublicationFailureMessage, outcomeLabel } from "../services/notificationMessages.js";
 import {
@@ -350,6 +351,21 @@ async function main(): Promise<void> {
       }
     } catch (error) {
       console.log("Clean-up skipped:", error instanceof Error ? error.message : "Unknown error");
+    }
+
+    // Once an hour (mainnet): record the crowd's odds on every open market, for the developer API's odds history.
+    if (oddsHistoryEnabled()) {
+      try {
+        const hourKey = `odds:${new Date().toISOString().slice(0, 13)}`;
+        const claimed = await database.query("INSERT INTO bot_periodic_tasks (task_key) VALUES ($1) ON CONFLICT (task_key) DO NOTHING", [hourKey]);
+        if (claimed.rowCount === 1) {
+          const recorded = await recordOddsSnapshots();
+          if (recorded > 0) console.log(`Crowd odds: recorded ${recorded} open market(s).`);
+          await database.query("DELETE FROM bot_periodic_tasks WHERE task_key LIKE 'odds:%' AND task_key <> $1", [hourKey]);
+        }
+      } catch (error) {
+        console.log("Crowd odds snapshot skipped:", error instanceof Error ? error.message : "Unknown error");
+      }
     }
 
     await database.query(`
