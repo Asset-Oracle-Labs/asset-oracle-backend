@@ -1,13 +1,17 @@
 import { randomBytes } from "node:crypto";
+import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { database } from "../config/database.js";
+import { NETWORK } from "../config/network.js";
 
 /**
  * Share cards: the picture a person makes on a market page ("Share my prediction" / "Share my win"), kept so it has
  * its own link to download or share. Only signed-in wallets can store one, only pictures of the card's exact size are
- * accepted, a wallet can store at most MAX_PER_WALLET_PER_HOUR, and every card is deleted SHARE_CARD_DAYS after it is
- * made (on both networks, whatever the plan).
+ * accepted, a wallet can store at most MAX_PER_WALLET_PER_HOUR. A card goes SETTLED_GRACE_HOURS after its market is
+ * settled or made refundable (and at least that long after the card was made, so a win card made later still gets
+ * its day), and in any case SHARE_CARD_DAYS after it is made (on both networks, whatever the plan).
  */
 export const SHARE_CARD_DAYS = 10;
+export const SETTLED_GRACE_HOURS = 24;
 export const CARD_WIDTH = 1080;
 export const CARD_HEIGHT = 1350;
 export const MAX_CARD_BYTES = 2_000_000;
@@ -58,10 +62,31 @@ export function initializeShareCardStore(): Promise<void> {
   return ready;
 }
 
-/** Deletes every card past its 10 days. Cheap; run before each new card and by the daily clean-up. */
+/**
+ * Pure: SQL that is true for a card (alias c) whose market on the current contract was settled or made refundable
+ * more than SETTLED_GRACE_HOURS ago, when the card is also at least that old. The bot records FINALIZATION, PAYOUT
+ * and REFUND for each market it settles or refunds. "FALSE" when no valid current contract is configured.
+ */
+export function settledCardCondition(manager: string | undefined = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS, chainId: number = NETWORK.chainId): string {
+  const address = manager?.trim().toLowerCase() ?? "";
+  if (!/^0x[0-9a-f]{40}$/.test(address) || !Number.isInteger(chainId)) return "FALSE";
+  return `(c.created_at <= NOW() - INTERVAL '${SETTLED_GRACE_HOURS} hours' AND EXISTS (
+    SELECT 1 FROM market_lifecycle_transactions t
+    WHERE t.chain_id = ${chainId} AND t.manager_address = '${address}' AND t.market_id = c.market_id
+      AND t.transaction_type IN ('FINALIZATION', 'PAYOUT', 'REFUND')
+      AND t.recorded_at <= NOW() - INTERVAL '${SETTLED_GRACE_HOURS} hours'))`;
+}
+
+/** The settled rule, once the bot's table exists (the bot makes it; before that only the 10 days apply). */
+async function settledRule(): Promise<string> {
+  const exists = await database.query<{ t: string | null }>("SELECT to_regclass('market_lifecycle_transactions')::text AS t");
+  return exists.rows[0]?.t ? settledCardCondition() : "FALSE";
+}
+
+/** Deletes every card past its 10 days or a day after its market settled. Cheap; run before each new card and daily. */
 export async function deleteExpiredShareCards(): Promise<number> {
   await initializeShareCardStore();
-  const result = await database.query("DELETE FROM share_cards WHERE expires_at <= NOW()");
+  const result = await database.query(`DELETE FROM share_cards c WHERE c.expires_at <= NOW() OR ${await settledRule()}`);
   return result.rowCount ?? 0;
 }
 
@@ -98,7 +123,7 @@ export async function getShareCard(id: string): Promise<{ image: Buffer; marketI
   if (!isCardId(id)) return null;
   await initializeShareCardStore();
   const result = await database.query<{ image: Buffer; market_id: string; kind: string; expires_at: Date }>(
-    "SELECT image, market_id, kind, expires_at FROM share_cards WHERE id = $1 AND expires_at > NOW()",
+    `SELECT c.image, c.market_id, c.kind, c.expires_at FROM share_cards c WHERE c.id = $1 AND c.expires_at > NOW() AND NOT ${await settledRule()}`,
     [id],
   );
   const row = result.rows[0];
