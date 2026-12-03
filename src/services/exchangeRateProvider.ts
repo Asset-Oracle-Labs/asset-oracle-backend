@@ -113,3 +113,34 @@ export async function fetchExchangeRateSpots(requests: ExchangeRateSpotRequest[]
   }
   return spots;
 }
+
+/** Pure: every usable rate from a /latest response (three-letter codes, positive numbers). */
+export function parseAllRates(body: unknown, base: string): { updatedAt: string; rates: Record<string, number> } {
+  const record = body && typeof body === "object" ? body as Record<string, unknown> : null;
+  if (!record || record.result !== "success" || (typeof record.base_code === "string" && record.base_code !== base)) {
+    throw new Error("ExchangeRate-API did not return a usable result.");
+  }
+  const raw = record.conversion_rates && typeof record.conversion_rates === "object" ? record.conversion_rates as Record<string, unknown> : {};
+  const rates: Record<string, number> = {};
+  for (const [code, value] of Object.entries(raw)) {
+    const rate = Number(value);
+    if (CURRENCY_CODE.test(code) && Number.isFinite(rate) && rate > 0) rates[code] = rate;
+  }
+  const updatedMs = Number(record.time_last_update_unix) * 1000;
+  return { updatedAt: Number.isFinite(updatedMs) ? new Date(updatedMs).toISOString() : new Date().toISOString(), rates };
+}
+
+const DISPLAY_CACHE_MS = 3 * 3_600_000;
+let displayRates: { at: number; value: Promise<{ updatedAt: string; rates: Record<string, number> }> } | null = null;
+
+/**
+ * Every currency against the US dollar, for showing amounts in a visitor's own currency on the website (display
+ * only; the API terms allow this with a credit). One request every three hours at most; the free plan updates daily.
+ */
+export function usdDisplayRates(now = Date.now()): Promise<{ updatedAt: string; rates: Record<string, number> }> {
+  if (displayRates && now - displayRates.at < DISPLAY_CACHE_MS) return displayRates.value;
+  const value = fetchLatest("USD").then((fetched) => parseAllRates(fetched.body, "USD"));
+  displayRates = { at: now, value };
+  value.catch(() => { if (displayRates?.value === value) displayRates = null; });
+  return value;
+}

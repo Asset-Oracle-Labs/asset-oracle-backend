@@ -14,6 +14,7 @@ import { ownerOnlyActionGuard } from "./middleware/ownerOnlyActions.js";
 import marketsRouter from "./routes/markets.js";
 import releaseCalendarRouter from "./routes/releaseCalendar.js";
 import responsiblePlayRouter, { geoHandler } from "./routes/responsiblePlay.js";
+import onboardingRouter, { fxHandler } from "./routes/onboarding.js";
 import { initializeResponsiblePlayStore } from "./services/responsiblePlay.js";
 import { initializeReleaseCalendarStore } from "./services/releaseCalendarStore.js";
 import { initializeReleaseScheduleStore } from "./services/releaseSchedules.js";
@@ -140,6 +141,8 @@ app.use("/api/stats/wallet", createRateLimiter({ windowMs: 60_000, max: 6 }));
 app.use("/api/release-calendar", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many requests. Wait a minute and try again." }));
 app.use("/api/responsible-play", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many requests. Wait a minute and try again." }));
 app.use("/api/geo", createRateLimiter({ windowMs: 60_000, max: 30 }));
+app.use("/api/fx", createRateLimiter({ windowMs: 60_000, max: 30 }));
+app.use("/api/gas", createRateLimiter({ windowMs: 60_000, max: 10, message: "Too many requests. Wait a minute and try again." }));
 app.use("/api/telegram", createRateLimiter({ windowMs: 60_000, max: 20, message: "Too many requests. Wait a minute and try again." }));
 // The home page statistics make several chain reads; every visitor can share one answer for 30 seconds.
 app.use("/api/stats/dashboard", createPublicMarketsCache({ ttlMs: 30_000 }));
@@ -162,6 +165,9 @@ app.use("/api/release-calendar", releaseCalendarRouter);
 app.use("/api/responsible-play", responsiblePlayRouter);
 // The visitor's country and whether the site is offered there (BLOCKED_COUNTRIES).
 app.get("/api/geo", geoHandler);
+// Milestone 2: rates for showing amounts in the visitor's currency, and one-time gas for new users.
+app.get("/api/fx", fxHandler);
+app.use("/api/gas", onboardingRouter);
 // The developer API (keys and /v1 data) also runs here, so the website needs no second server.
 app.use("/api/developer", developerRouter);
 
