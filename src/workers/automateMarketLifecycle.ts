@@ -32,6 +32,7 @@ import { syncReclaimedProposalFees } from "../services/reclaimedProposalFees.js"
 import { retentionDays, runRetention } from "../services/dataRetention.js";
 import { removeSettledMarkets, settledRetentionDays } from "../services/settledMarketRemoval.js";
 import { runGasCheck } from "../services/opsMonitor.js";
+import { isoWeekKey, runHolderBonusPayouts } from "../services/holderBonus.js";
 import { lagosNow, reportUnsettledMarkets, sendDailySummary } from "../services/opsReports.js";
 import { deleteExpiredShareCards } from "../services/shareCards.js";
 import { oddsHistoryEnabled, recordOddsSnapshots } from "../services/crowdOdds.js";
@@ -385,6 +386,19 @@ async function main(): Promise<void> {
       }
     } catch (error) {
       console.log("Ops check skipped:", error instanceof Error ? error.message : "Unknown error");
+    }
+
+    // Once a week: refund the trading fee to SHALOM and AssetClaw NFT holders who claimed the holder bonus.
+    try {
+      const bonusKey = `holder-bonus:${isoWeekKey(Date.now())}`;
+      const claimedBonus = await database.query("INSERT INTO bot_periodic_tasks (task_key) VALUES ($1) ON CONFLICT (task_key) DO NOTHING", [bonusKey]);
+      if (claimedBonus.rowCount === 1) {
+        const bonus = await runHolderBonusPayouts();
+        console.log(`Holder bonus: ${bonus.recorded} refund(s) recorded, ${bonus.skipped} skipped, ${bonus.paidWallets} wallet(s) paid.`);
+        await database.query("DELETE FROM bot_periodic_tasks WHERE task_key LIKE 'holder-bonus:%' AND task_key <> $1", [bonusKey]);
+      }
+    } catch (error) {
+      console.log("Holder bonus skipped:", error instanceof Error ? error.message : "Unknown error");
     }
 
     // Once an hour (mainnet): record the crowd's odds on every open market, for the developer API's odds history.

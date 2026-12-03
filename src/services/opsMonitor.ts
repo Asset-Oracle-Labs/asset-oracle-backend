@@ -11,7 +11,7 @@ import { notifyOnce } from "./telegramNotifier.js";
  * The Treasury (the owner's MPCVault) never signs anything here. Top-ups come only from GAS_TOPUP_PRIVATE_KEY, a small
  * wallet the owner fills from the Treasury now and then; without that key nothing is ever sent.
  */
-export type WalletRole = "bot" | "quick-rounds" | "validator";
+export type WalletRole = "bot" | "quick-rounds" | "validator" | "bonus";
 export type OperatingWallet = { role: WalletRole; label: string; address: Address };
 
 const HEX_KEY = /^0x[0-9a-fA-F]{64}$/;
@@ -32,6 +32,10 @@ export function operatingWallets(env: NodeJS.ProcessEnv = process.env): Operatin
   const operatorKey = env.QUICK_ROUNDS_OPERATOR_PRIVATE_KEY?.trim();
   if (operatorKey && HEX_KEY.test(operatorKey)) {
     try { add("quick-rounds", "Quick Rounds operator", privateKeyToAccount(operatorKey as Hex).address); } catch { /* not a key */ }
+  }
+  const bonusKey = env.HOLDER_BONUS_PRIVATE_KEY?.trim();
+  if (bonusKey && HEX_KEY.test(bonusKey)) {
+    try { add("bonus", "Holder bonus wallet", privateKeyToAccount(bonusKey as Hex).address); } catch { /* not a key */ }
   }
   (env.VERIFY_VALIDATOR_ADDRESSES ?? "").split(",").map((value) => value.trim()).filter(Boolean)
     .forEach((address, index) => add("validator", `Validator ${index + 1}`, address));
