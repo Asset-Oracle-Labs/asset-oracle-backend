@@ -8,6 +8,7 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { botAutomationEnabled } from "./workers/automationSwitch.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const supervisor = join(here, "workers", "botSupervisor.js");
@@ -33,5 +34,8 @@ for (const event of ["SIGTERM", "SIGINT"] as const) {
   });
 }
 
-startBot();
+// With the bot switched off, do not start it at all: on a small instance it only takes memory and CPU from the API.
+const network = process.env.NETWORK?.trim().toLowerCase() === "mainnet" ? "mainnet" : "testnet";
+if (botAutomationEnabled(process.env, network)) startBot();
+else console.log("Bot is off (BOT_ENABLED); running the API only. Set BOT_ENABLED=true and redeploy to start the bot.");
 await import("./server.js");
