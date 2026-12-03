@@ -66,7 +66,7 @@ function ensureTable(): Promise<void> {
 }
 
 /** Sends the one-time gas to a signed-in wallet when it qualifies. Each wallet is reserved first, so it is never paid twice. */
-export async function sponsorFirstGas(wallet: Address, stableAddress: Address, stableDecimals: number): Promise<{ ok: true; amountRwa: string; txHash: string } | SponsorCheck> {
+export async function sponsorFirstGas(wallet: Address, stableAddress: Address, stableDecimals: number): Promise<{ ok: true; amountRwa: string; txHash: string } | Extract<SponsorCheck, { ok: false }>> {
   const on = gasSponsorOn();
   if (!on) return { ok: false, reason: "off" };
   await ensureTable();
