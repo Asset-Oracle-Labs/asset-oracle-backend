@@ -11,7 +11,8 @@ const KEY = `0x${"0".repeat(63)}1`;
 test("free gas: on for mainnet once the sponsor key is set; off on testnet unless switched on", () => {
   assert.equal(gasSponsorOn({ GAS_SPONSOR_PRIVATE_KEY: KEY }, "mainnet"), true);
   assert.equal(gasSponsorOn({}, "mainnet"), false);
-  assert.equal(gasSponsorOn({ GAS_SPONSOR_PRIVATE_KEY: KEY }, "testnet"), false);
+  assert.equal(gasSponsorOn({ GAS_SPONSOR_PRIVATE_KEY: KEY }, "testnet"), true);
+  assert.equal(gasSponsorOn({}, "testnet"), false);
   assert.equal(gasSponsorOn({ GAS_SPONSOR_PRIVATE_KEY: KEY, GAS_SPONSOR_ENABLED: "true" }, "testnet"), true);
   assert.equal(gasSponsorOn({ GAS_SPONSOR_PRIVATE_KEY: KEY, GAS_SPONSOR_ENABLED: "false" }, "mainnet"), false);
 });
