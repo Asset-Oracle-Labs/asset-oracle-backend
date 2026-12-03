@@ -36,7 +36,7 @@ export function openApiDocument(serverUrls: readonly string[] = ["https://api-te
         "fingerprint. Send your key in the X-API-Key header. Rate limits: RateLimit-* headers per minute, " +
         "X-RateLimit-Daily-* per UTC day; HTTP 429 with Retry-After when over.",
       termsOfService: "https://docs.assetoracleapp.xyz/api-terms",
-      contact: { name: "Asset Oracle", email: "assetoraclee@gmail.com", url: "https://assetoracleapp.xyz/developers" },
+      contact: { name: "Asset Oracle", email: "support@assetoracleapp.xyz", url: "https://assetoracleapp.xyz/developers" },
     },
     externalDocs: { description: "Guides and reference", url: "https://docs.assetoracleapp.xyz/developer-api" },
     servers: serverUrls.map((url) => ({ url, description: url.includes("testnet") ? "Testnet (free)" : "Mainnet" })),
