@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { getAddress } from "viem";
 import { database } from "../config/database.js";
+import { NETWORK } from "../config/network.js";
 import { parseBotCommand } from "./telegramCommands.js";
 import { withNetworkLabel } from "./telegramNetworkLabel.js";
 
@@ -24,8 +25,16 @@ function token(): string | null {
   return process.env.TELEGRAM_BOT_TOKEN?.trim() || null;
 }
 
-export function telegramAlertsAvailable(): boolean {
-  return Boolean(token()) && process.env.TELEGRAM_PERSONAL_ALERTS_ENABLED !== "false";
+/**
+ * Personal alerts read the bot's private messages, and only one service may read them. Testnet and mainnet share one
+ * bot, so personal alerts are mainnet's: off on testnet unless TELEGRAM_PERSONAL_ALERTS_ENABLED=true. Group alerts are
+ * not affected.
+ */
+export function telegramAlertsAvailable(env: NodeJS.ProcessEnv = process.env, network: "testnet" | "mainnet" = NETWORK.name): boolean {
+  if (!token()) return false;
+  const setting = env.TELEGRAM_PERSONAL_ALERTS_ENABLED?.trim().toLowerCase();
+  if (setting === "false") return false;
+  return network === "mainnet" || setting === "true";
 }
 
 async function call<T>(method: string, body: Record<string, unknown>): Promise<{ ok: boolean; result?: T; status: number; description?: string }> {
