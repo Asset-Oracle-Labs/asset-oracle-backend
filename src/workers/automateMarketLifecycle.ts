@@ -30,6 +30,7 @@ import { regionalCreatorProposalSchema } from "../services/marketValidation.js";
 import { activeValidatorAddresses, isRegionalCreatorWallet } from "../services/adminAuth.js";
 import { syncReclaimedProposalFees } from "../services/reclaimedProposalFees.js";
 import { retentionDays, runRetention } from "../services/dataRetention.js";
+import { deleteExpiredShareCards } from "../services/shareCards.js";
 import { notifyStakers, type MarketEvent } from "../services/personalMarketAlerts.js";
 import { buildPublicationFailureMessage, outcomeLabel } from "../services/notificationMessages.js";
 import {
@@ -338,14 +339,14 @@ async function main(): Promise<void> {
     // Once a day: delete old working records (testnet: after 15 days) so the database never fills up.
     try {
       const days = retentionDays(process.env, NETWORK.name);
-      if (days > 0) {
-        const dayKey = `retention:${new Date().toISOString().slice(0, 10)}`;
-        const claimed = await database.query("INSERT INTO bot_periodic_tasks (task_key) VALUES ($1) ON CONFLICT (task_key) DO NOTHING", [dayKey]);
-        if (claimed.rowCount === 1) {
-          const deleted = await runRetention(days);
-          console.log(`Clean-up (older than ${days} days):`, JSON.stringify(deleted));
-          await database.query("DELETE FROM bot_periodic_tasks WHERE task_key LIKE 'retention:%' AND task_key <> $1", [dayKey]);
-        }
+      const dayKey = `retention:${new Date().toISOString().slice(0, 10)}`;
+      const claimed = await database.query("INSERT INTO bot_periodic_tasks (task_key) VALUES ($1) ON CONFLICT (task_key) DO NOTHING", [dayKey]);
+      if (claimed.rowCount === 1) {
+        // Share cards always go after 10 days, on every network, whatever DB_RETENTION_DAYS says.
+        const cards = await deleteExpiredShareCards().catch(() => 0);
+        const deleted = days > 0 ? await runRetention(days) : {};
+        console.log(`Clean-up: ${cards} expired share cards${days > 0 ? `; older than ${days} days: ${JSON.stringify(deleted)}` : ""}`);
+        await database.query("DELETE FROM bot_periodic_tasks WHERE task_key LIKE 'retention:%' AND task_key <> $1", [dayKey]);
       }
     } catch (error) {
       console.log("Clean-up skipped:", error instanceof Error ? error.message : "Unknown error");

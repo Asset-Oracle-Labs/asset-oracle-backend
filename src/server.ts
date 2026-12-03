@@ -3,6 +3,8 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import healthRouter from "./routes/health.js";
+import { shareCardPagesRouter, shareCardsApiRouter } from "./routes/shareCards.js";
+import { initializeShareCardStore } from "./services/shareCards.js";
 import { startupAttempted, startupFailed, startupState, startupSucceeded } from "./services/startupState.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { createRateLimiter } from "./middleware/rateLimit.js";
@@ -158,6 +160,9 @@ app.get("/", (_req, res) => {
   res.json({ name: "Asset Oracle API", status: "online", message: "Real-world truth, on-chain." });
 });
 app.use("/api/health", healthRouter);
+// Share cards: stored by signed-in wallets (PNG body), each with its own page to download or share for 10 days.
+app.use("/api/share-cards", shareCardsApiRouter);
+app.use("/s", shareCardPagesRouter);
 app.use((_req, res) => res.status(404).json({ error: "Endpoint not found" }));
 app.use(errorHandler);
 
@@ -195,6 +200,7 @@ async function startServer(): Promise<void> {
     await initializeApiKeyStore();
     await initializeVerifyStore();
     await initializeDataFeedStore();
+    await initializeShareCardStore();
 
     try {
       const decimals = await loadFeeTokenDecimals();
