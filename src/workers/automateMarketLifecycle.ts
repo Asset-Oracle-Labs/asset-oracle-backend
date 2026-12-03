@@ -31,6 +31,8 @@ import { activeValidatorAddresses, isRegionalCreatorWallet } from "../services/a
 import { syncReclaimedProposalFees } from "../services/reclaimedProposalFees.js";
 import { retentionDays, runRetention } from "../services/dataRetention.js";
 import { removeSettledMarkets, settledRetentionDays } from "../services/settledMarketRemoval.js";
+import { runGasCheck } from "../services/opsMonitor.js";
+import { lagosNow, reportUnsettledMarkets, sendDailySummary } from "../services/opsReports.js";
 import { deleteExpiredShareCards } from "../services/shareCards.js";
 import { oddsHistoryEnabled, recordOddsSnapshots } from "../services/crowdOdds.js";
 import { notifyStakers, type MarketEvent } from "../services/personalMarketAlerts.js";
@@ -358,6 +360,31 @@ async function main(): Promise<void> {
       }
     } catch (error) {
       console.log("Clean-up skipped:", error instanceof Error ? error.message : "Unknown error");
+    }
+
+    // Once an hour: every operating wallet's gas (balance history, low-gas warnings, optional top-ups from the gas
+    // reserve) and markets that should have settled a day ago but have not. Once a day: the owner's summary.
+    try {
+      const opsKey = `ops:${new Date().toISOString().slice(0, 13)}`;
+      const claimedOps = await database.query("INSERT INTO bot_periodic_tasks (task_key) VALUES ($1) ON CONFLICT (task_key) DO NOTHING", [opsKey]);
+      if (claimedOps.rowCount === 1) {
+        const gas = await runGasCheck();
+        const overdue = await reportUnsettledMarkets();
+        console.log(`Ops check: ${gas.recorded} wallet balance(s) recorded, ${gas.alerted} low-gas warning(s), ${gas.toppedUp} top-up(s), ${overdue} overdue market(s) reported.`);
+        await database.query("DELETE FROM bot_periodic_tasks WHERE task_key LIKE 'ops:%' AND task_key <> $1", [opsKey]);
+      }
+      const clock = lagosNow(Date.now());
+      const summaryHour = Math.min(23, Math.max(0, Math.trunc(Number(process.env.OWNER_SUMMARY_HOUR_LAGOS ?? "21")) || 21));
+      if (clock.hour >= summaryHour && process.env.OWNER_DAILY_SUMMARY !== "false") {
+        const summaryKey = `summary:${clock.date}`;
+        const claimedSummary = await database.query("INSERT INTO bot_periodic_tasks (task_key) VALUES ($1) ON CONFLICT (task_key) DO NOTHING", [summaryKey]);
+        if (claimedSummary.rowCount === 1) {
+          await sendDailySummary();
+          await database.query("DELETE FROM bot_periodic_tasks WHERE task_key LIKE 'summary:%' AND task_key <> $1", [summaryKey]);
+        }
+      }
+    } catch (error) {
+      console.log("Ops check skipped:", error instanceof Error ? error.message : "Unknown error");
     }
 
     // Once an hour (mainnet): record the crowd's odds on every open market, for the developer API's odds history.

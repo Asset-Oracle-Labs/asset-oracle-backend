@@ -1,0 +1,92 @@
+name: Database backup
+
+# Weekly encrypted copy of each network's database, kept as a private workflow artifact for 90 days, and checked by
+# opening it again. Switch a network on with the repository variable DB_BACKUP_TESTNET or DB_BACKUP_MAINNET = true,
+# and give its GitHub environment two secrets: BACKUP_DATABASE_URL (a read-only connection string if you can) and
+# BACKUP_PASSPHRASE (a long random phrase kept in your password manager; without it a backup cannot be opened).
+# Restoring: docs/RECOVERY_PLAN.md.
+
+on:
+  schedule:
+    - cron: "17 3 * * 0" # Sundays 04:17 Lagos time
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - network: testnet
+            environment: asset-oracle-testnet
+            enabled_var: DB_BACKUP_TESTNET
+          - network: mainnet
+            environment: asset-oracle-mainnet
+            enabled_var: DB_BACKUP_MAINNET
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ matrix.environment }}
+    steps:
+      - name: Skip unless switched on
+        id: gate
+        env:
+          ENABLED: ${{ vars[matrix.enabled_var] }}
+        run: |
+          if [ "$ENABLED" = "true" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; echo "Backups are off for ${{ matrix.network }}."; fi
+
+      - name: Install the PostgreSQL 17 client
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+
+      - name: Dump, encrypt and check the backup
+        if: steps.gate.outputs.run == 'true'
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DATABASE_URL:-}" ] || [ -z "${PASSPHRASE:-}" ]; then echo "BACKUP_DATABASE_URL and BACKUP_PASSPHRASE are required."; exit 1; fi
+          umask 077
+          stamp=$(date -u +%Y-%m-%d)
+          file="asset-oracle-${{ matrix.network }}-${stamp}.dump"
+          /usr/lib/postgresql/17/bin/pg_dump --format=custom --no-owner --no-privileges --dbname="$DATABASE_URL" --file="$file"
+          # The check: the dump must open and list its tables before it is kept.
+          tables=$(/usr/lib/postgresql/17/bin/pg_restore --list "$file" | grep -c " TABLE " || true)
+          if [ "$tables" -lt 5 ]; then echo "The backup lists only $tables tables; something is wrong."; exit 1; fi
+          printf '%s' "$PASSPHRASE" | gpg --batch --yes --quiet --pinentry-mode loopback --passphrase-fd 0 --symmetric --cipher-algo AES256 --output "$file.gpg" "$file"
+          shred -u "$file"
+          echo "BACKUP_FILE=$file.gpg" >> "$GITHUB_ENV"
+          echo "Backup of ${{ matrix.network }}: $tables tables, $(du -h "$file.gpg" | cut -f1) encrypted." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the encrypted backup for 90 days
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: database-backup-${{ matrix.network }}
+          path: ${{ env.BACKUP_FILE }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Tell the owner if the backup failed
+        if: failure() && steps.gate.outputs.run == 'true'
+        env:
+          TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+        run: |
+          if [ -n "${TOKEN:-}" ] && [ -n "${CHAT:-}" ]; then
+            curl -fsS -m 20 "https://api.telegram.org/bot${TOKEN}/sendMessage" \
+              --data-urlencode "chat_id=${CHAT}" \
+              --data-urlencode "text=🗄️ The weekly database backup for ${{ matrix.network }} failed. Open GitHub Actions → Database backup for the details." > /dev/null || true
+          fi

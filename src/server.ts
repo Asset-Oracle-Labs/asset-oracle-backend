@@ -13,6 +13,8 @@ import { createPublicMarketsCache } from "./middleware/publicMarketsCache.js";
 import { ownerOnlyActionGuard } from "./middleware/ownerOnlyActions.js";
 import marketsRouter from "./routes/markets.js";
 import releaseCalendarRouter from "./routes/releaseCalendar.js";
+import responsiblePlayRouter, { geoHandler } from "./routes/responsiblePlay.js";
+import { initializeResponsiblePlayStore } from "./services/responsiblePlay.js";
 import { initializeReleaseCalendarStore } from "./services/releaseCalendarStore.js";
 import { initializeReleaseScheduleStore } from "./services/releaseSchedules.js";
 import paidSubmissionsRouter from "./routes/paidSubmissions.js";
@@ -136,6 +138,8 @@ app.use("/api/markets/public", createRateLimiter({ windowMs: 60_000, max: 60 }))
 app.use("/api/markets/public", createPublicMarketsCache({ ttlMs: 15_000 }));
 app.use("/api/stats/wallet", createRateLimiter({ windowMs: 60_000, max: 6 }));
 app.use("/api/release-calendar", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many requests. Wait a minute and try again." }));
+app.use("/api/responsible-play", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many requests. Wait a minute and try again." }));
+app.use("/api/geo", createRateLimiter({ windowMs: 60_000, max: 30 }));
 app.use("/api/telegram", createRateLimiter({ windowMs: 60_000, max: 20, message: "Too many requests. Wait a minute and try again." }));
 // The home page statistics make several chain reads; every visitor can share one answer for 30 seconds.
 app.use("/api/stats/dashboard", createPublicMarketsCache({ ttlMs: 30_000 }));
@@ -154,6 +158,10 @@ app.use("/api/stats", statsRouter);
 app.use("/api/data-sources", dataSourcesRouter);
 app.use("/api/telegram", telegramRouter);
 app.use("/api/release-calendar", releaseCalendarRouter);
+// Responsible play: each wallet's own daily limit, cool-off and self-exclusion (enforced on the site).
+app.use("/api/responsible-play", responsiblePlayRouter);
+// The visitor's country and whether the site is offered there (BLOCKED_COUNTRIES).
+app.get("/api/geo", geoHandler);
 // The developer API (keys and /v1 data) also runs here, so the website needs no second server.
 app.use("/api/developer", developerRouter);
 
@@ -193,6 +201,7 @@ async function startServer(): Promise<void> {
     await initializeMarketGenerationStore();
     await initializeReleaseCalendarStore();
     await initializeReleaseScheduleStore();
+    await initializeResponsiblePlayStore();
     await initializeWalletAuth();
     await initializeReferralStore();
     await initializePointsStore();

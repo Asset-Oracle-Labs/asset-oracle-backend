@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { BOT_JOBS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, runTimes, type BotJob, type TimedJob } from "./botSchedule.js";
 import { NETWORK } from "../config/network.js";
 import { botAutomationEnabled, botAutomationStatus } from "./automationSwitch.js";
-import { JobHealth, healthMessage, type JobOutcome } from "./jobHealth.js";
+import { JobHealth, healthMessage, restartAlertsOn, stalledJobs, type JobOutcome } from "./jobHealth.js";
 import { sendTelegramMessage } from "../services/telegramNotifier.js";
 import { recordJobRun } from "../services/ownerHealth.js";
 
@@ -75,11 +75,15 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
   });
 }
 
+/** When each interval job last started a run, for the stall watchdog. */
+const lastStart = new Map<string, number>();
+
 async function loop(job: BotJob): Promise<void> {
   const everyMs = intervalSeconds(job, process.env) * 1000;
   log(`${job.name} will run every ${everyMs / 1000}s.`);
   while (!stopping) {
     const startedAt = Date.now();
+    lastStart.set(job.name, startedAt);
     await report(job.name, await runWorker(job), new Date(startedAt));
     const wait = Math.max(1000, everyMs - (Date.now() - startedAt));
     // Sleep in short steps so a shutdown request is noticed quickly.
@@ -130,6 +134,22 @@ if (!botAutomationEnabled(process.env, NETWORK.name)) {
   setInterval(() => undefined, 3_600_000);
   await new Promise<never>(() => undefined);
 }
+// Tell the owner the bot (re)started (a deploy or a restart by the host), so an unexpected restart is noticed.
+if (restartAlertsOn(process.env, NETWORK.name)) {
+  const lagos = new Date(Date.now() + 3_600_000).toISOString().slice(11, 16);
+  void sendTelegramMessage(`🔄 Bot (${NETWORK.name}) started at ${lagos} Lagos time. A deploy does this; if you did not deploy, the server restarted. Check Render's logs.`, { audience: "admin" }).catch(() => undefined);
+}
+// Watchdog: every 5 minutes, warn (at most hourly per job) when a job has stopped starting runs.
+const stallAlertedAt = new Map<string, number>();
+setInterval(() => {
+  const jobs = BOT_JOBS.map((job) => ({ name: job.name, everyMs: intervalSeconds(job, process.env) * 1000, timeoutMs: job.timeoutSeconds * 1000 }));
+  for (const stalled of stalledJobs(jobs, lastStart, Date.now())) {
+    if (Date.now() - (stallAlertedAt.get(stalled.name) ?? 0) < 3_600_000) continue;
+    stallAlertedAt.set(stalled.name, Date.now());
+    log(`${stalled.name} has not started a run for ${stalled.minutes} minutes.`);
+    void sendTelegramMessage(`🛑 Bot (${NETWORK.name}): the ${stalled.name} job has not run for ${stalled.minutes} minutes. Restart the service on Render if it does not recover.`, { audience: "admin" }).catch(() => undefined);
+  }
+}, 300_000).unref();
 // Stagger the start so the three workers do not all hit the database and providers at the same second.
 const startOffsets = [0, 20_000, 40_000];
 await Promise.all([
