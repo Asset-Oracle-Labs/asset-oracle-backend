@@ -125,6 +125,9 @@ if (process.env.BOT_EMBEDDED !== "true") {
 // Master switch: when the bot is off, keep the health page up but run no jobs and send nothing.
 log(botAutomationStatus(process.env, NETWORK.name));
 if (!botAutomationEnabled(process.env, NETWORK.name)) {
+  // Stay idle without exiting. A promise alone keeps nothing alive (Node exits with code 13 when no health page is
+  // open, as inside the combined service), so an hourly timer holds the process open.
+  setInterval(() => undefined, 3_600_000);
   await new Promise<never>(() => undefined);
 }
 // Stagger the start so the three workers do not all hit the database and providers at the same second.
