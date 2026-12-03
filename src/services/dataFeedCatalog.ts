@@ -1,3 +1,5 @@
+import { NETWORK, type NetworkName } from "../config/network.js";
+
 /**
  * Asset Oracle Data: the feeds it publishes. Each feed is one number read from a named provider with the same
  * readers, provider rules and freshness checks that settle Asset Oracle Markets and Verify. Feed IDs are part of the
@@ -28,6 +30,8 @@ export type DataFeed = {
    *    final), dated 1 January. Data only: IMF projections never settle a market.
    */
   reader?: "fred" | "world-bank-latest" | "imf-year";
+  /** Published on mainnet only (its richer catalogue); testnet keeps the original set. */
+  mainnetOnly?: true;
 };
 
 /**
@@ -38,7 +42,8 @@ export function isThinMarketFeed(feed: Pick<DataFeed, "group">): boolean {
   return feed.group === "Regional tokens";
 }
 
-export const DATA_FEEDS: readonly DataFeed[] = [
+/** Every feed, on every network. Use DATA_FEEDS for this deployment's feeds. */
+export const ALL_DATA_FEEDS: readonly DataFeed[] = [
   {id: "btc-usd", name: "Bitcoin (BTC) price", group: "Crypto prices", unit: "USD", sourceId: "coingecko", metric: "market_data.current_price.usd", query: {"coinId": "bitcoin", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
   {id: "eth-usd", name: "Ethereum (ETH) price", group: "Crypto prices", unit: "USD", sourceId: "coingecko", metric: "market_data.current_price.usd", query: {"coinId": "ethereum", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
   {id: "bnb-usd", name: "BNB price", group: "Crypto prices", unit: "USD", sourceId: "coingecko", metric: "market_data.current_price.usd", query: {"coinId": "binancecoin", "vsCurrency": "usd"}, ruleCategory: "Digital Assets"},
@@ -151,7 +156,25 @@ export const DATA_FEEDS: readonly DataFeed[] = [
   {id: "imf-gh-government-debt", name: "Ghana government debt, this year (IMF outlook)", group: "IMF outlook", unit: "percent of GDP", sourceId: "imf", metric: "GGXWDG_NGDP", query: {country: "GHA", indicator: "GGXWDG_NGDP"}, ruleCategory: "Economics", reader: "imf-year"},
   {id: "imf-ke-government-debt", name: "Kenya government debt, this year (IMF outlook)", group: "IMF outlook", unit: "percent of GDP", sourceId: "imf", metric: "GGXWDG_NGDP", query: {country: "KEN", indicator: "GGXWDG_NGDP"}, ruleCategory: "Economics", reader: "imf-year"},
   {id: "imf-za-government-debt", name: "South Africa government debt, this year (IMF outlook)", group: "IMF outlook", unit: "percent of GDP", sourceId: "imf", metric: "GGXWDG_NGDP", query: {country: "ZAF", indicator: "GGXWDG_NGDP"}, ruleCategory: "Economics", reader: "imf-year"},
+  // Mainnet only: more African currencies.
+  {id: "usd-xof", name: "USD to XOF exchange rate", group: "Exchange rates", unit: "XOF", sourceId: "exchangerate", metric: "rate", query: {"base": "USD", "quote": "XOF"}, ruleCategory: "Economics", mainnetOnly: true},
+  {id: "usd-xaf", name: "USD to XAF exchange rate", group: "Exchange rates", unit: "XAF", sourceId: "exchangerate", metric: "rate", query: {"base": "USD", "quote": "XAF"}, ruleCategory: "Economics", mainnetOnly: true},
+  {id: "usd-mad", name: "USD to MAD exchange rate", group: "Exchange rates", unit: "MAD", sourceId: "exchangerate", metric: "rate", query: {"base": "USD", "quote": "MAD"}, ruleCategory: "Economics", mainnetOnly: true},
+  {id: "usd-ugx", name: "USD to UGX exchange rate", group: "Exchange rates", unit: "UGX", sourceId: "exchangerate", metric: "rate", query: {"base": "USD", "quote": "UGX"}, ruleCategory: "Economics", mainnetOnly: true},
+  {id: "usd-tzs", name: "USD to TZS exchange rate", group: "Exchange rates", unit: "TZS", sourceId: "exchangerate", metric: "rate", query: {"base": "USD", "quote": "TZS"}, ruleCategory: "Economics", mainnetOnly: true},
+  {id: "usd-zmw", name: "USD to ZMW exchange rate", group: "Exchange rates", unit: "ZMW", sourceId: "exchangerate", metric: "rate", query: {"base": "USD", "quote": "ZMW"}, ruleCategory: "Economics", mainnetOnly: true},
+  {id: "usd-etb", name: "USD to ETB exchange rate", group: "Exchange rates", unit: "ETB", sourceId: "exchangerate", metric: "rate", query: {"base": "USD", "quote": "ETB"}, ruleCategory: "Economics", mainnetOnly: true},
+  {id: "usd-rwf", name: "USD to RWF exchange rate", group: "Exchange rates", unit: "RWF", sourceId: "exchangerate", metric: "rate", query: {"base": "USD", "quote": "RWF"}, ruleCategory: "Economics", mainnetOnly: true},
+  {id: "eur-ngn", name: "EUR to NGN exchange rate", group: "Exchange rates", unit: "NGN", sourceId: "exchangerate", metric: "rate", query: {"base": "EUR", "quote": "NGN"}, ruleCategory: "Economics", mainnetOnly: true},
 ];
+
+/** Pure: the feeds a network publishes (mainnet: all; testnet: all but the mainnet-only ones). */
+export function feedsForNetwork(feeds: readonly DataFeed[], network: NetworkName): readonly DataFeed[] {
+  return network === "mainnet" ? feeds : feeds.filter((feed) => !feed.mainnetOnly);
+}
+
+/** This deployment's feeds. */
+export const DATA_FEEDS: readonly DataFeed[] = feedsForNetwork(ALL_DATA_FEEDS, NETWORK.name);
 
 export function findDataFeed(id: string): DataFeed | undefined {
   return DATA_FEEDS.find((feed) => feed.id === id);

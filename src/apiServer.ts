@@ -15,6 +15,10 @@ import { errorHandler } from "./middleware/errorHandler.js";
 import { API_DOCS_URL, requireApiKey } from "./middleware/apiKeyAuth.js";
 import { initializeMarketStore, listPublishedMarkets, getPublishedMarketByOnchainId } from "./services/marketStore.js";
 import { managerScope } from "./services/currentContract.js";
+import { currentManager, finalResult, oddsHistory, publicCrowd, readMarketPools, type MarketPools } from "./services/crowdOdds.js";
+import { loadReleaseCalendar, mergeReleaseCalendars } from "./services/officialReleaseCalendar.js";
+import { listApprovedReleaseEntries } from "./services/releaseCalendarStore.js";
+import { toCsv } from "./services/csv.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "./config/assetOracle.js";
 import { initializeMarketResolutionVerificationStore } from "./services/marketResolutionVerification.js";
 import { bearerToken, initializeWalletAuth, createWalletNonce, createWalletSession, verifyWalletSession, verifyWalletSignature, revokeWalletSession } from "./services/walletAuth.js";
@@ -71,8 +75,10 @@ developerRouter.get("/v1", (_req, res) => res.json({
   endpoints: [
     "GET /v1/me", "GET /v1/markets?category=&limit=", "GET /v1/markets/:id", "GET /v1/markets/:id/result",
     "GET /v1/data/feeds?group=", "GET /v1/data/feeds/:id", "GET /v1/data/feeds/:id/history?from=&to=&limit=",
+    "GET /v1/markets/:id/odds/history?from=&to=&limit=", "GET /v1/outcomes?since=&limit=", "GET /v1/calendar?days=",
     "GET /v1/data/sports/:sport/results?date=&competition=", "GET /v1/data/sports/:sport/results/:matchId",
   ],
+  formats: "History endpoints also return CSV with ?format=csv.",
 }));
 
 // ---- Key management: the wallet owner signs once, then manages keys with that session ----
@@ -253,12 +259,33 @@ v1.get("/me", async (_req, res, next) => {
   } catch (e) { next(e); }
 });
 
-function publicMarket(m: Awaited<ReturnType<typeof listPublishedMarkets>>[number]) {
+type PublishedMarket = Awaited<ReturnType<typeof listPublishedMarkets>>[number];
+
+function publicMarket(m: PublishedMarket, pools: MarketPools | null = null) {
   return {
     id: m.onchainMarketId, question: m.question, description: m.description, category: m.category,
     closesAt: m.closesAt, resolvesAt: m.resolvesAt, createdAt: m.submittedAt,
     contract: { chainId: m.onchainChainId, manager: m.onchainManagerAddress, transaction: m.onchainTxHash },
+    // The crowd's view, read from the market's own pools on Asset Chain (Asset Oracle's own data).
+    crowd: publicCrowd(pools),
+    result: pools ? finalResult(pools) : null,
   };
+}
+
+/** Each market's pools, read a few at a time (cached for a minute). */
+async function poolsFor(markets: readonly PublishedMarket[]): Promise<Array<MarketPools | null>> {
+  const out: Array<MarketPools | null> = new Array(markets.length).fill(null);
+  let next = 0;
+  async function worker() {
+    while (next < markets.length) {
+      const index = next++;
+      const m = markets[index];
+      const manager = m.onchainManagerAddress && isAddress(m.onchainManagerAddress) ? m.onchainManagerAddress as `0x${string}` : null;
+      out[index] = manager && m.onchainMarketId ? await readMarketPools(manager, m.onchainMarketId) : null;
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(6, markets.length) }, worker));
+  return out;
 }
 
 v1.get("/markets", async (req, res, next) => {
@@ -266,7 +293,8 @@ v1.get("/markets", async (req, res, next) => {
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
     const category = typeof req.query.category === "string" ? req.query.category.toLowerCase() : "";
     const rows = await listPublishedMarkets({ limit, ...(category ? { category } : {}) });
-    res.json({ count: rows.length, markets: rows.map(publicMarket) });
+    const pools = await poolsFor(rows);
+    res.json({ count: rows.length, markets: rows.map((row, index) => publicMarket(row, pools[index])) });
   } catch (e) { next(e); }
 });
 
@@ -274,7 +302,80 @@ v1.get("/markets/:id", async (req, res, next) => {
   try {
     if (!/^[1-9][0-9]{0,77}$/.test(req.params.id)) return res.status(400).json({ error: "Invalid market ID." });
     const market = await getPublishedMarketByOnchainId(req.params.id);
-    return market ? res.json(publicMarket(market)) : res.status(404).json({ error: "Market not found." });
+    if (!market) return res.status(404).json({ error: "Market not found." });
+    const [pools] = await poolsFor([market]);
+    return res.json(publicMarket(market, pools));
+  } catch (e) { return next(e); }
+});
+
+function sendCsv(res: express.Response, name: string, columns: readonly string[], rows: ReadonlyArray<Record<string, unknown>>) {
+  res.setHeader("Content-Disposition", `attachment; filename="${name.replace(/[^a-z0-9._-]/gi, "_")}.csv"`);
+  return res.type("text/csv").send(toCsv(columns, rows));
+}
+
+// The crowd's probability of YES over time, recorded hourly while the market is open (mainnet).
+v1.get("/markets/:id/odds/history", async (req, res, next) => {
+  try {
+    const id = req.params.id;
+    if (!/^[1-9][0-9]{0,77}$/.test(id)) return res.status(400).json({ error: "Invalid market ID.", code: "INVALID_REQUEST" });
+    const market = await getPublishedMarketByOnchainId(id);
+    if (!market?.onchainManagerAddress) return res.status(404).json({ error: "Market not found.", code: "NOT_FOUND" });
+    const range = parseHistoryRange(req.query, Date.now());
+    if (!range.ok) return res.status(400).json({ error: range.error, code: "INVALID_REQUEST" });
+    const points = await oddsHistory(market.onchainManagerAddress, id, range.from, range.to, range.limit);
+    if (req.query.format === "csv") return sendCsv(res, `market-${id}-odds`, ["at", "probabilityYes", "yesPool", "noPool"], points);
+    return res.json({ id, question: market.question, from: range.from.toISOString(), to: range.to.toISOString(), count: points.length, points });
+  } catch (e) { return next(e); }
+});
+
+// Settled markets on the current contract, newest first: the final result, the crowd's last odds and the evidence.
+v1.get("/outcomes", async (req, res, next) => {
+  try {
+    const manager = currentManager();
+    if (!manager) return res.json({ count: 0, outcomes: [] });
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
+    const since = req.query.since === undefined ? new Date(Date.now() - 30 * 86_400_000) : new Date(String(req.query.since));
+    if (Number.isNaN(since.getTime())) return res.status(400).json({ error: "since must be an ISO 8601 date.", code: "INVALID_REQUEST" });
+    const rows = await database.query<{ id: string; onchain_market_id: string; question: string; category: string; closesAt: Date }>(
+      `SELECT p.id, p.onchain_market_id, p.question, p.category, p."closesAt" FROM market_proposals p
+       WHERE p.status = 'APPROVED' AND p.visibility = 'PUBLIC' AND p.onchain_chain_id = ${NETWORK.chainId}
+         AND lower(p.onchain_manager_address) = $1 AND p.onchain_market_id ~ '^[1-9][0-9]*$'
+         AND p."closesAt" <= NOW() AND p."closesAt" >= $2
+       ORDER BY p."closesAt" DESC LIMIT $3`,
+      [manager.toLowerCase(), since, Math.min(300, limit * 3)],
+    );
+    const evidence = rows.rows.length === 0 ? new Map() : new Map((await database.query<{ proposal_id: string; provider: string; source_url: string; observed_value: string; evidence_hash: string; retrieved_at: Date }>(
+      "SELECT proposal_id, provider, source_url, observed_value::text, evidence_hash, retrieved_at FROM market_resolution_recommendations WHERE proposal_id = ANY($1::uuid[])",
+      [rows.rows.map((row) => row.id)],
+    )).rows.map((row) => [row.proposal_id, row]));
+    const outcomes: unknown[] = [];
+    for (const row of rows.rows) {
+      if (outcomes.length >= limit) break;
+      const pools = await readMarketPools(manager, row.onchain_market_id);
+      const result = pools ? finalResult(pools) : null;
+      if (!pools || !result) continue;
+      const e = evidence.get(row.id);
+      outcomes.push({
+        id: row.onchain_market_id, question: row.question, category: row.category,
+        closedAt: new Date(row.closesAt).toISOString(), settledAt: pools.resolvedAt ? new Date(pools.resolvedAt).toISOString() : null,
+        result, crowd: publicCrowd(pools),
+        evidence: e ? { provider: e.provider, sourceUrl: e.source_url, observedValue: Number(e.observed_value), retrievedAt: new Date(e.retrieved_at).toISOString(), evidenceHash: e.evidence_hash } : null,
+      });
+    }
+    return res.json({ contract: { chainId: NETWORK.chainId, manager }, since: since.toISOString(), count: outcomes.length, outcomes });
+  } catch (e) { return next(e); }
+});
+
+// Upcoming official releases Asset Oracle makes markets on (central-bank decisions, inflation releases, ...).
+v1.get("/calendar", async (req, res, next) => {
+  try {
+    const days = Math.min(366, Math.max(1, Number(req.query.days) || 90));
+    let entries = loadReleaseCalendar();
+    try { entries = mergeReleaseCalendars(entries, await listApprovedReleaseEntries()); } catch { /* the file alone */ }
+    const now = Date.now();
+    const upcoming = entries.filter((entry) => entry.at >= now && entry.at <= now + days * 86_400_000)
+      .map((entry) => ({ event: entry.event, at: new Date(entry.at).toISOString(), period: entry.period, source: entry.source, ...(entry.note ? { note: entry.note } : {}) }));
+    return res.json({ days, count: upcoming.length, releases: upcoming });
   } catch (e) { return next(e); }
 });
 
@@ -362,6 +463,9 @@ v1.get("/data/feeds/:id/history", async (req, res, next) => {
     const range = parseHistoryRange(req.query, Date.now());
     if (!range.ok) return res.status(400).json({ error: range.error, code: "INVALID_REQUEST" });
     const points = await dataHistory(feed.id, range.from, range.to, range.limit);
+    if (req.query.format === "csv") {
+      return sendCsv(res, `${feed.id}-history`, ["observedAt", "value", "unit", "provider", "sourceUrl", "retrievedAt", "contentHash"], points.map(publicReading));
+    }
     return res.json({
       format: DATA_FORMAT, id: feed.id, name: feed.name, unit: feed.unit,
       from: range.from.toISOString(), to: range.to.toISOString(), count: points.length, points: points.map(publicReading),

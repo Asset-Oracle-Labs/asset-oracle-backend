@@ -20,6 +20,7 @@ const idParam = { name: "id", in: "path", required: true, schema: { type: "strin
 
 export const OPENAPI_PUBLIC_PATHS = [
   "/v1", "/plans", "/v1/me", "/v1/markets", "/v1/markets/{id}", "/v1/markets/{id}/result",
+  "/v1/markets/{id}/odds/history", "/v1/outcomes", "/v1/calendar",
   "/v1/data/feeds", "/v1/data/feeds/{id}", "/v1/data/feeds/{id}/history",
   "/v1/data/sports/{sport}/results", "/v1/data/sports/{sport}/results/{matchId}",
 ] as const;
@@ -67,6 +68,36 @@ export function openApiDocument(serverUrls: readonly string[] = ["https://api-te
           responses: { "200": json(ref("MarketResult")), ...errors },
         },
       },
+      "/v1/markets/{id}/odds/history": {
+        get: {
+          ...keyed, tags: ["Markets"], summary: "The crowd's probability of YES over time",
+          description: "Recorded every hour while the market is open (mainnet), from the market's own YES and NO pools on Asset Chain.",
+          parameters: [idParam, ...[
+            { name: "from", in: "query", schema: { type: "string", format: "date-time" } },
+            { name: "to", in: "query", schema: { type: "string", format: "date-time" } },
+            { name: "limit", in: "query", schema: { type: "integer", minimum: 1, default: 500 } },
+            { name: "format", in: "query", schema: { type: "string", enum: ["json", "csv"] }, description: "csv returns a spreadsheet file." },
+          ]],
+          responses: { "200": json({ type: "object", properties: { id: { type: "string" }, count: { type: "integer" }, points: { type: "array", items: ref("OddsPoint") } } }), ...errors },
+        },
+      },
+      "/v1/outcomes": {
+        get: {
+          ...keyed, tags: ["Markets"], summary: "Settled markets: result, the crowd's final odds and the evidence",
+          parameters: [
+            { name: "since", in: "query", schema: { type: "string", format: "date-time" }, description: "Markets that closed after this time (default: 30 days ago)." },
+            { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 50 } },
+          ],
+          responses: { "200": json({ type: "object", properties: { count: { type: "integer" }, outcomes: { type: "array", items: ref("Outcome") } } }), ...errors },
+        },
+      },
+      "/v1/calendar": {
+        get: {
+          ...keyed, tags: ["Markets"], summary: "Upcoming official releases (central-bank decisions, inflation releases)",
+          parameters: [{ name: "days", in: "query", schema: { type: "integer", minimum: 1, maximum: 366, default: 90 } }],
+          responses: { "200": json({ type: "object", properties: { count: { type: "integer" }, releases: { type: "array", items: ref("Release") } } }), ...errors },
+        },
+      },
       "/v1/data/feeds": {
         get: {
           ...keyed, tags: ["Data"], summary: "List feeds with their latest value",
@@ -89,6 +120,7 @@ export function openApiDocument(serverUrls: readonly string[] = ["https://api-te
             { name: "from", in: "query", schema: { type: "string", format: "date-time" } },
             { name: "to", in: "query", schema: { type: "string", format: "date-time" } },
             { name: "limit", in: "query", schema: { type: "integer", minimum: 1, default: 500 } },
+            { name: "format", in: "query", schema: { type: "string", enum: ["json", "csv"] }, description: "csv returns a spreadsheet file." },
           ],
           responses: { "200": json({ type: "object", properties: { id: { type: "string" }, unit: { type: "string" }, count: { type: "integer" }, points: { type: "array", items: ref("Reading") } } }), ...errors },
         },
@@ -147,7 +179,35 @@ export function openApiDocument(serverUrls: readonly string[] = ["https://api-te
             id: { type: "string" }, question: { type: "string" }, description: { type: "string" }, category: { type: "string" },
             closesAt: { type: "string", format: "date-time" }, resolvesAt: { type: "string", format: "date-time" }, createdAt: { type: "string", format: "date-time" },
             contract: { type: "object", properties: { chainId: { type: "integer" }, manager: { type: "string" }, transaction: { type: "string" } } },
+            crowd: ref("Crowd"),
+            result: { type: ["string", "null"], enum: ["YES", "NO", "INVALID", "REFUNDED", "CANCELLED", null] },
           },
+        },
+        Crowd: {
+          type: ["object", "null"],
+          description: "The crowd's view from the market's pools on Asset Chain. Pools are in the stablecoin's smallest unit.",
+          properties: {
+            probabilityYes: { type: ["number", "null"], minimum: 0, maximum: 1 },
+            yesPool: { type: "string" }, noPool: { type: "string" }, totalStaked: { type: "string" },
+          },
+        },
+        OddsPoint: {
+          type: "object",
+          properties: { at: { type: "string", format: "date-time" }, probabilityYes: { type: ["number", "null"] }, yesPool: { type: "string" }, noPool: { type: "string" } },
+        },
+        Outcome: {
+          type: "object",
+          properties: {
+            id: { type: "string" }, question: { type: "string" }, category: { type: "string" },
+            closedAt: { type: "string", format: "date-time" }, settledAt: { type: ["string", "null"], format: "date-time" },
+            result: { type: "string", enum: ["YES", "NO", "INVALID", "REFUNDED", "CANCELLED"] },
+            crowd: ref("Crowd"),
+            evidence: { type: ["object", "null"], properties: { provider: { type: "string" }, sourceUrl: { type: "string" }, observedValue: { type: "number" }, retrievedAt: { type: "string" }, evidenceHash: { type: "string" } } },
+          },
+        },
+        Release: {
+          type: "object",
+          properties: { event: { type: "string" }, at: { type: "string", format: "date-time" }, period: { type: "string" }, source: { type: "string" }, note: { type: "string" } },
         },
         MarketResult: {
           type: "object",
