@@ -1,0 +1,110 @@
+name: Export Mainnet Verification Files
+
+# Manual only. Builds the files to publish the source of the 4 Asset Chain mainnet contracts on scan.assetchain.org:
+# one Standard JSON compiler input per contract (only that contract and its imports), its constructor arguments,
+# and a step-by-step INSTRUCTIONS.txt. Sends nothing to the chain; the addresses below are the deployed ones.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: npm run compile
+      - name: Export Standard JSON, constructor arguments and instructions
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const { ethers } = require('ethers');
+          const OWNER = '0x6b55baE548C14Ee48295981348bAcb2b2AC3dCCf';
+          const DEPLOYER = '0xa785ceba7db4ec6326d63783a896f15824009b17';
+          const TREASURY = '0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77';
+          const POOL = '0x327c074c13E399186E5B0535Ef57AbCC90fd4CDD';
+          const USDT = '0x26E490d30e73c36800788DC6d6315946C4BbEa24';
+          const OPERATOR = '0x9713d332890aAD0703c80270Efe3BECc7aa332c4';
+          const VERIFY = '0x825Ee6844C4Ee1180f184a706cBE6fdfd950B75E';
+          const contracts = [
+            { name: 'AssetOracleVerify', label: 'Asset Oracle Verify', address: VERIFY,
+              types: ['address'], values: [DEPLOYER] },
+            { name: 'AssetOracleMarketManagerV5', label: 'Asset Oracle Markets V5', address: '0x334c3c70d2890b3A04e2841018697BA68177185b',
+              types: ['address', 'address', 'address', 'address'], values: [DEPLOYER, TREASURY, POOL, VERIFY] },
+            { name: 'ProposalFeeEscrow', label: 'Proposal fee escrow', address: '0x2bbccEF5F5Ef886bD7b8024381dd3030933AA111',
+              types: ['address', 'address', 'address'], values: [OWNER, USDT, TREASURY] },
+            { name: 'QuickRounds', label: 'Quick Rounds', address: '0xb6Ada3E07991a5d0BcF0Ad1c21b54BAf5F2fBd5B',
+              types: ['address', 'address', 'address', 'address'], values: [OWNER, USDT, OPERATOR, TREASURY] },
+          ];
+          const dir = path.join('artifacts', 'build-info');
+          const builds = fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')));
+          // The build that compiled this contract itself (with its own settings, including per-file overrides).
+          const buildFor = (name) => builds.find((b) => Object.entries(b.output?.contracts || {}).some(([source, items]) =>
+            source.endsWith(`/${name}.sol`) && items[name]?.evm?.bytecode?.object));
+          const closure = (input, entry) => {
+            const keep = new Set();
+            const visit = (name) => {
+              if (keep.has(name) || !input.sources[name]) return;
+              keep.add(name);
+              for (const match of input.sources[name].content.matchAll(/import\s+(?:[^'"]*from\s+)?["']([^"']+)["']/g)) {
+                let target = match[1];
+                if (target.startsWith('.')) target = path.posix.normalize(path.posix.join(path.posix.dirname(name), target));
+                visit(target);
+              }
+            };
+            visit(entry);
+            return keep;
+          };
+          fs.mkdirSync('mainnet-verification', { recursive: true });
+          const lines = [
+            'Publish the source of the Asset Oracle mainnet contracts on scan.assetchain.org',
+            '',
+            'For each contract below:',
+            '  1. Open its explorer link, tap the "Contract" tab, then "Verify & Publish".',
+            '  2. Method: "Solidity (Standard JSON input)".',
+            '  3. Compiler: the version below. Upload the JSON file named below.',
+            '  4. Constructor arguments: let the explorer fetch them; if it asks, paste the value below (without 0x if it says so).',
+            '  5. Tap "Verify & publish". The Contract tab then shows the code with a green check.',
+            '',
+          ];
+          for (const c of contracts) {
+            const build = buildFor(c.name);
+            if (!build) throw new Error(`No build compiled ${c.name}.`);
+            const entry = Object.keys(build.input.sources).find((source) => source.endsWith(`/${c.name}.sol`));
+            const keep = closure(build.input, entry);
+            const input = { ...build.input, sources: Object.fromEntries(Object.entries(build.input.sources).filter(([source]) => keep.has(source))) };
+            const file = `${c.name}-standard-input.json`;
+            fs.writeFileSync(path.join('mainnet-verification', file), JSON.stringify(input, null, 2));
+            const args = ethers.AbiCoder.defaultAbiCoder().encode(c.types, c.values);
+            fs.writeFileSync(path.join('mainnet-verification', `${c.name}-constructor-args.txt`), args + '\n');
+            const s = build.input.settings || {};
+            lines.push(
+              `${c.label}`,
+              `  Explorer:           https://scan.assetchain.org/address/${c.address}`,
+              `  Contract name:      ${c.name}  (file ${entry})`,
+              `  Compiler:           v${build.solcLongVersion}`,
+              `  Optimizer:          ${s.optimizer?.enabled ? 'on' : 'off'}, runs ${s.optimizer?.runs}, viaIR ${Boolean(s.viaIR)}  (already inside the JSON)`,
+              `  JSON file:          ${file}`,
+              `  Constructor args:   ${args}`,
+              '',
+            );
+            console.log(`${c.name}: ${keep.size} source files, compiler ${build.solcLongVersion}`);
+          }
+          fs.writeFileSync(path.join('mainnet-verification', 'INSTRUCTIONS.txt'), lines.join('\n'));
+          console.log(lines.join('\n'));
+          NODE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mainnet-verification
+          path: contracts/mainnet-verification
