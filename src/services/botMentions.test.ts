@@ -62,11 +62,12 @@ test("review steps tag only the owner and approve steps tag only the market crea
   }
 });
 
-test("the repository file lists three creators and three validators", () => {
+test("the repository file lists three creators and the five validators", () => {
   setMentionGroups(undefined);
   const groups = getMentionGroups();
   assert.equal(groups.owners.length, 1);
   assert.equal(groups.creators.length, 3);
-  assert.equal(groups.validators.length, 3);
+  assert.equal(groups.validators.length, 5);
+  assert.ok(!groups.validators.some((person) => person.id === groups.owners[0]?.id), "the owner is not a validator");
   assert.ok([...groups.owners, ...groups.creators, ...groups.validators].every((person) => person.name && person.id > 0));
 });
