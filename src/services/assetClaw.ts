@@ -272,6 +272,57 @@ export function listingSnapshotFromCandles(
   };
 }
 
+/**
+ * Pure: the card chart for a token, in US dollars: one price per hour over the last day, carrying the last traded
+ * price through quiet hours (and from before the day when nothing traded in it). Needs no median, so thinly traded
+ * tokens still get a chart. When the pool has no trade at all in the candles, a flat line at the current price.
+ */
+export function hourlyUsdTrend(
+  candles: readonly Candle[],
+  nowMs: number,
+  tokenIsToken0: boolean,
+  priceUsd: number | null,
+): { trend: number[]; change24h: number | null } | null {
+  if (priceUsd === null || !(priceUsd > 0)) return null;
+  const inWindow = candles.filter((candle) => candle.t < nowMs);
+  if (inWindow.length === 0) {
+    const flat = Number(priceUsd.toPrecision(6));
+    return { trend: [flat, flat], change24h: 0 };
+  }
+  const toToken = (c: number) => (tokenIsToken0 ? c : 1 / c);
+  const latest = toToken(inWindow[inWindow.length - 1].c);
+  if (!(latest > 0)) return null;
+  const usdPerUnit = priceUsd / latest;
+  const trend: number[] = [];
+  let index = 0;
+  let last: number | null = null;
+  for (let hourEnd = nowMs - DAY_MS + HOUR_MS; hourEnd <= nowMs; hourEnd += HOUR_MS) {
+    while (index < inWindow.length && inWindow[index].t < hourEnd) { last = inWindow[index].c; index++; }
+    if (last !== null) trend.push(Number((toToken(last) * usdPerUnit).toPrecision(6)));
+  }
+  if (trend.length < 2) {
+    const flat = Number(priceUsd.toPrecision(6));
+    return { trend: [flat, flat], change24h: 0 };
+  }
+  const change = trend[0] > 0 ? ((trend[trend.length - 1] - trend[0]) / trend[0]) * 100 : null;
+  return { trend, change24h: change === null ? null : Number(change.toFixed(2)) };
+}
+
+/** The card chart for a token's pinned pool, read live from AssetClaw. Throws with the reason when it cannot. */
+export async function fetchAssetClawTrend(tokenAddress: string, poolAddress: string, nowMs: number): Promise<{ trend: number[]; change24h: number | null } | null> {
+  const token = checkAddress(tokenAddress, "token");
+  const pool = checkAddress(poolAddress, "pool");
+  const [{ token: reading }, pair] = await Promise.all([fetchAssetClawToken(token), getJson(`/pairs/${pool}`)]);
+  const pairRow = (pair.body && typeof pair.body === "object" ? pair.body : {}) as Record<string, unknown>;
+  const token0 = String(pairRow.token0 ?? "").toLowerCase();
+  const token1 = String(pairRow.token1 ?? "").toLowerCase();
+  if (token0 !== token && token1 !== token) throw new Error(`Pool ${pool} does not trade token ${token}.`);
+  if (!(reading.price_usd !== null && reading.price_usd > 0)) throw new Error(`AssetClaw has no US dollar price for token ${token}.`);
+  const from = Math.floor((nowMs - DAY_MS - MAX_PRICE_AGE_MS) / 1000);
+  const candles = await getJson(`/pairs/${pool}/candles?interval=1h&limit=2000&from=${from}`);
+  return hourlyUsdTrend(parseCandles(candles.body), nowMs, token0 === token, reading.price_usd);
+}
+
 /** The card snapshot for a token's pinned pool, read live from AssetClaw. Null when anything is missing. */
 export async function fetchAssetClawListingSnapshot(tokenAddress: string, poolAddress: string, nowMs: number): Promise<AssetClawListingSnapshot | null> {
   const token = checkAddress(tokenAddress, "token");

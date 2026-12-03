@@ -1,4 +1,4 @@
-import { fetchAssetClawListingSnapshot, fetchAssetClawMainPools } from "./assetClaw.js";
+import { fetchAssetClawMainPools, fetchAssetClawTrend } from "./assetClaw.js";
 import { loadCurrentTemplateKeys } from "./currentTemplates.js";
 
 /**
@@ -80,10 +80,8 @@ function allowedAssetClawTokens(): Set<string> {
 async function assetClawTrend(token: string): Promise<Trend | null> {
   const pools = await fetchAssetClawMainPools([token]);
   const pool = pools.get(token);
-  if (!pool) return null;
-  const snapshot = await fetchAssetClawListingSnapshot(token, pool, Date.now());
-  if (!snapshot?.trend) return null;
-  return { trend: snapshot.trend, change24h: snapshot.change24h ?? null };
+  if (!pool) throw new Error(`AssetClaw lists no pool for token ${token}.`);
+  return fetchAssetClawTrend(token, pool, Date.now());
 }
 
 export type TrendRequest =
@@ -108,7 +106,10 @@ export function parseTrendRequest(query: Record<string, unknown>): TrendRequest 
 }
 
 export async function getMarketTrend(request: TrendRequest): Promise<Trend | null> {
-  if (request.source === "assetclaw" && !allowedAssetClawTokens().has(request.token)) return null;
+  if (request.source === "assetclaw" && !allowedAssetClawTokens().has(request.token)) {
+    console.warn(`Card chart: AssetClaw token ${request.token} is not in the current market templates.`);
+    return null;
+  }
   const key = request.source === "coingecko"
     ? `cg:${request.coinId}:${coingeckoSeries(request.metric)}`
     : `ac:${request.token}`;
@@ -116,7 +117,11 @@ export async function getMarketTrend(request: TrendRequest): Promise<Trend | nul
   const known = cache.get(key);
   if (known && now - known.at < (known.failed ? FAILED_CACHE_MS : CACHE_MS)) return known.value;
   const value = (request.source === "coingecko" ? coingeckoTrend(request.coinId, request.metric) : assetClawTrend(request.token))
-    .catch(() => null);
+    .catch((error) => {
+      // Shown in the server log, so a missing chart has a reason (a missing key, no pool, AssetClaw down…).
+      console.warn(`Card chart for ${key} failed:`, error instanceof Error ? error.message : "Unknown error");
+      return null;
+    });
   const entry: { at: number; value: Promise<Trend | null>; failed?: boolean } = { at: now, value };
   cache.set(key, entry);
   void value.then((result) => { if (!result) entry.failed = true; });
