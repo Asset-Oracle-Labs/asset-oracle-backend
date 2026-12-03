@@ -3,6 +3,7 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import healthRouter from "./routes/health.js";
+import { startupAttempted, startupFailed, startupState, startupSucceeded } from "./services/startupState.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { createRateLimiter } from "./middleware/rateLimit.js";
 import { createSharedRateLimiter } from "./middleware/sharedRateLimit.js";
@@ -85,7 +86,7 @@ app.use(express.json({ limit: "100kb" }));
 // Bind the Render web-service port before slow database initialization begins.
 // Requests to API routes receive a clear 503 until startup migrations finish.
 app.use((req, res, next) => {
-  if (startupReady || req.path === "/" || req.path === "/api/health") return next();
+  if (startupReady || req.path === "/" || req.path === "/api/health" || req.path.startsWith("/api/health/")) return next();
   res.status(503).json({ error: "Backend is initializing. Please retry shortly." });
 });
 
@@ -160,7 +161,10 @@ app.use("/api/health", healthRouter);
 app.use((_req, res) => res.status(404).json({ error: "Endpoint not found" }));
 app.use(errorHandler);
 
+const STARTUP_RETRY_MS = 30_000;
+
 async function startServer(): Promise<void> {
+  startupAttempted();
   try {
     assertNetworkReady();
     await initializeMarketStore();
@@ -201,6 +205,7 @@ async function startServer(): Promise<void> {
     }
 
     startupReady = true;
+    startupSucceeded();
     console.log("Backend initialization complete; API routes are ready.");
 
     if (process.env.ONCHAIN_STATS_INDEXER_ENABLED === "true") {
@@ -223,8 +228,10 @@ async function startServer(): Promise<void> {
       console.log("Full Asset Chain indexer is disabled until its RPC and start block are configured.");
     }
   } catch (error) {
-    console.error("Failed to initialize the market proposal database:", error instanceof Error ? error.message : "Unknown error");
-    process.exit(1);
+    // Stay up and retry instead of exiting: a restart loop hides the reason, while /api/health shows it.
+    startupFailed(error);
+    console.error(`Start-up failed (attempt ${startupState().attempts}); retrying in ${STARTUP_RETRY_MS / 1000} seconds:`, startupState().problem);
+    setTimeout(() => { void startServer(); }, STARTUP_RETRY_MS).unref();
   }
 }
 
