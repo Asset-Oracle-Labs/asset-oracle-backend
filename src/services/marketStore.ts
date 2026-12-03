@@ -27,6 +27,8 @@ export type StoredMarketProposal = MarketProposalInput & {
   reviewPath?: "OWNER" | "BOT";
   /** When the bot's pre-check passed (BOT proposals only); the proposal then waits for the owner. */
   botCheckedAt?: string | null;
+  /** Pinned by the owner as a headline market (shown first on the Markets page), or null. */
+  headlineAt?: string | null;
 };
 
 type MarketProposalRow = {
@@ -51,6 +53,7 @@ type MarketProposalRow = {
   changes_requested_at?: string | Date | null;
   review_path?: "OWNER" | "BOT";
   bot_checked_at?: string | Date | null;
+  headline_at?: string | Date | null;
 };
 
 function normalizeMarketCategory(category: string): MarketProposalInput["category"] {
@@ -84,6 +87,7 @@ function mapProposal(row: MarketProposalRow, options: { includeReview?: boolean 
     visibility: row.visibility ?? "PRIVATE",
     reviewPath: row.review_path ?? "OWNER",
     botCheckedAt: row.bot_checked_at ? new Date(row.bot_checked_at).toISOString() : null,
+    headlineAt: row.headline_at ? new Date(row.headline_at).toISOString() : null,
     ...(includeReview
       ? {
           reviewNote: row.review_note ?? null,
@@ -163,6 +167,11 @@ export async function initializeMarketStore(): Promise<void> {
   await database.query(`
     ALTER TABLE market_proposals
       ADD COLUMN IF NOT EXISTS bot_checked_at TIMESTAMPTZ
+  `);
+  // Headline markets: the owner pins up to MAX_HEADLINE_MARKETS live markets to the top of the Markets page.
+  await database.query(`
+    ALTER TABLE market_proposals
+      ADD COLUMN IF NOT EXISTS headline_at TIMESTAMPTZ
   `);
   await database.query(`
     ALTER TABLE market_proposals DROP CONSTRAINT IF EXISTS market_proposals_review_path_check
@@ -938,4 +947,32 @@ export async function rejectBotReviewProposal(id: string, note: string): Promise
     [id, note],
   );
   return result.rows[0] ? mapProposal(result.rows[0]) : undefined;
+}
+
+/** At most this many headline markets at once; pinning another unpins the oldest. */
+export const MAX_HEADLINE_MARKETS = 5;
+
+/**
+ * The owner pins or unpins a published, still-open market as a headline. Pinning a sixth unpins the oldest one, so the
+ * top of the Markets page never holds more than MAX_HEADLINE_MARKETS. Returns the market's new state, or null.
+ */
+export async function setHeadlineMarket(proposalId: string, pinned: boolean): Promise<StoredMarketProposal | null> {
+  const result = await database.query<MarketProposalRow>(
+    `UPDATE market_proposals SET headline_at = ${pinned ? "NOW()" : "NULL"}
+      WHERE id = $1 AND status = 'APPROVED' AND visibility = 'PUBLIC' AND onchain_market_id IS NOT NULL
+        AND ($2::boolean = false OR "closesAt" > NOW())
+      RETURNING *`,
+    [proposalId, pinned],
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  if (pinned) {
+    await database.query(
+      `UPDATE market_proposals SET headline_at = NULL
+        WHERE headline_at IS NOT NULL AND id NOT IN (
+          SELECT id FROM market_proposals WHERE headline_at IS NOT NULL ORDER BY headline_at DESC LIMIT ${MAX_HEADLINE_MARKETS}
+        )`,
+    );
+  }
+  return mapProposal(row, { includeReview: false });
 }

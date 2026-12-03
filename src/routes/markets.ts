@@ -20,6 +20,7 @@ import {
   decideAutomatedMarketProposal,
   listAutomatedMarketProposals,
   countPendingBotReviewProposals,
+  setHeadlineMarket,
 } from "../services/marketStore.js";
 import {
   bearerToken,
@@ -122,6 +123,22 @@ marketsRouter.post("/proposals/session", async (req, res, next) => {
     if (!isMarketCreatorWallet(address)) return res.status(403).json({ error: "Only configured market creators can submit market proposals." });
     const stored = await createMarketProposal(proposal, address);
     return res.status(201).json({ message: "Market proposal submitted for approval.", proposal: stored });
+  } catch (error) { return next(error); }
+});
+
+// Owner: pin or unpin a live market as a headline (shown first on the Markets page; at most 5 at once).
+marketsRouter.post("/admin/proposals/:id/headline/session", async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    const parsed = z.object({ address: z.string().refine(isAddress, "Invalid wallet address"), pinned: z.boolean() }).safeParse(req.body);
+    if (!id.success || !parsed.success) return res.status(400).json({ error: "A valid market, wallet and pinned flag are required." });
+    const { address, pinned } = parsed.data;
+    if (!await verifyWalletSession(sessionToken(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    if (!isAdminWallet(address)) return res.status(403).json({ error: "Only the owner wallet can choose headline markets." });
+    const market = await setHeadlineMarket(id.data, pinned);
+    if (!market) return res.status(409).json({ error: pinned ? "Only a live market that is still open can be a headline." : "Market not found." });
+    // The public list cache lasts 15 seconds, so the change shows almost at once.
+    return res.status(200).json({ message: pinned ? "Pinned as a headline market." : "Removed from the headline markets.", market });
   } catch (error) { return next(error); }
 });
 
