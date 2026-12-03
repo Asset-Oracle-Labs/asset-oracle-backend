@@ -63,6 +63,24 @@ router.post("/break/session", async (req, res, next) => {
   } catch (error) { return next(error); }
 });
 
+/**
+ * Before a stake, the site asks whether this wallet may stake this amount. The answer is only yes or no, so it says
+ * nothing about which limit or break a wallet has; the wallet's owner sees the details after signing in.
+ */
+router.post("/check", async (req, res, next) => {
+  try {
+    const parsed = z.object({ address: addressSchema, amount: z.number().min(0).max(1e12) }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "A wallet address and an amount are required." });
+    const settings = await getPlaySettings(parsed.data.address);
+    const restricted = settings.dailyLimit !== null || settings.coolOffUntil !== null || settings.excludedUntil !== null;
+    if (!restricted) return res.json({ allowed: true });
+    const today = await stakedToday(parsed.data.address, getFeeTokenDecimals());
+    // With a limit but no stake history available, the site cannot count today's stakes; it lets the stake through.
+    if (settings.dailyLimit !== null && today === null && !settings.coolOffUntil && !settings.excludedUntil) return res.json({ allowed: true });
+    return res.json({ allowed: stakeAllowed(settings, today, parsed.data.amount).ok });
+  } catch (error) { return next(error); }
+});
+
 /** The visitor's country, from Cloudflare when the request comes through it, and whether the site is offered there. */
 export function geoHandler(req: Request, res: import("express").Response) {
   const country = req.header("cf-ipcountry")?.trim().toUpperCase() || null;
