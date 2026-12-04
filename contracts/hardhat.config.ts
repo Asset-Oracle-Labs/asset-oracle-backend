@@ -5,6 +5,13 @@ import type { HardhatUserConfig } from "hardhat/config";
 const privateKey = process.env.DEPLOYER_PRIVATE_KEY;
 const accounts = privateKey ? [privateKey] : [];
 
+// Second-chain readiness: a "custom" network exists only when CUSTOM_CHAIN_RPC_URL and CUSTOM_CHAIN_ID are set.
+// With them unset (today) nothing changes; Asset Chain stays the only target.
+const customChainId = Number(process.env.CUSTOM_CHAIN_ID || "");
+const customRpc = process.env.CUSTOM_CHAIN_RPC_URL?.trim();
+const hasCustomChain = Boolean(customRpc) && Number.isSafeInteger(customChainId) && customChainId > 0;
+const customExplorerApi = process.env.CUSTOM_CHAIN_EXPLORER_API_URL?.trim();
+
 const config: HardhatUserConfig = {
   solidity: {
     version: "0.8.28",
@@ -48,12 +55,14 @@ const config: HardhatUserConfig = {
       url: process.env.ASSET_CHAIN_MAINNET_RPC_URL || "https://mainnet-rpc.assetchain.org",
       chainId: 42420,
       accounts
-    }
+    },
+    ...(hasCustomChain ? { custom: { url: customRpc as string, chainId: customChainId, accounts } } : {})
   },
   etherscan: {
     apiKey: {
       enugu: process.env.ASSET_CHAIN_EXPLORER_API_KEY || "",
-      assetchain: process.env.ASSET_CHAIN_MAINNET_EXPLORER_API_KEY || ""
+      assetchain: process.env.ASSET_CHAIN_MAINNET_EXPLORER_API_KEY || "",
+      ...(hasCustomChain && customExplorerApi ? { custom: process.env.CUSTOM_CHAIN_EXPLORER_API_KEY || "" } : {})
     },
     customChains: [{
       network: "enugu",
@@ -69,7 +78,14 @@ const config: HardhatUserConfig = {
         apiURL: process.env.ASSET_CHAIN_MAINNET_EXPLORER_API_URL || "https://scan.assetchain.org/api",
         browserURL: "https://scan.assetchain.org"
       }
-    }]
+    }, ...(hasCustomChain && customExplorerApi ? [{
+      network: "custom",
+      chainId: customChainId,
+      urls: {
+        apiURL: customExplorerApi,
+        browserURL: (process.env.CUSTOM_CHAIN_EXPLORER_URL || customExplorerApi.replace(/\/api\/?$/, "")).replace(/\/$/, "")
+      }
+    }] : [])]
   }
 };
 

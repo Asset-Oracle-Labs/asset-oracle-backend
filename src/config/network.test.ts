@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   NETWORK_PROFILES,
+  applyCustomChain,
   assertNetworkReady,
   getAllowedOrigins,
   getNetworkProfile,
@@ -87,4 +88,52 @@ test("mainnet start-up guard requires its own manager and matching chain ID; tes
   assert.doesNotThrow(() => assertNetworkReady({
     NETWORK: "mainnet", ASSET_ORACLE_MARKET_MANAGER_ADDRESS: "0x1111111111111111111111111111111111111111",
   }));
+});
+
+const CUSTOM = {
+  CUSTOM_CHAIN_ID: "8453",
+  CUSTOM_CHAIN_NAME: "Example Chain",
+  CUSTOM_CHAIN_RPC_URL: "https://rpc.example.org/",
+  CUSTOM_CHAIN_EXPLORER_URL: "https://scan.example.org",
+  CUSTOM_CHAIN_FEE_TOKEN_ADDRESS: "0x2222222222222222222222222222222222222222",
+  CUSTOM_CHAIN_FEE_TOKEN_SYMBOL: "usdc",
+  CUSTOM_CHAIN_SITE_URLS: "https://example.assetoracleapp.xyz/",
+};
+
+test("no CUSTOM_CHAIN_* variables keeps both Asset Chain profiles exactly as they are", () => {
+  assert.equal(getNetworkProfile({}), NETWORK_PROFILES.testnet);
+  assert.equal(getNetworkProfile({ NETWORK: "mainnet" }), NETWORK_PROFILES.mainnet);
+  assert.equal(NETWORK_PROFILES.testnet.nativeSymbol, "RWA");
+  assert.equal(NETWORK_PROFILES.mainnet.customChain, false);
+});
+
+test("a complete custom chain replaces the chain settings and keeps testnet or mainnet behaviour", () => {
+  const p = getNetworkProfile({ NETWORK: "mainnet", ...CUSTOM, ASSET_CHAIN_RPC_URL: "https://mainnet-rpc.assetchain.org" });
+  assert.equal(p.name, "mainnet");
+  assert.equal(p.submissionNetwork, "MAINNET");
+  assert.equal(p.chainId, 8453);
+  assert.equal(p.label, "Example Chain mainnet");
+  assert.equal(p.nativeSymbol, "ETH");
+  assert.equal(p.customChain, true);
+  assert.deepEqual(p.feeToken, { symbol: "USDC", address: CUSTOM.CUSTOM_CHAIN_FEE_TOKEN_ADDRESS, decimals: null, stablecoinIndex: 0 });
+  assert.equal(p.defaultStatsIndexerStartBlock, null);
+  assert.deepEqual([...p.corsOrigins], ["https://example.assetoracleapp.xyz"]);
+  // An Asset Chain RPC left in the environment is never used for the custom chain.
+  assert.equal(getRpcUrl({ ASSET_CHAIN_RPC_URL: "https://mainnet-rpc.assetchain.org" }, p), "https://rpc.example.org");
+  assert.equal(applyCustomChain(NETWORK_PROFILES.testnet, { ...CUSTOM, CUSTOM_CHAIN_NATIVE_SYMBOL: "BNB" }).nativeSymbol, "BNB");
+});
+
+test("a partial or unsafe custom chain refuses to start", () => {
+  const { CUSTOM_CHAIN_FEE_TOKEN_ADDRESS: _omit, ...partial } = CUSTOM;
+  assert.throws(() => getNetworkProfile(partial), /incomplete; set CUSTOM_CHAIN_FEE_TOKEN_ADDRESS/);
+  assert.throws(() => getNetworkProfile({ ...CUSTOM, CUSTOM_CHAIN_ID: "42420" }), /Asset Chain ID/);
+  assert.throws(() => getNetworkProfile({ ...CUSTOM, CUSTOM_CHAIN_RPC_URL: "http://rpc.example.org" }), /https/);
+  assert.throws(() => getNetworkProfile({ ...CUSTOM, CUSTOM_CHAIN_FEE_TOKEN_SYMBOL: "DAI" }), /USDC or USDT/);
+  assert.throws(() => getNetworkProfile({ ...CUSTOM, CUSTOM_CHAIN_SITE_URLS: "example.org" }), /SITE_URLS/);
+});
+
+test("a custom chain needs its own manager address, on testnet and mainnet alike", () => {
+  assert.throws(() => assertNetworkReady({ ...CUSTOM }), /requires ASSET_ORACLE_MARKET_MANAGER_ADDRESS/);
+  assert.doesNotThrow(() => assertNetworkReady({ ...CUSTOM, ASSET_ORACLE_MARKET_MANAGER_ADDRESS: "0x3333333333333333333333333333333333333333" }));
+  assert.throws(() => assertNetworkReady({ NETWORK: "mainnet", ...CUSTOM, ASSET_CHAIN_ID: "42420", ASSET_ORACLE_MARKET_MANAGER_ADDRESS: "0x3333333333333333333333333333333333333333" }), /does not match/);
 });

@@ -22,6 +22,10 @@ export type NetworkProfile = {
   label: string;
   defaultRpcUrl: string;
   explorerUrl: string;
+  /** Gas token symbol, e.g. RWA on Asset Chain. */
+  nativeSymbol: string;
+  /** True when CUSTOM_CHAIN_* points this deployment at a chain other than Asset Chain. */
+  customChain: boolean;
   /** Key for single-row worker state tables. Testnet keeps its historical "enugu" key. */
   workerKey: string;
   feeToken: {
@@ -49,6 +53,8 @@ export const NETWORK_PROFILES: Readonly<Record<NetworkName, NetworkProfile>> = {
     label: "Asset Chain Enugu testnet",
     defaultRpcUrl: "https://enugu-rpc.assetchain.org",
     explorerUrl: "https://scan-testnet.assetchain.org",
+    nativeSymbol: "RWA",
+    customChain: false,
     workerKey: "enugu",
     feeToken: {
       symbol: "USDC",
@@ -74,6 +80,8 @@ export const NETWORK_PROFILES: Readonly<Record<NetworkName, NetworkProfile>> = {
     label: "Asset Chain mainnet",
     defaultRpcUrl: "https://mainnet-rpc.assetchain.org",
     explorerUrl: "https://scan.assetchain.org",
+    nativeSymbol: "RWA",
+    customChain: false,
     workerKey: "mainnet",
     feeToken: {
       symbol: "USDT",
@@ -100,15 +108,73 @@ export function resolveNetworkName(env: NodeJS.ProcessEnv = process.env): Networ
   throw new Error(`Unsupported NETWORK "${env.NETWORK}". Use "testnet" or "mainnet".`);
 }
 
+/** Asset Chain IDs: these never take a CUSTOM_CHAIN_* override (use the built-in profiles). */
+const ASSET_CHAIN_IDS = new Set([42420, 42421]);
+const REQUIRED_CUSTOM_KEYS = [
+  "CUSTOM_CHAIN_ID", "CUSTOM_CHAIN_NAME", "CUSTOM_CHAIN_RPC_URL", "CUSTOM_CHAIN_EXPLORER_URL",
+  "CUSTOM_CHAIN_FEE_TOKEN_ADDRESS", "CUSTOM_CHAIN_FEE_TOKEN_SYMBOL", "CUSTOM_CHAIN_SITE_URLS",
+] as const;
+
+/**
+ * Second-chain readiness. With no CUSTOM_CHAIN_* variables set, the Asset Chain profile is returned unchanged.
+ * Setting CUSTOM_CHAIN_ID points this deployment at another EVM chain; every required variable must then be set,
+ * or start-up fails (never a half-configured chain). NETWORK still decides testnet or mainnet behaviour.
+ */
+export function applyCustomChain(profile: NetworkProfile, env: NodeJS.ProcessEnv = process.env): NetworkProfile {
+  const read = (key: string) => env[key]?.trim() || "";
+  const anySet = Object.keys(env).some((key) => key.startsWith("CUSTOM_CHAIN_") && read(key));
+  if (!anySet) return profile;
+  const missing = REQUIRED_CUSTOM_KEYS.filter((key) => !read(key));
+  if (missing.length) throw new Error(`Custom chain is incomplete; set ${missing.join(", ")}.`);
+  const chainId = Number(read("CUSTOM_CHAIN_ID"));
+  if (!Number.isSafeInteger(chainId) || chainId <= 0) throw new Error("CUSTOM_CHAIN_ID must be a positive whole number.");
+  if (ASSET_CHAIN_IDS.has(chainId)) throw new Error("CUSTOM_CHAIN_ID is an Asset Chain ID; remove the CUSTOM_CHAIN_* variables instead.");
+  const urls = ["CUSTOM_CHAIN_RPC_URL", "CUSTOM_CHAIN_EXPLORER_URL"].map((key) => {
+    const value = read(key).replace(/\/$/, "");
+    if (!/^https:\/\/[^\s]+$/.test(value)) throw new Error(`${key} must be an https:// address.`);
+    return value;
+  });
+  const address = read("CUSTOM_CHAIN_FEE_TOKEN_ADDRESS");
+  if (!/^0x[0-9a-fA-F]{40}$/.test(address)) throw new Error("CUSTOM_CHAIN_FEE_TOKEN_ADDRESS must be a 0x address.");
+  const symbol = read("CUSTOM_CHAIN_FEE_TOKEN_SYMBOL").toUpperCase();
+  if (symbol !== "USDC" && symbol !== "USDT") throw new Error("CUSTOM_CHAIN_FEE_TOKEN_SYMBOL must be USDC or USDT.");
+  const origins = read("CUSTOM_CHAIN_SITE_URLS").split(",").map((o) => o.trim().replace(/\/$/, "")).filter(Boolean);
+  if (!origins.length || origins.some((o) => !/^https:\/\/[^\s/]+$/.test(o))) {
+    throw new Error("CUSTOM_CHAIN_SITE_URLS must be https:// site addresses, separated by commas.");
+  }
+  const name = read("CUSTOM_CHAIN_NAME");
+  return {
+    ...profile,
+    chainId,
+    chainName: name,
+    label: `${name} ${profile.name}`,
+    defaultRpcUrl: urls[0],
+    explorerUrl: urls[1],
+    nativeSymbol: read("CUSTOM_CHAIN_NATIVE_SYMBOL") || "ETH",
+    customChain: true,
+    feeToken: {
+      symbol,
+      address: address as `0x${string}`,
+      // Always read on-chain at start-up on a new chain; never assumed.
+      decimals: null,
+      stablecoinIndex: symbol === "USDC" ? 0 : 1,
+    },
+    // The indexer must be told the new manager's deployment block (ASSET_ORACLE_INDEXER_START_BLOCK).
+    defaultStatsIndexerStartBlock: null,
+    corsOrigins: origins,
+  };
+}
+
 export function getNetworkProfile(env: NodeJS.ProcessEnv = process.env): NetworkProfile {
-  return NETWORK_PROFILES[resolveNetworkName(env)];
+  return applyCustomChain(NETWORK_PROFILES[resolveNetworkName(env)], env);
 }
 
 /** The profile for this process. */
 export const NETWORK: NetworkProfile = getNetworkProfile();
 
-/** RPC URL for this deployment: ASSET_CHAIN_RPC_URL overrides the profile default. */
+/** RPC URL for this deployment: ASSET_CHAIN_RPC_URL overrides the profile default (Asset Chain only; a custom chain uses CUSTOM_CHAIN_RPC_URL). */
 export function getRpcUrl(env: NodeJS.ProcessEnv = process.env, profile: NetworkProfile = NETWORK): string {
+  if (profile.customChain) return profile.defaultRpcUrl;
   return env.ASSET_CHAIN_RPC_URL?.trim() || profile.defaultRpcUrl;
 }
 
@@ -144,6 +210,12 @@ export function getAllowedOrigins(env: NodeJS.ProcessEnv = process.env, profile:
  * Mainnet refuses to start without its own contract address and with a mismatched ASSET_CHAIN_ID.
  */
 export function assertNetworkReady(env: NodeJS.ProcessEnv = process.env, profile: NetworkProfile = getNetworkProfile(env)): void {
+  if (profile.customChain) {
+    const manager = env.ASSET_ORACLE_MARKET_MANAGER_ADDRESS?.trim();
+    if (!manager || !/^0x[0-9a-fA-F]{40}$/.test(manager)) {
+      throw new Error(`A custom chain (${profile.chainName}) requires ASSET_ORACLE_MARKET_MANAGER_ADDRESS for that chain.`);
+    }
+  }
   if (profile.name !== "mainnet") return;
   if (env.ASSET_CHAIN_ID?.trim() && Number(env.ASSET_CHAIN_ID) !== profile.chainId) {
     throw new Error(`ASSET_CHAIN_ID=${env.ASSET_CHAIN_ID} does not match NETWORK=${profile.name} (chain ${profile.chainId}).`);
