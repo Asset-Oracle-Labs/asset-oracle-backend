@@ -681,8 +681,8 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
   } catch {
     throw new Error("MARKET_GENERATION_TEMPLATES_JSON must contain valid JSON.");
   }
-  // At most 150 templates: enough for every category, still a bounded amount of work per run.
-  const result = z.array(generationTemplateSchema).max(150).safeParse(parsed);
+  // At most 170 templates: enough for every category, still a bounded amount of work per run.
+  const result = z.array(generationTemplateSchema).max(170).safeParse(parsed);
   if (!result.success) {
     const issue = result.error.issues[0];
     throw new Error(`Invalid market generation template at ${issue.path.join(".") || "root"}: ${issue.message}`);
