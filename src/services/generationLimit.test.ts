@@ -47,10 +47,10 @@ test("each day starts a group further along its list, so every template gets a t
 test("one template may take only its share of the group's quota", () => {
   const football = groupQuotaFor("football-home-win", templates, 4)!;
   assert.equal(football.groupLimit, 4);
-  assert.equal(football.templateLimit, 2); // 4 slots over 3 football templates
-  assert.equal(football.groupTemplateIds.length, 3);
+  assert.equal(football.templateLimit, 1); // 4 slots over 7 football templates (the Milestone 3 match card)
+  assert.equal(football.groupTemplateIds.length, 7);
   assert.equal(groupQuotaFor("btc-above-spot-plus-2", templates, 4)!.templateLimit, 1);
-  assert.equal(groupQuotaFor("nba-home-win", templates, 4)!.templateLimit, 2);
+  assert.equal(groupQuotaFor("nba-home-win", templates, 4)!.templateLimit, 1);
   assert.equal(groupQuotaFor("missing", templates, 4), undefined);
 });
 

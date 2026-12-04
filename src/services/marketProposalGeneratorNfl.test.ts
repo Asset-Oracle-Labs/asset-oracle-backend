@@ -25,10 +25,10 @@ after(() => {
   else process.env.DATABASE_URL = originalDatabaseUrl;
 });
 
-test("the repository's templates parse, including the three NFL templates", () => {
+test("the repository's templates parse, including the five NFL templates", () => {
   const templates = generator.parseGenerationTemplates(readFileSync("config/market-generation-templates.json", "utf8"));
   const nfl = templates.filter((template) => template.sourceId === "api-american-football");
-  assert.deepEqual(nfl.map((template) => template.id).sort(), ["nfl-home-points", "nfl-home-win", "nfl-total-points"]);
+  assert.deepEqual(nfl.map((template) => template.id).sort(), ["nfl-away-win", "nfl-home-points", "nfl-home-win", "nfl-ht-home-lead", "nfl-total-points"]);
   for (const template of nfl) assert.equal(template.sport, "american-football");
 });
 
