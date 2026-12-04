@@ -204,6 +204,8 @@ const generationTemplateSchema = z.object({
   // Generated every day whatever MARKET_GENERATION_DAILY_PER_GROUP says, and not counted in its group's quota
   // (owner's decision for the AssetClaw partner tokens SHALOM and WNT).
   alwaysGenerate: z.boolean().optional(),
+  // Opens Monday to Friday only (Lagos time), for markets on things that trade only on weekdays (tokenized stocks).
+  weekdaysOnly: z.boolean().optional(),
   // AssetClaw pool templates only: instead of one token, the bot picks the deepest verified Asset Chain tokens that pass
   // the thin-pool guard (and have no template of their own) and makes this market for each, up to `count`. The
   // question and description may use {{symbol}}; the query has no tokenAddress.
@@ -853,6 +855,12 @@ async function nflForms(season: number, cache: Map<number, Promise<Map<number, N
   return pending;
 }
 
+/** True on Saturday and Sunday in Lagos (UTC+1), when weekdaysOnly templates do not open. */
+export function isLagosWeekend(nowMs: number): boolean {
+  const day = new Date(nowMs + 3_600_000).getUTCDay();
+  return day === 0 || day === 6;
+}
+
 export async function generateNextMarketCandidate(): Promise<{
   category: MarketProposalInput["category"];
   considered: number;
@@ -894,7 +902,8 @@ export async function generateNextMarketCandidate(): Promise<{
     const fixtureTemplates = selected.filter((template) => template.fixtures !== undefined);
     const releaseTemplates = selected.filter((template) => template.release?.calendar === "bls");
     const officialTemplates = selected.filter((template) => template.release?.calendar === "official");
-    const standardTemplates = selected.filter((template) => template.fixtures === undefined && template.release === undefined);
+    const standardTemplates = selected.filter((template) => template.fixtures === undefined && template.release === undefined
+      && !(template.weekdaysOnly && isLagosWeekend(Date.now())));
     let inserted = 0, duplicates = 0, invalid = 0, priceUnavailable = 0, tooLate = 0, fixturesUnavailable = 0, limited = 0;
     const now = Date.now();
 

@@ -13,7 +13,9 @@ export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly st
   Economics: ["world-bank", "fred", "exchangerate", "bls", "official-release"],
   // CoinMarketCap RWA: tokenized stocks, ETFs and treasuries (price, market cap, 24-hour volume).
   // RWA Pipe: tokenized treasury funds (24-hour value change and yield).
-  RWA: ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe"],
+  // CoinGecko: tokenized stocks (xStocks) priced like any coin (Milestone 3). CoinMarketCap RWA stays allowed only so
+  // markets already open on it can still settle; no template uses it any more.
+  RWA: ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe", "coingecko"],
   // Regional factual markets: GDELT for screened reporting; Open-Meteo for weather; World Bank and FX for published data.
   Regional: ["gdelt", "open-meteo", "world-bank", "exchangerate", "official-release"],
 };

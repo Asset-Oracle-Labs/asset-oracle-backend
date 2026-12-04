@@ -1,0 +1,37 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import test, { after, before } from "node:test";
+
+let generator: typeof import("./marketProposalGenerator.js");
+const originalDatabaseUrl = process.env.DATABASE_URL;
+
+before(async () => {
+  // The generator imports the database module, but these tests never connect to it.
+  process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
+  generator = await import("./marketProposalGenerator.js");
+});
+
+after(() => {
+  if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+  else process.env.DATABASE_URL = originalDatabaseUrl;
+});
+
+test("tokenized stocks are CoinGecko xStock price markets that open on weekdays only", () => {
+  const all = JSON.parse(readFileSync("config/market-generation-templates.json", "utf8")) as Array<Record<string, unknown>>;
+  const stocks = all.filter((template) => template.category === "RWA" && template.sourceId === "coingecko");
+  assert.equal(stocks.length, 10);
+  for (const template of stocks) {
+    assert.equal(template.weekdaysOnly, true, String(template.id));
+    assert.equal(template.metric, "market_data.current_price.usd");
+  }
+  const parsed = generator.parseGenerationTemplates(JSON.stringify(stocks));
+  assert.equal(parsed.length, 10);
+});
+
+test("weekend check uses Lagos time", () => {
+  // Friday 23:30 UTC is Saturday 00:30 in Lagos.
+  assert.equal(generator.isLagosWeekend(Date.parse("2026-12-04T23:30:00Z")), true);
+  assert.equal(generator.isLagosWeekend(Date.parse("2026-12-04T12:00:00Z")), false);
+  // Sunday 23:30 UTC is Monday 00:30 in Lagos.
+  assert.equal(generator.isLagosWeekend(Date.parse("2026-12-06T23:30:00Z")), false);
+});

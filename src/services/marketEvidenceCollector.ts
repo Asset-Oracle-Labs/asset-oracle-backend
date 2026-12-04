@@ -10,7 +10,7 @@ import {
   sportmonksFixturesByDate, worldBankIndicator, gdeltArticlesInWindow,
 } from "./dataProviders.js";
 import { defiLlamaCoinPriceAt, defiLlamaRwaOverview, dexscreenerBestPair } from "./rwaDataProviders.js";
-import { exchangeRateLatest } from "./exchangeRateProvider.js";
+import { exchangeRateLatest, frankfurterCovers, frankfurterRate, ratesAgree } from "./exchangeRateProvider.js";
 import { footballDataMatch } from "./footballDataProvider.js";
 import { nbaGame } from "./nbaProvider.js";
 import { nflGame } from "./nflProvider.js";
@@ -249,6 +249,18 @@ export async function fetchRuleEvidence(input: {
   }
 
   const normalizedValue = extractMetricValue(selected, result.data, rule.metric);
+  // Second source (Frankfurter, ECB rates) for the pairs it covers: a disagreement goes to validators, never settles.
+  if (selected === "exchangerate" && normalizedValue !== null) {
+    const reading = result.data as { base_code?: unknown; quote_code?: unknown; rate?: unknown; provider_last_update?: unknown };
+    const base = String(reading.base_code ?? ""), quote = String(reading.quote_code ?? "");
+    if (frankfurterCovers(base, quote)) {
+      const day = String(reading.provider_last_update ?? "").slice(0, 10);
+      const second = await frankfurterRate(base, quote, day);
+      if (second !== null && !ratesAgree(Number(reading.rate), second)) {
+        throw new Error(`ExchangeRate-API (${reading.rate}) and Frankfurter (${second}) disagree on ${base}/${quote} by more than 1%; manual review needed.`);
+      }
+    }
+  }
   // A match that is still being played, postponed, or decided only after extra time has no regular-time
   // result yet. Record nothing, so no recommendation is built; the verification worker tries again.
   if (selected === "football-data" && normalizedValue === null) {
