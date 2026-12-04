@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parseEther } from "viem";
 
 process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
-const { dailyUse, daysLeft, gasReserveAddress, lowGasWei, operatingWallets, topUpAmount } = await import("./opsMonitor.js");
+const { dailyUse, daysLeft, gasReserveAddress, lowGasWei, operatingWallets, topUpAmount, validatorDailyWei } = await import("./opsMonitor.js");
 const { overdueMarkets, lagosNow } = await import("./opsReports.js");
 const { restartAlertsOn, stalledJobs } = await import("../workers/jobHealth.js");
 
@@ -68,4 +68,12 @@ test("Lagos clock and the bot watchdogs", () => {
   assert.equal(restartAlertsOn({}, "mainnet"), true);
   assert.equal(restartAlertsOn({}, "testnet"), false);
   assert.equal(restartAlertsOn({ BOT_RESTART_ALERTS: "true" }, "testnet"), true);
+});
+
+test("validators' daily gas: 0.2 RWA on testnet, off on mainnet unless set", () => {
+  assert.equal(validatorDailyWei({}, "testnet"), parseEther("0.2"));
+  assert.equal(validatorDailyWei({}, "mainnet"), 0n);
+  assert.equal(validatorDailyWei({ GAS_VALIDATOR_DAILY_RWA: "0" }, "testnet"), 0n);
+  assert.equal(validatorDailyWei({ GAS_VALIDATOR_DAILY_RWA: "0.5" }, "mainnet"), parseEther("0.5"));
+  assert.equal(validatorDailyWei({ GAS_VALIDATOR_DAILY_RWA: "abc" }, "testnet"), 0n);
 });
