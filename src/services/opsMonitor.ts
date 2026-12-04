@@ -2,6 +2,7 @@ import { createPublicClient, createWalletClient, defineChain, formatEther, getAd
 import { privateKeyToAccount } from "viem/accounts";
 import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
+import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { notifyOnce } from "./telegramNotifier.js";
 import { adminCard, shortAddress } from "./adminMessages.js";
 
@@ -41,6 +42,53 @@ export function operatingWallets(env: NodeJS.ProcessEnv = process.env): Operatin
   (env.VERIFY_VALIDATOR_ADDRESSES ?? "").split(",").map((value) => value.trim()).filter(Boolean)
     .forEach((address, index) => add("validator", `Validator ${index + 1}`, address));
   return out;
+}
+
+const VALIDATOR_SEAT_ABI = [
+  { type: "function", name: "verify", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
+  { type: "function", name: "validators", stateMutability: "view", inputs: [{ type: "uint256" }], outputs: [{ type: "address" }] },
+] as const;
+const ZERO = "0x0000000000000000000000000000000000000000";
+
+/**
+ * Pure: the operating wallets plus validators read on-chain. Each validator is added once (an address already listed,
+ * for example from VERIFY_VALIDATOR_ADDRESSES, keeps its place) and numbered after the ones already listed.
+ */
+export function mergeValidators(wallets: OperatingWallet[], onchain: readonly string[]): OperatingWallet[] {
+  const out = [...wallets];
+  const seen = new Set(out.map((wallet) => wallet.address.toLowerCase()));
+  let number = out.filter((wallet) => wallet.role === "validator").length;
+  for (const raw of onchain) {
+    if (!isAddress(raw) || raw.toLowerCase() === ZERO || seen.has(raw.toLowerCase())) continue;
+    seen.add(raw.toLowerCase());
+    number += 1;
+    out.push({ role: "validator", label: `Validator ${number}`, address: getAddress(raw) });
+  }
+  return out;
+}
+
+/**
+ * The five validators seated on Asset Oracle Verify (Version 5), read from the chain, so the gas check covers them even
+ * when VERIFY_VALIDATOR_ADDRESSES is not set. Empty on older contracts or when the read fails.
+ */
+export async function onchainValidators(): Promise<string[]> {
+  const manager = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS?.trim();
+  if (!manager || !isAddress(manager)) return [];
+  try {
+    const client = publicClient();
+    const verify = await client.readContract({ address: manager, abi: VALIDATOR_SEAT_ABI, functionName: "verify" });
+    if (!verify || verify.toLowerCase() === ZERO) return [];
+    const seats = await Promise.all([0n, 1n, 2n, 3n, 4n].map((seat) =>
+      client.readContract({ address: verify, abi: VALIDATOR_SEAT_ABI, functionName: "validators", args: [seat] }).catch(() => ZERO)));
+    return seats.filter((address) => address.toLowerCase() !== ZERO);
+  } catch {
+    return [];
+  }
+}
+
+/** Every wallet the gas check covers: the configured ones plus the validators seated on-chain. */
+export async function walletsToWatch(): Promise<OperatingWallet[]> {
+  return mergeValidators(operatingWallets(), await onchainValidators());
 }
 
 function rwaWei(value: string | undefined, fallback: string): bigint {
@@ -155,7 +203,7 @@ async function snapshotsFor(addresses: readonly string[]): Promise<Map<string, S
 
 /** Every operating wallet's balance and how long it lasts. For the owner's gas dashboard. */
 export async function readWalletGas(): Promise<WalletGas[]> {
-  const wallets = operatingWallets();
+  const wallets = await walletsToWatch();
   if (wallets.length === 0) return [];
   await ensureTables().catch(() => undefined);
   const client = publicClient();
@@ -194,7 +242,7 @@ export function gasReserveAddress(env: NodeJS.ProcessEnv = process.env): Address
  */
 export async function runGasCheck(now = Date.now()): Promise<{ recorded: number; alerted: number; toppedUp: number }> {
   const summary = { recorded: 0, alerted: 0, toppedUp: 0 };
-  const wallets = operatingWallets();
+  const wallets = await walletsToWatch();
   if (wallets.length === 0) return summary;
   try {
     await ensureTables();
@@ -233,6 +281,15 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
     // Daily share: every validator gets a fixed amount once per Lagos day from the gas reserve.
     const share = validatorDailyWei();
     const validators = wallets.filter((wallet) => wallet.role === "validator");
+    console.log(`Gas check: ${validators.length} validator(s) found, gas reserve ${reserve ? reserve.address : "not set (GAS_TOPUP_PRIVATE_KEY)"}.`);
+    if (!reserve && share > 0n && validators.length > 0) {
+      await notifyOnce(`validator-gas-no-reserve:${new Date(now + 3_600_000).toISOString().slice(0, 10)}`, adminCard({
+        icon: "⛽", title: "Validators' daily gas is not being sent",
+        lines: ["The gas reserve key is missing on this service, so no top-ups or daily gas can be sent."],
+        facts: [["Validators found", String(validators.length)], ["Missing setting", "GAS_TOPUP_PRIVATE_KEY"]],
+        action: "Add GAS_TOPUP_PRIVATE_KEY in this backend's Environment on Render (Admin → Guide has the steps).",
+      }), "admin");
+    }
     if (reserve && share > 0n && validators.length > 0) {
       const paidToday = await database.query<{ address: string }>(
         `SELECT DISTINCT address FROM gas_topups WHERE network = $1 AND kind = 'validator-daily'

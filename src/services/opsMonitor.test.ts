@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parseEther } from "viem";
 
 process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
-const { dailyUse, daysLeft, gasReserveAddress, lowGasWei, operatingWallets, topUpAmount, validatorDailyWei } = await import("./opsMonitor.js");
+const { dailyUse, daysLeft, gasReserveAddress, lowGasWei, operatingWallets, topUpAmount, validatorDailyWei, mergeValidators } = await import("./opsMonitor.js");
 const { overdueMarkets, lagosNow } = await import("./opsReports.js");
 const { restartAlertsOn, stalledJobs } = await import("../workers/jobHealth.js");
 
@@ -77,4 +77,20 @@ test("validators' daily gas: 0.2 RWA on testnet, 0.02 RWA on mainnet", () => {
   assert.equal(validatorDailyWei({ GAS_VALIDATOR_DAILY_RWA: "0" }, "testnet"), 0n);
   assert.equal(validatorDailyWei({ GAS_VALIDATOR_DAILY_RWA: "0.5" }, "mainnet"), parseEther("0.5"));
   assert.equal(validatorDailyWei({ GAS_VALIDATOR_DAILY_RWA: "abc" }, "testnet"), 0n);
+});
+
+test("validators read on-chain are added once and numbered after the configured ones", () => {
+  const configured = [
+    { role: "bot" as const, label: "Bot", address: "0xc476bcbbF4ebF0D11AfA513B19b70e1f1A1Af39E" as const },
+    { role: "validator" as const, label: "Validator 1", address: "0xE2D80c543b5f83A1eD75c0E334ae56007cFFCF9c" as const },
+  ];
+  const merged = mergeValidators(configured, [
+    "0xe2d80c543b5f83a1ed75c0e334ae56007cffcf9c", // already listed
+    "0x9B829CEdfaded274dbe89e2495f4816E1195A49D",
+    "0x0000000000000000000000000000000000000000", // empty seat
+    "not an address",
+  ]);
+  assert.equal(merged.length, 3);
+  assert.deepEqual(merged[2], { role: "validator", label: "Validator 2", address: "0x9B829CEdfaded274dbe89e2495f4816E1195A49D" });
+  assert.equal(mergeValidators([], []).length, 0);
 });
