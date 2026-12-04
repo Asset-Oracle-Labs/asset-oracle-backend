@@ -22,7 +22,7 @@ test("templates fall into the ten groups the site shows", () => {
     "Digital Assets:major", "Digital Assets:regional", "Digital Assets:stablecoin", "Economics", "RWA", "Regional", "Regional:weather",
     "Sports:american-football", "Sports:basketball", "Sports:football", "Sports:tennis",
   ]);
-  assert.equal(groups.get("Digital Assets:major"), 10);
+  assert.equal(groups.get("Digital Assets:major"), 12); // 10 daily + Bitcoin and Ethereum year-end
   assert.equal(groups.get("Digital Assets:stablecoin"), 10);
   // 16 + SHALOM and WNT median (always generated) + SHALOM and WNT volume and trades (4) + Genesis 625 sales (2)
   // + discovered-token templates (2, each expanded to up to 3 tokens at generation time).
