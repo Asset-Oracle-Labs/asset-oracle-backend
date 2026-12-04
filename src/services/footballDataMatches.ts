@@ -15,18 +15,27 @@ const COMPETITION_PRIORITY: Record<string, number> = {
 };
 
 /** Competitions whose matches always get the basic market, even without a big club. */
-const ALWAYS_FEATURED_COMPETITIONS = ["CL", "WC", "EC"];
+// Milestone 3: every Premier League, Champions League, World Cup and Euros match; other leagues only with a big club.
+const ALWAYS_FEATURED_COMPETITIONS = ["PL", "CL", "WC", "EC"];
 
 /** Clubs whose matches people most want to predict. Matched against the team's name. */
 const BIG_CLUBS = [
-  "arsenal", "chelsea", "liverpool", "manchester city", "manchester united", "tottenham", "newcastle", "aston villa",
-  "real madrid", "barcelona", "atlético", "atletico", "athletic club", "villarreal", "valencia", "sevilla", "real betis",
+  // England (every Premier League match is featured anyway; these also mark FA Cup-style meetings in other lists).
+  "arsenal", "chelsea", "liverpool", "manchester city", "manchester united", "tottenham", "newcastle",
+  // Spain, Italy, Germany, France: the clubs people outside those countries follow (owner's decision: no Sevilla v Alavés).
+  "real madrid", "barcelona", "atlético", "atletico",
+  "juventus", "internazionale", "inter milan", "milan", "napoli", "roma",
   "bayern", "dortmund", "leverkusen",
-  "juventus", "internazionale", "inter milan", "milan", "napoli", "roma", "lazio", "atalanta",
   "paris saint-germain", "psg", "marseille",
+  // Portugal, the Netherlands and Brazil.
+  "benfica", "porto", "sporting", "ajax", "psv", "feyenoord", "flamengo", "palmeiras",
 ];
 
-export const FOOTBALL_MATCH_METRICS = ["home_win", "away_win", "draw", "total_goals", "both_teams_score"] as const;
+export const FOOTBALL_MATCH_METRICS = [
+  "home_win", "away_win", "draw", "total_goals", "both_teams_score",
+  // Milestone 3 match card: who leads at half-time (level = NO for both), and "will there be a clean sheet?"
+  "home_lead_ht", "away_lead_ht", "clean_sheet",
+] as const;
 
 export type FootballTeam = { name: string; fullName: string; crest: string | null };
 export type FootballMatch = {
@@ -35,6 +44,8 @@ export type FootballMatch = {
   status: string;
   competitionCode: string;
   competitionName: string;
+  /** football-data.org stage, such as LEAGUE_STAGE, LAST_16 or FINAL (empty when not given). */
+  stage?: string;
   home: FootballTeam;
   away: FootballTeam;
 };
@@ -82,6 +93,7 @@ export function parseFootballDataMatch(raw: unknown): FootballMatch | null {
     status: typeof match.status === "string" ? match.status : "UNKNOWN",
     competitionCode: typeof competition?.code === "string" ? competition.code : "",
     competitionName: typeof competition?.name === "string" ? competition.name : "",
+    stage: typeof match.stage === "string" ? match.stage : "",
     home,
     away,
   };
@@ -122,8 +134,54 @@ export function footballDataMetricValue(raw: unknown, metric: string): number | 
     case "draw": return score.home === score.away ? 1 : 0;
     case "total_goals": return score.home + score.away;
     case "both_teams_score": return score.home > 0 && score.away > 0 ? 1 : 0;
+    case "clean_sheet": return score.home === 0 || score.away === 0 ? 1 : 0;
+    case "home_lead_ht":
+    case "away_lead_ht": {
+      const half = goals(asRecord(asRecord(matchObject(raw)?.score)?.halfTime));
+      if (!half) return null;
+      return metric === "home_lead_ht" ? (half.home > half.away ? 1 : 0) : (half.away > half.home ? 1 : 0);
+    }
     default: return null;
   }
+}
+
+/** Pure: the "over X.5 goals" line from both teams' recent matches (average total goals), or null. */
+export function goalsLine(homeRecent: number[], awayRecent: number[], leagueAverage: number | null): number | null {
+  const mean = (list: number[]) => list.length >= 3 ? list.reduce((a, b) => a + b, 0) / list.length : null;
+  const home = mean(homeRecent.slice(-10)), away = mean(awayRecent.slice(-10));
+  const expected = home !== null && away !== null ? (home + away) / 2 : leagueAverage;
+  if (expected === null || !Number.isFinite(expected) || expected < 0.5 || expected > 6) return null;
+  return Math.max(0.5, Math.round(expected - 0.5) + 0.5);
+}
+
+/** Pure: each team's recent total goals (match totals, oldest first) and the average over all finished matches. */
+export function recentGoalsByTeam(rawMatches: unknown[]): { byTeam: Map<string, number[]>; average: number | null } {
+  const finished = rawMatches.flatMap((raw) => {
+    const match = matchObject(raw);
+    const score = regularTimeScore(raw);
+    const home = asRecord(match?.homeTeam)?.name, away = asRecord(match?.awayTeam)?.name;
+    return match?.status === "FINISHED" && score && typeof home === "string" && typeof away === "string"
+      ? [{ at: String(match.utcDate ?? ""), home: home.trim().toLowerCase(), away: away.trim().toLowerCase(), total: score.home + score.away }]
+      : [];
+  }).sort((a, b) => a.at.localeCompare(b.at));
+  const byTeam = new Map<string, number[]>();
+  for (const item of finished) {
+    for (const team of [item.home, item.away]) {
+      if (!byTeam.has(team)) byTeam.set(team, []);
+      byTeam.get(team)!.push(item.total);
+    }
+  }
+  const average = finished.length >= 10 ? finished.reduce((sum, item) => sum + item.total, 0) / finished.length : null;
+  return { byTeam, average };
+}
+
+const LEAGUE_STAGES = new Set(["", "REGULAR_SEASON", "LEAGUE_STAGE", "GROUP_STAGE"]);
+
+/** Finals, the World Cup, the Euros and Champions League knockouts open early (Milestone 3: 7 days ahead). */
+export function isBigEvent(match: Pick<FootballMatch, "competitionCode" | "stage">): boolean {
+  const stage = match.stage ?? "";
+  return match.competitionCode === "WC" || match.competitionCode === "EC" || stage === "FINAL"
+    || (match.competitionCode === "CL" && !LEAGUE_STAGES.has(stage));
 }
 
 /** How many of the two teams are big clubs (0, 1 or 2). */
@@ -148,6 +206,8 @@ export type MatchSelection = {
   /** Matches starting sooner than this are skipped: reviewers need time to approve and publish. */
   minLeadMinutes: number;
   lookaheadHours: number;
+  /** Big events (finals, World Cup, Euros, Champions League knockouts) open this far ahead. Defaults to lookaheadHours. */
+  bigEventLookaheadHours?: number;
   /** The most matches any one UTC kickoff day may have. */
   perDay: number;
   /** Matches already counted for each kickoff day ("YYYY-MM-DD"), so a later run only fills what is left. */
@@ -160,9 +220,9 @@ export type MatchSelection = {
 
 export function selectFeaturedMatches(matches: readonly FootballMatch[], options: MatchSelection): FootballMatch[] {
   const earliest = options.now + options.minLeadMinutes * 60_000;
-  const latest = options.now + options.lookaheadHours * 3_600_000;
   const eligible = matches.filter((match) => {
     const start = Date.parse(match.kickoff);
+    const latest = options.now + (isBigEvent(match) ? options.bigEventLookaheadHours ?? options.lookaheadHours : options.lookaheadHours) * 3_600_000;
     if (!((match.status === "SCHEDULED" || match.status === "TIMED") &&
       start >= earliest && start <= latest && !options.excludeIds.has(match.id))) return false;
     return bigClubCount(match) >= options.minBigClubs ||

@@ -28,7 +28,11 @@ export function safeNbaLogoUrl(value: unknown): string | null {
   return /^\/[\p{L}\p{N}_.\/%()+,~@:!&=-]*$/u.test(url.pathname) ? value : null;
 }
 
-export const NBA_GAME_METRICS = ["home_win", "away_win", "total_points"] as const;
+export const NBA_GAME_METRICS = [
+  "home_win", "away_win", "total_points",
+  // Milestone 3 match card: a team's points, first-half points (both teams), and overtime (1 or 0).
+  "home_points", "away_points", "first_half_points", "overtime",
+] as const;
 
 export type NbaGame = {
   id: number;
@@ -160,8 +164,36 @@ export function nbaMetricValue(raw: unknown, metric: string): number | null {
     case "home_win": return home > away ? 1 : 0;
     case "away_win": return away > home ? 1 : 0;
     case "total_points": return home + away;
+    case "home_points": return home;
+    case "away_points": return away;
+    case "first_half_points": {
+      const h = quarters(scores?.home), a = quarters(scores?.visitors);
+      return h && a && h.length >= 2 && a.length >= 2 ? h[0] + h[1] + a[0] + a[1] : null;
+    }
+    case "overtime": {
+      const h = quarters(scores?.home);
+      return h ? (h.length > 4 ? 1 : 0) : null;
+    }
     default: return null;
   }
+}
+
+/** The quarter scores (and overtime periods) of one side, from API-Sports' linescore. */
+function quarters(value: unknown): number[] | null {
+  const lines = asRecord(value)?.linescore;
+  if (!Array.isArray(lines) || lines.length < 4) return null;
+  const out = lines.map((item) => Number(item));
+  return out.every((item) => Number.isInteger(item) && item >= 0) ? out : null;
+}
+
+/** Pure: lines for a team's points (its average) and the first half (half of both averages), nearest half point. */
+export function nbaTeamLine(metric: string, homePpg: number, awayPpg: number): number | null {
+  const half = (value: number) => Math.round(value - 0.5) + 0.5;
+  if (!Number.isFinite(homePpg) || !Number.isFinite(awayPpg) || homePpg < 70 || awayPpg < 70 || homePpg > 150 || awayPpg > 150) return null;
+  if (metric === "home_points") return half(homePpg);
+  if (metric === "away_points") return half(awayPpg);
+  if (metric === "first_half_points") return half((homePpg + awayPpg) / 2);
+  return metric === "total_points" ? totalPointsLine(homePpg, awayPpg) : null;
 }
 
 /** How many of the two teams are big NBA teams (0, 1 or 2). */

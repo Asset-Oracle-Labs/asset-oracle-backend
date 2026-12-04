@@ -26,7 +26,7 @@ import { BLS_MEASURES, BLS_RELEASES, fetchBlsLatest, fetchBlsSchedule, monthName
 import { viemChainReader } from "./assetChainTokens.js";
 import { footballDataMatchesBetween } from "./footballDataProvider.js";
 import { nbaGamesOnDate, nbaTeamSeasonStats } from "./nbaProvider.js";
-import { nbaSeasonFor, parseNbaGame, parseTeamPointsPerGame, selectFeaturedGames, totalPointsLine, type NbaGame } from "./nbaGames.js";
+import { nbaSeasonFor, nbaTeamLine, parseNbaGame, parseTeamPointsPerGame, selectFeaturedGames, totalPointsLine, type NbaGame } from "./nbaGames.js";
 import { nflSeasonGames, nflStandings } from "./nflProvider.js";
 import { nflPointsLine, nflSeasonFor, parseNflGame, parseNflStandings, selectFeaturedNflGames, type NflGame, type NflTeamForm } from "./nflGames.js";
 import { TENNIS_PAGE_LIMIT, tennisUpcomingMatches } from "./tennisProvider.js";
@@ -38,6 +38,8 @@ import { parseTennisMatch, selectFeaturedTennisMatches, tennisGamesLine, type Te
 import { findActiveMatches } from "./footballCandidateStore.js";
 import {
   FOOTBALL_DATA_COMPETITION_CODES,
+  goalsLine,
+  recentGoalsByTeam,
   fillMatchText,
   parseFootballDataMatch,
   selectFeaturedMatches,
@@ -90,6 +92,8 @@ export const MIN_OPEN_MINUTES = 180;
 const fixtureSettingsSchema = z.object({
   competitions: z.array(z.enum(FOOTBALL_DATA_COMPETITION_CODES)).min(1).max(12).optional(),
   lookaheadHours: z.number().int().min(6).max(168).optional(),
+  // Football: finals, World Cup, Euros and Champions League knockout matches open this far ahead (Milestone 3: 7 days).
+  bigEventLookaheadHours: z.number().int().min(6).max(168).optional(),
   minLeadHours: z.number().min(1).max(48).optional(),
   // The most matches one UTC kickoff day may have for this template.
   maxPerDay: z.number().int().min(1).max(30).optional(),
@@ -138,6 +142,7 @@ export function normalizeFixtureSettings(
     return {
       competitions: [],
       lookaheadHours: input.lookaheadHours ?? 48,
+      bigEventLookaheadHours: input.bigEventLookaheadHours ?? input.lookaheadHours ?? 48,
       minLeadHours: input.minLeadHours ?? 6,
       maxPerDay: input.maxPerDay ?? (winner ? 8 : 4),
       minBigClubs: input.minBigClubs ?? 0,
@@ -151,6 +156,7 @@ export function normalizeFixtureSettings(
     return {
       competitions: [],
       lookaheadHours: input.lookaheadHours ?? 96,
+      bigEventLookaheadHours: input.bigEventLookaheadHours ?? input.lookaheadHours ?? 96,
       minLeadHours: input.minLeadHours ?? 6,
       maxPerDay: input.maxPerDay ?? (winner ? 16 : 6),
       minBigClubs: input.minBigClubs ?? 0,
@@ -164,6 +170,7 @@ export function normalizeFixtureSettings(
     return {
       competitions: [],
       lookaheadHours: input.lookaheadHours ?? 48,
+      bigEventLookaheadHours: input.bigEventLookaheadHours ?? input.lookaheadHours ?? 48,
       minLeadHours: input.minLeadHours ?? 6,
       maxPerDay: input.maxPerDay ?? (extra ? 4 : 8),
       minBigClubs: input.minBigClubs ?? (extra ? 1 : 0),
@@ -176,6 +183,7 @@ export function normalizeFixtureSettings(
   return {
     competitions: input.competitions ?? [],
     lookaheadHours: input.lookaheadHours ?? 96,
+    bigEventLookaheadHours: input.bigEventLookaheadHours ?? input.lookaheadHours ?? 96,
     minLeadHours: input.minLeadHours ?? 6,
     maxPerDay: input.maxPerDay ?? (extra ? 6 : 20),
     minBigClubs: input.minBigClubs ?? (extra ? 2 : 1),
@@ -418,10 +426,11 @@ const generationTemplateSchema = z.object({
       context.addIssue({ code: "custom", path: ["question"], message: `The question must include ${TARGET_PLACEHOLDER} so it states each match's line.` });
     }
   } else if (template.targetMode === "team_average") {
-    const nbaPoints = templateSource === "api-nba" && template.metric.trim() === "total_points";
+    const nbaPoints = templateSource === "api-nba" && ["total_points", "home_points", "away_points", "first_half_points"].includes(template.metric.trim());
+    const footballGoals = templateSource === "football-data" && template.metric.trim() === "total_goals";
     const nflPoints = templateSource === NFL_SOURCE && ["total_points", "home_points", "away_points"].includes(template.metric.trim());
-    if (!isFixture || !(nbaPoints || nflPoints)) {
-      context.addIssue({ code: "custom", path: ["targetMode"], message: "team_average is only for NBA total_points and NFL total_points, home_points or away_points match templates." });
+    if (!isFixture || !(nbaPoints || nflPoints || footballGoals)) {
+      context.addIssue({ code: "custom", path: ["targetMode"], message: "team_average is only for NBA points, NFL points and football total_goals match templates." });
     }
     if (template.targetValue !== undefined || template.targetOffsetPercent !== undefined || template.targetRounding !== undefined) {
       context.addIssue({ code: "custom", path: ["targetValue"], message: "Omit targetValue, targetOffsetPercent and targetRounding with team_average; each game's line comes from the API." });
@@ -710,6 +719,9 @@ const SAMPLE_MATCH: Pick<FootballMatch, "home" | "away" | "competitionName" | "k
  */
 const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 60, RWA: 40, Economics: 60, Regional: 120 };
 
+/** Sources switched off until the owner pays for them (tennis: Live Tennis API Basic, after mainnet). */
+export const PAID_LATER_SOURCES = ["livetennisapi"] as const;
+
 /** Sources listed in MARKET_GENERATION_SKIP_SOURCES ("api-nba, rwapipe"), lower-case. */
 export function skippedSources(value: string | undefined): Set<string> {
   return new Set((value ?? "").split(",").map((item) => item.trim().toLowerCase()).filter((item) => /^[a-z0-9-]{2,40}$/.test(item)));
@@ -927,6 +939,23 @@ export function regionBbox(query: Record<string, unknown>): { minLatitude: numbe
   return undefined;
 }
 
+/** The last 30 days of football results (three 10-day requests), for each team's recent goals. Null when unreadable. */
+async function loadRecentFootball(competitions: readonly string[], now: number): Promise<{ byTeam: Map<string, number[]>; average: number | null } | null> {
+  try {
+    const raw: unknown[] = [];
+    for (let chunk = 3; chunk >= 1; chunk--) {
+      const dateTo = new Date(now - (chunk - 1) * 10 * 86_400_000 - 86_400_000).toISOString().slice(0, 10);
+      const dateFrom = new Date(now - chunk * 10 * 86_400_000).toISOString().slice(0, 10);
+      const response = await footballDataMatchesBetween(competitions, dateFrom, dateTo);
+      raw.push(...((response.data as { matches?: unknown[] }).matches ?? []));
+    }
+    return recentGoalsByTeam(raw);
+  } catch (error) {
+    console.error("Could not read recent football results; goals markets are skipped this run:", error instanceof Error ? error.message : "Unknown error");
+    return null;
+  }
+}
+
 /** True on Saturday and Sunday in Lagos (UTC+1), when weekdaysOnly templates do not open. */
 export function isLagosWeekend(nowMs: number): boolean {
   const day = new Date(nowMs + 3_600_000).getUTCDay();
@@ -948,6 +977,10 @@ export async function generateNextMarketCandidate(): Promise<{
   // MARKET_GENERATION_SKIP_SOURCES (e.g. "api-nba") stops new markets from those sources on this network only, so a
   // free provider plan can serve the other network. Markets already open still collect evidence and settle normally.
   const skipped = skippedSources(process.env.MARKET_GENERATION_SKIP_SOURCES);
+  // Paid-later sources (Milestone 3): built but switched off until the owner pays and lists them in
+  // MARKET_GENERATION_ENABLE_SOURCES (for example "livetennisapi"). The site shows "Not available yet" meanwhile.
+  const enabled = skippedSources(process.env.MARKET_GENERATION_ENABLE_SOURCES);
+  for (const source of PAID_LATER_SOURCES) if (!enabled.has(source)) skipped.add(source);
   // Discover templates become one template per discovered Asset Chain token (AssetClaw's list, thin pools left out).
   const templates = await withDiscoveredTokens(readTemplates().filter((template) => !skipped.has(template.sourceId.trim().toLowerCase())));
   if (skipped.size > 0) console.log(`Not generating markets from: ${[...skipped].join(", ")} (MARKET_GENERATION_SKIP_SOURCES).`);
@@ -1330,6 +1363,8 @@ export async function generateNextMarketCandidate(): Promise<{
     const tennisCache = new Map<string, TennisMatch[] | null>();
     const nflFormCache = new Map<number, Promise<Map<number, NflTeamForm>>>();
     const teamPointsCache = new Map<string, Promise<number | null>>();
+    // Football: the last 30 days of results in the template's competitions, read once per run for the goals lines.
+    let recentFootball: { byTeam: Map<string, number[]>; average: number | null } | null | undefined;
     for (const template of fixtureTemplates) {
       const isNba = template.sourceId.trim().toLowerCase() === "api-nba";
       const isNfl = template.sourceId.trim().toLowerCase() === NFL_SOURCE;
@@ -1401,12 +1436,12 @@ export async function generateNextMarketCandidate(): Promise<{
           excludeIds: new Set(active.keys()),
         });
       } else {
-        const cacheKey = `${[...settings.competitions].sort().join(",")}|${settings.lookaheadHours}`;
+        const cacheKey = `${[...settings.competitions].sort().join(",")}|${settings.lookaheadHours}|${settings.bigEventLookaheadHours}`;
         let matches = matchCache.get(cacheKey);
         if (matches === undefined) {
           try {
             const dateFrom = new Date(now).toISOString().slice(0, 10);
-            const dateTo = new Date(now + settings.lookaheadHours * 3_600_000).toISOString().slice(0, 10);
+            const dateTo = new Date(now + Math.max(settings.lookaheadHours, settings.bigEventLookaheadHours) * 3_600_000).toISOString().slice(0, 10);
             const response = await footballDataMatchesBetween(settings.competitions, dateFrom, dateTo);
             matches = (response.data.matches ?? [])
               .map((item) => parseFootballDataMatch(item))
@@ -1428,6 +1463,7 @@ export async function generateNextMarketCandidate(): Promise<{
           now,
           minLeadMinutes: settings.minLeadHours * 60,
           lookaheadHours: settings.lookaheadHours,
+          bigEventLookaheadHours: settings.bigEventLookaheadHours,
           perDay: settings.maxPerDay,
           existingPerDay,
           minBigClubs: settings.minBigClubs,
@@ -1458,6 +1494,19 @@ export async function generateNextMarketCandidate(): Promise<{
             continue;
           }
           target = { value: line, question: applyTargetToText(target.question, line), description: applyTargetToText(target.description, line) };
+        } else if (template.targetMode === "team_average" && !isNba && !isNfl && !isTennis) {
+          // Football goals line from both teams' recent matches (Milestone 3: never a fixed 2.5). No line, no market.
+          if (recentFootball === undefined) recentFootball = await loadRecentFootball(settings.competitions, now);
+          const game = match as FootballMatch;
+          const line = recentFootball
+            ? goalsLine(recentFootball.byTeam.get(game.home.fullName.trim().toLowerCase()) ?? [],
+                recentFootball.byTeam.get(game.away.fullName.trim().toLowerCase()) ?? [], recentFootball.average)
+            : null;
+          if (line === null) {
+            priceUnavailable++;
+            continue;
+          }
+          target = { value: line, question: applyTargetToText(target.question, line), description: applyTargetToText(target.description, line) };
         } else if (template.targetMode === "team_average" && isNfl) {
           // NFL points line from both teams' season scoring (one standings request per run). No line, no market.
           const game = match as NflGame;
@@ -1481,7 +1530,7 @@ export async function generateNextMarketCandidate(): Promise<{
                 nbaPointsPerGame(game.awayId, season, teamPointsCache),
               ])
             : [null, null];
-          const line = homePpg !== null && awayPpg !== null ? totalPointsLine(homePpg, awayPpg) : null;
+          const line = homePpg !== null && awayPpg !== null ? nbaTeamLine(template.metric.trim(), homePpg, awayPpg) : null;
           if (line === null) {
             priceUnavailable++;
             continue;
