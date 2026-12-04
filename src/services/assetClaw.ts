@@ -181,6 +181,26 @@ export async function fetchAssetClawTokenInfo(tokenAddresses: readonly string[])
   return tokens;
 }
 
+export type GenesisHolderAnswer = {
+  holder: boolean; claws: number; block: number | null; checkedAt: string | null;
+  signature: AssetClawSignature | null; body: string;
+};
+
+/**
+ * AssetClaw's signed answer to "does this wallet hold an AssetClaw Genesis 625 NFT?" (balance read on Asset Chain at a
+ * stated block). The raw body and signature are kept as proof when the holder booster is applied.
+ */
+export async function fetchGenesisHolder(wallet: string): Promise<GenesisHolderAnswer> {
+  const address = checkAddress(wallet, "wallet");
+  const { body, text, signature } = await getJson(`/genesis/holders/${address}`);
+  const row = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  const claws = num(row.claws) ?? 0;
+  return {
+    holder: row.holder === true || claws > 0, claws, block: num(row.block),
+    checkedAt: typeof row.checkedAt === "string" ? row.checkedAt : null, signature, body: text,
+  };
+}
+
 /** Every token listed on AssetClaw Markets, deepest pools first (for automatic token discovery). */
 export async function fetchAssetClawTokenList(limit = 200): Promise<AssetClawToken[]> {
   const { body } = await getJson(`/tokens?sort=liquidity&limit=${Math.max(1, Math.min(200, Math.trunc(limit)))}`);
@@ -355,15 +375,25 @@ export async function assetClawEvidence(input: {
     const result = metric === "median_price_change_24h_pct"
       ? medianChangePercent(parsed, input.observationMs, token0 === token)
       : activityChangePercent(parsed, input.observationMs);
+    // A thin pool can be pushed: check the pool depth AssetClaw recorded at the observation time (hourly history, from
+    // 4 December 2026). Below the minimum, no automatic result; validators decide by hand.
+    const depth = await getJson(`/tokens/${token}?at=${Math.floor(input.observationMs / 1000)}`).catch(() => null);
+    const depthSnapshot = depth ? parseSnapshotAt(depth.body) : null;
+    const liquidityAtObservation = depthSnapshot && depthSnapshot.ageSeconds !== null && depthSnapshot.ageSeconds <= 2 * 3_600
+      ? depthSnapshot.values.liquidity_usd : null;
+    const minimum = minLiquidityUsd();
+    if (liquidityAtObservation !== null && minimum > 0 && liquidityAtObservation < minimum) {
+      throw new Error(`The pool held only $${Math.round(liquidityAtObservation)} at the observation time (minimum $${minimum}); too thin to settle automatically.`);
+    }
     return {
       provider: "assetclaw",
       sourceUrl: candles.sourceUrl,
       retrievedAt: candles.retrievedAt,
       contentHash: createHash("sha256").update(pair.text).update(candles.text).digest("hex"),
       data: {
-        ...result, token, pool, token0, token1, candles_used: parsed.length,
+        ...result, token, pool, token0, token1, candles_used: parsed.length, liquidity_at_observation_usd: liquidityAtObservation,
         observation_time: new Date(input.observationMs).toISOString(), credit,
-        assetclaw_signatures: [pair.signature, candles.signature].filter(Boolean),
+        assetclaw_signatures: [pair.signature, candles.signature, depth?.signature ?? null].filter(Boolean),
       },
     };
   }

@@ -3,6 +3,7 @@ import { createPublicClient, http, parseAbiItem, type Log } from "viem";
 import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { getFeeTokenDecimals } from "./feeToken.js";
+import { runPointsEngine } from "./pointsEngine.js";
 
 const EXPECTED_CHAIN_ID = NETWORK.chainId;
 const DEFAULT_BATCH_SIZE = 1_000n;
@@ -21,18 +22,31 @@ const claimedEvent = parseAbiItem(
 const refundedEvent = parseAbiItem(
   "event Refunded(uint256 indexed marketId, address indexed user, uint256 amount)",
 );
+// Asset Oracle Verify (Version 5): validators' votes and final results, for validator points. Stored with the manager
+// they belong to; market_id holds the Verify question id and wallet_address the validator.
+const voteSubmittedEvent = parseAbiItem(
+  "event VoteSubmitted(uint256 indexed questionId, uint8 round, address indexed validator, uint8 outcome, bytes32 evidenceHash, uint8 matchingVotes)",
+);
+const resultFinalizedEvent = parseAbiItem(
+  "event ResultFinalized(uint256 indexed questionId, uint8 outcome, bytes32 evidenceHash, uint8 decidedBy)",
+);
+const verifyGetter = parseAbiItem("function verify() view returns (address)");
+const verifyByManager = new Map<string, `0x${string}` | null>();
+
+const ALL_EVENT_NAMES = "'Staked', 'MarketFinalized', 'Claimed', 'Refunded', 'VoteSubmitted', 'ResultFinalized'";
 
 type IndexedEvent = {
   chainId: number;
   txHash: string;
   logIndex: number;
-  eventName: "Staked" | "MarketFinalized" | "Claimed" | "Refunded";
+  eventName: "Staked" | "MarketFinalized" | "Claimed" | "Refunded" | "VoteSubmitted" | "ResultFinalized";
   blockNumber: bigint;
   blockTimestamp: Date;
   marketId: string;
   walletAddress: string | null;
   grossAmount: string | null;
   outcome: number | null;
+  yesSide?: boolean | null;
 };
 
 function safeIntegerEnv(name: string, fallback: number, min: number, max: number): number {
@@ -99,7 +113,7 @@ async function initializeManagerIndexer(managerAddress: string): Promise<void> {
       manager_address TEXT NOT NULL,
       tx_hash TEXT NOT NULL,
       log_index INTEGER NOT NULL,
-      event_name TEXT NOT NULL CHECK (event_name IN ('Staked', 'MarketFinalized', 'Claimed', 'Refunded')),
+      event_name TEXT NOT NULL,
       block_number BIGINT NOT NULL,
       block_timestamp TIMESTAMPTZ NOT NULL,
       market_id NUMERIC(78, 0) NOT NULL,
@@ -110,7 +124,9 @@ async function initializeManagerIndexer(managerAddress: string): Promise<void> {
     )
   `);
   await database.query(`ALTER TABLE onchain_stats_events DROP CONSTRAINT IF EXISTS onchain_stats_events_event_name_check`);
-  await database.query(`ALTER TABLE onchain_stats_events ADD CONSTRAINT onchain_stats_events_event_name_check CHECK (event_name IN ('Staked', 'MarketFinalized', 'Claimed', 'Refunded'))`);
+  await database.query(`ALTER TABLE onchain_stats_events ADD CONSTRAINT onchain_stats_events_event_name_check CHECK (event_name IN (${ALL_EVENT_NAMES}))`);
+  // Which side each stake took (for "being right" points); null for stakes indexed before this column existed.
+  await database.query("ALTER TABLE onchain_stats_events ADD COLUMN IF NOT EXISTS yes_side BOOLEAN");
   await database.query(`
     CREATE INDEX IF NOT EXISTS onchain_stats_events_timestamp_idx
     ON onchain_stats_events (chain_id, manager_address, block_timestamp)
@@ -202,13 +218,23 @@ async function initializeManagerIndexer(managerAddress: string): Promise<void> {
         ? fromBlock + batchSize - 1n
         : head - CONFIRMATION_DEPTH;
 
-      const [stakeLogs, finalizedLogs, claimedLogs, refundedLogs] = await Promise.all([
+      if (!verifyByManager.has(managerAddress.toLowerCase())) {
+        const verify = await client.readContract({ address: managerAddress as `0x${string}`, abi: [verifyGetter], functionName: "verify" })
+          .catch(() => null);
+        verifyByManager.set(managerAddress.toLowerCase(), verify && !/^0x0{40}$/i.test(verify) ? verify : null);
+      }
+      const verifyAddress = verifyByManager.get(managerAddress.toLowerCase()) ?? null;
+      const [stakeLogs, finalizedLogs, claimedLogs, refundedLogs, voteLogs, resultLogs] = await Promise.all([
         client.getLogs({ address: managerAddress as `0x${string}`, event: stakedEvent, fromBlock, toBlock }),
         client.getLogs({ address: managerAddress as `0x${string}`, event: finalizedEvent, fromBlock, toBlock }),
         client.getLogs({ address: managerAddress as `0x${string}`, event: claimedEvent, fromBlock, toBlock }),
         client.getLogs({ address: managerAddress as `0x${string}`, event: refundedEvent, fromBlock, toBlock }),
+        verifyAddress ? client.getLogs({ address: verifyAddress, event: voteSubmittedEvent, fromBlock, toBlock }) : Promise.resolve([]),
+        verifyAddress ? client.getLogs({ address: verifyAddress, event: resultFinalizedEvent, fromBlock, toBlock }) : Promise.resolve([]),
       ]);
       const logs = [
+        ...voteLogs.map((log) => ({ log, eventName: "VoteSubmitted" as const })),
+        ...resultLogs.map((log) => ({ log, eventName: "ResultFinalized" as const })),
         ...stakeLogs.map((log) => ({ log, eventName: "Staked" as const })),
         ...finalizedLogs.map((log) => ({ log, eventName: "MarketFinalized" as const })),
         ...claimedLogs.map((log) => ({ log, eventName: "Claimed" as const })),
@@ -235,7 +261,22 @@ async function initializeManagerIndexer(managerAddress: string): Promise<void> {
             chainId: EXPECTED_CHAIN_ID, txHash: hash, logIndex: log.logIndex!, eventName,
             blockNumber: log.blockNumber!, blockTimestamp: timestamps.get(log.blockNumber!.toString())!,
             marketId: String(args.marketId), walletAddress: String(args.user).toLowerCase(),
-            grossAmount: String(args.grossAmount), outcome: null,
+            grossAmount: String(args.grossAmount), outcome: null, yesSide: args.yesSide === true,
+          };
+        }
+        if (eventName === "VoteSubmitted") {
+          return {
+            chainId: EXPECTED_CHAIN_ID, txHash: hash, logIndex: log.logIndex!, eventName,
+            blockNumber: log.blockNumber!, blockTimestamp: timestamps.get(log.blockNumber!.toString())!,
+            marketId: String(args.questionId), walletAddress: String(args.validator).toLowerCase(),
+            grossAmount: null, outcome: Number(args.outcome),
+          };
+        }
+        if (eventName === "ResultFinalized") {
+          return {
+            chainId: EXPECTED_CHAIN_ID, txHash: hash, logIndex: log.logIndex!, eventName,
+            blockNumber: log.blockNumber!, blockTimestamp: timestamps.get(log.blockNumber!.toString())!,
+            marketId: String(args.questionId), walletAddress: null, grossAmount: null, outcome: Number(args.outcome),
           };
         }
         if (eventName === "Claimed" || eventName === "Refunded") {
@@ -261,35 +302,25 @@ async function initializeManagerIndexer(managerAddress: string): Promise<void> {
           await dbClient.query(
             `INSERT INTO onchain_stats_events
              (chain_id, manager_address, tx_hash, log_index, event_name, block_number,
-              block_timestamp, market_id, wallet_address, gross_amount, outcome)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+              block_timestamp, market_id, wallet_address, gross_amount, outcome, yes_side)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
              ON CONFLICT (chain_id, tx_hash, log_index) DO NOTHING`,
             [
               row.chainId, managerAddress.toLowerCase(), row.txHash, row.logIndex,
               row.eventName, row.blockNumber.toString(), row.blockTimestamp,
-              row.marketId, row.walletAddress, row.grossAmount, row.outcome,
+              row.marketId, row.walletAddress, row.grossAmount, row.outcome, row.yesSide ?? null,
             ],
           );
         }
-        for (const row of rows) {
-          if (row.eventName !== "Staked" || !row.walletAddress) continue;
-          await dbClient.query(
-            `INSERT INTO leaderboard_point_events
-             (wallet_address, event_type, event_key, points, metadata)
-             VALUES ($1, 'MARKET_PARTICIPATION', $2, 10, $3::jsonb)
-             ON CONFLICT (event_type, event_key) DO NOTHING`,
-            [row.walletAddress, `stake:${managerAddress.toLowerCase()}:${row.marketId}:${row.walletAddress}`, JSON.stringify({
-              chainId: EXPECTED_CHAIN_ID, managerAddress: managerAddress.toLowerCase(),
-              marketId: row.marketId, transactionHash: row.txHash, logIndex: row.logIndex,
-            })],
-          );
-        }
+        // Points are no longer given when a stake is made: they come when the market settles (pointsEngine.ts).
         await dbClient.query(
           `UPDATE onchain_stats_cursors SET last_scanned_block = $3, updated_at = NOW()
            WHERE chain_id = $1 AND manager_address = $2 AND last_scanned_block = $4`,
           [EXPECTED_CHAIN_ID, managerAddress.toLowerCase(), toBlock.toString(), lastScanned.toString()],
         );
         await dbClient.query("COMMIT");
+        // Points v2: settle points for markets, votes and the booster (at most once a minute, never throws).
+        void runPointsEngine();
       } catch (error) {
         await dbClient.query("ROLLBACK");
         throw error;

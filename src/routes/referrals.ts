@@ -6,7 +6,8 @@ import { bearerToken, verifyWalletSession } from "../services/walletAuth.js";
 import { isAdminWallet } from "../services/adminAuth.js";
 import { referralExclusion } from "../services/referralEligibility.js";
 import { createReferralCodeValue, fingerprintIp } from "../services/referralStore.js";
-import { awardLeaderboardPoints, getPointsLeaderboard } from "../services/pointsStore.js";
+import { getPointsLeaderboard, getPointsSummary, seasonOf, TIERS } from "../services/pointsStore.js";
+import { adjustPoints, DAILY_CAP } from "../services/pointsEngine.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { isStakeAfterReferralAttribution } from "../services/referralQualification.js";
@@ -16,23 +17,14 @@ const rpcUrl = getRpcUrl();
 const managerAddress = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS;
 const stakedEvent = parseAbiItem("event Staked(uint256 indexed marketId, address indexed user, bool yesSide, uint256 grossAmount, uint256 fee, uint256 netAmount)");
 
-async function awardQualifiedReferralPoints(invitedWallet: string, transactionHash: string): Promise<void> {
-  const result = await database.query<{ referrer_wallet: string; invited_wallet: string; status: string }>(
-    "SELECT referrer_wallet, invited_wallet, status FROM referral_attributions WHERE invited_wallet = $1",
-    [invitedWallet.toLowerCase()],
-  );
-  const attribution = result.rows[0];
-  if (!attribution || attribution.status !== "QUALIFIED") return;
-  // Team wallets never earn referral points, even from a link made before they joined the team.
-  if (referralExclusion(attribution.referrer_wallet)) return;
-  await awardLeaderboardPoints({
-    walletAddress: attribution.referrer_wallet,
-    eventType: "QUALIFIED_REFERRAL",
-    eventKey: "referral:" + attribution.invited_wallet,
-    points: 5,
-    metadata: { invitedWallet: attribution.invited_wallet, firstPredictionTx: transactionHash.toLowerCase() },
-  });
+/**
+ * Points v2: a referral earns its points (20) when the invited wallet's first prediction settles (pointsEngine.ts),
+ * not when it is made. Referrals already credited under the old rule (5) keep their points.
+ */
+async function awardQualifiedReferralPoints(_invitedWallet: string, _transactionHash: string): Promise<void> {
+  return;
 }
+
 
 function sessionToken(req: import("express").Request): string {
   return bearerToken(req.header("authorization"));
@@ -80,7 +72,7 @@ referralsRouter.get("/me/session", async (req, res, next) => {
       database.query<{ code: string }>("SELECT code FROM referral_codes WHERE owner_wallet = $1", [wallet]),
       database.query<{ status: string; total: string }>("SELECT status, COUNT(*)::text AS total FROM referral_attributions WHERE referrer_wallet = $1 GROUP BY status", [wallet]),
       database.query<{ rank: string }>("WITH leaderboard AS (SELECT referrer_wallet, RANK() OVER (ORDER BY COUNT(*) DESC, referrer_wallet ASC) AS rank FROM referral_attributions WHERE status = 'QUALIFIED' GROUP BY referrer_wallet) SELECT rank::text AS rank FROM leaderboard WHERE referrer_wallet = $1", [wallet]),
-      database.query<{ points: string }>("SELECT COALESCE(SUM(points), 0)::text AS points FROM leaderboard_point_events WHERE lower(wallet_address) = $1 AND event_type = 'QUALIFIED_REFERRAL'", [wallet]),
+      database.query<{ points: string }>("SELECT COALESCE(SUM(points), 0)::text AS points FROM leaderboard_point_events WHERE lower(wallet_address) = $1 AND event_type IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED')", [wallet]),
       database.query<{ points: string }>("SELECT COALESCE(SUM(points), 0)::text AS points FROM leaderboard_point_events WHERE lower(wallet_address) = $1", [wallet]),
     ]);
     const counts = Object.fromEntries(countsResult.rows.map((row) => [row.status, Number(row.total)]));
@@ -274,11 +266,39 @@ function withoutTeamWallets<T extends { wallet: string; rank: number }>(rows: T[
   return rows.filter((row) => referralExclusion(row.wallet) === null).slice(0, 100).map((row, index) => ({ ...row, rank: index + 1 }));
 }
 
-referralsRouter.get("/points-leaderboard", async (_req, res, next) => {
+referralsRouter.get("/points-leaderboard", async (req, res, next) => {
   try {
-    const leaderboard = withoutTeamWallets(await getPointsLeaderboard(100));
-    return res.json({ period: "ALL_TIME", leaderboard });
+    // ?season=current (this month, Lagos time) or YYYY-MM for a season board; anything else is all-time.
+    const raw = typeof req.query.season === "string" ? req.query.season.trim() : "";
+    const season = raw === "current" ? seasonOf(Date.now()) : /^\d{4}-\d{2}$/.test(raw) ? raw : undefined;
+    const leaderboard = withoutTeamWallets(await getPointsLeaderboard(150, season));
+    return res.json({ period: season ? "SEASON" : "ALL_TIME", season: season ?? null, leaderboard });
   } catch (error) { return next(error); }
+});
+
+/** One wallet's points: all-time, this season, tier, booster, and points per kind of activity. Public, like the board. */
+referralsRouter.get("/points/:address", async (req, res, next) => {
+  try {
+    const address = req.params.address;
+    if (typeof address !== "string" || !isAddress(address)) return res.status(400).json({ error: "A valid wallet address is required" });
+    return res.json({ ...(await getPointsSummary(address)), dailyCap: DAILY_CAP, tiers: TIERS });
+  } catch (error) { return next(error); }
+});
+
+/** Owner only: add or remove points for a wallet (for abuse), with a reason. */
+referralsRouter.post("/points/adjust/session", async (req, res, next) => {
+  try {
+    const { address, wallet, points, reason } = req.body ?? {};
+    if (typeof address !== "string" || !isAddress(address)) return res.status(400).json({ error: "A valid wallet address is required" });
+    if (!await verifyWalletSession(sessionToken(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    if (!isAdminWallet(address)) return res.status(403).json({ error: "Only the owner wallet can change points." });
+    if (typeof wallet !== "string" || !isAddress(wallet)) return res.status(400).json({ error: "Enter the wallet whose points you are changing." });
+    await adjustPoints({ wallet, points: Number(points), reason: String(reason ?? ""), by: address });
+    return res.json({ ok: true, summary: await getPointsSummary(wallet) });
+  } catch (error) {
+    if (error instanceof Error && /Points must|reason|valid wallet/.test(error.message)) return res.status(400).json({ error: error.message });
+    return next(error);
+  }
 });
 
 referralsRouter.get("/referral-leaderboard", async (_req, res, next) => {
@@ -288,7 +308,7 @@ referralsRouter.get("/referral-leaderboard", async (_req, res, next) => {
               COALESCE(SUM(p.points), 0)::text AS points
        FROM referral_attributions a
        LEFT JOIN leaderboard_point_events p
-         ON p.event_type = 'QUALIFIED_REFERRAL'
+         ON p.event_type IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED')
         AND p.event_key = 'referral:' || lower(a.invited_wallet)
         AND lower(p.wallet_address) = lower(a.referrer_wallet)
        WHERE a.status = 'QUALIFIED'
@@ -308,8 +328,8 @@ referralsRouter.get("/total-leaderboard", async (_req, res, next) => {
       `WITH qualified_referrals AS (
          SELECT lower(referrer_wallet) AS wallet, COUNT(*)::text AS referrals FROM referral_attributions WHERE status = 'QUALIFIED' GROUP BY lower(referrer_wallet)
        ), points AS (
-         SELECT lower(wallet_address) AS wallet, SUM(points) FILTER (WHERE event_type = 'QUALIFIED_REFERRAL')::text AS referral_points,
-                SUM(points) FILTER (WHERE event_type <> 'QUALIFIED_REFERRAL')::text AS activity_points, SUM(points)::text AS total_points
+         SELECT lower(wallet_address) AS wallet, SUM(points) FILTER (WHERE event_type IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED'))::text AS referral_points,
+                SUM(points) FILTER (WHERE event_type NOT IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED'))::text AS activity_points, SUM(points)::text AS total_points
          FROM leaderboard_point_events GROUP BY lower(wallet_address)
        ), wallets AS (SELECT wallet FROM points UNION SELECT wallet FROM qualified_referrals)
        SELECT w.wallet, COALESCE(r.referrals, '0') AS referrals, COALESCE(p.referral_points, '0') AS referral_points,
