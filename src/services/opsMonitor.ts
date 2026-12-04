@@ -83,6 +83,18 @@ export function daysLeft(balanceWei: bigint, perDayWei: bigint | null): number |
 }
 
 /** Pure: how much to send a low wallet, within what is left of today's cap. 0 when nothing should be sent. */
+/**
+ * Pure: each validator's daily gas share in wei. Testnet only by default (0.2 RWA); GAS_VALIDATOR_DAILY_RWA sets it
+ * (0 turns it off). Mainnet stays 0 unless set there on purpose.
+ */
+export function validatorDailyWei(env: NodeJS.ProcessEnv = process.env, network: string = NETWORK.name): bigint {
+  const raw = env.GAS_VALIDATOR_DAILY_RWA?.trim();
+  if (raw === undefined || raw === "") return network === "testnet" ? parseEther("0.2") : 0n;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) return 0n;
+  return parseEther(String(Math.min(value, 10)));
+}
+
 export function topUpAmount(balanceWei: bigint, low: bigint, target: bigint, capLeft: bigint): bigint {
   if (balanceWei >= low || target <= balanceWei || capLeft <= 0n) return 0n;
   const wanted = target - balanceWei;
@@ -110,6 +122,8 @@ function ensureTables(): Promise<void> {
         tx_hash TEXT NOT NULL,
         sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )`);
+    // "topup" = refill of a low wallet (counts toward the daily cap); "validator-daily" = the validators' daily share.
+    await database.query("ALTER TABLE gas_topups ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'topup'");
   })().catch((error) => { tablesReady = null; throw error; });
   return tablesReady;
 }
@@ -208,12 +222,57 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
     let capLeft = 0n;
     if (reserve) {
       const sent = await database.query<{ total: string }>(
-        "SELECT COALESCE(SUM(amount_wei), 0)::text AS total FROM gas_topups WHERE network = $1 AND sent_at >= date_trunc('day', NOW())",
+        "SELECT COALESCE(SUM(amount_wei), 0)::text AS total FROM gas_topups WHERE network = $1 AND kind = 'topup' AND sent_at >= date_trunc('day', NOW())",
         [NETWORK.name],
       );
       capLeft = cap - BigInt(sent.rows[0]?.total.split(".")[0] ?? "0");
     }
     const bucket = Math.floor(now / 21_600_000); // one warning per wallet every 6 hours
+
+    // Daily share (testnet): every validator gets a fixed amount once per Lagos day from the gas reserve.
+    const share = validatorDailyWei();
+    const validators = wallets.filter((wallet) => wallet.role === "validator");
+    if (reserve && share > 0n && validators.length > 0) {
+      const paidToday = await database.query<{ address: string }>(
+        `SELECT DISTINCT address FROM gas_topups WHERE network = $1 AND kind = 'validator-daily'
+           AND (sent_at AT TIME ZONE 'Africa/Lagos')::date = (NOW() AT TIME ZONE 'Africa/Lagos')::date`,
+        [NETWORK.name],
+      );
+      const done = new Set(paidToday.rows.map((row) => row.address));
+      const due = validators.filter((wallet) => !done.has(wallet.address.toLowerCase()));
+      const sentTo: string[] = [];
+      for (const validator of due) {
+        const reserveBalance = await client.getBalance({ address: reserve.address }).catch(() => 0n);
+        if (reserveBalance <= share + parseEther("0.01")) {
+          await notifyOnce(`gas-reserve-low:${bucket}`,
+            `⛽ The gas reserve (${reserve.address}) is too low for the validators' daily gas: ${Number(formatEther(reserveBalance)).toFixed(3)} RWA left. Send RWA to it.`, "admin");
+          break;
+        }
+        try {
+          const chain = defineChain({
+            id: NETWORK.chainId, name: NETWORK.chainName,
+            nativeCurrency: { name: "RWA", symbol: "RWA", decimals: 18 },
+            rpcUrls: { default: { http: [getRpcUrl()] } },
+          });
+          const sender = createWalletClient({ account: reserve, chain, transport: http(getRpcUrl()) });
+          const hash = await sender.sendTransaction({ to: validator.address, value: share });
+          const receipt = await client.waitForTransactionReceipt({ hash, confirmations: 1, timeout: 60_000 });
+          if (receipt.status !== "success") continue;
+          await database.query(
+            "INSERT INTO gas_topups (network, address, amount_wei, tx_hash, kind) VALUES ($1, lower($2), $3, lower($4), 'validator-daily')",
+            [NETWORK.name, validator.address, share.toString(), hash],
+          );
+          sentTo.push(validator.label);
+          summary.toppedUp += 1;
+        } catch (error) {
+          console.warn(`Daily gas to ${validator.label} failed:`, error instanceof Error ? error.message : "unknown error");
+        }
+      }
+      if (sentTo.length > 0) {
+        await notifyOnce(`validator-daily-gas:${new Date(now).toISOString().slice(0, 13)}`,
+          `⛽ Daily validator gas: sent ${Number(formatEther(share)).toFixed(3)} RWA each to ${sentTo.join(", ")} from the gas reserve.`, "admin");
+      }
+    }
 
     for (const [index, wallet] of wallets.entries()) {
       const balance = balances[index];
