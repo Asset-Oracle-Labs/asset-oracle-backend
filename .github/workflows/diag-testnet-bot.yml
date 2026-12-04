@@ -15,43 +15,19 @@ jobs:
         run: |
           npm init -y >/dev/null && npm i viem@2 >/dev/null 2>&1
           cat > d.mjs <<'JS'
-          import { createPublicClient, http, parseAbi } from "viem";
-          const RPC = "https://enugu-rpc.assetchain.org";
-          const manager = "0x3636eb0cFB9C5D335A8907F31a7b98E78e25e08d";
-          const bot = "0xc476bcbbF4ebF0D11AfA513B19b70e1f1A1Af39E";
-          const c = createPublicClient({ transport: http(RPC) });
-          const abi = [
-            { type: "function", name: "getMarket", stateMutability: "view", inputs: [{ name: "marketId", type: "uint256" }], outputs: [{ name: "market", type: "tuple", components: [
-              { name: "id", type: "uint256" }, { name: "creator", type: "address" }, { name: "marketType", type: "uint8" }, { name: "stablecoin", type: "uint8" },
-              { name: "question", type: "string" }, { name: "resolutionRules", type: "string" }, { name: "evidenceSource", type: "string" },
-              { name: "closeTime", type: "uint64" }, { name: "challengePeriod", type: "uint64" }, { name: "resolvedAt", type: "uint64" },
-              { name: "totalYes", type: "uint256" }, { name: "totalNo", type: "uint256" }, { name: "totalStaked", type: "uint256" },
-              { name: "outcome", type: "uint8" }, { name: "status", type: "uint8" }, { name: "evidenceHash", type: "bytes32" } ] }] },
-            ...parseAbi(["function verifyQuestionId(uint256) view returns (uint256)", "function verify() view returns (address)", "function marketCount() view returns (uint256)", "function paused() view returns (bool)"]),
-          ];
-          const qAbi = [{ type: "function", name: "getQuestion", stateMutability: "view", inputs: [{ name: "id", type: "uint256" }], outputs: [{ name: "q", type: "tuple", components: [
-            { name: "requester", type: "address" }, { name: "ref", type: "uint256" }, { name: "challengePeriod", type: "uint64" }, { name: "askedAt", type: "uint64" },
-            { name: "proposedAt", type: "uint64" }, { name: "disputeFiledAt", type: "uint64" }, { name: "finalizedAt", type: "uint64" }, { name: "status", type: "uint8" },
-            { name: "outcome", type: "uint8" }, { name: "decidedBy", type: "uint8" } ] }] }];
-          const S = ["OPEN","CLOSED","DISPUTED","SETTLED","REFUNDABLE","CANCELLED","ARBITRATION"]; const QS = ["NONE","VOTING","PROPOSED","DISPUTED","FINAL"];
-          const now = Math.floor(Date.now()/1000);
-          const tryRead = async (fn) => { try { return await fn(); } catch (e) { return "ERR " + (e.shortMessage || e.message).slice(0, 120); } };
+          import { createPublicClient, http, parseAbi, formatEther } from "viem";
+          const c = createPublicClient({ transport: http("https://enugu-rpc.assetchain.org") });
+          const verify = "0x0AA49939B48639A34b78514f330B1CCFb2510290";
+          const abi = parseAbi(["function validators(uint256) view returns (address)"]);
           console.log("now", new Date().toISOString());
-          const verify = await tryRead(() => c.readContract({ address: manager, abi, functionName: "verify" }));
-          console.log("verify", verify, "paused", await tryRead(() => c.readContract({ address: manager, abi, functionName: "paused" })), "count", String(await tryRead(() => c.readContract({ address: manager, abi, functionName: "marketCount" }))));
-          for (let id = 1; id <= 22; id++) {
-            const m = await tryRead(() => c.readContract({ address: manager, abi, functionName: "getMarket", args: [BigInt(id)] }));
-            if (typeof m === "string") { console.log(id, m); continue; }
-            let qtxt = "";
-            const qid = await tryRead(() => c.readContract({ address: manager, abi, functionName: "verifyQuestionId", args: [BigInt(id)] }));
-            if (typeof qid === "bigint" && qid > 0n && typeof verify === "string" && verify.startsWith("0x")) {
-              const q = await tryRead(() => c.readContract({ address: verify, abi: qAbi, functionName: "getQuestion", args: [qid] }));
-              qtxt = typeof q === "string" ? q : `q#${qid} ${QS[q.status]} outcome=${q.outcome} asked=${new Date(Number(q.askedAt)*1000).toISOString()} proposed=${q.proposedAt ? new Date(Number(q.proposedAt)*1000).toISOString() : "-"}`;
-            }
-            console.log(`#${id} ${S[m.status]} type=${m.marketType} close=${new Date(Number(m.closeTime)*1000).toISOString()} (${Math.round((now-Number(m.closeTime))/60)} min ago) staked=${m.totalStaked} | ${qtxt} | ${m.question.slice(0,70)}`);
+          for (let i = 0n; i < 5n; i++) {
+            const v = await c.readContract({ address: verify, abi, functionName: "validators", args: [i] }).catch((e) => "ERR " + e.shortMessage);
+            const bal = typeof v === "string" && v.startsWith("0x") ? formatEther(await c.getBalance({ address: v })) : "-";
+            console.log("seat", Number(i) + 1, v, bal, "RWA");
           }
-          const r = await fetch(`https://scan-testnet.assetchain.org/api?module=account&action=txlist&address=${bot}&sort=desc&page=1&offset=25`);
+          const topup = "0xb94185491c78e7331c5d53e9b0df74970b3c9b8a";
+          const r = await fetch(`https://scan-testnet.assetchain.org/api?module=account&action=txlist&address=${topup}&sort=desc&page=1&offset=25`);
           const j = await r.json().catch(() => null);
-          for (const t of (j?.result ?? []).slice(0, 25)) console.log("tx", new Date(Number(t.timeStamp)*1000).toISOString(), t.to?.slice(0,10), (t.input||"").slice(0,10), "err=" + t.isError, t.txreceipt_status);
+          for (const t of (j?.result ?? [])) console.log("topup-tx", new Date(Number(t.timeStamp)*1000).toISOString(), "from", t.from.slice(0,10), "to", t.to?.slice(0,10), formatEther(BigInt(t.value)), "err=" + t.isError);
           JS
           node d.mjs
