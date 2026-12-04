@@ -6,6 +6,7 @@ import { botAutomationEnabled, botAutomationStatus } from "./automationSwitch.js
 import { JobHealth, healthMessage, restartAlertsOn, stalledJobs, type JobOutcome } from "./jobHealth.js";
 import { sendTelegramMessage } from "../services/telegramNotifier.js";
 import { recordJobRun } from "../services/ownerHealth.js";
+import { adminCard } from "../services/adminMessages.js";
 
 /**
  * Always-on runner for the bot (for Fly.io, Render or any server). It starts each worker as its own process
@@ -35,7 +36,7 @@ async function report(job: string, outcome: JobOutcome, startedAt: Date, thresho
   log(healthMessage(NETWORK.name, job, event));
   // Only a failing job needs the owner; "works again" needs nobody, so it is not sent.
   if (event.kind !== "failing") return;
-  try { await sendTelegramMessage(healthMessage(NETWORK.name, job, event), { audience: "admin" }); } catch { /* alerts must never stop the bot */ }
+  try { await sendTelegramMessage(healthMessage(NETWORK.name, job, event), { html: true, audience: "admin" }); } catch { /* alerts must never stop the bot */ }
 }
 
 function runWorker(job: Pick<BotJob, "name" | "script" | "timeoutSeconds" | "env">): Promise<JobOutcome> {
@@ -137,7 +138,13 @@ if (!botAutomationEnabled(process.env, NETWORK.name)) {
 // Tell the owner the bot (re)started (a deploy or a restart by the host), so an unexpected restart is noticed.
 if (restartAlertsOn(process.env, NETWORK.name)) {
   const lagos = new Date(Date.now() + 3_600_000).toISOString().slice(11, 16);
-  void sendTelegramMessage(`🔄 Bot (${NETWORK.name}) started at ${lagos} Lagos time. A deploy does this; if you did not deploy, the server restarted. Check Render's logs.`, { audience: "admin" }).catch(() => undefined);
+  void sendTelegramMessage(adminCard({
+    icon: "🔄", title: `Bot (${NETWORK.name}) started`,
+    facts: [["Started (Lagos)", lagos]],
+    lines: ["A deploy does this. If you did not deploy, the server restarted."],
+    action: "If you did not deploy, check Render's logs.",
+    tagOwner: false,
+  }), { html: true, audience: "admin" }).catch(() => undefined);
 }
 // Watchdog: every 5 minutes, warn (at most hourly per job) when a job has stopped starting runs.
 const stallAlertedAt = new Map<string, number>();
@@ -147,7 +154,11 @@ setInterval(() => {
     if (Date.now() - (stallAlertedAt.get(stalled.name) ?? 0) < 3_600_000) continue;
     stallAlertedAt.set(stalled.name, Date.now());
     log(`${stalled.name} has not started a run for ${stalled.minutes} minutes.`);
-    void sendTelegramMessage(`🛑 Bot (${NETWORK.name}): the ${stalled.name} job has not run for ${stalled.minutes} minutes. Restart the service on Render if it does not recover.`, { audience: "admin" }).catch(() => undefined);
+    void sendTelegramMessage(adminCard({
+      icon: "🛑", title: `Bot (${NETWORK.name}): the ${stalled.name} job has stopped`,
+      facts: [["Job", stalled.name], ["Last run", `${stalled.minutes} minutes ago`]],
+      action: "Restart the service on Render if it does not recover.",
+    }), { html: true, audience: "admin" }).catch(() => undefined);
   }
 }, 300_000).unref();
 // Stagger the start so the three workers do not all hit the database and providers at the same second.

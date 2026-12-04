@@ -16,6 +16,7 @@
  *
  * No database or network imports here: the worker passes the real functions in, so the flow can be tested.
  */
+import { adminCard } from "./adminMessages.js";
 
 export const DEFAULT_MIN_LEAD_MINUTES = 120;
 export const DEFAULT_MAX_PENDING_PER_WALLET = 10;
@@ -101,8 +102,12 @@ export async function runRegionalCreatorReview(deps: RegionalReviewDeps): Promis
     const passed = await deps.pass(proposal.id);
     if (passed) {
       report.passed++;
-      await deps.notifyOwner(`regional-check:${proposal.id}`,
-        `🌍 Regional proposal passed the bot's check and needs the owner's approval: ${clean(proposal.question)}\nApprove or reject it in the Admin dashboard.`);
+      await deps.notifyOwner(`regional-check:${proposal.id}`, adminCard({
+        icon: "🌍", title: "Regional market waiting for your approval",
+        lines: ["It passed the bot's checks."],
+        facts: [["Market", clean(proposal.question)]],
+        action: "Approve or reject it in Admin.",
+      }));
     } else {
       report.skipped++;
     }

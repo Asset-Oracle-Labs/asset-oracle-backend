@@ -12,6 +12,7 @@ import {
   startVoting, timeoutDisputes,
 } from "../services/verifyResolutionStore.js";
 import { deliverDueCallbacks, queueCallbacks } from "../services/verifyCallbacks.js";
+import { adminCard } from "../services/adminMessages.js";
 
 /**
  * Asset Oracle Verify worker (pilot). Each run:
@@ -66,16 +67,29 @@ async function main(): Promise<void> {
         if (!evidence) throw new Error("The provider answered but gave no usable number for this metric.");
         if (await startVoting(request.id, evidence, null)) {
           opened++;
-          await notifyOnce(`verify-voting:${request.id}`,
-            `🔎 Partner question ready for validators: ${clean(request.question)}\nProvider result: ${evidence.proposedOutcome} (${evidence.observedValue} vs ${evidence.comparison} ${evidence.targetValue}). Vote in the validator dashboard, Partner questions.`, "validators");
+          await notifyOnce(`verify-voting:${request.id}`, adminCard({
+            icon: "🔎", title: "Partner question ready for your vote",
+            facts: [
+              ["Question", clean(request.question)],
+              ["Provider result", String(evidence.proposedOutcome)],
+              ["Value", `${evidence.observedValue} vs ${evidence.comparison} ${evidence.targetValue}`],
+            ],
+            action: "Vote in the Validators page, Partner questions.",
+            tagOwner: false,
+          }), "validators");
         }
       } catch (error) {
         const reason = safeReason(error);
         if (evidenceNeedsManualReview(request.resolve_after)) {
           if (await startVoting(request.id, null, "No provider result was available; validators decide from their own sources.")) {
             manual++;
-            await notifyOnce(`verify-manual:${request.id}`,
-              `⚠️ Partner question needs a manual decision (no provider result): ${clean(request.question)}\nVote with your source link in the validator dashboard, Partner questions.`, "validators");
+            await notifyOnce(`verify-manual:${request.id}`, adminCard({
+              icon: "⚠️", title: "Partner question needs a manual decision",
+              lines: ["No provider result was available."],
+              facts: [["Question", clean(request.question)]],
+              action: "Vote with your source link in the Validators page, Partner questions.",
+              tagOwner: false,
+            }), "validators");
           }
         } else {
           failed++;
@@ -88,8 +102,12 @@ async function main(): Promise<void> {
     for (const open of await listVotingRequests(200)) {
       const due = remindersDue(open.voting_started_at);
       if (due > 0) {
-        await notifyOnce(`verify-remind-${due}:${open.id}`,
-          `⏰ Partner question still needs validator votes (${due === 1 ? "24 h" : "40 h"} open, INVALID at 48 h): ${clean(open.question)}\nVote in the validator dashboard, Partner questions.`, "validators");
+        await notifyOnce(`verify-remind-${due}:${open.id}`, adminCard({
+          icon: "⏰", title: "Partner question still needs your vote",
+          facts: [["Question", clean(open.question)], ["Open for", due === 1 ? "24 hours" : "40 hours"], ["Becomes INVALID at", "48 hours"]],
+          action: "Vote in the Validators page, Partner questions.",
+          tagOwner: false,
+        }), "validators");
       }
     }
     const overdue = await proposeOverdueVotes(MAX_PER_RUN);

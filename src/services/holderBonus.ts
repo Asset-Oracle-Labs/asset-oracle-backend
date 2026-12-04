@@ -8,6 +8,7 @@ import { NETWORK, getRpcUrl } from "../config/network.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { getFeeTokenDecimals } from "./feeToken.js";
 import { notifyOnce } from "./telegramNotifier.js";
+import { adminCard, shortAddress } from "./adminMessages.js";
 
 /**
  * Holder bonus (welcome bonus): SHALOM holders and AssetClaw Genesis 625 NFT holders get the 1% trading fee back on
@@ -302,13 +303,18 @@ export async function runHolderBonusPayouts(now = Date.now()): Promise<PayoutSum
       rpcUrls: { default: { http: [getRpcUrl()] } },
     });
     const walletClient = createWalletClient({ account, chain, transport: http(getRpcUrl()) });
+    const paidRows: string[][] = [];
     for (const row of due.rows) {
       const amount = BigInt(row.total.split(".")[0] ?? "0");
       if (amount <= 0n) continue;
       if (amount > capLeft) { summary.capReached = true; break; }
       if (amount > balance) {
-        await notifyOnce(`holder-bonus-empty:${isoWeekKey(now)}`,
-          `🎁 Holder bonus wallet ${account.address} is low on ${NETWORK.feeToken.symbol}. Refunds are waiting. Add funds to it.`, "admin");
+        await notifyOnce(`holder-bonus-empty:${isoWeekKey(now)}`, adminCard({
+          icon: "🎁", title: `Holder bonus wallet is low on ${NETWORK.feeToken.symbol}`,
+          lines: ["Refunds are waiting to be paid."],
+          facts: [["Bonus wallet", account.address], ["Balance", `${formatUnits(balance, decimals)} ${NETWORK.feeToken.symbol}`], ["Next refund", `${formatUnits(amount, decimals)} ${NETWORK.feeToken.symbol}`]],
+          action: `Send ${NETWORK.feeToken.symbol} to the bonus wallet.`,
+        }), "admin");
         break;
       }
       try {
@@ -323,13 +329,18 @@ export async function runHolderBonusPayouts(now = Date.now()): Promise<PayoutSum
         balance -= amount;
         summary.paidWallets += 1;
         summary.paidUnits += amount;
+        paidRows.push([shortAddress(row.wallet), `${Number(formatUnits(amount, decimals)).toFixed(2)} ${NETWORK.feeToken.symbol}`]);
       } catch (error) {
         console.warn(`Holder bonus refund to ${row.wallet} failed:`, error instanceof Error ? error.message : "unknown error");
       }
     }
     if (summary.paidWallets > 0 || summary.capReached) {
-      await notifyOnce(`holder-bonus:${isoWeekKey(now)}`,
-        `🎁 Holder bonus: refunded ${formatUnits(summary.paidUnits, decimals)} ${NETWORK.feeToken.symbol} in fees to ${summary.paidWallets} wallet(s).${summary.capReached ? " The monthly cap is reached; the rest waits for next month." : ""}`, "admin");
+      await notifyOnce(`holder-bonus:${isoWeekKey(now)}`, adminCard({
+        icon: "🎁", title: `Holder bonus: ${Number(formatUnits(summary.paidUnits, decimals)).toFixed(2)} ${NETWORK.feeToken.symbol} refunded to ${summary.paidWallets} wallet${summary.paidWallets === 1 ? "" : "s"}`,
+        lines: ["Trading fees refunded to SHALOM and AssetClaw NFT holders this week."],
+        table: { columns: [{ header: "Wallet", width: 13 }, { header: "Refunded", width: 12 }], rows: paidRows },
+        action: summary.capReached ? "The monthly cap is reached; the rest waits for next month. Raise HOLDER_BONUS_MONTHLY_CAP_USDT on Render to pay it now." : undefined,
+      }), "admin");
     }
   } catch (error) {
     console.warn("Holder bonus run skipped:", error instanceof Error ? error.message : "unknown error");

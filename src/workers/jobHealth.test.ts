@@ -21,6 +21,6 @@ test("a single failure that recovers sends nothing; a daily job alerts at once",
 });
 
 test("messages name the network and the job", () => {
-  assert.match(healthMessage("testnet", "lifecycle", { kind: "failing", failures: 3, reason: "exit code 1" }), /testnet.*lifecycle.*3 times in a row/);
-  assert.match(healthMessage("mainnet", "evidence", { kind: "recovered", failures: 2 }), /mainnet.*evidence.*works again/);
+  assert.match(healthMessage("testnet", "lifecycle", { kind: "failing", failures: 3, reason: "exit code 1" }), /testnet[\s\S]*lifecycle[\s\S]*3 times in a row/);
+  assert.match(healthMessage("mainnet", "evidence", { kind: "recovered", failures: 2 }), /mainnet[\s\S]*evidence[\s\S]*works again/);
 });

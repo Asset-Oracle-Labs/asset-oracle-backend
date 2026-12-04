@@ -14,6 +14,8 @@ import {
   listReleaseSubmissionsForReview,
 } from "../services/releaseCalendarStore.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
+import { adminCard, shortAddress } from "../services/adminMessages.js";
+import { formatShortLagos } from "../services/botDigests.js";
 
 /**
  * Release dates for the official calendar, submitted on the site. Regional creators submit Regional events (CBN, NBS,
@@ -70,8 +72,18 @@ router.post("/submissions/session", async (req, res, next) => {
     const stored = await createReleaseSubmission({ ...checked.entry, submittedBy: address }, { approved: owner });
     if (stored === "DUPLICATE") return res.status(409).json({ error: "This event already has a date at that time (waiting or approved)." });
     if (owner) return res.status(201).json({ message: "Date added and approved. It is in the calendar now.", submission: stored });
-    await notifyOnce(`release-date:${stored.id}`,
-      `🗓️ Release date submitted for approval: ${clean(stored.event)}, ${clean(stored.period)} on ${stored.at}.\nSource: ${clean(stored.source)}\nApprove or reject it in the Admin dashboard (Release dates).`, "admin")
+    const releaseAt = new Date(stored.at).getTime();
+    await notifyOnce(`release-date:${stored.id}`, adminCard({
+      icon: "🗓️", title: "Release date waiting for your approval",
+      facts: [
+        ["Event", clean(stored.event)],
+        ["Period", clean(stored.period)],
+        ["Release (Lagos)", Number.isFinite(releaseAt) ? formatShortLagos(releaseAt) : String(stored.at)],
+        ["Submitted by", shortAddress(address)],
+        ["Source", clean(stored.source)],
+      ],
+      action: "Approve or reject it in Admin → Release dates.",
+    }), "admin")
       .catch(() => undefined);
     return res.status(201).json({ message: "Date submitted. It goes into the calendar once the owner approves it.", submission: stored });
   } catch (error) { return next(error); }
@@ -140,8 +152,16 @@ router.post("/schedules/session", async (req, res, next) => {
     const stored = await createReleaseSchedule({ ...checked.schedule, submittedBy: address }, { approved: owner });
     if (stored === "DUPLICATE") return res.status(409).json({ error: "This event already has a schedule (waiting or approved). Ask the owner to stop it first." });
     if (owner) return res.status(201).json({ message: "Schedule added and approved. The bot opens a market before every release from now on.", schedule: stored });
-    await notifyOnce(`release-schedule:${stored.id}`,
-      `🔁 Repeating schedule submitted for approval: ${clean(stored.event)}, ${describeSchedule(stored)}.\nSource: ${clean(stored.source)}\nApprove or reject it in the Admin dashboard (Release dates).`, "admin")
+    await notifyOnce(`release-schedule:${stored.id}`, adminCard({
+      icon: "🔁", title: "Repeating schedule waiting for your approval",
+      facts: [
+        ["Event", clean(stored.event)],
+        ["Repeats", describeSchedule(stored)],
+        ["Submitted by", shortAddress(address)],
+        ["Source", clean(stored.source)],
+      ],
+      action: "Approve or reject it in Admin → Release dates.",
+    }), "admin")
       .catch(() => undefined);
     return res.status(201).json({ message: "Schedule submitted. Markets start once the owner approves it.", schedule: stored });
   } catch (error) { return next(error); }

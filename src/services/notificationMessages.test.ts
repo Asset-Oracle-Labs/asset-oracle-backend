@@ -59,8 +59,8 @@ test("the publication-failure message handles one and several markets", () => {
   assert.match(buildPublicationFailureMessage(1), /1 approved market could not be published\./);
   assert.match(buildPublicationFailureMessage(3), /3 approved markets could not be published\./);
   const withReasons = buildPublicationFailureMessage(5, [["insufficient funds for gas <x>", 4], ["nonce too low", 1]]);
-  assert.match(withReasons, /• 4× insufficient funds for gas &lt;x&gt;/);
-  assert.match(withReasons, /• 1× nonce too low/);
+  assert.match(withReasons, /<td>4×<\/td><td>insufficient funds for gas &lt;x&gt;<\/td>/);
+  assert.match(withReasons, /<td>1×<\/td><td>nonce too low<\/td>/);
   assert.match(withReasons, /Render/);
   assert.doesNotMatch(withReasons, /GitHub/);
 });

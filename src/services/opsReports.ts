@@ -5,6 +5,8 @@ import { currentManager, readManyPools } from "./crowdOdds.js";
 import { sendDigestOnce } from "./botAlerts.js";
 import { notifyOnce } from "./telegramNotifier.js";
 import { readWalletGas } from "./opsMonitor.js";
+import { adminCard, type Fact } from "./adminMessages.js";
+import { formatShortLagos } from "./botDigests.js";
 
 /**
  * Owner reports for Milestone 1: markets that should have settled but have not, and a short daily summary on
@@ -41,11 +43,15 @@ export async function reportUnsettledMarkets(now = Date.now()): Promise<number> 
     return await sendDigestOnce(
       overdue,
       (row) => `unsettled:${manager.toLowerCase()}:${row.onchain_market_id}`,
-      (group) => [
-        `⏰ ${group.length} market${group.length === 1 ? " has" : "s have"} not settled more than ${UNSETTLED_AFTER_HOURS} hours after the result was due:`,
-        ...group.map((row) => `• #${row.onchain_market_id} ${row.question.slice(0, 120)}`),
-        "Check validator votes in Verify and the bot's logs on Render.",
-      ].join("\n"),
+      (group) => adminCard({
+        icon: "⏰", title: `${group.length} market${group.length === 1 ? " has" : "s have"} not settled`,
+        lines: [`More than ${UNSETTLED_AFTER_HOURS} hours have passed since the result was due.`],
+        table: {
+          columns: [{ header: "ID", width: 5 }, { header: "Result due", width: 11 }, { header: "Market", width: 24 }],
+          rows: group.map((row) => [`#${row.onchain_market_id}`, formatShortLagos(new Date(row.resolvesAt).getTime()), row.question.slice(0, 120)]),
+        },
+        action: "Check the validators' votes in Verify and the bot's logs on Render.",
+      }),
       "admin",
     );
   } catch (error) {
@@ -90,19 +96,33 @@ export async function buildDailySummary(now = Date.now()): Promise<string> {
     readWalletGas().catch(() => []),
   ]);
   const { date } = lagosNow(now);
-  const lines = [`📊 Daily summary, ${date} (last 24 hours)`];
-  if (predictions !== null) lines.push(`Predictions: ${predictions} · volume ${amount(volume ?? "0", decimals)} ${NETWORK.feeToken.symbol}`);
-  if (newWallets !== null) lines.push(`New wallets: ${newWallets}`);
-  lines.push(`Markets opened: ${opened ?? "—"} · settled: ${settled ?? "—"}`);
-  if (apiRequests !== null) lines.push(`Developer API: ${apiRequests} requests today · ${paidWallets ?? 0} paid plan${paidWallets === "1" ? "" : "s"}`);
-  const known = gas.filter((wallet) => wallet.balanceRwa !== null);
-  if (known.length > 0) {
-    const lowest = known.reduce((a, b) => (Number(a.balanceRwa) <= Number(b.balanceRwa) ? a : b));
-    const low = known.filter((wallet) => wallet.lowGas).length;
-    lines.push(`Gas: lowest is ${lowest.label} with ${Number(lowest.balanceRwa).toFixed(3)} RWA${lowest.daysLeft !== null ? ` (about ${lowest.daysLeft} days)` : ""}${low ? ` · ${low} wallet${low === 1 ? "" : "s"} low` : ""}`);
+  const facts: Fact[] = [];
+  if (predictions !== null) {
+    facts.push(["Predictions", predictions]);
+    facts.push(["Volume", `${amount(volume ?? "0", decimals)} ${NETWORK.feeToken.symbol}`]);
   }
-  if (predictions === null) lines.push("On-chain figures appear once the stats indexer is switched on.");
-  return lines.join("\n");
+  if (newWallets !== null) facts.push(["New wallets", newWallets]);
+  facts.push(["Markets opened", opened ?? "—"]);
+  facts.push(["Markets settled", settled ?? "—"]);
+  if (apiRequests !== null) facts.push(["API requests today", apiRequests]);
+  if (apiRequests !== null) facts.push(["Paid API plans", paidWallets ?? "0"]);
+  const known = gas.filter((wallet) => wallet.balanceRwa !== null);
+  const low = known.filter((wallet) => wallet.lowGas).length;
+  return adminCard({
+    icon: "📊", title: `Daily summary, ${date}`,
+    lines: [
+      "The last 24 hours.",
+      predictions === null ? "On-chain figures appear once the stats indexer is switched on." : null,
+    ],
+    facts,
+    table: known.length > 0 ? {
+      columns: [{ header: "Wallet", width: 14 }, { header: "Gas (RWA)", width: 9 }, { header: "Days left", width: 9 }],
+      rows: [...known]
+        .sort((a, b) => Number(a.balanceRwa) - Number(b.balanceRwa))
+        .map((wallet) => [`${wallet.lowGas ? "⚠️ " : ""}${wallet.label}`, Number(wallet.balanceRwa).toFixed(3), wallet.daysLeft !== null ? `~${wallet.daysLeft}` : "—"]),
+    } : undefined,
+    action: low > 0 ? `${low} wallet${low === 1 ? " is" : "s are"} low on gas. Send RWA to ${low === 1 ? "it" : "them"}.` : undefined,
+  });
 }
 
 /** At SUMMARY_HOUR Lagos time (default 21:00) or later, once a day. */

@@ -110,7 +110,7 @@ export async function notifyOnce(key: string, text: string, audience: TelegramAu
       [groupKey(audience, key)],
     );
     if (claimed.rows.length === 0) return;
-    const sent = await sendTelegramMessage(text, { audience });
+    const sent = await sendTelegramMessage(text, { html: true, audience });
     if (!sent) await database.query("DELETE FROM notification_log WHERE notification_key = $1", [groupKey(audience, key)]);
   } catch (error) {
     console.warn("Could not record or send an alert:", error instanceof Error ? error.message : "unknown error");
