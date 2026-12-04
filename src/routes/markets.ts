@@ -47,6 +47,8 @@ import { getMarketAssetIdentity } from "../services/marketAssetIdentity.js";
 import { evidencePayloadForRecord } from "../services/marketResolutionVerification.js";
 import { getMarketTrend, parseTrendRequest } from "../services/marketTrends.js";
 import { getMarketOfTheDay } from "../services/marketOfTheDay.js";
+import { oddsHistory } from "../services/crowdOdds.js";
+import { getPublishedMarketByOnchainId } from "../services/marketStore.js";
 
 const marketsRouter = Router();
 
@@ -594,6 +596,22 @@ marketsRouter.get("/market-of-the-day", async (_req, res, next) => {
   try {
     res.set("Cache-Control", "public, max-age=60");
     return res.json({ market: await getMarketOfTheDay() });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Milestone 3 market page: the crowd's YES share over the last 14 days (hourly points, at most 400), for the odds chart.
+marketsRouter.get("/onchain/:id/odds-history", async (req, res, next) => {
+  try {
+    const id = req.params.id;
+    if (!/^[1-9][0-9]{0,77}$/.test(id)) return res.status(400).json({ error: "Invalid market ID." });
+    const market = await getPublishedMarketByOnchainId(id);
+    if (!market?.onchainManagerAddress) return res.status(404).json({ error: "Market not found." });
+    const to = new Date();
+    const from = new Date(to.getTime() - 14 * 86_400_000);
+    res.set("Cache-Control", "public, max-age=300");
+    return res.json({ points: await oddsHistory(market.onchainManagerAddress, id, from, to, 400) });
   } catch (error) {
     return next(error);
   }
