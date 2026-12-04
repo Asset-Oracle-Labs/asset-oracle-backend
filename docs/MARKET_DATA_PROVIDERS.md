@@ -15,7 +15,12 @@ Backend-only provider clients and admin-authenticated routes. Provider credentia
 | Economic & financial | FRED | Implemented; series observations |
 | Economic & financial | World Bank | Implemented; country indicator observations |
 | Regional & global events | GDELT | Implemented; article discovery with bounded timespan |
-| Regional & global events | Open-Meteo | Implemented; historical weather observations |
+| Regional & global events | Open-Meteo | Active (Milestone 3): 20 cities' high temperature, rain and PM2.5; waves (Lagos, Cape Town); River Niger flow. Lines from recent averages |
+| Regional & global events | USGS | Active (Milestone 3): earthquake counts per week, month and year |
+| Regional & global events | NASA FIRMS | Active with `NASA_FIRMS_MAP_KEY` (free): satellite fire detections per country per week |
+| Regional & global events | Wikipedia | Active (Milestone 3): page views per week, single page or head-to-head |
+| Economic & financial | Frankfurter (ECB) | Second source for exchange rates it covers; >1% disagreement goes to validators |
+| RWA | CoinGecko | Tokenized stocks (xStocks: Tesla, Nvidia, Apple, S&P 500, SpaceX), weekdays only. CoinMarketCap RWA removed |
 | Sports | Sportmonks | Implemented; fixtures by date |
 | Sports | API-Football | Implemented; fixtures by date, optional league and season |
 
