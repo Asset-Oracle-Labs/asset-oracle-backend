@@ -45,6 +45,10 @@ import {
   type FootballMatch,
 } from "./footballDataMatches.js";
 import { applyTargetToText, computeDynamicTarget, TARGET_PLACEHOLDER } from "./dynamicThreshold.js";
+import {
+  OPEN_METEO_KINDS, OPEN_METEO_KIND_METRIC, addDays, firmsCount, firmsMapKey, openMeteoRecentLine, usgsCount, wikipediaViews,
+  type OpenMeteoKind,
+} from "./regionalProviders.js";
 
 /**
  * Validators have a 3-hour window after a market closes (the on-chain challenge period).
@@ -66,6 +70,8 @@ export const NFL_MAX_RESOLUTION_DELAY_MINUTES = LONG_SPORTS_MAX_RESOLUTION_DELAY
  */
 export const WEATHER_MAX_RESOLUTION_DELAY_MINUTES = 1590;
 const WEATHER_SOURCE = "open-meteo";
+/** Sources whose markets count something over a period (week, month or year). */
+const WINDOW_SOURCES = new Set(["usgs", "nasa-firms", "wikipedia"]);
 const NFL_SOURCE = "api-american-football";
 const TENNIS_SOURCE = "livetennisapi";
 /** Both tennis players must be ranked in this top group, and one in its top half (top 100, one in the top 50). */
@@ -204,6 +210,11 @@ const generationTemplateSchema = z.object({
   // Generated every day whatever MARKET_GENERATION_DAILY_PER_GROUP says, and not counted in its group's quota
   // (owner's decision for the AssetClaw partner tokens SHALOM and WNT).
   alwaysGenerate: z.boolean().optional(),
+  // Opens Monday to Friday only (Lagos time), for markets on things that trade only on weekdays (tokenized stocks).
+  weekdaysOnly: z.boolean().optional(),
+  // Count markets over a period (USGS earthquakes, NASA FIRMS fires, Wikipedia views): the period runs from the day the
+  // market opens to the end of that week (7 days), month or year, and the market closes at 23:30 UTC on its last day.
+  window: z.enum(["week", "month", "year"]).optional(),
   // AssetClaw pool templates only: instead of one token, the bot picks the deepest verified Asset Chain tokens that pass
   // the thin-pool guard (and have no template of their own) and makes this market for each, up to `count`. The
   // question and description may use {{symbol}}; the query has no tokenAddress.
@@ -245,6 +256,22 @@ const generationTemplateSchema = z.object({
     if (!poolMetric) context.addIssue({ code: "custom", path: ["discover"], message: "discover is only for AssetClaw pool templates." });
     if (template.query.tokenAddress !== undefined) context.addIssue({ code: "custom", path: ["query", "tokenAddress"], message: "A discover template picks its tokens; leave tokenAddress out." });
     if (template.alwaysGenerate) context.addIssue({ code: "custom", path: ["alwaysGenerate"], message: "Discovered markets count towards the daily quota." });
+  }
+  const windowSource = WINDOW_SOURCES.has(template.sourceId.trim().toLowerCase());
+  if (template.window !== undefined && !windowSource) {
+    context.addIssue({ code: "custom", path: ["window"], message: "window is only for USGS, NASA FIRMS and Wikipedia templates." });
+  }
+  if (windowSource && template.window === undefined) {
+    context.addIssue({ code: "custom", path: ["window"], message: "USGS, NASA FIRMS and Wikipedia templates need a window (week, month or year)." });
+  }
+  if (template.sourceId.trim().toLowerCase() === "nasa-firms" && template.window !== undefined && template.window !== "week") {
+    context.addIssue({ code: "custom", path: ["window"], message: "NASA FIRMS markets are weekly (the API reads at most 10 days)." });
+  }
+  if (template.sourceId.trim().toLowerCase() === WEATHER_SOURCE && template.query.kind !== undefined) {
+    const kind = String(template.query.kind) as OpenMeteoKind;
+    if (!(OPEN_METEO_KINDS as readonly string[]).includes(kind) || OPEN_METEO_KIND_METRIC[kind] !== template.metric.trim()) {
+      context.addIssue({ code: "custom", path: ["query", "kind"], message: "An Open-Meteo kind must be known and match its metric." });
+    }
   }
   const isSports = template.category === "Sports";
   const isFixture = template.fixtures !== undefined;
@@ -337,6 +364,11 @@ const generationTemplateSchema = z.object({
         message: `A match market from this source must resolve within ${maxDelay} minutes of closing, inside the validators' window.`,
       });
     }
+  } else if (windowSource) {
+    const delay = template.resolveAfterMinutes - template.closeAfterMinutes;
+    if (delay < 30 || delay > WEATHER_MAX_RESOLUTION_DELAY_MINUTES) {
+      context.addIssue({ code: "custom", path: ["resolveAfterMinutes"], message: `A count market over a period resolves between 30 and ${WEATHER_MAX_RESOLUTION_DELAY_MINUTES} minutes after closing (data can be published the next day).` });
+    }
   } else if (templateSource === WEATHER_SOURCE) {
     if (template.resolveAfterMinutes - template.closeAfterMinutes > WEATHER_MAX_RESOLUTION_DELAY_MINUTES ||
         template.resolveAfterMinutes - template.closeAfterMinutes < 24 * 60 + 30) {
@@ -424,6 +456,10 @@ function supportsDynamicTarget(template: { sourceId: string; metric: string; que
   // The target is a percentage of the latest raw value, so a FRED unit transformation would mix scales.
   if (source === "fred") return typeof template.query.seriesId === "string" && template.query.units === undefined;
   if (source === "exchangerate") return typeof template.query.base === "string" && typeof template.query.quote === "string";
+  // Open-Meteo kinds: the line is the place's recent average. Count markets: the line is the previous period's count.
+  if (source === WEATHER_SOURCE) return typeof template.query.kind === "string";
+  if (source === "usgs" || source === "nasa-firms") return metric === "count";
+  if (source === "wikipedia") return metric === "views" && typeof template.query.article === "string";
   if (source === "coinmarketcap-rwa") {
     if (metric === "market_cap") return typeof template.query.cmcSlug === "string";
     return typeof template.query.rwaSlug === "string" && (CMC_RWA_METRICS as readonly string[]).includes(metric);
@@ -518,7 +554,9 @@ async function withDiscoveredTokens(templates: GenerationTemplate[]): Promise<Ge
  */
 function hasTemplateIdentity(template: GenerationTemplate): boolean {
   // Every AssetClaw template (pool markets and NFT sales markets): one market per template until it closes.
-  return isDynamicTemplate(template) || isAssetClawMedianTemplate(template) || template.sourceId.trim().toLowerCase() === "assetclaw";
+  // Count markets over a period too: a week's market stays the only one until it closes.
+  return isDynamicTemplate(template) || isAssetClawMedianTemplate(template) || template.sourceId.trim().toLowerCase() === "assetclaw"
+    || template.window !== undefined;
 }
 
 type ResolvedTarget = { value: number; question: string; description: string };
@@ -584,6 +622,29 @@ function utcDateOffset(baseTime: number, offsetDays: number): string {
     .slice(0, 10);
 }
 
+/** Pure: the period of a window market opened on `now` (UTC days): to the 7th day, the month's end, or 31 December. */
+export function windowPeriod(window: "week" | "month" | "year", now: number): { startDate: string; endDate: string } {
+  const startDate = new Date(now).toISOString().slice(0, 10);
+  const date = new Date(now);
+  const endDate = window === "week" ? addDays(startDate, 6)
+    : window === "month" ? new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).toISOString().slice(0, 10)
+    : `${date.getUTCFullYear()}-12-31`;
+  return { startDate, endDate };
+}
+
+/** Pure: the period just before, of the same length (the line of a "more than last time" market). */
+export function previousPeriod(period: { startDate: string; endDate: string }): { startDate: string; endDate: string } {
+  const days = Math.round((Date.parse(period.endDate) - Date.parse(period.startDate)) / 86_400_000) + 1;
+  return { startDate: addDays(period.startDate, -days), endDate: addDays(period.startDate, -1) };
+}
+
+/** A window market closes at 23:30 UTC on the last day of its period. */
+export function windowMarketTimes(template: { closeAfterMinutes: number; resolveAfterMinutes: number }, endDate: string, now: number): MarketTimes | null {
+  const closesAt = Date.parse(`${endDate}T23:30:00Z`);
+  if (!Number.isFinite(closesAt) || closesAt - now < MIN_OPEN_MINUTES * 60_000) return null;
+  return { closesAt, resolvesAt: closesAt + (template.resolveAfterMinutes - template.closeAfterMinutes) * 60_000 };
+}
+
 function resolveTemplate(template: z.infer<typeof generationTemplateSchema>, now: number): GenerationTemplate {
   const query = { ...template.query };
   if (template.category === "Sports" && template.dateOffsetDays !== undefined) {
@@ -593,6 +654,9 @@ function resolveTemplate(template: z.infer<typeof generationTemplateSchema>, now
       const date = new Date(`${fixtureDate}T00:00:00.000Z`);
       query.season = date.getUTCMonth() >= 7 ? date.getUTCFullYear() : date.getUTCFullYear() - 1;
     }
+  }
+  if (template.window !== undefined && WINDOW_SOURCES.has(template.sourceId.trim().toLowerCase())) {
+    Object.assign(query, windowPeriod(template.window, now));
   }
   let weatherDate = "";
   if (template.sourceId.trim().toLowerCase() === WEATHER_SOURCE && template.dateOffsetDays !== undefined) {
@@ -644,7 +708,7 @@ const SAMPLE_MATCH: Pick<FootballMatch, "home" | "away" | "competitionName" | "k
  * Economics and Regional are capped at 40 curated templates each. Digital Assets and RWA have higher caps to support their curated pools.
  * Every CoinGecko coin, and every CoinMarketCap RWA asset, still shares one request per run.
  */
-const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 60, RWA: 40, Economics: 40, Regional: 40 };
+const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 60, RWA: 40, Economics: 60, Regional: 120 };
 
 /** Sources listed in MARKET_GENERATION_SKIP_SOURCES ("api-nba, rwapipe"), lower-case. */
 export function skippedSources(value: string | undefined): Set<string> {
@@ -681,8 +745,8 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
   } catch {
     throw new Error("MARKET_GENERATION_TEMPLATES_JSON must contain valid JSON.");
   }
-  // At most 170 templates: enough for every category, still a bounded amount of work per run.
-  const result = z.array(generationTemplateSchema).max(170).safeParse(parsed);
+  // At most 400 templates (Milestone 3): only 7 a day per category open, so the list can be long.
+  const result = z.array(generationTemplateSchema).max(400).safeParse(parsed);
   if (!result.success) {
     const issue = result.error.issues[0];
     throw new Error(`Invalid market generation template at ${issue.path.join(".") || "root"}: ${issue.message}`);
@@ -853,6 +917,22 @@ async function nflForms(season: number, cache: Map<number, Promise<Map<number, N
   return pending;
 }
 
+
+/** The optional region box of a USGS template (all four corners, or none for the whole world). */
+export function regionBbox(query: Record<string, unknown>): { minLatitude: number; maxLatitude: number; minLongitude: number; maxLongitude: number } | undefined {
+  const keys = ["minLatitude", "maxLatitude", "minLongitude", "maxLongitude"] as const;
+  if (keys.every((key) => typeof query[key] === "number")) {
+    return { minLatitude: query.minLatitude as number, maxLatitude: query.maxLatitude as number, minLongitude: query.minLongitude as number, maxLongitude: query.maxLongitude as number };
+  }
+  return undefined;
+}
+
+/** True on Saturday and Sunday in Lagos (UTC+1), when weekdaysOnly templates do not open. */
+export function isLagosWeekend(nowMs: number): boolean {
+  const day = new Date(nowMs + 3_600_000).getUTCDay();
+  return day === 0 || day === 6;
+}
+
 export async function generateNextMarketCandidate(): Promise<{
   category: MarketProposalInput["category"];
   considered: number;
@@ -894,14 +974,17 @@ export async function generateNextMarketCandidate(): Promise<{
     const fixtureTemplates = selected.filter((template) => template.fixtures !== undefined);
     const releaseTemplates = selected.filter((template) => template.release?.calendar === "bls");
     const officialTemplates = selected.filter((template) => template.release?.calendar === "official");
-    const standardTemplates = selected.filter((template) => template.fixtures === undefined && template.release === undefined);
+    const standardTemplates = selected.filter((template) => template.fixtures === undefined && template.release === undefined
+      && !(template.weekdaysOnly && isLagosWeekend(Date.now())));
     let inserted = 0, duplicates = 0, invalid = 0, priceUnavailable = 0, tooLate = 0, fixturesUnavailable = 0, limited = 0;
     const now = Date.now();
 
     // Work out each template's close and resolve times; a fixed daily close that is too close is skipped.
     const due: Array<{ template: GenerationTemplate; times: MarketTimes }> = [];
     for (const template of standardTemplates) {
-      const times = resolveMarketTimes(template, now);
+      const times = template.window !== undefined
+        ? windowMarketTimes(template, String(template.query.endDate ?? ""), now)
+        : resolveMarketTimes(template, now);
       if (!times) {
         tooLate++;
         continue;
@@ -1061,6 +1144,30 @@ export async function generateNextMarketCandidate(): Promise<{
         );
       }
     }
+    // Milestone 3 Regional lines: a place's recent average (Open-Meteo) or the previous period's count (USGS, FIRMS, Wikipedia).
+    for (const template of dynamicTemplates) {
+      const source = template.sourceId.trim().toLowerCase();
+      try {
+        let value: number | null = null;
+        if (source === WEATHER_SOURCE && typeof template.query.kind === "string") {
+          value = await openMeteoRecentLine(template.query.kind as OpenMeteoKind, Number(template.query.latitude), Number(template.query.longitude), now);
+        } else if (WINDOW_SOURCES.has(source)) {
+          const previous = previousPeriod({ startDate: String(template.query.startDate), endDate: String(template.query.endDate) });
+          if (source === "usgs") {
+            value = (await usgsCount(previous.startDate, previous.endDate, Number(template.query.minMagnitude), regionBbox(template.query))).data.count;
+          } else if (source === "nasa-firms") {
+            if (!firmsMapKey()) continue;
+            value = (await firmsCount(String(template.query.country), previous.startDate, 7)).data.count;
+          } else if (source === "wikipedia") {
+            value = (await wikipediaViews(String(template.query.article), previous.startDate, previous.endDate)).data.views;
+          }
+        }
+        // A count of zero is a real line ("more than 0"); only an unreadable value skips the market.
+        if (value !== null && Number.isFinite(value) && value >= 0) spotByTemplate.set(template.id, value);
+      } catch (error) {
+        console.error(`Could not read the line for ${template.id}:`, error instanceof Error ? error.message : "Unknown error");
+      }
+    }
     const allAssetChainTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "assetchain");
     const isPoolTemplate = (template: GenerationTemplate) => (ASSET_CHAIN_POOL_METRICS as readonly string[]).includes(template.metric.trim());
     const poolTemplates = allAssetChainTemplates.filter(isPoolTemplate);
@@ -1153,7 +1260,10 @@ export async function generateNextMarketCandidate(): Promise<{
         }
         try {
           // "Unchanged means refund" markets start from the exact current value, never a rounded one.
-          const value = template.refundIfUnchanged
+          // Regional lines are already rounded (and a count's line may be 0), so they are used as they are.
+          const regionalLine = WINDOW_SOURCES.has(template.sourceId.trim().toLowerCase())
+            || (template.sourceId.trim().toLowerCase() === WEATHER_SOURCE && typeof template.query.kind === "string");
+          const value = template.refundIfUnchanged || regionalLine
             ? spot
             : computeDynamicTarget(spot, template.targetOffsetPercent ?? 0, template.targetRounding);
           target = {

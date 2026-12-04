@@ -144,3 +144,56 @@ export function usdDisplayRates(now = Date.now()): Promise<{ updatedAt: string; 
   value.catch(() => { if (displayRates?.value === value) displayRates = null; });
   return value;
 }
+
+/**
+ * Second source for exchange rates (Milestone 3): Frankfurter, which republishes the European Central Bank's daily
+ * reference rates (free, no key, with history). It covers the ECB's currencies only, so naira, cedi, shilling and
+ * Egyptian pound pairs keep ExchangeRate-API alone. When both sources have the pair and they differ by more than
+ * FRANKFURTER_MAX_DIFF, no evidence is recorded and the market goes to validators instead of settling automatically.
+ */
+export const FRANKFURTER_CURRENCIES = new Set([
+  "AUD", "BGN", "BRL", "CAD", "CHF", "CNY", "CZK", "DKK", "EUR", "GBP", "HKD", "HUF", "IDR", "ILS", "INR", "ISK", "JPY",
+  "KRW", "MXN", "MYR", "NOK", "NZD", "PHP", "PLN", "RON", "SEK", "SGD", "THB", "TRY", "USD", "ZAR",
+]);
+export const FRANKFURTER_MAX_DIFF = 0.01;
+
+export function frankfurterCovers(base: string, quote: string): boolean {
+  return FRANKFURTER_CURRENCIES.has(base) && FRANKFURTER_CURRENCIES.has(quote) && base !== quote;
+}
+
+/** Pure: the rate in a Frankfurter response, or null. */
+export function parseFrankfurterRate(body: unknown, base: string, quote: string): number | null {
+  const record = body && typeof body === "object" ? body as Record<string, unknown> : null;
+  if (!record || record.base !== base) return null;
+  const rates = record.rates && typeof record.rates === "object" ? record.rates as Record<string, unknown> : null;
+  const rate = Number(rates?.[quote]);
+  return Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
+/** Pure: true when two readings agree within the allowed difference. */
+export function ratesAgree(primary: number, secondary: number, maxDiff: number = FRANKFURTER_MAX_DIFF): boolean {
+  return Number.isFinite(primary) && Number.isFinite(secondary) && primary > 0 && secondary > 0
+    && Math.abs(primary - secondary) / primary <= maxDiff;
+}
+
+/** Frankfurter's rate for the given UTC day (YYYY-MM-DD), or null when it cannot be read. Never throws. */
+export async function frankfurterRate(base: string, quote: string, day: string): Promise<number | null> {
+  checkPair(base, quote);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !frankfurterCovers(base, quote)) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(`https://api.frankfurter.app/${day}?from=${base}&to=${quote}`, {
+      headers: { accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > 100_000) return null;
+    return parseFrankfurterRate(JSON.parse(text), base, quote);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}

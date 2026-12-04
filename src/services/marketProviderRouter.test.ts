@@ -7,7 +7,7 @@ test("selects only digital asset providers for Digital Assets markets", () => {
 });
 
 test("selects only RWA providers for RWA markets", () => {
-  assert.deepEqual(selectProvidersForMarket({ category: "RWA" }), ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe"]);
+  assert.deepEqual(selectProvidersForMarket({ category: "RWA" }), ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe", "coingecko"]);
 });
 
 test("selects football-data, api-nba and api-american-football for Sports markets", () => {
@@ -22,7 +22,7 @@ test("selects only economic providers for Economics markets", () => {
 });
 
 test("selects only regional providers for Regional markets", () => {
-  assert.deepEqual(selectProvidersForMarket({ category: "Regional" }), ["gdelt", "open-meteo", "world-bank", "exchangerate", "official-release"]);
+  assert.deepEqual(selectProvidersForMarket({ category: "Regional" }), ["gdelt", "open-meteo", "world-bank", "exchangerate", "official-release", "usgs", "nasa-firms", "wikipedia"]);
 });
 
 test("a market sourceId narrows execution to one approved provider", () => {
@@ -33,7 +33,7 @@ test("a market sourceId narrows execution to one approved provider", () => {
 });
 
 test("rejects providers outside the market category allowlist", () => {
-  assert.throws(() => selectProvidersForMarket({ category: "RWA", sourceId: "coingecko" }), /not approved/);
+  assert.throws(() => selectProvidersForMarket({ category: "RWA", sourceId: "fred" }), /not approved/);
   assert.throws(() => selectProvidersForMarket({ category: "Sports", sourceId: "fred" }), /not approved/);
   assert.throws(() => selectProvidersForMarket({ category: "Sports", sourceId: "api-football" }), /not approved/);
   assert.throws(() => selectProvidersForMarket({ category: "Sports", sourceId: "sportmonks" }), /not approved/);

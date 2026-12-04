@@ -27,7 +27,7 @@ export const FRED_CHALLENGE_PERIOD_SECONDS = 86400;
  * publishers (statistics offices, central banks) release at a time of day that is often not announced in advance, and
  * Open-Meteo weather markets, which are about a whole day and can only be read after it ends.
  */
-const FRED_SOURCES = new Set(["fred", "official-release", "open-meteo"]);
+const FRED_SOURCES = new Set(["fred", "official-release", "open-meteo", "usgs", "nasa-firms", "wikipedia"]);
 
 export function isFredSource(sourceId: string | null | undefined): boolean {
   return FRED_SOURCES.has(String(sourceId ?? "").trim().toLowerCase());

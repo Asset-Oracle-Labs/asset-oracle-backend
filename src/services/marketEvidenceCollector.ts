@@ -10,7 +10,8 @@ import {
   sportmonksFixturesByDate, worldBankIndicator, gdeltArticlesInWindow,
 } from "./dataProviders.js";
 import { defiLlamaCoinPriceAt, defiLlamaRwaOverview, dexscreenerBestPair } from "./rwaDataProviders.js";
-import { exchangeRateLatest } from "./exchangeRateProvider.js";
+import { exchangeRateLatest, frankfurterCovers, frankfurterRate, ratesAgree } from "./exchangeRateProvider.js";
+import { firmsCount, openMeteoDayEvidence, usgsCount, wikipediaViews, type OpenMeteoKind } from "./regionalProviders.js";
 import { footballDataMatch } from "./footballDataProvider.js";
 import { nbaGame } from "./nbaProvider.js";
 import { nflGame } from "./nflProvider.js";
@@ -39,6 +40,13 @@ export const DEFILLAMA_LATEST_MAX_DELAY_MS = 90 * 60_000;
 
 /** What one provider reading produced for a resolution rule, before it is stored anywhere. */
 export type RuleEvidence = Omit<MarketEvidenceInput, "proposalId" | "verificationStatus">;
+
+function regionBboxOf(query: Record<string, unknown>) {
+  const keys = ["minLatitude", "maxLatitude", "minLongitude", "maxLongitude"] as const;
+  return keys.every((key) => typeof query[key] === "number")
+    ? { minLatitude: query.minLatitude as number, maxLatitude: query.maxLatitude as number, minLongitude: query.minLongitude as number, maxLongitude: query.maxLongitude as number }
+    : undefined;
+}
 
 export async function collectMarketEvidence(proposalId: string): Promise<{
   evidence: StoredMarketEvidence;
@@ -224,8 +232,39 @@ export async function fetchRuleEvidence(input: {
       if (query.latitude === undefined || query.longitude === undefined || !query.startDate || !query.endDate) {
         throw new Error("Open-Meteo evidence requires query.latitude, query.longitude, query.startDate and query.endDate.");
       }
-      result = await openMeteoHistorical(query.latitude, query.longitude, query.startDate, query.endDate);
+      // Milestone 3 kinds (heat, rain, air quality, waves, river) read the single day; older weather markets are unchanged.
+      result = query.kind
+        ? await openMeteoDayEvidence(query.kind as OpenMeteoKind, query.latitude, query.longitude, query.startDate)
+        : await openMeteoHistorical(query.latitude, query.longitude, query.startDate, query.endDate);
       break;
+    case "usgs":
+      if (!query.startDate || !query.endDate || query.minMagnitude === undefined) {
+        throw new Error("USGS evidence requires query.startDate, query.endDate and query.minMagnitude.");
+      }
+      result = await usgsCount(query.startDate, query.endDate, query.minMagnitude, regionBboxOf(query as Record<string, unknown>));
+      break;
+    case "nasa-firms": {
+      if (!query.country || !query.startDate || !query.endDate) throw new Error("NASA FIRMS evidence requires query.country, query.startDate and query.endDate.");
+      const days = Math.round((Date.parse(query.endDate) - Date.parse(query.startDate)) / 86_400_000) + 1;
+      result = await firmsCount(query.country, query.startDate, days);
+      break;
+    }
+    case "wikipedia": {
+      if (!query.article || !query.startDate || !query.endDate) throw new Error("Wikipedia evidence requires query.article, query.startDate and query.endDate.");
+      const main = await wikipediaViews(query.article, query.startDate, query.endDate);
+      if (query.versusArticle) {
+        // Head-to-head: the market settles on the first page's lead over the second (above 0 = more views).
+        const versus = await wikipediaViews(query.versusArticle, query.startDate, query.endDate);
+        result = {
+          ...main,
+          contentHash: createHash("sha256").update(main.contentHash + versus.contentHash).digest("hex"),
+          data: { ...main.data, versusArticle: query.versusArticle, versusViews: versus.data.views, views_lead: main.data.views - versus.data.views },
+        };
+      } else {
+        result = main;
+      }
+      break;
+    }
     default:
       throw new Error("No collector is implemented for this provider.");
   }
@@ -249,6 +288,18 @@ export async function fetchRuleEvidence(input: {
   }
 
   const normalizedValue = extractMetricValue(selected, result.data, rule.metric);
+  // Second source (Frankfurter, ECB rates) for the pairs it covers: a disagreement goes to validators, never settles.
+  if (selected === "exchangerate" && normalizedValue !== null) {
+    const reading = result.data as { base_code?: unknown; quote_code?: unknown; rate?: unknown; provider_last_update?: unknown };
+    const base = String(reading.base_code ?? ""), quote = String(reading.quote_code ?? "");
+    if (frankfurterCovers(base, quote)) {
+      const day = String(reading.provider_last_update ?? "").slice(0, 10);
+      const second = await frankfurterRate(base, quote, day);
+      if (second !== null && !ratesAgree(Number(reading.rate), second)) {
+        throw new Error(`ExchangeRate-API (${reading.rate}) and Frankfurter (${second}) disagree on ${base}/${quote} by more than 1%; manual review needed.`);
+      }
+    }
+  }
   // A match that is still being played, postponed, or decided only after extra time has no regular-time
   // result yet. Record nothing, so no recommendation is built; the verification worker tries again.
   if (selected === "football-data" && normalizedValue === null) {

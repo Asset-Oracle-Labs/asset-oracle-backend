@@ -19,7 +19,7 @@ test("templates fall into the ten groups the site shows", () => {
   const groups = new Map<string, number>();
   for (const template of templates) groups.set(quotaGroupOf(template), (groups.get(quotaGroupOf(template)) ?? 0) + 1);
   assert.deepEqual([...groups.keys()].sort(), [
-    "Digital Assets:major", "Digital Assets:regional", "Digital Assets:stablecoin", "Economics", "RWA", "Regional",
+    "Digital Assets:major", "Digital Assets:regional", "Digital Assets:stablecoin", "Economics", "RWA", "Regional", "Regional:weather",
     "Sports:american-football", "Sports:basketball", "Sports:football", "Sports:tennis",
   ]);
   assert.equal(groups.get("Digital Assets:major"), 10);

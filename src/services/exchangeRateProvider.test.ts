@@ -30,3 +30,16 @@ test("parseExchangeRate rejects errors, missing currencies and bad rates", () =>
 test("parseExchangeRate rejects readings older than 36 hours", () => {
   assert.throws(() => parseExchangeRate(body({ time_last_update_unix: NOW / 1000 - 40 * 3600 }), "USD", "NGN", NOW), /older than 36 hours/);
 });
+
+test("Frankfurter second source: coverage, parsing and the 1% agreement rule", async () => {
+  const { frankfurterCovers, parseFrankfurterRate, ratesAgree } = await import("./exchangeRateProvider.js");
+  assert.equal(frankfurterCovers("EUR", "USD"), true);
+  assert.equal(frankfurterCovers("USD", "ZAR"), true);
+  assert.equal(frankfurterCovers("USD", "NGN"), false);
+  assert.equal(parseFrankfurterRate({ base: "EUR", date: "2026-12-03", rates: { USD: 1.0832 } }, "EUR", "USD"), 1.0832);
+  assert.equal(parseFrankfurterRate({ base: "USD", rates: { USD: 1 } }, "EUR", "USD"), null);
+  assert.equal(parseFrankfurterRate({ base: "EUR", rates: { USD: "x" } }, "EUR", "USD"), null);
+  assert.equal(ratesAgree(1.08, 1.085), true);
+  assert.equal(ratesAgree(18.0, 18.3), false);
+  assert.equal(ratesAgree(0, 1), false);
+});

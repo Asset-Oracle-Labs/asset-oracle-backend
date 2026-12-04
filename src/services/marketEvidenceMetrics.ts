@@ -75,7 +75,13 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
       "daily.precipitation_sum", "daily.weather_code",
       // One-day weather markets read the single day's value.
       "daily.precipitation_sum.0", "daily.temperature_2m_max.0", "daily.temperature_2m_min.0",
+      // Milestone 3: a day's mean PM2.5, highest waves and river flow.
+      "daily.pm2_5_mean.0", "daily.wave_height_max.0", "daily.river_discharge.0",
     ],
+    // Earthquakes (USGS) and satellite fire detections (NASA FIRMS) in a period; Wikipedia views in a period.
+    usgs: ["count"],
+    "nasa-firms": ["count"],
+    wikipedia: ["views", "views_lead"],
   };
   if (fixed[provider]?.includes(metric)) return true;
   if (provider === "coingecko") return /^market_data\.(?:current_price|average_price_24h|market_cap|total_volume|circulating_supply)\.[a-z0-9-]{2,12}$/i.test(metric);
