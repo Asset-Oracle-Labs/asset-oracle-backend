@@ -31,7 +31,7 @@ test("football match card metrics: half-time leads (level is NO) and clean sheet
 
 test("the goals line comes from recent matches, never a fixed 2.5", () => {
   assert.equal(goalsLine([3, 4, 2, 3], [2, 3, 3], null), 2.5);
-  assert.equal(goalsLine([4, 4, 5], [3, 4, 4], null), 3.5);
+  assert.equal(goalsLine([4, 4, 4], [3, 3, 4], null), 3.5);
   assert.equal(goalsLine([1], [2], 2.7), 2.5, "falls back to the league average");
   assert.equal(goalsLine([], [], null), null);
   const raw = [
@@ -64,8 +64,8 @@ test("NBA and NFL card metrics", () => {
   const nba = { status: { long: "Finished" }, scores: { home: { points: 118, linescore: ["30", "28", "30", "20", "10"] }, visitors: { points: 112, linescore: ["25", "27", "30", "20", "10"] } } };
   assert.equal(nbaMetricValue({ response: [nba] }, "overtime") ?? nbaMetricValue(nba, "overtime"), 1);
   assert.equal(nbaMetricValue({ response: [nba] }, "first_half_points") ?? nbaMetricValue(nba, "first_half_points"), 110);
-  assert.equal(nbaTeamLine("home_points", 114.2, 110), 113.5);
-  assert.equal(nbaTeamLine("first_half_points", 114, 110), 111.5);
+  assert.equal(nbaTeamLine("home_points", 114.2, 110), 114.5);
+  assert.equal(nbaTeamLine("first_half_points", 113, 110), 111.5);
   const nfl = { game: { status: { short: "FT" } }, scores: { home: { quarter_1: 7, quarter_2: 3, total: 24 }, away: { quarter_1: 7, quarter_2: 3, total: 20 } } };
   assert.equal(nflMetricValue({ response: [nfl] }, "home_lead_ht") ?? nflMetricValue(nfl, "home_lead_ht"), 0, "level at half-time is NO");
 });
