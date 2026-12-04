@@ -12,8 +12,16 @@ import type { DataSourceResult } from "./dataProviders.js";
  *   even several hours of pumping, in a thin pool cannot decide a market. The price is in the pool's own terms, so the
  *   quote token's USD price plays no part.
  *   Candles are kept for the life of the pool, so anyone can recompute it later.
- * - price_usd, volume_24h_usd, liquidity_usd, holders, market_cap_usd: AssetClaw's live token figures. They have no
- *   history, so they are only accepted when read close to the observation time (data feeds).
+ * - volume_change_24h_pct, trades_change_24h_pct: the USD volume (volUsd) or number of trades in the token's main pool
+ *   over the 24 whole hours before the observation time, compared with the 24 hours before that, in percent. From the
+ *   same hourly candles, so anyone can recompute it later.
+ * - nft_sales_7d: sales of an NFT collection (query.tokenAddress = the collection) in the 7 days before the observation
+ *   time, counted from the collection's activity (each sale has its time and transaction).
+ * - price_usd, volume_24h_usd, liquidity_usd, holders, market_cap_usd: AssetClaw's token figures. Read live close to
+ *   the observation time, or later from AssetClaw's hourly history ("as of" the observation time).
+ *
+ * Every keyed response is signed by AssetClaw (Ed25519); the signature headers are kept with the evidence, so anyone
+ * can check later that the figures came from AssetClaw unchanged (public key: GET /signing-key).
  */
 const BASE_URL = (process.env.ASSETCLAW_API_URL?.trim() || "https://api.assetclaw.xyz/v1").replace(/\/+$/, "");
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -27,10 +35,21 @@ const MAX_PRICE_AGE_MS = 7 * DAY_MS;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
 export const ASSETCLAW_LIVE_METRICS = ["price_usd", "volume_24h_usd", "liquidity_usd", "holders", "market_cap_usd"] as const;
-export const ASSETCLAW_METRICS = ["median_price_change_24h_pct", ...ASSETCLAW_LIVE_METRICS] as const;
+/** Metrics read from the token's main pool candles: the pool is pinned into the market when it is created. */
+export const ASSETCLAW_POOL_METRICS = ["median_price_change_24h_pct", "volume_change_24h_pct", "trades_change_24h_pct"] as const;
+/** Metrics on an NFT collection (query.tokenAddress = the collection's contract). */
+export const ASSETCLAW_NFT_METRICS = ["nft_sales_7d"] as const;
+export const ASSETCLAW_METRICS = [...ASSETCLAW_POOL_METRICS, ...ASSETCLAW_NFT_METRICS, ...ASSETCLAW_LIVE_METRICS] as const;
 export type AssetClawMetric = typeof ASSETCLAW_METRICS[number];
 
-export type Candle = { t: number; c: number };
+/** t = candle open time (ms), c = close (price1Per0), v = USD traded in the candle, n = number of trades. */
+export type Candle = { t: number; c: number; v?: number; n?: number };
+
+/** No new market on a token whose pools hold less than this (USD). ASSETCLAW_MIN_LIQUIDITY_USD changes it; 0 turns it off. */
+export function minLiquidityUsd(env: NodeJS.ProcessEnv = process.env): number {
+  const value = Number(env.ASSETCLAW_MIN_LIQUIDITY_USD?.trim() || 1000);
+  return Number.isFinite(value) && value >= 0 ? value : 1000;
+}
 
 function requireKey(): string {
   const key = process.env.ASSETCLAW_API_KEY?.trim();
@@ -43,7 +62,20 @@ function checkAddress(value: string, label: string): string {
   return value.toLowerCase();
 }
 
-async function getJson(path: string): Promise<{ body: unknown; text: string; sourceUrl: string; retrievedAt: string }> {
+/** AssetClaw's signature on one response (see the module comment). Null when the headers are missing. */
+export type AssetClawSignature = { signature: string; signedAt: string; keyId: string; bodySha256: string; path: string };
+
+/** Pure: the signature headers of a response, or null when any is missing. */
+export function readSignature(headers: { get(name: string): string | null }, path: string): AssetClawSignature | null {
+  const signature = headers.get("x-assetclaw-signature");
+  const signedAt = headers.get("x-assetclaw-signed-at");
+  const keyId = headers.get("x-assetclaw-key-id");
+  const bodySha256 = headers.get("x-assetclaw-body-sha256");
+  if (!signature || !signedAt || !keyId || !bodySha256) return null;
+  return { signature, signedAt, keyId, bodySha256, path: `/v1${path}` };
+}
+
+async function getJson(path: string): Promise<{ body: unknown; text: string; sourceUrl: string; retrievedAt: string; signature: AssetClawSignature | null }> {
   const key = requireKey();
   const sourceUrl = `${BASE_URL}${path}`;
   for (let attempt = 0; ; attempt++) {
@@ -66,7 +98,7 @@ async function getJson(path: string): Promise<{ body: unknown; text: string; sou
       if (!body || typeof body !== "object" || (body as { success?: unknown }).success !== true) {
         throw new Error("AssetClaw did not return a successful result.");
       }
-      return { body: (body as { data?: unknown }).data, text, sourceUrl, retrievedAt: new Date().toISOString() };
+      return { body: (body as { data?: unknown }).data, text, sourceUrl, retrievedAt: new Date().toISOString(), signature: readSignature(response.headers, path) };
     } catch (error) {
       if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) {
         throw new Error(`AssetClaw request timed out after ${REQUEST_TIMEOUT_MS / 1000} seconds.`);
@@ -86,6 +118,10 @@ const num = (value: unknown): number | null => {
 export type AssetClawToken = {
   address: string; symbol: string | null; mainPool: string | null; thinLiquidity: boolean;
   price_usd: number | null; volume_24h_usd: number | null; liquidity_usd: number | null; holders: number | null; market_cap_usd: number | null;
+  /** Hidden on AssetClaw (spam or lookalike), verification removed for a scam, or verified profile. */
+  hidden: boolean; revoked: boolean; verified: boolean;
+  /** high, medium, watch or low (AssetClaw's safety checks); null when not given. */
+  safetyLevel: string | null;
 };
 
 /** Pure: the fields we use from GET /tokens/{address}. */
@@ -102,13 +138,54 @@ export function parseAssetClawToken(data: unknown): AssetClawToken {
     liquidity_usd: num(row.liquidityUsd),
     holders: num(row.holders),
     market_cap_usd: num(row.marketCap),
+    hidden: row.hidden === true,
+    revoked: row.revoked === true,
+    verified: row.verified === true,
+    safetyLevel: typeof row.safetyLevel === "string" ? row.safetyLevel : null,
   };
 }
 
-export async function fetchAssetClawToken(tokenAddress: string): Promise<{ token: AssetClawToken; text: string; sourceUrl: string; retrievedAt: string }> {
+/**
+ * Pure: whether a new market may be opened on this token. Thin pools can be pushed at the settlement minute, so the
+ * token needs a main pool, AssetClaw must not flag it as thin, hidden or revoked, its safety level must not be "low",
+ * and its pools must hold at least the minimum liquidity.
+ */
+export function assetClawTokenEligible(token: AssetClawToken, minimumUsd: number): { ok: true } | { ok: false; reason: string } {
+  if (!token.mainPool) return { ok: false, reason: "no pool" };
+  if (token.hidden) return { ok: false, reason: "hidden on AssetClaw (spam or lookalike)" };
+  if (token.revoked) return { ok: false, reason: "verification removed by AssetClaw" };
+  if (token.safetyLevel === "low") return { ok: false, reason: "AssetClaw safety level low" };
+  if (token.thinLiquidity) return { ok: false, reason: "thin liquidity (AssetClaw)" };
+  if (minimumUsd > 0 && (token.liquidity_usd === null || token.liquidity_usd < minimumUsd)) {
+    return { ok: false, reason: `liquidity ${token.liquidity_usd === null ? "unknown" : `$${Math.round(token.liquidity_usd)}`} below $${minimumUsd}` };
+  }
+  return { ok: true };
+}
+
+export async function fetchAssetClawToken(tokenAddress: string): Promise<{ token: AssetClawToken; text: string; sourceUrl: string; retrievedAt: string; signature: AssetClawSignature | null }> {
   const address = checkAddress(tokenAddress, "token");
-  const { body, text, sourceUrl, retrievedAt } = await getJson(`/tokens/${address}`);
-  return { token: parseAssetClawToken(body), text, sourceUrl, retrievedAt };
+  const { body, text, sourceUrl, retrievedAt, signature } = await getJson(`/tokens/${address}`);
+  return { token: parseAssetClawToken(body), text, sourceUrl, retrievedAt, signature };
+}
+
+/** Each token's current AssetClaw figures (for the thin-pool guard and to pin the pool when a market is created). */
+export async function fetchAssetClawTokenInfo(tokenAddresses: readonly string[]): Promise<Map<string, AssetClawToken>> {
+  const tokens = new Map<string, AssetClawToken>();
+  for (const address of [...new Set(tokenAddresses.map((value) => value.toLowerCase()))]) {
+    try {
+      tokens.set(address, (await fetchAssetClawToken(address)).token);
+    } catch (error) {
+      console.error(`Could not read AssetClaw token ${address}:`, error instanceof Error ? error.message : "Unknown error");
+    }
+  }
+  return tokens;
+}
+
+/** Every token listed on AssetClaw Markets, deepest pools first (for automatic token discovery). */
+export async function fetchAssetClawTokenList(limit = 200): Promise<AssetClawToken[]> {
+  const { body } = await getJson(`/tokens?sort=liquidity&limit=${Math.max(1, Math.min(200, Math.trunc(limit)))}`);
+  const rows = Array.isArray(body) ? body : (body && typeof body === "object" && Array.isArray((body as { tokens?: unknown }).tokens) ? (body as { tokens: unknown[] }).tokens : []);
+  return rows.map(parseAssetClawToken).filter((token) => ADDRESS.test(token.address));
 }
 
 /** Each token's deepest pool right now (used to pin the pool when a market is created). */
@@ -137,7 +214,9 @@ export function parseCandles(data: unknown): Candle[] {
     const c = num(row.c);
     if (t === null || c === null || c <= 0) continue;
     if (t < 1e12) t *= 1000; // seconds → ms
-    candles.push({ t, c });
+    const v = num(row.volUsd);
+    const n = num(row.trades);
+    candles.push({ t, c, ...(v !== null && v >= 0 ? { v } : {}), ...(n !== null && n >= 0 ? { n } : {}) });
   }
   return candles.sort((a, b) => a.t - b.t);
 }
@@ -178,14 +257,90 @@ export function medianChangePercent(candles: readonly Candle[], observationMs: n
   return { median_last_24h: last, median_previous_24h: previous, median_price_change_24h_pct: change };
 }
 
+/**
+ * Pure: USD volume and number of trades in the 24 whole hours before windowEnd (rounded down to the hour), from hourly
+ * candles. Only candles that opened and ended inside the window count, so a later read gives the same answer.
+ */
+export function activity24h(candles: readonly Candle[], windowEndMs: number): { volume_usd: number; trades: number } {
+  const end = Math.floor(windowEndMs / HOUR_MS) * HOUR_MS;
+  const start = end - DAY_MS;
+  let volume = 0;
+  let trades = 0;
+  for (const candle of candles) {
+    if (candle.t < start || candle.t + HOUR_MS > end) continue;
+    volume += candle.v ?? 0;
+    trades += candle.n ?? 0;
+  }
+  return { volume_usd: Number(volume.toFixed(2)), trades };
+}
+
+/**
+ * Pure: percent change in volume and trades between the last 24 whole hours before the observation time and the 24
+ * hours before that. Null when the earlier day had nothing (no change can be measured from zero).
+ */
+export function activityChangePercent(candles: readonly Candle[], observationMs: number) {
+  const last = activity24h(candles, observationMs);
+  const previous = activity24h(candles, observationMs - DAY_MS);
+  const change = (now: number, before: number) => (before > 0 ? Number((((now - before) / before) * 100).toFixed(4)) : null);
+  return {
+    volume_last_24h_usd: last.volume_usd, volume_previous_24h_usd: previous.volume_usd,
+    trades_last_24h: last.trades, trades_previous_24h: previous.trades,
+    volume_change_24h_pct: change(last.volume_usd, previous.volume_usd),
+    trades_change_24h_pct: change(last.trades, previous.trades),
+  };
+}
+
+export type NftSale = { ts: number; tokenId: string; txHash: string; paidUsd: number | null };
+
+/** Pure: the sales in one page of GET /nfts/{collection}/activity (times as ISO or unix). */
+export function parseNftSales(data: unknown): { sales: NftSale[]; oldestMs: number | null; rows: number } {
+  const rows = Array.isArray(data) ? data : (data && typeof data === "object" && Array.isArray((data as { activity?: unknown }).activity) ? (data as { activity: unknown[] }).activity
+    : data && typeof data === "object" && Array.isArray((data as { items?: unknown }).items) ? (data as { items: unknown[] }).items : []);
+  const sales: NftSale[] = [];
+  let oldest: number | null = null;
+  for (const raw of rows) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = raw as Record<string, unknown>;
+    const ts = typeof row.ts === "string" ? Date.parse(row.ts) : (() => { const n = num(row.ts); return n === null ? NaN : (n < 1e12 ? n * 1000 : n); })();
+    if (!Number.isFinite(ts)) continue;
+    oldest = oldest === null ? ts : Math.min(oldest, ts);
+    if (row.kind !== "sale") continue;
+    sales.push({ ts, tokenId: String(row.tokenId ?? ""), txHash: String(row.txHash ?? ""), paidUsd: num(row.paidUsd) });
+  }
+  return { sales, oldestMs: oldest, rows: rows.length };
+}
+
+/** Pure: sales in [windowEnd − 7 days, windowEnd). */
+export function nftSalesInWindow(sales: readonly NftSale[], windowEndMs: number): NftSale[] {
+  const start = windowEndMs - 7 * DAY_MS;
+  return sales.filter((sale) => sale.ts >= start && sale.ts < windowEndMs);
+}
+
+/** Pure: the fields we use from an hourly snapshot (GET /tokens/{address}?at=), or null. */
+export function parseSnapshotAt(data: unknown): { values: Record<typeof ASSETCLAW_LIVE_METRICS[number], number | null>; ageSeconds: number | null; hour: string | null; block: number | null } | null {
+  const row = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  const snapshot = row.snapshot && typeof row.snapshot === "object" ? row.snapshot as Record<string, unknown> : null;
+  if (!snapshot) return null;
+  return {
+    values: {
+      price_usd: num(snapshot.priceUsd), volume_24h_usd: num(snapshot.volume24h), liquidity_usd: num(snapshot.liquidityUsd),
+      holders: num(snapshot.holders), market_cap_usd: num(snapshot.marketCap),
+    },
+    ageSeconds: num(snapshot.ageSeconds),
+    hour: typeof snapshot.hour === "string" ? snapshot.hour : null,
+    block: num(snapshot.block),
+  };
+}
+
 /** Evidence for one market or data feed. */
 export async function assetClawEvidence(input: {
   metric: string; tokenAddress: string; poolAddress?: string; observationMs: number;
 }): Promise<DataSourceResult<Record<string, unknown>>> {
   const token = checkAddress(input.tokenAddress, "token");
   const metric = input.metric.trim();
-  if (metric === "median_price_change_24h_pct") {
-    if (!input.poolAddress) throw new Error("AssetClaw median-price evidence requires query.poolAddress.");
+  const credit = "Data: AssetClaw Markets (assetclaw.xyz/markets)";
+  if ((ASSETCLAW_POOL_METRICS as readonly string[]).includes(metric)) {
+    if (!input.poolAddress) throw new Error("AssetClaw pool evidence requires query.poolAddress.");
     const pool = checkAddress(input.poolAddress, "pool");
     // Both windows must be over: a reading before the observation time is refused.
     if (Date.now() < input.observationMs) throw new Error("The 24-hour window has not ended yet.");
@@ -197,7 +352,9 @@ export async function assetClawEvidence(input: {
     const from = Math.floor((input.observationMs - 2 * DAY_MS - MAX_PRICE_AGE_MS) / 1000);
     const candles = await getJson(`/pairs/${pool}/candles?interval=1h&limit=2000&from=${from}`);
     const parsed = parseCandles(candles.body);
-    const result = medianChangePercent(parsed, input.observationMs, token0 === token);
+    const result = metric === "median_price_change_24h_pct"
+      ? medianChangePercent(parsed, input.observationMs, token0 === token)
+      : activityChangePercent(parsed, input.observationMs);
     return {
       provider: "assetclaw",
       sourceUrl: candles.sourceUrl,
@@ -205,21 +362,61 @@ export async function assetClawEvidence(input: {
       contentHash: createHash("sha256").update(pair.text).update(candles.text).digest("hex"),
       data: {
         ...result, token, pool, token0, token1, candles_used: parsed.length,
-        observation_time: new Date(input.observationMs).toISOString(), credit: "Data: AssetClaw Markets (assetclaw.xyz/markets)",
+        observation_time: new Date(input.observationMs).toISOString(), credit,
+        assetclaw_signatures: [pair.signature, candles.signature].filter(Boolean),
+      },
+    };
+  }
+  if (metric === "nft_sales_7d") {
+    if (Date.now() < input.observationMs) throw new Error("The 7-day window has not ended yet.");
+    const page = await getJson(`/nfts/${token}/activity?limit=100`);
+    const { sales, oldestMs, rows } = parseNftSales(page.body);
+    // The newest 100 moves must reach back to the window's start, or some sales could be missed.
+    if (rows >= 100 && (oldestMs === null || oldestMs > input.observationMs - 7 * DAY_MS)) {
+      throw new Error("More than 100 NFT moves since the window started; the sales cannot all be counted from one page.");
+    }
+    const inWindow = nftSalesInWindow(sales, input.observationMs);
+    return {
+      provider: "assetclaw",
+      sourceUrl: page.sourceUrl,
+      retrievedAt: page.retrievedAt,
+      contentHash: createHash("sha256").update(page.text).digest("hex"),
+      data: {
+        collection: token, nft_sales_7d: inWindow.length,
+        sales_volume_7d_usd: Number(inWindow.reduce((sum, sale) => sum + (sale.paidUsd ?? 0), 0).toFixed(2)),
+        sales: inWindow.map((sale) => ({ ts: new Date(sale.ts).toISOString(), tokenId: sale.tokenId, txHash: sale.txHash, paidUsd: sale.paidUsd })),
+        window_start: new Date(input.observationMs - 7 * DAY_MS).toISOString(), window_end: new Date(input.observationMs).toISOString(),
+        credit, assetclaw_signatures: [page.signature].filter(Boolean),
       },
     };
   }
   if (!(ASSETCLAW_LIVE_METRICS as readonly string[]).includes(metric)) throw new Error(`Unknown AssetClaw metric ${metric}.`);
-  const { token: reading, text, sourceUrl, retrievedAt } = await fetchAssetClawToken(token);
-  if (Math.abs(Date.parse(retrievedAt) - input.observationMs) > MAX_LIVE_READ_DELAY_MS) {
-    throw new Error("AssetClaw live figures have no history; this reading is too far from the observation time.");
+  const live = await fetchAssetClawToken(token);
+  if (Math.abs(Date.parse(live.retrievedAt) - input.observationMs) <= MAX_LIVE_READ_DELAY_MS) {
+    return {
+      provider: "assetclaw",
+      sourceUrl: live.sourceUrl,
+      retrievedAt: live.retrievedAt,
+      contentHash: createHash("sha256").update(live.text).digest("hex"),
+      data: { ...live.token, credit, assetclaw_signatures: [live.signature].filter(Boolean) },
+    };
+  }
+  // Read late: AssetClaw's hourly history, "as of" the observation time. The snapshot must be from that hour.
+  const at = await getJson(`/tokens/${token}?at=${Math.floor(input.observationMs / 1000)}`);
+  const snapshot = parseSnapshotAt(at.body);
+  if (!snapshot || snapshot.ageSeconds === null || snapshot.ageSeconds > 3_600) {
+    throw new Error("AssetClaw has no hourly snapshot within an hour before the observation time (history starts on 4 December 2026).");
   }
   return {
     provider: "assetclaw",
-    sourceUrl,
-    retrievedAt,
-    contentHash: createHash("sha256").update(text).digest("hex"),
-    data: { ...reading, credit: "Data: AssetClaw Markets (assetclaw.xyz/markets)" },
+    sourceUrl: at.sourceUrl,
+    retrievedAt: at.retrievedAt,
+    contentHash: createHash("sha256").update(at.text).digest("hex"),
+    data: {
+      address: token, ...snapshot.values, snapshot_hour: snapshot.hour, snapshot_block: snapshot.block,
+      snapshot_age_seconds: snapshot.ageSeconds, observation_time: new Date(input.observationMs).toISOString(),
+      credit, assetclaw_signatures: [at.signature].filter(Boolean),
+    },
   };
 }
 

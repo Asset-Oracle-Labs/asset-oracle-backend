@@ -8,7 +8,7 @@ import { repositoryConfigJson } from "./networkConfig.js";
  * been removed or changed (for example football draw or away-win markets, WNT, Shalom) must never be approved or
  * published, even if it was generated before the change.
  */
-export type TemplateKey = { id: string; sourceId: string; metric: string; query: Record<string, unknown> };
+export type TemplateKey = { id: string; sourceId: string; metric: string; query: Record<string, unknown>; discover?: boolean };
 
 export const TEMPLATES_FILE = "config/market-generation-templates.json";
 
@@ -18,7 +18,10 @@ export function parseTemplateKeys(raw: string): TemplateKey[] {
   return parsed.flatMap((item) => {
     const t = item as Partial<TemplateKey>;
     if (typeof t.id !== "string" || typeof t.sourceId !== "string" || typeof t.metric !== "string") return [];
-    return [{ id: t.id, sourceId: t.sourceId, metric: t.metric, query: (t.query && typeof t.query === "object") ? t.query : {} }];
+    return [{
+      id: t.id, sourceId: t.sourceId, metric: t.metric, query: (t.query && typeof t.query === "object") ? t.query : {},
+      ...((item as { discover?: unknown }).discover ? { discover: true } : {}),
+    }];
   });
 }
 
@@ -53,5 +56,6 @@ export function matchesCurrentTemplate(
 }
 
 export function isCurrentTemplateId(templateId: string, templates: readonly TemplateKey[]): boolean {
-  return templates.some((t) => t.id === templateId);
+  // A discovered-token market's template id is "<discover template id>:<token address>".
+  return templates.some((t) => t.id === templateId || (t.discover === true && templateId.startsWith(`${t.id}:0x`)));
 }
