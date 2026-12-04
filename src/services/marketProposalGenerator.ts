@@ -74,6 +74,8 @@ export const WEATHER_MAX_RESOLUTION_DELAY_MINUTES = 1590;
 const WEATHER_SOURCE = "open-meteo";
 /** Sources whose markets count something over a period (week, month or year). */
 const WINDOW_SOURCES = new Set(["usgs", "nasa-firms", "wikipedia"]);
+/** Sources whose price can settle a month-end or year-end market (read at the close). */
+const PERIOD_PRICE_SOURCES = new Set(["coingecko", "exchangerate", "rwapipe"]);
 const NFL_SOURCE = "api-american-football";
 const TENNIS_SOURCE = "livetennisapi";
 /** Both tennis players must be ranked in this top group, and one in its top half (top 100, one in the top 50). */
@@ -266,8 +268,11 @@ const generationTemplateSchema = z.object({
     if (template.alwaysGenerate) context.addIssue({ code: "custom", path: ["alwaysGenerate"], message: "Discovered markets count towards the daily quota." });
   }
   const windowSource = WINDOW_SOURCES.has(template.sourceId.trim().toLowerCase());
-  if (template.window !== undefined && !windowSource) {
-    context.addIssue({ code: "custom", path: ["window"], message: "window is only for USGS, NASA FIRMS and Wikipedia templates." });
+  // Year-end (and month-end) price markets: "Will Bitcoin end the year above today's price?" (Milestone 3).
+  const periodPriceSource = PERIOD_PRICE_SOURCES.has(template.sourceId.trim().toLowerCase());
+  if (template.window !== undefined && !windowSource
+      && !(periodPriceSource && template.window !== "week" && template.targetMode === "percent_from_spot")) {
+    context.addIssue({ code: "custom", path: ["window"], message: "window is for USGS, NASA FIRMS and Wikipedia templates, and for month or year price markets (CoinGecko, ExchangeRate-API, RWA Pipe) with percent_from_spot." });
   }
   if (windowSource && template.window === undefined) {
     context.addIssue({ code: "custom", path: ["window"], message: "USGS, NASA FIRMS and Wikipedia templates need a window (week, month or year)." });
@@ -664,7 +669,7 @@ function resolveTemplate(template: z.infer<typeof generationTemplateSchema>, now
       query.season = date.getUTCMonth() >= 7 ? date.getUTCFullYear() : date.getUTCFullYear() - 1;
     }
   }
-  if (template.window !== undefined && WINDOW_SOURCES.has(template.sourceId.trim().toLowerCase())) {
+  if (template.window !== undefined) {
     Object.assign(query, windowPeriod(template.window, now));
   }
   let weatherDate = "";
