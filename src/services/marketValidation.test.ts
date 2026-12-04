@@ -189,8 +189,9 @@ test("RWA markets accept DexScreener pool metrics only with a chain and token ad
   assert.equal(marketProposalSchema.safeParse(rwaProposal("dexscreener", "pairs", { chain: "ethereum", tokenAddress: PAXG })).success, false);
 });
 
-test("RWA markets reject CoinGecko", () => {
-  assert.equal(marketProposalSchema.safeParse(rwaProposal("coingecko", "price_usd", { coinId: "pax-gold" })).success, false);
+test("RWA markets accept CoinGecko tokenized-stock prices (Milestone 3) and still reject other sources", () => {
+  assert.equal(marketProposalSchema.safeParse(rwaProposal("coingecko", "market_data.current_price.usd", { coinId: "tesla-xstock", vsCurrency: "usd" })).success, true);
+  assert.equal(marketProposalSchema.safeParse(rwaProposal("fred", "price_usd", { seriesId: "X" })).success, false);
 });
 
 test("market proposals accept World Bank for Economics", () => {

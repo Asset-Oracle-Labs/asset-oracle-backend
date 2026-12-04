@@ -17,7 +17,8 @@ export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly st
   // markets already open on it can still settle; no template uses it any more.
   RWA: ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe", "coingecko"],
   // Regional factual markets: GDELT for screened reporting; Open-Meteo for weather; World Bank and FX for published data.
-  Regional: ["gdelt", "open-meteo", "world-bank", "exchangerate", "official-release"],
+  // Milestone 3: USGS earthquakes, NASA FIRMS satellite fires and Wikipedia page views (all automatic, with history).
+  Regional: ["gdelt", "open-meteo", "world-bank", "exchangerate", "official-release", "usgs", "nasa-firms", "wikipedia"],
 };
 
 export type ProviderSelection = {

@@ -76,6 +76,18 @@ const resolutionRuleSchema = z.object({
     cmcSlug: z.string().regex(/^[a-z0-9-]{1,100}$/).optional(),
     // RWA Pipe markets: the fund symbol, such as "BUIDL", read across all of its chains.
     fundSymbol: z.string().regex(/^[A-Z0-9]{2,12}$/).optional(),
+    // Milestone 3 Regional: the Open-Meteo kind and place name; USGS magnitude and optional region box (with its
+    // name); Wikipedia page (and, for head-to-head markets, the page it is compared with). NASA FIRMS uses country.
+    kind: z.enum(["temperature_max", "precipitation", "pm2_5", "wave_height", "river_discharge"]).optional(),
+    city: z.string().trim().min(2).max(60).optional(),
+    region: z.string().trim().min(2).max(60).optional(),
+    minMagnitude: z.number().min(2).max(9.5).optional(),
+    minLatitude: z.number().min(-90).max(90).optional(),
+    maxLatitude: z.number().min(-90).max(90).optional(),
+    minLongitude: z.number().min(-180).max(180).optional(),
+    maxLongitude: z.number().min(-180).max(180).optional(),
+    article: z.string().trim().min(1).max(120).optional(),
+    versusArticle: z.string().trim().min(1).max(120).optional(),
     // What the market's data looked like when it was generated: shown on the card, never used to resolve the market.
     snapshot: z.object({
       value: z.number().finite(),
@@ -159,6 +171,9 @@ function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, opt
       ? ["chain", "tokenAddress", "poolAddress", "quoteCoinId"]
       : ["chain", "tokenAddress"],
     gdelt: ["search", "timespan"], "open-meteo": ["latitude", "longitude", "startDate", "endDate"],
+    usgs: ["startDate", "endDate", "minMagnitude"],
+    "nasa-firms": ["country", "startDate", "endDate"],
+    wikipedia: ["article", "startDate", "endDate"],
   };
   const missing = (requiredQueryFields[sourceId] ?? []).filter((field) => !query || query[field as keyof typeof query] === undefined);
   if (sourceId === "gdelt" && (!query?.requiredTerms || query.requiredTerms.length < 2)) {
