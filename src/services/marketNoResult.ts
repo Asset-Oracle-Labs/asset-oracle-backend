@@ -1,0 +1,38 @@
+import { readManyPools } from "./crowdOdds.js";
+
+/** On-chain statuses that need no result: REFUNDABLE (one side or nobody staked, or timed out) and CANCELLED. */
+export const NO_RESULT_NEEDED_STATUSES: ReadonlySet<number> = new Set([4, 5]);
+
+type OnchainRef = { id: string; onchainMarketId?: string | null; onchainManagerAddress?: string | null };
+
+/**
+ * Pure: proposal ids whose market status says no result is needed.
+ */
+export function idsNeedingNoResult(items: ReadonlyArray<{ id: string; status: number | null | undefined }>): Set<string> {
+  return new Set(items.filter((item) => item.status !== null && item.status !== undefined && NO_RESULT_NEEDED_STATUSES.has(item.status)).map((item) => item.id));
+}
+
+/**
+ * Proposals whose market needs no result any more (refundable or cancelled on-chain), so no evidence, no vote table and
+ * no "research by hand" alert is sent for them. A failed read leaves the proposal in (the old behaviour), never out.
+ */
+export async function proposalsNeedingNoResult(proposals: ReadonlyArray<OnchainRef>): Promise<Set<string>> {
+  const byManager = new Map<string, Array<{ id: string; marketId: string }>>();
+  for (const proposal of proposals) {
+    const manager = proposal.onchainManagerAddress?.trim();
+    const marketId = proposal.onchainMarketId?.trim();
+    if (!manager || !/^0x[0-9a-fA-F]{40}$/.test(manager) || !marketId || !/^[1-9][0-9]*$/.test(marketId)) continue;
+    const key = manager.toLowerCase();
+    byManager.set(key, [...(byManager.get(key) ?? []), { id: proposal.id, marketId }]);
+  }
+  const out = new Set<string>();
+  for (const [manager, items] of byManager) {
+    try {
+      const pools = await readManyPools(manager as `0x${string}`, items.map((item) => item.marketId));
+      for (const id of idsNeedingNoResult(items.map((item) => ({ id: item.id, status: pools.get(item.marketId)?.status })))) out.add(id);
+    } catch (error) {
+      console.warn("Could not read market statuses; treating all as still needing a result:", error instanceof Error ? error.message : "unknown error");
+    }
+  }
+  return out;
+}
