@@ -9,6 +9,7 @@
  *
  * No database or network imports here: the worker passes the real functions in, so the flow can be tested.
  */
+import { adminCard } from "./adminMessages.js";
 
 /** On unless MARKET_AUTO_APPROVE_ENABLED is "false" (the owner's switch to pause it). */
 export function autoApprovalEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -37,8 +38,11 @@ export async function runAutoApproval(deps: AutoApprovalDeps): Promise<AutoAppro
     }
     if (promoted.result === "INVALID" || !promoted.proposal) {
       report.needsOwner++;
-      await deps.notifyOwner(`auto-approve-invalid:${candidate.id}`,
-        `⚠️ Generated market not approved automatically: ${question}\nReason: ${clean(promoted.reason ?? "it failed the market checks")}\nReview it in the owner dashboard (Generated markets).`);
+      await deps.notifyOwner(`auto-approve-invalid:${candidate.id}`, adminCard({
+        icon: "⚠️", title: "Generated market not approved automatically",
+        facts: [["Market", question], ["Reason", clean(promoted.reason ?? "it failed the market checks")]],
+        action: "Review it in Admin → Generated markets.",
+      }));
       continue;
     }
     const approved = await deps.approve(promoted.proposal.id);
@@ -46,8 +50,12 @@ export async function runAutoApproval(deps: AutoApprovalDeps): Promise<AutoAppro
       report.approved++;
     } else {
       report.needsOwner++;
-      await deps.notifyOwner(`auto-approve-late:${promoted.proposal.id}`,
-        `⚠️ Generated market could not be approved automatically (it closes too soon or changed): ${question}\nCheck it in the owner dashboard.`);
+      await deps.notifyOwner(`auto-approve-late:${promoted.proposal.id}`, adminCard({
+        icon: "⚠️", title: "Generated market could not be approved automatically",
+        lines: ["It closes too soon, or it changed after it was generated."],
+        facts: [["Market", question]],
+        action: "Check it in Admin → Generated markets.",
+      }));
     }
   }
   return report;

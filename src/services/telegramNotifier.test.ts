@@ -78,7 +78,7 @@ test("an alert is sent to the configured group exactly once per key", async () =
   assert.equal(bodies.length, 2);
   assert.match(bodies[0].url, /^https:\/\/api\.telegram\.org\/bot123:test-token\/sendMessage$/);
   assert.equal(bodies[0].chat_id, "-1001234567890");
-  assert.match(bodies[0].text, /^(🧪 TESTNET|🟢 MAINNET)\nVote needed$/);
+  assert.match(bodies[0].text, /^<b>(🧪 TESTNET|🟢 MAINNET)<\/b>\nVote needed$/);
 });
 
 test("a failed send releases the key so the next run tries again", async () => {

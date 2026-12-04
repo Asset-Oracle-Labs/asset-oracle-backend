@@ -32,6 +32,7 @@ import { syncReclaimedProposalFees } from "../services/reclaimedProposalFees.js"
 import { retentionDays, runRetention } from "../services/dataRetention.js";
 import { removeSettledMarkets, settledRetentionDays } from "../services/settledMarketRemoval.js";
 import { runGasCheck } from "../services/opsMonitor.js";
+import { adminCard } from "../services/adminMessages.js";
 import { isoWeekKey, runHolderBonusPayouts } from "../services/holderBonus.js";
 import { lagosNow, reportUnsettledMarkets, sendDailySummary } from "../services/opsReports.js";
 import { deleteExpiredShareCards } from "../services/shareCards.js";
@@ -1017,7 +1018,10 @@ async function main(): Promise<void> {
       }
       // Closed or refunded automatically needs nobody; only a failure goes to the admin group.
       if (expiry.failed > 0) {
-        await notifyOnce(`change-expiry-failed:${Math.floor(Date.now() / 3_600_000)}`, `⚠️ ${expiry.failed} expired proposal ${expiry.failed === 1 ? "request" : "requests"} could not be closed automatically. Owner: please check the proposals list.`, "admin");
+        await notifyOnce(`change-expiry-failed:${Math.floor(Date.now() / 3_600_000)}`, adminCard({
+          icon: "⚠️", title: `${expiry.failed} expired proposal ${expiry.failed === 1 ? "request" : "requests"} could not be closed automatically`,
+          action: "Check the proposals list in Admin.",
+        }), "admin");
       }
     } catch (error) {
       console.error("Could not process expired proposal change requests:", error instanceof Error ? error.message : "Unknown error");

@@ -5,6 +5,7 @@ import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
 import { dueBoundaries, MAX_MOVE_BPS, priceJumpTooLarge, readQuickPrice, ROUND_SECONDS, type QuickPrice } from "../services/quickRoundsPrice.js";
+import { adminCard } from "../services/adminMessages.js";
 
 /**
  * Quick Rounds bot (5-minute BTC up/down). Each run records the BTC/USD price for every 5-minute boundary that is at
@@ -78,9 +79,13 @@ async function main(): Promise<void> {
         console.error(`Quick Rounds: refused ${when} UTC price ${Number(reading.price) / 1e8} USD (${move.toFixed(2)}% from the boundary before).`);
         await notifyOnce(
           `quick-rounds-jump:${time}`,
-          `<b>⚠️ Quick Rounds: BTC price for ${when} UTC not recorded</b>\n` +
-            `It moved ${move.toFixed(2)}% in 5 minutes (limit ${Number(MAX_MOVE_BPS) / 100}%), so it looks like a bad reading. ` +
-            "The bot keeps checking; if no believable price comes within 30 minutes, the rounds that need it are refunded.",
+          adminCard({
+            icon: "⚠️", title: `Quick Rounds: BTC price for ${when} UTC not recorded`,
+            lines: ["It looks like a bad reading, so the bot ignored it and keeps checking."],
+            facts: [["Move in 5 min", `${move.toFixed(2)}%`], ["Limit", `${Number(MAX_MOVE_BPS) / 100}%`]],
+            action: "Nothing to do now. If no believable price comes within 30 minutes, the rounds that need it are refunded.",
+            tagOwner: false,
+          }),
           "admin",
         ).catch(() => undefined);
         continue;
@@ -94,8 +99,12 @@ async function main(): Promise<void> {
       if (age >= ALERT_AFTER_SECONDS) {
         await notifyOnce(
           `quick-rounds-price:${time}`,
-          `<b>⚠️ Quick Rounds: no BTC price for ${when} UTC</b>\nCoinbase and Binance both failed for ${Math.floor(age / 60)} minutes. ` +
-            "If it is still missing at 30 minutes, the rounds that need it are refunded automatically.",
+          adminCard({
+            icon: "⚠️", title: `Quick Rounds: no BTC price for ${when} UTC`,
+            facts: [["Sources", "Coinbase and Binance"], ["Missing for", `${Math.floor(age / 60)} minutes`]],
+            action: "Nothing to do now. If it is still missing at 30 minutes, the rounds that need it are refunded automatically.",
+            tagOwner: false,
+          }),
           "admin",
         ).catch(() => undefined);
       }

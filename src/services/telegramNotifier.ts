@@ -62,7 +62,8 @@ export async function sendTelegramMessage(message: string, options: { html?: boo
   const chatId = telegramChatId(options.audience);
   const text = withNetworkLabel(message, Boolean(options.html));
   if (!process.env.TELEGRAM_BOT_TOKEN?.trim() || !chatId) return false;
-  if (options.html && process.env.TELEGRAM_RICH_TABLES?.trim().toLowerCase() !== "off") {
+  // Only messages with a table need the rich method; everything else goes straight out as a normal HTML message.
+  if (options.html && text.includes("<table") && process.env.TELEGRAM_RICH_TABLES?.trim().toLowerCase() !== "off") {
     const rich = await callTelegram("sendRichMessage", { chat_id: chatId, rich_message: { html: richHtml(text) } });
     if (rich === 200) return true;
     console.warn(`Telegram did not accept the rich table${rich ? ` (HTTP ${rich})` : ""}; sending it as a plain table.`);
@@ -110,7 +111,7 @@ export async function notifyOnce(key: string, text: string, audience: TelegramAu
       [groupKey(audience, key)],
     );
     if (claimed.rows.length === 0) return;
-    const sent = await sendTelegramMessage(text, { audience });
+    const sent = await sendTelegramMessage(text, { html: true, audience });
     if (!sent) await database.query("DELETE FROM notification_log WHERE notification_key = $1", [groupKey(audience, key)]);
   } catch (error) {
     console.warn("Could not record or send an alert:", error instanceof Error ? error.message : "unknown error");

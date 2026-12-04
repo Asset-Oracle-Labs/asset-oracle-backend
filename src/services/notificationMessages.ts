@@ -1,3 +1,4 @@
+import { adminCard } from "./adminMessages.js";
 const COMPARISON_WORDS: Record<string, string> = {
   ABOVE: "above",
   AT_LEAST: "at least",
@@ -93,10 +94,13 @@ export function buildPublishedMessage(input: { marketId: string; question: strin
 
 /** One or more approved markets could not be published. */
 export function buildPublicationFailureMessage(count: number, reasons: Array<[string, number]> = []): string {
-  const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  return [
-    `🚨 ${count} approved market${count === 1 ? "" : "s"} could not be published.`,
-    ...reasons.slice(0, 3).map(([reason, n]) => `• ${n}× ${escape(reason)}`),
-    "Other markets are unaffected. Details are in the bot service's logs on Render (search \"needs attention\").",
-  ].join("\n");
+  return adminCard({
+    icon: "🚨", title: `${count} approved market${count === 1 ? "" : "s"} could not be published.`,
+    lines: ["Other markets are unaffected."],
+    table: reasons.length > 0 ? {
+      columns: [{ header: "Times", width: 5 }, { header: "Reason", width: 34 }],
+      rows: reasons.slice(0, 3).map(([reason, n]) => [`${n}×`, reason.slice(0, 160)]),
+    } : undefined,
+    action: "Check the bot service's logs on Render (search \"needs attention\").",
+  });
 }

@@ -61,8 +61,12 @@ process.on("uncaughtException", (error) => {
   // Tell the Telegram group the backend crashed (Render restarts it); wait at most 5 seconds for that message.
   const name = error instanceof Error ? error.name : "unknown error";
   void Promise.race([
-    import("./services/telegramNotifier.js").then(({ sendTelegramMessage }) =>
-      sendTelegramMessage(`🛑 Backend (${process.env.NETWORK?.trim() || "testnet"}) crashed (${name}) and is restarting. Check its logs on Render.`, { audience: "admin" })),
+    Promise.all([import("./services/telegramNotifier.js"), import("./services/adminMessages.js")]).then(([{ sendTelegramMessage }, { adminCard }]) =>
+      sendTelegramMessage(adminCard({
+        icon: "🛑", title: `Backend (${process.env.NETWORK?.trim() || "testnet"}) crashed and is restarting`,
+        facts: [["Error", name]],
+        action: "Check its logs on Render.",
+      }), { html: true, audience: "admin" })),
     new Promise((resolve) => setTimeout(resolve, 5_000)),
   ]).finally(() => process.exit(1));
 });

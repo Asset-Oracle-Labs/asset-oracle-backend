@@ -1,3 +1,4 @@
+import { adminCard } from "../services/adminMessages.js";
 /**
  * Tells the group on Telegram when a bot job keeps failing, and again when it works again. One failure is often
  * a passing provider or network hiccup, so an interval job alerts only after FAILURES_BEFORE_ALERT failures in a
@@ -31,8 +32,16 @@ export class JobHealth {
 
 export function healthMessage(network: string, job: string, event: Exclude<HealthEvent, null>): string {
   return event.kind === "failing"
-    ? `⚠️ Bot (${network}): the ${job} job failed ${event.failures} ${event.failures === 1 ? "time" : "times in a row"} (last: ${event.reason}). Check the bot's logs on Render. You will get a message when it works again.`
-    : `✅ Bot (${network}): the ${job} job works again after ${event.failures} failed ${event.failures === 1 ? "run" : "runs"}.`;
+    ? adminCard({
+      icon: "⚠️", title: `Bot (${network}): the ${job} job is failing`,
+      facts: [["Job", job], ["Failed", `${event.failures} ${event.failures === 1 ? "time" : "times in a row"}`], ["Last error", event.reason.slice(0, 160)]],
+      lines: ["You will get a message when it works again."],
+      action: "Check the bot's logs on Render.",
+    })
+    : adminCard({
+      icon: "✅", title: `Bot (${network}): the ${job} job works again`,
+      lines: [`It recovered after ${event.failures} failed ${event.failures === 1 ? "run" : "runs"}. Nothing to do.`],
+    });
 }
 
 /**

@@ -3,6 +3,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { notifyOnce } from "./telegramNotifier.js";
+import { adminCard, shortAddress } from "./adminMessages.js";
 
 /**
  * Milestone 1, "launch-ready": the gas of every operating wallet (bot, Quick Rounds operator, validators), how many
@@ -240,12 +241,15 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
       );
       const done = new Set(paidToday.rows.map((row) => row.address));
       const due = validators.filter((wallet) => !done.has(wallet.address.toLowerCase()));
-      const sentTo: string[] = [];
+      const sentTo: OperatingWallet[] = [];
       for (const validator of due) {
         const reserveBalance = await client.getBalance({ address: reserve.address }).catch(() => 0n);
         if (reserveBalance <= share + parseEther("0.01")) {
-          await notifyOnce(`gas-reserve-low:${bucket}`,
-            `⛽ The gas reserve (${reserve.address}) is too low for the validators' daily gas: ${Number(formatEther(reserveBalance)).toFixed(3)} RWA left. Send RWA to it.`, "admin");
+          await notifyOnce(`gas-reserve-low:${bucket}`, adminCard({
+            icon: "⛽", title: "Gas reserve too low for the validators' daily gas",
+            facts: [["Reserve", reserve.address], ["Left", `${Number(formatEther(reserveBalance)).toFixed(3)} RWA`], ["Needed per validator", `${Number(formatEther(share)).toFixed(3)} RWA`]],
+            action: "Send RWA to the gas reserve.",
+          }), "admin");
           break;
         }
         try {
@@ -262,15 +266,22 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
             "INSERT INTO gas_topups (network, address, amount_wei, tx_hash, kind) VALUES ($1, lower($2), $3, lower($4), 'validator-daily')",
             [NETWORK.name, validator.address, share.toString(), hash],
           );
-          sentTo.push(validator.label);
+          sentTo.push(validator);
           summary.toppedUp += 1;
         } catch (error) {
           console.warn(`Daily gas to ${validator.label} failed:`, error instanceof Error ? error.message : "unknown error");
         }
       }
       if (sentTo.length > 0) {
-        await notifyOnce(`validator-daily-gas:${new Date(now).toISOString().slice(0, 13)}`,
-          `⛽ Daily validator gas: sent ${Number(formatEther(share)).toFixed(3)} RWA each to ${sentTo.join(", ")} from the gas reserve.`, "admin");
+        await notifyOnce(`validator-daily-gas:${new Date(now).toISOString().slice(0, 13)}`, adminCard({
+          icon: "⛽", title: `Daily validator gas sent to ${sentTo.length} validator${sentTo.length === 1 ? "" : "s"}`,
+          lines: ["From the gas reserve, once a day."],
+          table: {
+            columns: [{ header: "Validator", width: 12 }, { header: "Wallet", width: 13 }, { header: "Sent", width: 10 }],
+            rows: sentTo.map((wallet) => [wallet.label, shortAddress(wallet.address), `${Number(formatEther(share)).toFixed(3)} RWA`]),
+          },
+          tagOwner: false,
+        }), "admin");
       }
     }
 
@@ -295,22 +306,37 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
                 [NETWORK.name, wallet.address, amount.toString(), hash]);
               capLeft -= amount;
               summary.toppedUp += 1;
-              await notifyOnce(`gas-topup:${hash}`,
-                `⛽ Topped up ${wallet.label} (${wallet.address}) with ${Number(formatEther(amount)).toFixed(3)} RWA from the gas reserve. Today's cap left: ${Number(formatEther(capLeft > 0n ? capLeft : 0n)).toFixed(3)} RWA.`, "admin");
+              await notifyOnce(`gas-topup:${hash}`, adminCard({
+                icon: "⛽", title: `Topped up ${wallet.label}`,
+                lines: ["It was low on gas, so the gas reserve refilled it."],
+                facts: [
+                  ["Wallet", wallet.address],
+                  ["Sent", `${Number(formatEther(amount)).toFixed(3)} RWA`],
+                  ["Cap left today", `${Number(formatEther(capLeft > 0n ? capLeft : 0n)).toFixed(3)} RWA`],
+                ],
+                tagOwner: false,
+              }), "admin");
               continue;
             }
           } catch (error) {
             console.warn(`Gas top-up to ${wallet.label} failed:`, error instanceof Error ? error.message : "unknown error");
           }
         } else {
-          await notifyOnce(`gas-reserve-low:${bucket}`,
-            `⛽ The gas reserve (${reserve.address}) is too low to top up ${wallet.label}: ${Number(formatEther(reserveBalance)).toFixed(3)} RWA left. Send RWA to it from the Treasury.`, "admin");
+          await notifyOnce(`gas-reserve-low:${bucket}`, adminCard({
+            icon: "⛽", title: `Gas reserve too low to top up ${wallet.label}`,
+            facts: [["Reserve", reserve.address], ["Left", `${Number(formatEther(reserveBalance)).toFixed(3)} RWA`]],
+            action: "Send RWA to the gas reserve from the Treasury.",
+          }), "admin");
         }
       }
       // The bot already warns about its own wallet; everyone else is warned here.
       if (wallet.role === "bot") continue;
-      await notifyOnce(`low-gas:${wallet.address.toLowerCase()}:${bucket}`,
-        `⛽ ${wallet.label} is low on gas: ${Number(formatEther(balance)).toFixed(3)} RWA left (${wallet.address}).${reserve ? capLeft <= 0n ? " Today's top-up cap is used up." : "" : " Send RWA to it."}`, "admin");
+      await notifyOnce(`low-gas:${wallet.address.toLowerCase()}:${bucket}`, adminCard({
+        icon: "⛽", title: `${wallet.label} is low on gas`,
+        facts: [["Wallet", wallet.address], ["Left", `${Number(formatEther(balance)).toFixed(3)} RWA`]],
+        lines: [reserve ? (capLeft <= 0n ? "Today's automatic top-up cap is used up." : "The automatic top-up did not go through.") : null],
+        action: "Send RWA to it.",
+      }), "admin");
       summary.alerted += 1;
     }
   } catch (error) {
