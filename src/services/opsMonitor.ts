@@ -85,12 +85,12 @@ export function daysLeft(balanceWei: bigint, perDayWei: bigint | null): number |
 
 /** Pure: how much to send a low wallet, within what is left of today's cap. 0 when nothing should be sent. */
 /**
- * Pure: each validator's daily gas share in wei. Testnet only by default (0.2 RWA); GAS_VALIDATOR_DAILY_RWA sets it
- * (0 turns it off). Mainnet stays 0 unless set there on purpose.
+ * Pure: each validator's daily gas share in wei: 0.2 RWA on testnet, 0.02 RWA on mainnet. GAS_VALIDATOR_DAILY_RWA sets
+ * it for the network it runs on (0 turns it off).
  */
 export function validatorDailyWei(env: NodeJS.ProcessEnv = process.env, network: string = NETWORK.name): bigint {
   const raw = env.GAS_VALIDATOR_DAILY_RWA?.trim();
-  if (raw === undefined || raw === "") return network === "testnet" ? parseEther("0.2") : 0n;
+  if (raw === undefined || raw === "") return parseEther(network === "testnet" ? "0.2" : "0.02");
   const value = Number(raw);
   if (!Number.isFinite(value) || value <= 0) return 0n;
   return parseEther(String(Math.min(value, 10)));
@@ -230,7 +230,7 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
     }
     const bucket = Math.floor(now / 21_600_000); // one warning per wallet every 6 hours
 
-    // Daily share (testnet): every validator gets a fixed amount once per Lagos day from the gas reserve.
+    // Daily share: every validator gets a fixed amount once per Lagos day from the gas reserve.
     const share = validatorDailyWei();
     const validators = wallets.filter((wallet) => wallet.role === "validator");
     if (reserve && share > 0n && validators.length > 0) {

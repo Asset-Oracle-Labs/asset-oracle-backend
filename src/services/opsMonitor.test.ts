@@ -70,9 +70,10 @@ test("Lagos clock and the bot watchdogs", () => {
   assert.equal(restartAlertsOn({ BOT_RESTART_ALERTS: "true" }, "testnet"), true);
 });
 
-test("validators' daily gas: 0.2 RWA on testnet, off on mainnet unless set", () => {
+test("validators' daily gas: 0.2 RWA on testnet, 0.02 RWA on mainnet", () => {
   assert.equal(validatorDailyWei({}, "testnet"), parseEther("0.2"));
-  assert.equal(validatorDailyWei({}, "mainnet"), 0n);
+  assert.equal(validatorDailyWei({}, "mainnet"), parseEther("0.02"));
+  assert.equal(validatorDailyWei({ GAS_VALIDATOR_DAILY_RWA: "0" }, "mainnet"), 0n);
   assert.equal(validatorDailyWei({ GAS_VALIDATOR_DAILY_RWA: "0" }, "testnet"), 0n);
   assert.equal(validatorDailyWei({ GAS_VALIDATOR_DAILY_RWA: "0.5" }, "mainnet"), parseEther("0.5"));
   assert.equal(validatorDailyWei({ GAS_VALIDATOR_DAILY_RWA: "abc" }, "testnet"), 0n);
