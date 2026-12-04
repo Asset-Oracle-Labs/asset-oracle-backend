@@ -300,15 +300,15 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
         if (reserveBalance <= share + parseEther("0.01")) {
           await notifyOnce(`gas-reserve-low:${bucket}`, adminCard({
             icon: "⛽", title: "Gas reserve too low for the validators' daily gas",
-            facts: [["Reserve", reserve.address], ["Left", `${Number(formatEther(reserveBalance)).toFixed(3)} RWA`], ["Needed per validator", `${Number(formatEther(share)).toFixed(3)} RWA`]],
-            action: "Send RWA to the gas reserve.",
+            facts: [["Reserve", reserve.address], ["Left", `${Number(formatEther(reserveBalance)).toFixed(3)} ${NETWORK.nativeSymbol}`], ["Needed per validator", `${Number(formatEther(share)).toFixed(3)} ${NETWORK.nativeSymbol}`]],
+            action: `Send ${NETWORK.nativeSymbol} to the gas reserve.`,
           }), "admin");
           break;
         }
         try {
           const chain = defineChain({
             id: NETWORK.chainId, name: NETWORK.chainName,
-            nativeCurrency: { name: "RWA", symbol: "RWA", decimals: 18 },
+            nativeCurrency: { name: NETWORK.nativeSymbol, symbol: NETWORK.nativeSymbol, decimals: 18 },
             rpcUrls: { default: { http: [getRpcUrl()] } },
           });
           const sender = createWalletClient({ account: reserve, chain, transport: http(getRpcUrl()) });
@@ -331,7 +331,7 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
           lines: ["From the gas reserve, once a day."],
           table: {
             columns: [{ header: "Validator", width: 12 }, { header: "Wallet", width: 13 }, { header: "Sent", width: 10 }],
-            rows: sentTo.map((wallet) => [wallet.label, shortAddress(wallet.address), `${Number(formatEther(share)).toFixed(3)} RWA`]),
+            rows: sentTo.map((wallet) => [wallet.label, shortAddress(wallet.address), `${Number(formatEther(share)).toFixed(3)} ${NETWORK.nativeSymbol}`]),
           },
           tagOwner: false,
         }), "admin");
@@ -348,7 +348,7 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
           try {
             const chain = defineChain({
               id: NETWORK.chainId, name: NETWORK.chainName,
-              nativeCurrency: { name: "RWA", symbol: "RWA", decimals: 18 },
+              nativeCurrency: { name: NETWORK.nativeSymbol, symbol: NETWORK.nativeSymbol, decimals: 18 },
               rpcUrls: { default: { http: [getRpcUrl()] } },
             });
             const wallet_ = createWalletClient({ account: reserve, chain, transport: http(getRpcUrl()) });
@@ -364,8 +364,8 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
                 lines: ["It was low on gas, so the gas reserve refilled it."],
                 facts: [
                   ["Wallet", wallet.address],
-                  ["Sent", `${Number(formatEther(amount)).toFixed(3)} RWA`],
-                  ["Cap left today", `${Number(formatEther(capLeft > 0n ? capLeft : 0n)).toFixed(3)} RWA`],
+                  ["Sent", `${Number(formatEther(amount)).toFixed(3)} ${NETWORK.nativeSymbol}`],
+                  ["Cap left today", `${Number(formatEther(capLeft > 0n ? capLeft : 0n)).toFixed(3)} ${NETWORK.nativeSymbol}`],
                 ],
                 tagOwner: false,
               }), "admin");
@@ -377,8 +377,8 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
         } else {
           await notifyOnce(`gas-reserve-low:${bucket}`, adminCard({
             icon: "⛽", title: `Gas reserve too low to top up ${wallet.label}`,
-            facts: [["Reserve", reserve.address], ["Left", `${Number(formatEther(reserveBalance)).toFixed(3)} RWA`]],
-            action: "Send RWA to the gas reserve from the Treasury.",
+            facts: [["Reserve", reserve.address], ["Left", `${Number(formatEther(reserveBalance)).toFixed(3)} ${NETWORK.nativeSymbol}`]],
+            action: `Send ${NETWORK.nativeSymbol} to the gas reserve from the Treasury.`,
           }), "admin");
         }
       }
@@ -386,9 +386,9 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
       if (wallet.role === "bot") continue;
       await notifyOnce(`low-gas:${wallet.address.toLowerCase()}:${bucket}`, adminCard({
         icon: "⛽", title: `${wallet.label} is low on gas`,
-        facts: [["Wallet", wallet.address], ["Left", `${Number(formatEther(balance)).toFixed(3)} RWA`]],
+        facts: [["Wallet", wallet.address], ["Left", `${Number(formatEther(balance)).toFixed(3)} ${NETWORK.nativeSymbol}`]],
         lines: [reserve ? (capLeft <= 0n ? "Today's automatic top-up cap is used up." : "The automatic top-up did not go through.") : null],
-        action: "Send RWA to it.",
+        action: `Send ${NETWORK.nativeSymbol} to it.`,
       }), "admin");
       summary.alerted += 1;
     }
