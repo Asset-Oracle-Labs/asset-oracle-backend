@@ -42,7 +42,8 @@ test("discovery: verified, safe, deep-enough tokens without their own template, 
     token(`0x${"2".repeat(40)}`, "HHH", 2_000),
   ];
   const made = generator.expandDiscoveryTemplate(template, tokens, new Set([shalom]), 1000);
-  assert.deepEqual(made.map((item) => item.query.tokenSymbol), ["BBB", "AAA", "GGG"]);
+  // Milestone 3: every token that passes the safety check, up to 20.
+  assert.deepEqual(made.map((item) => item.query.tokenSymbol), ["BBB", "AAA", "GGG", "HHH"]);
   assert.equal(made[0].id, `assetchain-discovered-median-price-up-5:0x${"b".repeat(40)}`);
   assert.match(made[0].question, /^Will BBB's median price/);
   assert.equal(made[0].query.tokenAddress, `0x${"b".repeat(40)}`);
