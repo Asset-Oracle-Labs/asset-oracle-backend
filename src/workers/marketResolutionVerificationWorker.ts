@@ -16,6 +16,7 @@ import { buildVoteDigest, voteByMs, type VoteItem } from "../services/botDigests
 import { buildManualCheckDigest, buildUnchangedRefundDigest } from "../services/evidenceAlerts.js";
 import { validatorWindowMs, isResolutionStillUseful, shouldAskForManualCheck } from "./resolutionPolicy.js";
 import { sendDigestOnce } from "../services/botAlerts.js";
+import { proposalsNeedingNoResult } from "../services/marketNoResult.js";
 
 // Testnet keeps its historical lock number; mainnet gets its own so the two never block each other on a shared database.
 const LOCK_ID = NETWORK.name === "testnet" ? 4242183 : 4242183 + 100_000;
@@ -67,7 +68,11 @@ async function main(): Promise<void> {
       // Markets long past their vote deadline are left alone, so they never crowd out current ones.
       .filter((market) => targetIds !== null || isResolutionStillUseful(Date.parse(market.closesAt), now))
       .sort((a, b) => Date.parse(a.resolvesAt) - Date.parse(b.resolvesAt));
-    let dueMarkets = allDueMarkets;
+    // Markets that closed as refundable (one side or nobody staked) or were cancelled need no result: no vote table,
+    // no "research by hand" alert. A targeted run still checks exactly what was asked for.
+    const noResult = targetIds ? new Set<string>() : await proposalsNeedingNoResult(allDueMarkets);
+    if (noResult.size > 0) console.log(`${noResult.size} market(s) need no result (refundable or cancelled); skipped.`);
+    let dueMarkets = allDueMarkets.filter((market) => !noResult.has(market.id));
     if (targetIds) {
       const dueById = new Map(allDueMarkets.map((market) => [market.id.toLowerCase(), market]));
       const missingIds = [...targetIds].filter((id) => !dueById.has(id));
