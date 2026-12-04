@@ -14,7 +14,6 @@ import { ownerOnlyActionGuard } from "./middleware/ownerOnlyActions.js";
 import marketsRouter from "./routes/markets.js";
 import releaseCalendarRouter from "./routes/releaseCalendar.js";
 import responsiblePlayRouter, { geoHandler } from "./routes/responsiblePlay.js";
-import holderBonusRouter from "./routes/holderBonus.js";
 import { fxHandler } from "./routes/onboarding.js";
 import { initializeResponsiblePlayStore } from "./services/responsiblePlay.js";
 import { initializeReleaseCalendarStore } from "./services/releaseCalendarStore.js";
@@ -167,9 +166,6 @@ app.use("/api/telegram", telegramRouter);
 app.use("/api/release-calendar", releaseCalendarRouter);
 // Responsible play: each wallet's own daily limit, cool-off and self-exclusion (enforced on the site).
 app.use("/api/responsible-play", responsiblePlayRouter);
-// Holder bonus: SHALOM and AssetClaw NFT holders get their trading fee back on their first predictions.
-app.use("/api/holder-bonus", createRateLimiter({ windowMs: 60_000, max: 20, message: "Too many requests. Wait a minute and try again." }));
-app.use("/api/holder-bonus", holderBonusRouter);
 // The visitor's country and whether the site is offered there (BLOCKED_COUNTRIES).
 app.get("/api/geo", geoHandler);
 // Milestone 2: rates for showing amounts in the visitor's currency.
