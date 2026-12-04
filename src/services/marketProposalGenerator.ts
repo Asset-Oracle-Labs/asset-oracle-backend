@@ -1,4 +1,4 @@
-import { dailyPerGroupLimit, groupQuotaFor, lagosDayIndex, rotateTemplatesForDay } from "./generationLimit.js";
+import { categoryQuotaFor, dailyPerCategoryLimit, dailyPerGroupLimit, groupQuotaFor, isDailyTemplate, lagosDayIndex, planDailyTemplates, rotateTemplatesForDay } from "./generationLimit.js";
 import {
   ASSETCLAW_POOL_METRICS, assetClawTokenEligible, fetchAssetClawListingSnapshot, fetchAssetClawTokenInfo, fetchAssetClawTokenList,
   minLiquidityUsd, type AssetClawListingSnapshot, type AssetClawToken,
@@ -226,7 +226,7 @@ const generationTemplateSchema = z.object({
   // AssetClaw pool templates only: instead of one token, the bot picks the deepest verified Asset Chain tokens that pass
   // the thin-pool guard (and have no template of their own) and makes this market for each, up to `count`. The
   // question and description may use {{symbol}}; the query has no tokenAddress.
-  discover: z.object({ count: z.number().int().min(1).max(10) }).strict().optional(),
+  discover: z.object({ count: z.number().int().min(1).max(20) }).strict().optional(),
   // For football match templates (see `fixtures`) the close and resolution times come from each match's
   // kickoff, so these two numbers are not used to schedule it; they only identify the template.
   closeAfterMinutes: z.number().int().min(5).max(525600),
@@ -994,16 +994,29 @@ export async function generateNextMarketCandidate(): Promise<{
   const enabledCategories = [...new Set(templates.map((template) => template.category))];
   const { category, result } = await generateWithinNextCategory(async (category, client) => {
     // MARKET_GENERATION_DAILY_PER_GROUP: each group's templates are rotated by day and capped (see generationLimit.ts).
-    const perGroup = dailyPerGroupLimit();
+    // Milestone 3: at most MARKET_GENERATION_DAILY_PER_CATEGORY (default 7) new daily markets per category a day; sports,
+    // weekly, monthly, yearly and release markets keep their own calendar (see generationLimit.ts). The older per-group
+    // quota (MARKET_GENERATION_DAILY_PER_GROUP) applies only when the per-category limit is switched off with "0".
+    const perCategory = dailyPerCategoryLimit();
+    const perGroup = perCategory ? null : dailyPerGroupLimit();
     const inCategory = templates.filter((template) => template.category === category);
-    const selected = perGroup ? rotateTemplatesForDay(inCategory, lagosDayIndex(), perGroup) : inCategory;
+    const selected = perCategory ? planDailyTemplates(inCategory, lagosDayIndex(), perCategory)
+      : perGroup ? rotateTemplatesForDay(inCategory, lagosDayIndex(), perGroup) : inCategory;
     if (selected.length === 0) {
       throw new Error(`No approved generation templates are configured for ${category}.`);
     }
-    // alwaysGenerate templates are outside the quota: they never use, or count towards, their group's slots.
+    // Per category: SHALOM and WNT always open but still use slots (their ids are in the count; they skip the check).
+    const dailyInCategory = inCategory.filter(isDailyTemplate);
+    // Per group (old): alwaysGenerate templates are outside the quota.
     const quotaTemplates = selected.filter((template) => !template.alwaysGenerate);
-    const quotaFor = (templateId: string) => perGroup && quotaTemplates.some((template) => template.id === templateId)
-      ? groupQuotaFor(templateId, quotaTemplates, perGroup) : undefined;
+    const quotaFor = (templateId: string) => {
+      if (perCategory) {
+        const template = selected.find((item) => item.id === templateId);
+        return template && !template.alwaysGenerate ? categoryQuotaFor(templateId, dailyInCategory, perCategory) : undefined;
+      }
+      return perGroup && quotaTemplates.some((template) => template.id === templateId)
+        ? groupQuotaFor(templateId, quotaTemplates, perGroup) : undefined;
+    };
     const fixtureTemplates = selected.filter((template) => template.fixtures !== undefined);
     const releaseTemplates = selected.filter((template) => template.release?.calendar === "bls");
     const officialTemplates = selected.filter((template) => template.release?.calendar === "official");
