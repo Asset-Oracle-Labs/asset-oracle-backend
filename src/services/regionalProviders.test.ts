@@ -58,7 +58,8 @@ test("window periods: a week, the rest of the month, the rest of the year, and t
   const times = generator.windowMarketTimes({ closeAfterMinutes: 10080, resolveAfterMinutes: 11580 }, "2026-12-13", now)!;
   assert.equal(new Date(times.closesAt).toISOString(), "2026-12-13T23:30:00.000Z");
   assert.equal(times.resolvesAt - times.closesAt, 1500 * 60_000);
-  assert.equal(generator.windowMarketTimes({ closeAfterMinutes: 10080, resolveAfterMinutes: 11580 }, "2026-12-07", now), null);
+  // Fewer than 3 hours left before 23:30 UTC on the last day: no market.
+  assert.equal(generator.windowMarketTimes({ closeAfterMinutes: 10080, resolveAfterMinutes: 11580 }, "2026-12-07", Date.parse("2026-12-07T21:00:00Z")), null);
 });
 
 test("every Regional template passes the generator's checks: 20 cities x 3, waves, river, quakes, fires, Wikipedia", () => {
