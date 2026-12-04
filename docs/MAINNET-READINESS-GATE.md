@@ -40,6 +40,8 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 - [ ] Decide the staking token(s): USDT, USDC or both.
 - [ ] Paid hosting for the backend and bot, a paid database with backups, Sentry, Cloudflare.
 - [ ] A separate Telegram bot and production data-provider keys for mainnet.
+  - At launch (decided 4 Dec 2026): pay for CoinGecko and Open-Meteo first.
+  - Sports, later when funds allow: drop the separate API-Football, API-NBA and API-NFL plans and take the single API-Sports **PRO Plan** ($83/month: all sports, all endpoints, all competitions, 7,500 requests/day, 1 seat). It works with our existing API-Sports code; no rebuild needed. Tennis is not included, so Live Tennis API stays separate. Sports beyond football, basketball/NBA and NFL (baseball, hockey, F1, rugby, volleyball, handball, MMA) each need market templates built before use.
 - [ ] GitHub: branch protection, required checks, approval before deployment workflows.
 - [ ] External smart-contract audit of the exact commit to be deployed; fix and re-review findings.
 - [ ] Upgrade wagmi and vite (major versions) on the site to clear 21 high advisories in the wallet libraries, test wallet connections, then make the site's dependency gate blocking.
