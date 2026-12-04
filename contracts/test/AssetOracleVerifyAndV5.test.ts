@@ -280,6 +280,41 @@ describe("AssetOracleMarketManagerV5 (results from Asset Oracle Verify)", functi
       .to.be.revertedWithCustomError(Manager, "InvalidAddress");
   });
 
+  it("stakeMany takes several picks in one transaction, each an ordinary stake on its own market", async function () {
+    const f = await marketsFixture();
+    await connect(f);
+    const a = await openMarket(f);
+    const b = await openMarket(f);
+    const c = await openMarket(f);
+    const before = await f.usdt.balanceOf(f.alice.address);
+    await expect(f.manager.connect(f.alice).stakeMany([a.id, b.id, c.id], [true, false, true], [1_000_000n, 2_000_000n, 1_000_000n]))
+      .to.emit(f.manager, "Staked");
+    const pa = await f.manager.positions(a.id, f.alice.address);
+    const pb = await f.manager.positions(b.id, f.alice.address);
+    expect(pa.yes).to.equal(1_000_000n);
+    expect(pb.no).to.equal(2_000_000n);
+    // Same total as three single stakes (stake plus its trading fee each).
+    const fee = await f.manager.tradingFeeBps();
+    const due = [1_000_000n, 2_000_000n, 1_000_000n].reduce((sum, amount) => sum + amount + (amount * fee + 9_999n) / 10_000n, 0n);
+    expect(before - (await f.usdt.balanceOf(f.alice.address))).to.equal(due);
+  });
+
+  it("stakeMany is all or nothing and refuses bad lists", async function () {
+    const f = await marketsFixture();
+    await connect(f);
+    const a = await openMarket(f);
+    const before = await f.usdt.balanceOf(f.alice.address);
+    await expect(f.manager.connect(f.alice).stakeMany([a.id, 999], [true, true], [1_000_000n, 1_000_000n]))
+      .to.be.revertedWithCustomError(f.manager, "MarketNotFound");
+    expect(await f.usdt.balanceOf(f.alice.address)).to.equal(before);
+    await expect(f.manager.connect(f.alice).stakeMany([], [], [])).to.be.revertedWithCustomError(f.manager, "InvalidMarketParameters");
+    await expect(f.manager.connect(f.alice).stakeMany([a.id], [true, false], [1_000_000n])).to.be.revertedWithCustomError(f.manager, "InvalidMarketParameters");
+    const eleven = Array.from({ length: 11 }, () => a.id);
+    await expect(f.manager.connect(f.alice).stakeMany(eleven, eleven.map(() => true), eleven.map(() => 1_000_000n)))
+      .to.be.revertedWithCustomError(f.manager, "InvalidMarketParameters");
+    await expect(f.manager.connect(f.validators[0]).stakeMany([a.id], [true], [1_000_000n])).to.be.revertedWithCustomError(f.manager, "ValidatorCannotStake");
+  });
+
   it("validators cannot stake", async function () {
     const f = await marketsFixture();
     await connect(f);
