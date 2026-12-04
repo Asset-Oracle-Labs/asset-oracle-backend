@@ -62,7 +62,8 @@ export async function sendTelegramMessage(message: string, options: { html?: boo
   const chatId = telegramChatId(options.audience);
   const text = withNetworkLabel(message, Boolean(options.html));
   if (!process.env.TELEGRAM_BOT_TOKEN?.trim() || !chatId) return false;
-  if (options.html && process.env.TELEGRAM_RICH_TABLES?.trim().toLowerCase() !== "off") {
+  // Only messages with a table need the rich method; everything else goes straight out as a normal HTML message.
+  if (options.html && text.includes("<table") && process.env.TELEGRAM_RICH_TABLES?.trim().toLowerCase() !== "off") {
     const rich = await callTelegram("sendRichMessage", { chat_id: chatId, rich_message: { html: richHtml(text) } });
     if (rich === 200) return true;
     console.warn(`Telegram did not accept the rich table${rich ? ` (HTTP ${rich})` : ""}; sending it as a plain table.`);
