@@ -1,5 +1,8 @@
 import { dailyPerGroupLimit, groupQuotaFor, lagosDayIndex, rotateTemplatesForDay } from "./generationLimit.js";
-import { fetchAssetClawListingSnapshot, fetchAssetClawMainPools, type AssetClawListingSnapshot } from "./assetClaw.js";
+import {
+  ASSETCLAW_POOL_METRICS, assetClawTokenEligible, fetchAssetClawListingSnapshot, fetchAssetClawTokenInfo, fetchAssetClawTokenList,
+  minLiquidityUsd, type AssetClawListingSnapshot, type AssetClawToken,
+} from "./assetClaw.js";
 import { z } from "zod";
 import { NETWORK } from "../config/network.js";
 import { marketProposalSchema, type MarketProposalInput } from "./marketValidation.js";
@@ -201,6 +204,10 @@ const generationTemplateSchema = z.object({
   // Generated every day whatever MARKET_GENERATION_DAILY_PER_GROUP says, and not counted in its group's quota
   // (owner's decision for the AssetClaw partner tokens SHALOM and WNT).
   alwaysGenerate: z.boolean().optional(),
+  // AssetClaw pool templates only: instead of one token, the bot picks the deepest verified Asset Chain tokens that pass
+  // the thin-pool guard (and have no template of their own) and makes this market for each, up to `count`. The
+  // question and description may use {{symbol}}; the query has no tokenAddress.
+  discover: z.object({ count: z.number().int().min(1).max(10) }).strict().optional(),
   // For football match templates (see `fixtures`) the close and resolution times come from each match's
   // kickoff, so these two numbers are not used to schedule it; they only identify the template.
   closeAfterMinutes: z.number().int().min(5).max(525600),
@@ -232,6 +239,13 @@ const generationTemplateSchema = z.object({
     }).strict(),
   ]).optional(),
 }).strict().superRefine((template, context) => {
+  if (template.discover !== undefined) {
+    const poolMetric = template.sourceId.trim().toLowerCase() === "assetclaw"
+      && (ASSETCLAW_POOL_METRICS as readonly string[]).includes(template.metric.trim());
+    if (!poolMetric) context.addIssue({ code: "custom", path: ["discover"], message: "discover is only for AssetClaw pool templates." });
+    if (template.query.tokenAddress !== undefined) context.addIssue({ code: "custom", path: ["query", "tokenAddress"], message: "A discover template picks its tokens; leave tokenAddress out." });
+    if (template.alwaysGenerate) context.addIssue({ code: "custom", path: ["alwaysGenerate"], message: "Discovered markets count towards the daily quota." });
+  }
   const isSports = template.category === "Sports";
   const isFixture = template.fixtures !== undefined;
   if (template.release !== undefined) {
@@ -434,9 +448,67 @@ function isDynamicTemplate(template: Pick<GenerationTemplate, "targetMode">): bo
   return template.targetMode === "percent_from_spot";
 }
 
-/** AssetClaw median-price markets: the pool is pinned when the market is created. */
+/** AssetClaw pool markets (median price, volume, trades): the pool is pinned when the market is created. */
 function isAssetClawMedianTemplate(template: Pick<GenerationTemplate, "sourceId" | "metric">): boolean {
-  return template.sourceId.trim().toLowerCase() === "assetclaw" && template.metric.trim() === "median_price_change_24h_pct";
+  return template.sourceId.trim().toLowerCase() === "assetclaw" && (ASSETCLAW_POOL_METRICS as readonly string[]).includes(template.metric.trim());
+}
+
+/** Every AssetClaw template on a token (pool or NFT): the thin-pool guard checks pool templates before each market. */
+const SAMPLE_DISCOVERY_TOKEN = `0x${"2".repeat(40)}`;
+
+/** Pure: a discover template's text for one token. */
+function fillSymbol(text: string, symbol: string): string {
+  return text.replace(/\{\{symbol\}\}/g, symbol);
+}
+
+/**
+ * Pure: the concrete templates a discover template makes from AssetClaw's token list (deepest pools first): verified
+ * tokens with a safe profile that pass the thin-pool guard, have a symbol, and have no template of their own.
+ */
+export function expandDiscoveryTemplate(
+  template: GenerationTemplate,
+  tokens: readonly AssetClawToken[],
+  covered: ReadonlySet<string>,
+  minimumUsd: number,
+): GenerationTemplate[] {
+  if (!template.discover) return [template];
+  const picked = [...tokens]
+    .filter((token) => token.verified && token.symbol && /^[A-Za-z0-9.$-]{1,20}$/.test(token.symbol))
+    .filter((token) => token.safetyLevel === "high" || token.safetyLevel === "medium")
+    .filter((token) => !covered.has(token.address.toLowerCase()))
+    .filter((token) => assetClawTokenEligible(token, minimumUsd).ok)
+    .sort((a, b) => (b.liquidity_usd ?? 0) - (a.liquidity_usd ?? 0))
+    .slice(0, template.discover.count);
+  return picked.map((token) => {
+    const { discover: _discover, ...rest } = template;
+    const symbol = token.symbol as string;
+    return {
+      ...rest,
+      id: `${template.id}:${token.address.toLowerCase()}`.slice(0, 100),
+      question: fillSymbol(template.question, symbol),
+      description: fillSymbol(template.description, symbol),
+      query: { ...template.query, tokenAddress: token.address.toLowerCase(), tokenSymbol: symbol } as GenerationTemplate["query"],
+    };
+  });
+}
+
+let discoveryCache: { at: number; tokens: AssetClawToken[] } | null = null;
+
+/** Replaces discover templates with one template per discovered token. On a failed read they are left out this run. */
+async function withDiscoveredTokens(templates: GenerationTemplate[]): Promise<GenerationTemplate[]> {
+  if (!templates.some((template) => template.discover)) return templates;
+  try {
+    if (!discoveryCache || Date.now() - discoveryCache.at > 15 * 60_000) {
+      discoveryCache = { at: Date.now(), tokens: await fetchAssetClawTokenList(200) };
+    }
+  } catch (error) {
+    console.log("AssetClaw token list unavailable; no discovered-token markets this run:", error instanceof Error ? error.message : "Unknown error");
+    return templates.filter((template) => !template.discover);
+  }
+  const covered = new Set(templates.filter((template) => !template.discover && template.sourceId.trim().toLowerCase() === "assetclaw")
+    .map((template) => String(template.query.tokenAddress ?? "").toLowerCase()).filter(Boolean));
+  const minimum = minLiquidityUsd();
+  return templates.flatMap((template) => expandDiscoveryTemplate(template, discoveryCache!.tokens, covered, minimum));
 }
 
 /**
@@ -445,7 +517,8 @@ function isAssetClawMedianTemplate(template: Pick<GenerationTemplate, "sourceId"
  * (whose question is fixed but whose pinned pool and close time change from run to run).
  */
 function hasTemplateIdentity(template: GenerationTemplate): boolean {
-  return isDynamicTemplate(template) || isAssetClawMedianTemplate(template);
+  // Every AssetClaw template (pool markets and NFT sales markets): one market per template until it closes.
+  return isDynamicTemplate(template) || isAssetClawMedianTemplate(template) || template.sourceId.trim().toLowerCase() === "assetclaw";
 }
 
 type ResolvedTarget = { value: number; question: string; description: string };
@@ -608,8 +681,8 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
   } catch {
     throw new Error("MARKET_GENERATION_TEMPLATES_JSON must contain valid JSON.");
   }
-  // At most 150 templates: enough for every category, still a bounded amount of work per run.
-  const result = z.array(generationTemplateSchema).max(150).safeParse(parsed);
+  // At most 170 templates: enough for every category, still a bounded amount of work per run.
+  const result = z.array(generationTemplateSchema).max(170).safeParse(parsed);
   if (!result.success) {
     const issue = result.error.issues[0];
     throw new Error(`Invalid market generation template at ${issue.path.join(".") || "root"}: ${issue.message}`);
@@ -657,9 +730,18 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
       ? { ...template, query: { ...template.query, matchId: 1, homeTeam: "Home FC", awayTeam: "Away FC" } as GenerationTemplate["query"] }
       // AssetClaw median-price templates get their pool when each market opens; validate with a sample pool.
       : isAssetClawMedianTemplate(template)
-      ? { ...template, query: { ...template.query, poolAddress: `0x${"1".repeat(40)}` } as GenerationTemplate["query"] }
+      ? {
+          ...template,
+          ...(template.discover ? { question: fillSymbol(template.question, "TOKEN"), description: fillSymbol(template.description, "TOKEN") } : {}),
+          query: {
+            ...template.query, poolAddress: `0x${"1".repeat(40)}`,
+            ...(template.discover ? { tokenAddress: SAMPLE_DISCOVERY_TOKEN, tokenSymbol: "TOKEN" } : {}),
+          } as GenerationTemplate["query"],
+        }
       : template;
-    const proposal = marketProposalSchema.safeParse(buildProposalInput(validationTemplate, validationTimes, validationTarget));
+    const proposal = marketProposalSchema.safeParse(buildProposalInput(validationTemplate, validationTimes, template.discover
+      ? { ...validationTarget, question: fillSymbol(validationTarget.question, "TOKEN"), description: fillSymbol(validationTarget.description, "TOKEN") }
+      : validationTarget));
     if (!proposal.success) {
       const issue = proposal.error.issues[0];
       throw new Error(`Invalid template "${template.id}" at ${issue.path.join(".")}: ${issue.message}`);
@@ -786,7 +868,8 @@ export async function generateNextMarketCandidate(): Promise<{
   // MARKET_GENERATION_SKIP_SOURCES (e.g. "api-nba") stops new markets from those sources on this network only, so a
   // free provider plan can serve the other network. Markets already open still collect evidence and settle normally.
   const skipped = skippedSources(process.env.MARKET_GENERATION_SKIP_SOURCES);
-  const templates = readTemplates().filter((template) => !skipped.has(template.sourceId.trim().toLowerCase()));
+  // Discover templates become one template per discovered Asset Chain token (AssetClaw's list, thin pools left out).
+  const templates = await withDiscoveredTokens(readTemplates().filter((template) => !skipped.has(template.sourceId.trim().toLowerCase())));
   if (skipped.size > 0) console.log(`Not generating markets from: ${[...skipped].join(", ")} (MARKET_GENERATION_SKIP_SOURCES).`);
   const shortWindow = templates.filter((template) => !template.fixtures && template.closeAfterMinutes < MIN_REVIEWABLE_CLOSE_MINUTES);
   if (shortWindow.length > 0) {
@@ -1034,7 +1117,16 @@ export async function generateNextMarketCandidate(): Promise<{
     // AssetClaw median-price markets: each token's deepest pool now, pinned into the market so it settles on the same pool.
     const assetClawTokens = pending.map(({ template }) => template).filter(isAssetClawMedianTemplate)
       .map((template) => String(template.query.tokenAddress ?? "").toLowerCase());
-    const assetClawPools = assetClawTokens.length > 0 ? await fetchAssetClawMainPools(assetClawTokens) : new Map<string, string>();
+    // Thin-pool guard: no new market on a token AssetClaw flags (thin, hidden, revoked, low safety) or whose pools hold
+    // less than ASSETCLAW_MIN_LIQUIDITY_USD ($1,000 by default): a thin pool can be pushed at the settlement minute.
+    const assetClawInfo = assetClawTokens.length > 0 ? await fetchAssetClawTokenInfo(assetClawTokens) : new Map<string, AssetClawToken>();
+    const minimumLiquidity = minLiquidityUsd();
+    const assetClawPools = new Map<string, string>();
+    for (const [address, token] of assetClawInfo) {
+      const check = assetClawTokenEligible(token, minimumLiquidity);
+      if (check.ok && token.mainPool) assetClawPools.set(address, token.mainPool);
+      else if (!check.ok) console.log(`AssetClaw token ${token.symbol ?? address} skipped by the thin-pool guard: ${check.reason}.`);
+    }
     // The card's snapshot (median price at listing, its 24-hour move, the last day's prices), once per token per run.
     const assetClawSnapshots = new Map<string, Promise<AssetClawListingSnapshot | null>>();
     const assetClawSnapshot = (token: string, pool: string) => {
@@ -1087,12 +1179,14 @@ export async function generateNextMarketCandidate(): Promise<{
       if (isAssetClawMedianTemplate(template)) {
         const pool = assetClawPools.get(String(template.query.tokenAddress ?? "").toLowerCase());
         if (!pool) {
-          console.log(`No AssetClaw pool for template ${template.id}; skipped this run.`);
+          console.log(`No eligible AssetClaw pool for template ${template.id} (missing, or below the thin-pool guard); skipped this run.`);
           priceUnavailable++;
           continue;
         }
         // Shown on the card for context only; the market still resolves from AssetClaw's candles at resolution time.
-        const snapshot = await assetClawSnapshot(String(template.query.tokenAddress ?? "").toLowerCase(), pool);
+        const snapshot = template.metric.trim() === "median_price_change_24h_pct"
+          ? await assetClawSnapshot(String(template.query.tokenAddress ?? "").toLowerCase(), pool)
+          : null;
         proposalTemplate = {
           ...proposalTemplate,
           query: { ...proposalTemplate.query, poolAddress: pool, ...(snapshot ? { snapshot } : {}) } as GenerationTemplate["query"],
