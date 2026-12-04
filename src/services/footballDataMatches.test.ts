@@ -95,7 +95,8 @@ test("clubs that drive traffic are counted, and mid-table sides are not", () => 
   assert.equal(bigClubCount(match(1, "PL", "Arsenal", "Chelsea", "2026-11-22T15:00:00Z")), 2);
   assert.equal(bigClubCount(match(2, "PL", "Burnley", "Manchester United", "2026-11-22T15:00:00Z")), 1);
   assert.equal(bigClubCount(match(3, "PL", "Sunderland", "Nottingham Forest", "2026-11-22T15:00:00Z")), 0);
-  assert.equal(bigClubCount(match(4, "PD", "Villarreal", "Valencia", "2026-11-22T15:00:00Z")), 2);
+  // Milestone 3: Villarreal v Valencia is no longer a big-club match.
+  assert.equal(bigClubCount(match(4, "PD", "Villarreal", "Valencia", "2026-11-22T15:00:00Z")), 0);
   assert.equal(bigClubCount(match(5, "SA", "Inter Milan", "AC Milan", "2026-11-22T15:00:00Z")), 2);
 });
 
@@ -117,7 +118,8 @@ test("selection keeps big-club matches inside the window, status and exclusions"
     match(9, "BL1", "Bayern", "Dortmund", "2026-11-21T17:30:00Z", "POSTPONED"),
     match(10, "SA", "Juventus", "Genoa", "2026-11-21T19:45:00Z"),
   ];
-  assert.deepEqual(selectFeaturedMatches(matches, options).map((item) => item.id), [2, 4, 10, 6]);
+  // Every Premier League match counts (Milestone 3), so Sunderland v Nottingham Forest is in, after the big-club games.
+  assert.deepEqual(selectFeaturedMatches(matches, options).map((item) => item.id), [2, 4, 10, 6, 3]);
   assert.deepEqual(selectFeaturedMatches(matches, { ...options, minBigClubs: 2 }).map((item) => item.id), [2]);
   assert.deepEqual(selectFeaturedMatches([], options), []);
 });
