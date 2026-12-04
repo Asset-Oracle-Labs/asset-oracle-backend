@@ -7,34 +7,51 @@ permissions:
 jobs:
   diag:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Read public state
         run: |
+          npm init -y >/dev/null && npm i viem@2 >/dev/null 2>&1
           cat > d.mjs <<'JS'
-          const API = "https://asset-oracle-testnet-backend.onrender.com";
+          import { createPublicClient, http, parseAbi } from "viem";
           const RPC = "https://enugu-rpc.assetchain.org";
-          const wallets = { bot: "0xc476bcbbF4ebF0D11AfA513B19b70e1f1A1Af39E", topup: "0xb94185491c78e7331c5d53e9b0df74970b3c9b8a" };
-          async function rpc(method, params) {
-            const r = await fetch(RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
-            return (await r.json());
+          const manager = "0x3636eb0cFB9C5D335A8907F31a7b98E78e25e08d";
+          const bot = "0xc476bcbbF4ebF0D11AfA513B19b70e1f1A1Af39E";
+          const c = createPublicClient({ transport: http(RPC) });
+          const abi = [
+            { type: "function", name: "getMarket", stateMutability: "view", inputs: [{ name: "marketId", type: "uint256" }], outputs: [{ name: "market", type: "tuple", components: [
+              { name: "id", type: "uint256" }, { name: "creator", type: "address" }, { name: "marketType", type: "uint8" }, { name: "stablecoin", type: "uint8" },
+              { name: "question", type: "string" }, { name: "resolutionRules", type: "string" }, { name: "evidenceSource", type: "string" },
+              { name: "closeTime", type: "uint64" }, { name: "challengePeriod", type: "uint64" }, { name: "resolvedAt", type: "uint64" },
+              { name: "totalYes", type: "uint256" }, { name: "totalNo", type: "uint256" }, { name: "totalStaked", type: "uint256" },
+              { name: "outcome", type: "uint8" }, { name: "status", type: "uint8" }, { name: "evidenceHash", type: "bytes32" } ] }] },
+            ...parseAbi(["function verifyQuestionId(uint256) view returns (uint256)", "function verify() view returns (address)", "function marketCount() view returns (uint256)", "function paused() view returns (bool)"]),
+          ];
+          const qAbi = [{ type: "function", name: "getQuestion", stateMutability: "view", inputs: [{ name: "id", type: "uint256" }], outputs: [{ name: "q", type: "tuple", components: [
+            { name: "requester", type: "address" }, { name: "ref", type: "uint256" }, { name: "challengePeriod", type: "uint64" }, { name: "askedAt", type: "uint64" },
+            { name: "proposedAt", type: "uint64" }, { name: "disputeFiledAt", type: "uint64" }, { name: "finalizedAt", type: "uint64" }, { name: "status", type: "uint8" },
+            { name: "outcome", type: "uint8" }, { name: "decidedBy", type: "uint8" } ] }] }];
+          const S = ["OPEN","CLOSED","DISPUTED","SETTLED","REFUNDABLE","CANCELLED","ARBITRATION"]; const QS = ["NONE","VOTING","PROPOSED","DISPUTED","FINAL"];
+          const now = Math.floor(Date.now()/1000);
+          const tryRead = async (fn) => { try { return await fn(); } catch (e) { return "ERR " + (e.shortMessage || e.message).slice(0, 120); } };
+          console.log("now", new Date().toISOString());
+          const verify = await tryRead(() => c.readContract({ address: manager, abi, functionName: "verify" }));
+          console.log("verify", verify, "paused", await tryRead(() => c.readContract({ address: manager, abi, functionName: "paused" })), "count", String(await tryRead(() => c.readContract({ address: manager, abi, functionName: "marketCount" }))));
+          for (let id = 1; id <= 22; id++) {
+            const m = await tryRead(() => c.readContract({ address: manager, abi, functionName: "getMarket", args: [BigInt(id)] }));
+            if (typeof m === "string") { console.log(id, m); continue; }
+            let qtxt = "";
+            const qid = await tryRead(() => c.readContract({ address: manager, abi, functionName: "verifyQuestionId", args: [BigInt(id)] }));
+            if (typeof qid === "bigint" && qid > 0n && typeof verify === "string" && verify.startsWith("0x")) {
+              const q = await tryRead(() => c.readContract({ address: verify, abi: qAbi, functionName: "getQuestion", args: [qid] }));
+              qtxt = typeof q === "string" ? q : `q#${qid} ${QS[q.status]} outcome=${q.outcome} asked=${new Date(Number(q.askedAt)*1000).toISOString()} proposed=${q.proposedAt ? new Date(Number(q.proposedAt)*1000).toISOString() : "-"}`;
+            }
+            console.log(`#${id} ${S[m.status]} type=${m.marketType} close=${new Date(Number(m.closeTime)*1000).toISOString()} (${Math.round((now-Number(m.closeTime))/60)} min ago) staked=${m.totalStaked} | ${qtxt} | ${m.question.slice(0,70)}`);
           }
-          async function get(path) {
-            try { const r = await fetch(API + path, { signal: AbortSignal.timeout(60000) }); const t = await r.text(); return `${r.status} ${t.slice(0, 3000)}`; }
-            catch (e) { return "ERR " + e.message; }
-          }
-          console.log("block", JSON.stringify(await rpc("eth_blockNumber", [])));
-          console.log("gasPrice", JSON.stringify(await rpc("eth_gasPrice", [])));
-          for (const [n, a] of Object.entries(wallets)) {
-            const b = await rpc("eth_getBalance", [a, "latest"]);
-            console.log(n, a, b.result ? Number(BigInt(b.result)) / 1e18 + " RWA" : JSON.stringify(b));
-            const nonce = await rpc("eth_getTransactionCount", [a, "latest"]); const pend = await rpc("eth_getTransactionCount", [a, "pending"]);
-            console.log(n, "nonce latest/pending", nonce.result, pend.result);
-          }
-          console.log("health", await get("/api/health"));
-          console.log("db", await get("/api/health/database"));
-          console.log("awaiting", await get("/api/markets/public/awaiting-result"));
+          const r = await fetch(`https://scan-testnet.assetchain.org/api?module=account&action=txlist&address=${bot}&sort=desc&page=1&offset=25`);
+          const j = await r.json().catch(() => null);
+          for (const t of (j?.result ?? []).slice(0, 25)) console.log("tx", new Date(Number(t.timeStamp)*1000).toISOString(), t.to?.slice(0,10), (t.input||"").slice(0,10), "err=" + t.isError, t.txreceipt_status);
           JS
           node d.mjs
