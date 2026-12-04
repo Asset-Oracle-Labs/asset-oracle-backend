@@ -1,0 +1,40 @@
+name: Diagnose testnet bot (read-only, temporary)
+on:
+  push:
+    branches: [diag-testnet-bot]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Read public state
+        run: |
+          cat > d.mjs <<'JS'
+          const API = "https://asset-oracle-testnet-backend.onrender.com";
+          const RPC = "https://enugu-rpc.assetchain.org";
+          const wallets = { bot: "0xc476bcbbF4ebF0D11AfA513B19b70e1f1A1Af39E", topup: "0xb94185491c78e7331c5d53e9b0df74970b3c9b8a" };
+          async function rpc(method, params) {
+            const r = await fetch(RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+            return (await r.json());
+          }
+          async function get(path) {
+            try { const r = await fetch(API + path, { signal: AbortSignal.timeout(60000) }); const t = await r.text(); return `${r.status} ${t.slice(0, 3000)}`; }
+            catch (e) { return "ERR " + e.message; }
+          }
+          console.log("block", JSON.stringify(await rpc("eth_blockNumber", [])));
+          console.log("gasPrice", JSON.stringify(await rpc("eth_gasPrice", [])));
+          for (const [n, a] of Object.entries(wallets)) {
+            const b = await rpc("eth_getBalance", [a, "latest"]);
+            console.log(n, a, b.result ? Number(BigInt(b.result)) / 1e18 + " RWA" : JSON.stringify(b));
+            const nonce = await rpc("eth_getTransactionCount", [a, "latest"]); const pend = await rpc("eth_getTransactionCount", [a, "pending"]);
+            console.log(n, "nonce latest/pending", nonce.result, pend.result);
+          }
+          console.log("health", await get("/api/health"));
+          console.log("db", await get("/api/health/database"));
+          console.log("awaiting", await get("/api/markets/public/awaiting-result"));
+          JS
+          node d.mjs
