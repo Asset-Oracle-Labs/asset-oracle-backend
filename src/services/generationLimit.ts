@@ -110,3 +110,89 @@ export function groupQuotaFor(templateId: string, templates: readonly QuotaTempl
 /** SQL for "created today, Lagos time" on market_generation_candidates.created_at. */
 export const CREATED_TODAY_LAGOS_SQL =
   "created_at >= (date_trunc('day', NOW() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos')";
+
+/**
+ * Milestone 3 (owner's decision, 4 December 2026): at most MARKET_GENERATION_DAILY_PER_CATEGORY new *daily* markets per
+ * category each Lagos day (default 7; "0" switches the limit off). Only daily markets share it: sports, weekly, monthly
+ * and yearly markets, and markets on official releases, open on their own calendar and never wait for a slot.
+ *
+ * Inside a category:
+ * - SHALOM and WNT (alwaysGenerate) always open, one question each per day (the direction alternates by day), and use
+ *   their slots first;
+ * - the other slots rotate through the category's assets, one question per asset per day (Bitcoin gets "above" or
+ *   "below", never both), so every asset gets its turn.
+ */
+export const DEFAULT_DAILY_PER_CATEGORY = 7;
+
+export function dailyPerCategoryLimit(env: NodeJS.ProcessEnv = process.env): number | null {
+  const raw = env.MARKET_GENERATION_DAILY_PER_CATEGORY?.trim();
+  if (raw === undefined || raw === "") return DEFAULT_DAILY_PER_CATEGORY;
+  const value = Math.floor(Number(raw));
+  return Number.isFinite(value) && value > 0 ? Math.min(value, 100) : null;
+}
+
+export type PlanTemplate = QuotaTemplate & {
+  closeAfterMinutes: number;
+  comparison?: string;
+  alwaysGenerate?: boolean;
+  window?: string;
+  release?: unknown;
+  fixtures?: unknown;
+  closeAtUtc?: string;
+};
+
+/** True for a market that opens and closes within a day (the ones the daily limit applies to). */
+export function isDailyTemplate(template: PlanTemplate): boolean {
+  return template.category !== "Sports" && template.window === undefined && template.release === undefined
+    && template.fixtures === undefined && template.closeAfterMinutes <= 1440;
+}
+
+/** What a market is about, so one asset gets one question a day. */
+export function assetKeyOf(template: QuotaTemplate & { metric?: string }): string {
+  const q = template.query ?? {};
+  const pick = (key: string) => (typeof q[key] === "string" || typeof q[key] === "number" ? String(q[key]).toLowerCase() : "");
+  const source = template.sourceId.trim().toLowerCase();
+  if (source === "open-meteo") return `${source}:${pick("kind") || template.metric || ""}:${pick("latitude")},${pick("longitude")}`;
+  const asset = pick("coinId") || pick("tokenAddress") || (pick("base") && `${pick("base")}/${pick("quote")}`)
+    || pick("fundSymbol") || pick("protocol") || pick("seriesId") || pick("rwaSlug") || pick("cmcSlug");
+  return asset ? `${source}:${asset}:${template.metric ?? ""}` : `${source}:${template.id}`;
+}
+
+/**
+ * Pure: the order the day's daily templates are tried in, per category. The first `perCategory` that actually open
+ * are the day's markets; the rest are back-ups when a value cannot be read (the saving step counts what opened).
+ * Non-daily templates are returned unchanged, after the daily ones.
+ */
+export function planDailyTemplates<T extends PlanTemplate>(templates: readonly T[], day: number, perCategory: number): T[] {
+  const daily = templates.filter(isDailyTemplate);
+  const rest = templates.filter((template) => !isDailyTemplate(template));
+  const pickOne = (list: T[]) => {
+    // Alternate the direction by day: ABOVE (or the first) on even days, the next one on odd days.
+    const sorted = [...list].sort((a, b) => String(a.comparison ?? "").localeCompare(String(b.comparison ?? "")) || a.id.localeCompare(b.id));
+    return sorted[((day % sorted.length) + sorted.length) % sorted.length];
+  };
+  const byAsset = (list: T[]) => {
+    const groups = new Map<string, T[]>();
+    for (const template of list) {
+      const key = assetKeyOf(template as QuotaTemplate & { metric?: string });
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(template);
+    }
+    return [...groups.values()];
+  };
+  const always = byAsset(daily.filter((template) => template.alwaysGenerate)).map(pickOne);
+  const assets = byAsset(daily.filter((template) => !template.alwaysGenerate));
+  const out: T[] = [...always];
+  if (assets.length > 0) {
+    const start = ((day * Math.max(1, perCategory)) % assets.length + assets.length) % assets.length;
+    const rotated = [...assets.slice(start), ...assets.slice(0, start)];
+    out.push(...rotated.map(pickOne));
+  }
+  return [...out, ...rest];
+}
+
+/** Today's quota for a daily template: its whole category's daily templates count together, one market each. */
+export function categoryQuotaFor(templateId: string, dailyTemplates: readonly QuotaTemplate[], perCategory: number): GroupQuota | undefined {
+  if (!dailyTemplates.some((template) => template.id === templateId)) return undefined;
+  return { groupTemplateIds: dailyTemplates.map((template) => template.id), groupLimit: perCategory, templateLimit: 1 };
+}
