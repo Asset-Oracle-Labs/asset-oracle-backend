@@ -19,6 +19,37 @@ import {
   recordMarketEvidenceAttempt,
 } from "../services/marketEvidenceStore.js";
 import { collectMarketEvidence } from "../services/marketEvidenceCollector.js";
+import { readManyPools } from "../services/crowdOdds.js";
+
+/** On-chain statuses that need no result: REFUNDABLE (one side or nobody staked, or timed out) and CANCELLED. */
+const NO_RESULT_NEEDED = new Set([4, 5]);
+
+/**
+ * Proposals whose market needs no result any more, so no evidence is collected and no "missing evidence" alert is
+ * sent for them. A failed read leaves the proposal in (the old behaviour), never out.
+ */
+async function noResultNeeded(proposals: Array<{ id: string; onchainMarketId?: string | null; onchainManagerAddress?: string | null }>): Promise<Set<string>> {
+  const out = new Set<string>();
+  const byManager = new Map<string, Array<{ id: string; marketId: string }>>();
+  for (const proposal of proposals) {
+    const manager = proposal.onchainManagerAddress?.trim();
+    const marketId = proposal.onchainMarketId?.trim();
+    if (!manager || !/^0x[0-9a-fA-F]{40}$/.test(manager) || !marketId || !/^[1-9][0-9]*$/.test(marketId)) continue;
+    byManager.set(manager.toLowerCase(), [...(byManager.get(manager.toLowerCase()) ?? []), { id: proposal.id, marketId }]);
+  }
+  for (const [manager, items] of byManager) {
+    try {
+      const pools = await readManyPools(manager as `0x${string}`, items.map((item) => item.marketId));
+      for (const item of items) {
+        const status = pools.get(item.marketId)?.status;
+        if (status !== undefined && NO_RESULT_NEEDED.has(status)) out.add(item.id);
+      }
+    } catch (error) {
+      console.warn("Could not read market statuses; checking evidence for all of them:", error instanceof Error ? error.message : "unknown error");
+    }
+  }
+  return out;
+}
 
 // Testnet keeps its historical lock number; mainnet gets its own so the two never block each other on a shared database.
 const LOCK_ID = NETWORK.name === "testnet" ? 4242182 : 4242182 + 100_000;
@@ -67,7 +98,12 @@ async function main(): Promise<void> {
     const startedAt = Date.now();
     const approved = await listApprovedMarketProposalsForEvidence();
     // Ready markets only: provider-backed, observation time arrived, still inside the bot's window.
-    const ready = selectEvidenceEligibleProposals(approved);
+    const candidates = selectEvidenceEligibleProposals(approved);
+    const missedCandidates = selectEvidenceMissedProposals(approved);
+    // Markets that closed as refundable (one side or nobody staked) or were cancelled need no result and no evidence.
+    const skip = await noResultNeeded([...candidates, ...missedCandidates]);
+    const ready = candidates.filter((proposal) => !skip.has(proposal.id));
+    if (skip.size > 0) console.log(`Evidence: ${skip.size} market(s) need no result (refundable or cancelled); skipped.`);
 
     const approvedNow: typeof approved = [];
     const noOutcome: typeof approved = [];
@@ -126,7 +162,7 @@ async function main(): Promise<void> {
 
     // The bot's window has closed and nothing was stored: tell the owner and validators (once per market).
     const missed: typeof approved = [];
-    for (const proposal of selectEvidenceMissedProposals(approved)) {
+    for (const proposal of missedCandidates.filter((item) => !skip.has(item.id))) {
       if ((await listMarketEvidence(proposal.id)).length === 0) missed.push(proposal);
     }
     if (missed.length > 0) {
