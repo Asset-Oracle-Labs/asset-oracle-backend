@@ -29,8 +29,9 @@ free plan can be kept awake with an outside pinger.
 
 The lifecycle job also runs the **launch-ready checks** once an hour: every operating wallet's gas (bot, Quick Rounds
 operator, validators; low-gas warnings and, when `GAS_TOPUP_PRIVATE_KEY` is set, top-ups from the gas reserve within
-`GAS_TOPUP_DAILY_CAP_RWA`; on testnet each validator also receives 0.2 RWA once per Lagos day from the same reserve,
-outside that cap, set by `GAS_VALIDATOR_DAILY_RWA`), and markets still unsettled 24 hours after their result was due. It sends the owner's daily
+`GAS_TOPUP_DAILY_CAP_RWA`; each validator also receives a daily share once per Lagos day from the same reserve,
+outside that cap: 0.2 RWA on testnet, 0.02 RWA on mainnet, set per network by `GAS_VALIDATOR_DAILY_RWA`), and markets
+still unsettled 24 hours after their result was due. It sends the owner's daily
 summary at `OWNER_SUMMARY_HOUR_LAGOS` (21:00). The supervisor announces each start (mainnet) and warns when a job has
 stopped running. Recovery steps: [RECOVERY_PLAN.md](RECOVERY_PLAN.md).
 
