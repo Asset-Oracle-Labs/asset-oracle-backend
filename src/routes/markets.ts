@@ -46,6 +46,7 @@ import { listAcceptedFootballTeamIdentity } from "../services/marketEvidenceStor
 import { getMarketAssetIdentity } from "../services/marketAssetIdentity.js";
 import { evidencePayloadForRecord } from "../services/marketResolutionVerification.js";
 import { getMarketTrend, parseTrendRequest } from "../services/marketTrends.js";
+import { getMarketOfTheDay } from "../services/marketOfTheDay.js";
 
 const marketsRouter = Router();
 
@@ -583,6 +584,16 @@ marketsRouter.get("/public/awaiting-result", async (req, res, next) => {
     const markets = await listMarketsAwaitingResult({ manager });
     res.set("Cache-Control", "public, max-age=30");
     return res.json({ manager, markets });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Milestone 3: today's headline market (owner's pin today, otherwise picked by importance). Public, cached 5 minutes.
+marketsRouter.get("/market-of-the-day", async (_req, res, next) => {
+  try {
+    res.set("Cache-Control", "public, max-age=60");
+    return res.json({ market: await getMarketOfTheDay() });
   } catch (error) {
     return next(error);
   }
