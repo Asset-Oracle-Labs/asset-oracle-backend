@@ -1,0 +1,50 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { assetKeyOf, categoryQuotaFor, dailyPerCategoryLimit, isDailyTemplate, planDailyTemplates, type PlanTemplate } from "./generationLimit.js";
+
+const all = JSON.parse(readFileSync("config/market-generation-templates.json", "utf8")) as PlanTemplate[];
+
+test("the daily limit is 7 per category unless set; 0 switches it off", () => {
+  assert.equal(dailyPerCategoryLimit({}), 7);
+  assert.equal(dailyPerCategoryLimit({ MARKET_GENERATION_DAILY_PER_CATEGORY: "10" }), 10);
+  assert.equal(dailyPerCategoryLimit({ MARKET_GENERATION_DAILY_PER_CATEGORY: "0" }), null);
+});
+
+test("only daily markets share the limit: sports, weekly, monthly, yearly and release markets do not", () => {
+  const byId = (id: string) => all.find((template) => template.id === id)!;
+  assert.equal(isDailyTemplate(byId("btc-above-spot-plus-2")), true);
+  assert.equal(isDailyTemplate(byId("weather-temp-lagos")), true);
+  assert.equal(isDailyTemplate(byId("quakes-world-m6-week")), false);
+  assert.equal(isDailyTemplate(byId("quake-world-m8-year")), false);
+  for (const template of all.filter((item) => item.category === "Sports")) assert.equal(isDailyTemplate(template), false);
+});
+
+test("one question per asset per day, alternating direction, and SHALOM and WNT always first", () => {
+  const crypto = all.filter((template) => template.category === "Digital Assets");
+  for (const day of [20000, 20001]) {
+    const plan = planDailyTemplates(crypto, day, 7).filter(isDailyTemplate);
+    const keys = plan.map((template) => assetKeyOf(template));
+    assert.equal(new Set(keys).size, keys.length, "no asset twice");
+    const firstTwo = plan.slice(0, 2).map((template) => String(template.query?.tokenSymbol ?? ""));
+    assert.deepEqual([...firstTwo].sort(), ["SHALOM", "WNT"]);
+  }
+  const btc = (day: number) => planDailyTemplates(crypto, day, 7).find((template) => String(template.query?.coinId) === "bitcoin")!.id;
+  assert.notEqual(btc(20000), btc(20001), "the direction alternates by day");
+});
+
+test("every daily asset gets a turn over the rotation", () => {
+  const regional = all.filter((template) => template.category === "Regional");
+  const dailyAssets = new Set(regional.filter(isDailyTemplate).map((template) => assetKeyOf(template)));
+  const seen = new Set<string>();
+  for (let day = 0; day < 20; day++) {
+    planDailyTemplates(regional, day, 7).filter(isDailyTemplate).slice(0, 7).forEach((template) => seen.add(assetKeyOf(template)));
+  }
+  assert.equal(seen.size, dailyAssets.size);
+});
+
+test("the category quota counts every daily template of the category, one market each", () => {
+  const quota = categoryQuotaFor("a", [{ id: "a", category: "RWA", sourceId: "x" }, { id: "b", category: "RWA", sourceId: "x" }], 7)!;
+  assert.deepEqual(quota, { groupTemplateIds: ["a", "b"], groupLimit: 7, templateLimit: 1 });
+  assert.equal(categoryQuotaFor("z", [], 7), undefined);
+});
