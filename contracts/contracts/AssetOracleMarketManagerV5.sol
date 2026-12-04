@@ -48,6 +48,8 @@ contract AssetOracleMarketManagerV5 is Ownable2Step, AccessControl, ReentrancyGu
     uint64 public constant RESOLUTION_SAFETY_TIMEOUT = 30 days;
     /// @notice Largest batch for closeMarkets / finalizeMarkets.
     uint256 internal constant MAX_BATCH = 50;
+    /// @notice The most picks one stakeMany call may take.
+    uint256 public constant MAX_PICKS = 10;
     uint256 public constant tradingFeeBps = 100; // immutable 1%, charged in addition to stake
     uint256 public settlementFeeBps = 1_000; // 10%
     enum Stablecoin { USDC, USDT, CNGN }
@@ -436,6 +438,21 @@ contract AssetOracleMarketManagerV5 is Ownable2Step, AccessControl, ReentrancyGu
     /// @notice stakeAmount is the user's actual stake; trading fee is charged separately.
     /// @dev Caller must approve stakeAmount + fee. Position accounting is never reduced by the fee.
     function stake(uint256 marketId, bool yesSide, uint256 stakeAmount) external nonReentrant {
+        _stake(marketId, yesSide, stakeAmount);
+    }
+
+    /// @notice Several picks in one transaction (for example every row of a match card): each pick is an ordinary stake
+    /// on its own market, paid and settled on its own. All or nothing: if any pick is refused, none is taken.
+    /// @dev Caller approves the sum of every stake plus its trading fee once.
+    function stakeMany(uint256[] calldata marketIds, bool[] calldata yesSides, uint256[] calldata stakeAmounts) external nonReentrant {
+        uint256 count = marketIds.length;
+        if (count == 0 || count > MAX_PICKS || yesSides.length != count || stakeAmounts.length != count) revert InvalidMarketParameters();
+        for (uint256 i = 0; i < count; i++) {
+            _stake(marketIds[i], yesSides[i], stakeAmounts[i]);
+        }
+    }
+
+    function _stake(uint256 marketId, bool yesSide, uint256 stakeAmount) internal {
         Market storage market = markets[marketId];
         if (market.id == 0) revert MarketNotFound();
         if (paused) revert Paused();
