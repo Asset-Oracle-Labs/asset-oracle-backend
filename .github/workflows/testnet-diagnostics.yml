@@ -28,3 +28,28 @@ jobs:
           echo "== Chain: marketCount on the Markets contract"
           data=0xec979082 # marketCount()
           curl -s -m 30 -X POST -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_call\",\"params\":[{\"to\":\"$MANAGER\",\"data\":\"$data\"},\"latest\"]}" "$RPC" | jq -r '.result' | xargs -I{} printf 'marketCount=%d\n' {} || true
+
+  database:
+    # Read-only counts from the testnet database (only when the DATABASE_URL secret is the testnet one).
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Generator and publication counts (read-only)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          MANAGER: "0xa418e6b107c7455d87f2c6d59941205692e51638"
+        run: |
+          if [ -z "${DATABASE_URL:-}" ]; then echo "No DATABASE_URL secret"; exit 0; fi
+          export PGOPTIONS="-c default_transaction_read_only=on"
+          q() { psql "$DATABASE_URL" -X -A -F ' | ' -P footer=off -c "$1" || true; }
+          echo "== Candidates created today (Lagos), by category and status"
+          q "SELECT category, status, COUNT(*) FROM market_generation_candidates WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'Africa/Lagos') AT TIME ZONE 'Africa/Lagos') GROUP BY 1,2 ORDER BY 1,2"
+          echo "== Non-expired candidates, by category and status"
+          q "SELECT category, status, COUNT(*), MIN(created_at)::date, MAX(created_at)::date FROM market_generation_candidates WHERE status <> 'EXPIRED' GROUP BY 1,2 ORDER BY 1,2"
+          echo "== Automated proposals created today, by category, status and contract"
+          q "SELECT category, status, COALESCE(CASE WHEN lower(onchain_manager_address) = '$MANAGER' THEN 'NEW' ELSE substr(onchain_manager_address,1,10) END, 'none') AS contract, COUNT(*) FROM market_proposals WHERE origin='AUTOMATED' AND \"submittedAt\" >= NOW() - INTERVAL '30 hours' GROUP BY 1,2,3 ORDER BY 1,2,3"
+          echo "== Open published markets by contract"
+          q "SELECT COALESCE(CASE WHEN lower(onchain_manager_address) = '$MANAGER' THEN 'NEW' ELSE substr(onchain_manager_address,1,10) END, 'none') AS contract, category, COUNT(*) FROM market_proposals WHERE onchain_market_id IS NOT NULL AND \"closesAt\" > NOW() GROUP BY 1,2 ORDER BY 1,2"
+          echo "== Recent publish attempts by status"
+          q "SELECT status, COUNT(*), MAX(created_at) FROM market_publish_attempts WHERE created_at >= NOW() - INTERVAL '30 hours' GROUP BY 1"
