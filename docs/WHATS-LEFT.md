@@ -1,7 +1,7 @@
 Last built: 2026-12-05
 
 TO BUILD
-1. Milestone 5: Telegram Mini App, daily big-questions post and recaps (social group), watchlist and alerts, market comments, My stats profile, weekly and category leaderboards, weekly prediction competition, free-to-play practice mode
+1. Milestone 6 (Data business): not started
 
 WAITING
 1. Blocked countries (after the lawyer)
