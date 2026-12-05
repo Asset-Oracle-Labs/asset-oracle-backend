@@ -48,9 +48,9 @@ export function isMarketCreatorWallet(address: string): boolean {
 }
 
 /**
- * Regional creators (REGIONAL_CREATOR_WALLET_ADDRESSES) may propose Regional markets for free and nothing else:
- * they cannot review, approve or reject anything. Their proposals go to the bot, which checks and approves them;
- * the lifecycle bot publishes them as ordinary (validator-voted) markets.
+ * Support admin wallets (REGIONAL_CREATOR_WALLET_ADDRESSES; the role keeps its old name REGIONAL_CREATOR).
+ * They open the site's Support admin page and nothing else: they cannot propose markets for free, submit release
+ * dates, or review, approve or reject anything. Any duty added later must be checked here, on the server.
  */
 export function isRegionalCreatorWallet(address: string): boolean {
   if (!isAddress(address)) return false;
@@ -100,7 +100,8 @@ export function getWalletRoleDetails(address: string) {
     validatorNumber,
     permissions: {
       createMarketProposal: isMarketCreatorWallet(address),
-      createRegionalProposal: isRegionalCreatorWallet(address) && !isMarketCreatorWallet(address),
+      // Free Regional proposals were removed with the Regional creator role.
+      createRegionalProposal: false,
       submitPaidMarketProposal: !isMarketCreatorWallet(address),
       viewOwnProposals: true,
       reviewAllProposals: isOwner || isMarketCreatorWallet(address),

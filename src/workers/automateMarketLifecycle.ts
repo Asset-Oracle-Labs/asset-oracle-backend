@@ -27,7 +27,7 @@ import { processExpiredChangeRequests } from "../services/proposalChangeExpiry.j
 import { minLeadMinutes, regionalAutoApprovalEnabled, runRegionalCreatorReview } from "../services/regionalCreatorReview.js";
 import { hasOpenProposalWithQuestion, listBotReviewProposals, markBotCheckPassed, rejectBotReviewProposal } from "../services/marketStore.js";
 import { regionalCreatorProposalSchema } from "../services/marketValidation.js";
-import { activeValidatorAddresses, isRegionalCreatorWallet } from "../services/adminAuth.js";
+import { activeValidatorAddresses } from "../services/adminAuth.js";
 import { syncReclaimedProposalFees } from "../services/reclaimedProposalFees.js";
 import { retentionDays, runRetention } from "../services/dataRetention.js";
 import { removeSettledMarkets, settledRetentionDays } from "../services/settledMarketRemoval.js";
@@ -445,7 +445,8 @@ async function main(): Promise<void> {
             const parsed = regionalCreatorProposalSchema.safeParse(proposal);
             return parsed.success ? null : (parsed.error.issues[0]?.message ?? "it fails the current market rules.");
           },
-          isCreator: isRegionalCreatorWallet,
+          // No wallet may propose free Regional markets any more: any still waiting are rejected.
+          isCreator: () => false,
           isDuplicate: (proposal) => hasOpenProposalWithQuestion(proposal.question, proposal.id),
           pass: (id) => markBotCheckPassed(id),
           reject: (id, note) => rejectBotReviewProposal(id, note),

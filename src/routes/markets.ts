@@ -4,9 +4,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { database } from "../config/database.js";
 import { createPublicClient, getAddress, http, isAddress, parseEventLogs } from "viem";
 import { z } from "zod";
-import { marketProposalSchema, regionalCreatorProposalSchema } from "../services/marketValidation.js";
-import { getWalletRole, getWalletRoleDetails, isAdminWallet, isMarketCreatorWallet, isRegionalCreatorWallet } from "../services/adminAuth.js";
-import { checkRegionalBasics, maxPendingPerWallet, minLeadMinutes } from "../services/regionalCreatorReview.js";
+import { marketProposalSchema } from "../services/marketValidation.js";
+import { getWalletRole, getWalletRoleDetails, isAdminWallet, isMarketCreatorWallet } from "../services/adminAuth.js";
 import {
   createMarketProposal,
   updateOwnedMarketProposal,
@@ -19,7 +18,6 @@ import {
   createAutomatedMarketProposal,
   decideAutomatedMarketProposal,
   listAutomatedMarketProposals,
-  countPendingBotReviewProposals,
   setHeadlineMarket,
 } from "../services/marketStore.js";
 import {
@@ -142,35 +140,6 @@ marketsRouter.post("/admin/proposals/:id/headline/session", async (req, res, nex
     if (!market) return res.status(409).json({ error: pinned ? "Only a live market that is still open can be a headline." : "Market not found." });
     // The public list cache lasts 15 seconds, so the change shows almost at once.
     return res.status(200).json({ message: pinned ? "Pinned as a headline market." : "Removed from the headline markets.", market });
-  } catch (error) { return next(error); }
-});
-
-// Regional creators: free Regional proposals. The bot pre-checks them (see regionalCreatorReview.ts) and the owner
-// wallet approves them; the lifecycle bot then publishes them as ordinary markets that validators vote on.
-marketsRouter.post("/proposals/regional/session", async (req, res, next) => {
-  try {
-    const parsed = z.object({
-      address: z.string().refine(isAddress, "Invalid wallet address"),
-      proposal: regionalCreatorProposalSchema,
-    }).safeParse(req.body);
-    if (!parsed.success) {
-      const issue = parsed.error.issues[0];
-      return res.status(400).json({ error: issue ? `${issue.path.join(".") || "proposal"}: ${issue.message}` : "A valid wallet address and proposal are required." });
-    }
-    const { address, proposal } = parsed.data;
-    if (!await verifyWalletSession(sessionToken(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
-    if (!isRegionalCreatorWallet(address)) return res.status(403).json({ error: "Only Regional creator wallets can use this form." });
-    const basics = checkRegionalBasics(proposal, Date.now(), minLeadMinutes());
-    if (!basics.ok) return res.status(400).json({ error: basics.reason });
-    const limit = maxPendingPerWallet();
-    if (await countPendingBotReviewProposals(address) >= limit) {
-      return res.status(429).json({ error: `You already have ${limit} proposals waiting for the bot. Try again once they are checked.` });
-    }
-    const stored = await createMarketProposal(proposal, address, undefined, "BOT");
-    return res.status(201).json({
-      message: "Regional proposal submitted. The bot checks it within a few minutes, then it waits for the owner's approval. Once approved it is published and validators settle it.",
-      proposal: stored,
-    });
   } catch (error) { return next(error); }
 });
 

@@ -88,3 +88,20 @@ test("a Verify validator gets a numbered validator role", () => {
     else process.env.VERIFY_VALIDATOR_ADDRESSES = saved;
   }
 });
+
+test("Support admin wallets open their page but cannot propose free Regional markets", () => {
+  const original = process.env.REGIONAL_CREATOR_WALLET_ADDRESSES;
+  const support = "0x00000000000000000000000000000000000000a5";
+  process.env.REGIONAL_CREATOR_WALLET_ADDRESSES = support;
+  try {
+    const details = getWalletRoleDetails(support);
+    assert.equal(details.role, "REGIONAL_CREATOR");
+    assert.equal(details.permissions.createRegionalProposal, false);
+    assert.equal(details.permissions.createMarketProposal, false);
+    assert.equal(details.permissions.approveOrRejectProposals, false);
+    assert.equal(details.permissions.reviewAllProposals, false);
+  } finally {
+    if (original === undefined) delete process.env.REGIONAL_CREATOR_WALLET_ADDRESSES;
+    else process.env.REGIONAL_CREATOR_WALLET_ADDRESSES = original;
+  }
+});
