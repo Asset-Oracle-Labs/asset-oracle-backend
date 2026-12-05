@@ -10,7 +10,8 @@ export function hashApiKey(key: string): string {
 }
 
 export function generateApiKey(): { key: string; prefix: string } {
-  const key = `ao_${randomBytes(24).toString("base64url")}`;
+  // 32 random bytes (256 bits): still 128-bit strong against a quantum search (Grover). Older 24-byte keys keep working.
+  const key = `ao_${randomBytes(32).toString("base64url")}`;
   return { key, prefix: key.slice(0, 10) };
 }
 

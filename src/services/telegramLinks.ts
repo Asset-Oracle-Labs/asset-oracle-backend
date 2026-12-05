@@ -105,7 +105,8 @@ export async function createTelegramLink(walletInput: string): Promise<{ link: s
   const username = await getBotUsername();
   if (!username) return null;
   const wallet = getAddress(walletInput).toLowerCase();
-  const code = randomBytes(12).toString("base64url");
+  // 16 random bytes (128 bits), single use and short-lived.
+  const code = randomBytes(16).toString("base64url");
   const expires = await database.query<{ expires_at: Date }>(
     `INSERT INTO telegram_link_codes (code, wallet_address, expires_at) VALUES ($1, $2, NOW() + INTERVAL '${CODE_MINUTES} minutes') RETURNING expires_at`,
     [code, wallet],

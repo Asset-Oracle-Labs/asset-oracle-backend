@@ -73,6 +73,18 @@ fresh with new wallets. Upgrades agreed after the SolidityScan review (1 Dec 202
       Optional polish for mainnet: zero-address checks on the remaining setters, events on the remaining state changes.
       A professional audit is still required before real money.
 
+## Post-quantum readiness (owner's request, 5 December 2026)
+
+See docs/POST-QUANTUM-READINESS.md for the full inventory and the migration runbook.
+
+- [x] Owner and treasury held in multi-signature wallets (owner's setup), so signers can be swapped later.
+- [x] Symmetric secrets at 256 bits: wallet sessions, nonces, partner API keys (raised to 32 bytes), backups (AES-256).
+- [ ] Cloudflare: confirm visitors get hybrid X25519MLKEM768, and check the Cloudflare-to-Render connection.
+- [ ] `BACKUP_PASSPHRASE` is long and random (32+ characters).
+- [ ] Keep bot, operator and validator gas wallets small (top-ups, not reserves).
+- [ ] Next contract version (after the audit): accept ERC-1271 signatures wherever a signature is checked.
+- [ ] Re-read Asset Chain's and Ethereum's post-quantum plans; run the runbook when quantum-safe accounts exist.
+
 ## Deployment and launch
 
 - [ ] Run `npm run preflight:mainnet` (read-only), then `npm run deploy:mainnet` with the confirmation phrase.
