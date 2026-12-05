@@ -24,6 +24,10 @@ jobs:
           curl -s -m 90 "$API/api/markets/public" -o markets.json || true
           jq 'if type=="array" then . else (.markets // .data // []) end | {total: length, byCategory: (group_by(.category) | map({(.[0].category): length}) | add), open: map(select((.closesAt // "") > (now|todate))) | length}' markets.json || head -c 400 markets.json
           jq -r 'if type=="array" then . else (.markets // .data // []) end | sort_by(.closesAt) | reverse | .[0:15][] | "\(.category) | \(.sport // "-") | \(.closesAt) | \(.question[0:70])"' markets.json || true
+          echo "== Regional cards: live readings"
+          ids=$(jq -r 'if type=="array" then . else (.markets // .data // []) end | map(select(.category=="Regional" and (.closesAt // "") > (now|todate))) | .[0:12] | map(.id) | join(",")' markets.json || true)
+          jq -r 'if type=="array" then . else (.markets // .data // []) end | map(select(.category=="Regional" and (.closesAt // "") > (now|todate))) | .[0:12][] | "\(.id) | \(.resolutionRule.sourceId) \(.resolutionRule.query.kind // "") | \(.question[0:60])"' markets.json || true
+          if [ -n "$ids" ]; then curl -s -m 120 "$API/api/markets/public/regional-readings?ids=$ids" | jq -c '.readings | to_entries[] | {id: .key, value: .value.value, line: .value.line, chance: .value.chance, versus: .value.versusValue}' || true; fi
           echo "== Market of the day"; curl -s -m 60 "$API/api/markets/market-of-the-day" | head -c 400; echo
           echo "== Chain: marketCount on the Markets contract"
           data=0xec979082 # marketCount()
