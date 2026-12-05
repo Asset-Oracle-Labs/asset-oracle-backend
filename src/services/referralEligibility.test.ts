@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { referralExclusion } from "./referralEligibility.js";
+process.env.DATABASE_URL ??= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
+const { referralExclusion } = await import("./referralEligibility.js");
 
 test("owner, validators and market creators are excluded from referrals; normal wallets are not", () => {
   const owner = "0x1111111111111111111111111111111111111111";
