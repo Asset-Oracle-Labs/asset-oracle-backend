@@ -1,0 +1,50 @@
+name: Daily what's left (Telegram)
+
+# Every day at 23:00 Lagos time, send docs/WHATS-LEFT.md to the owner's Telegram admin chat, but only on days
+# we built: when its "Last built:" date is today (Lagos) or this repository had a commit on main today.
+on:
+  schedule:
+    - cron: "0 22 * * *" # 23:00 Lagos time
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Send even if nothing was built today"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 50
+
+      - name: Built today?
+        id: gate
+        run: |
+          today=$(TZ=Africa/Lagos date +%F)
+          last=$(sed -n 's/^Last built: *//p' docs/WHATS-LEFT.md | head -1)
+          commits=$(git log --since="${today}T00:00:00+01:00" --format=%h | wc -l)
+          if [ "${{ inputs.force }}" = "true" ] || [ "$last" = "$today" ] || [ "$commits" -gt 0 ]; then
+            echo "send=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "send=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "today=$today last=$last commits=$commits"
+
+      - name: Send to Telegram
+        if: steps.gate.outputs.send == 'true'
+        env:
+          TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+        run: |
+          if [ -z "${TOKEN:-}" ] || [ -z "${CHAT:-}" ]; then echo "Telegram secrets missing"; exit 1; fi
+          body=$(sed '1d' docs/WHATS-LEFT.md | head -c 3800)
+          text=$(printf '📋 Asset Oracle: what is left (%s)\n%s' "$(TZ=Africa/Lagos date +'%a %d %b')" "$body")
+          curl -fsS -m 20 "https://api.telegram.org/bot${TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${CHAT}" \
+            --data-urlencode "text=${text}" > /dev/null
