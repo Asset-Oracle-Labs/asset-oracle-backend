@@ -4,15 +4,17 @@ import { privateKeyToAccount } from "viem/accounts";
 import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
-import { dueBoundaries, MAX_MOVE_BPS, priceJumpTooLarge, readQuickPrice, ROUND_SECONDS, type QuickPrice } from "../services/quickRoundsPrice.js";
+import { dueBoundaries, MAX_MOVE_BPS, priceJumpTooLarge, configuredQuickAssets, QUICK_ASSETS, readQuickPrice, ROUND_SECONDS, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
 import { adminCard } from "../services/adminMessages.js";
 
 /**
- * Quick Rounds bot (5-minute BTC up/down). Each run records the BTC/USD price for every 5-minute boundary that is at
+ * Quick Rounds bot (5-minute up/down on Bitcoin, Ethereum, gold and Solana: one contract per asset, one operator
+ * wallet for all of them, handled one after another so its transactions never clash). Each run records the price for every 5-minute boundary that is at
  * least 90 seconds old and still inside the contract's 30-minute window, in one transaction. Missed boundaries
  * (after a restart) are caught up the same way; a boundary that can't be priced in time is refunded by the contract.
  * It uses its own operator wallet, so it never competes with the Markets bot for transaction order.
- * Exits at once unless QUICK_ROUNDS_ADDRESS and QUICK_ROUNDS_OPERATOR_PRIVATE_KEY are set.
+ * Exits at once unless QUICK_ROUNDS_OPERATOR_PRIVATE_KEY and at least one asset's address are set
+ * (QUICK_ROUNDS_ADDRESS for Bitcoin; QUICK_ROUNDS_ETH_ADDRESS, QUICK_ROUNDS_GOLD_ADDRESS, QUICK_ROUNDS_SOL_ADDRESS).
  */
 const abi = parseAbi([
   "function operator() view returns (address)",
@@ -23,15 +25,13 @@ const abi = parseAbi([
 const ALERT_AFTER_SECONDS = 15 * 60;
 
 async function main(): Promise<void> {
-  const address = process.env.QUICK_ROUNDS_ADDRESS?.trim();
   const key = process.env.QUICK_ROUNDS_OPERATOR_PRIVATE_KEY?.trim();
-  if (!address || !key) {
-    console.log("Quick Rounds is off (QUICK_ROUNDS_ADDRESS or QUICK_ROUNDS_OPERATOR_PRIVATE_KEY not set); nothing to do.");
+  const assets = configuredQuickAssets();
+  if (!key || assets.length === 0) {
+    console.log("Quick Rounds is off (QUICK_ROUNDS_OPERATOR_PRIVATE_KEY or every Quick Rounds address not set); nothing to do.");
     return;
   }
-  if (!/^0x[0-9a-fA-F]{40}$/.test(address)) throw new Error("QUICK_ROUNDS_ADDRESS is not a valid address.");
   if (!/^0x[0-9a-fA-F]{64}$/.test(key)) throw new Error("QUICK_ROUNDS_OPERATOR_PRIVATE_KEY must be a 32-byte private key.");
-  const contract = getAddress(address);
   const chain = defineChain({
     id: NETWORK.chainId,
     name: NETWORK.chainName,
@@ -41,10 +41,29 @@ async function main(): Promise<void> {
   const account = privateKeyToAccount(key as Hex);
   const publicClient = createPublicClient({ chain, transport: http() });
   const walletClient = createWalletClient({ account, chain, transport: http() });
+  // One asset failing (a bad address, an exchange outage) never stops the others.
+  let failed = 0;
+  for (const { asset, address } of assets) {
+    try {
+      await runAsset(asset, address, account.address, publicClient, walletClient);
+    } catch (error) {
+      failed++;
+      console.error(`Quick Rounds ${asset} stopped:`, error instanceof Error ? error.message : "Unknown error");
+    }
+  }
+  if (failed > 0) process.exitCode = 1;
+}
 
+async function runAsset(
+  asset: QuickAsset, address: string, operatorAddress: `0x${string}`,
+  publicClient: ReturnType<typeof createPublicClient>, walletClient: ReturnType<typeof createWalletClient>,
+): Promise<void> {
+  const label = asset === "GOLD" ? "Gold" : asset;
+  if (!/^0x[0-9a-fA-F]{40}$/.test(address)) throw new Error(`${QUICK_ASSETS[asset].envAddress} is not a valid address.`);
+  const contract = getAddress(address);
   const operator = await publicClient.readContract({ address: contract, abi, functionName: "operator" });
-  if (getAddress(operator) !== account.address) {
-    throw new Error(`QUICK_ROUNDS_OPERATOR_PRIVATE_KEY is for ${account.address}, but the contract's operator is ${operator}. Nothing sent.`);
+  if (getAddress(operator) !== operatorAddress) {
+    throw new Error(`QUICK_ROUNDS_OPERATOR_PRIVATE_KEY is for ${operatorAddress}, but the ${asset} contract's operator is ${operator}. Nothing sent.`);
   }
 
   // Chain time, not this server's clock: the contract checks block time.
@@ -56,7 +75,7 @@ async function main(): Promise<void> {
     if (price === 0n) missing.push(time);
   }
   if (missing.length === 0) {
-    console.log("Quick Rounds: every due boundary already has its price.");
+    console.log(`Quick Rounds ${asset}: every due boundary already has its price.`);
     return;
   }
 
@@ -71,16 +90,16 @@ async function main(): Promise<void> {
   };
   for (const time of missing) {
     try {
-      const reading = await readQuickPrice(time);
+      const reading = await readQuickPrice(time, console.log, asset);
       const previous = await previousPrice(time - ROUND_SECONDS);
       if (priceJumpTooLarge(previous, reading.price)) {
         const when = new Date(time * 1000).toISOString().slice(11, 16);
         const move = (Number(reading.price - previous) / Number(previous)) * 100;
-        console.error(`Quick Rounds: refused ${when} UTC price ${Number(reading.price) / 1e8} USD (${move.toFixed(2)}% from the boundary before).`);
+        console.error(`Quick Rounds ${asset}: refused ${when} UTC price ${Number(reading.price) / 1e8} USD (${move.toFixed(2)}% from the boundary before).`);
         await notifyOnce(
-          `quick-rounds-jump:${time}`,
+          `quick-rounds-jump:${asset === "BTC" ? "" : `${asset}:`}${time}`,
           adminCard({
-            icon: "⚠️", title: `Quick Rounds: BTC price for ${when} UTC not recorded`,
+            icon: "⚠️", title: `Quick Rounds: ${label} price for ${when} UTC not recorded`,
             lines: ["It looks like a bad reading, so the bot ignored it and keeps checking."],
             facts: [["Move in 5 min", `${move.toFixed(2)}%`], ["Limit", `${Number(MAX_MOVE_BPS) / 100}%`]],
             action: "Nothing to do now. If no believable price comes within 30 minutes, the rounds that need it are refunded.",
@@ -95,12 +114,12 @@ async function main(): Promise<void> {
     } catch (error) {
       const age = now - time;
       const when = new Date(time * 1000).toISOString().slice(11, 16);
-      console.error(`Quick Rounds: no price for ${when} UTC yet (${error instanceof Error ? error.message : "unknown"}).`);
+      console.error(`Quick Rounds ${asset}: no price for ${when} UTC yet (${error instanceof Error ? error.message : "unknown"}).`);
       if (age >= ALERT_AFTER_SECONDS) {
         await notifyOnce(
-          `quick-rounds-price:${time}`,
+          `quick-rounds-price:${asset === "BTC" ? "" : `${asset}:`}${time}`,
           adminCard({
-            icon: "⚠️", title: `Quick Rounds: no BTC price for ${when} UTC`,
+            icon: "⚠️", title: `Quick Rounds: no ${label} price for ${when} UTC`,
             facts: [["Sources", "Coinbase and Binance"], ["Missing for", `${Math.floor(age / 60)} minutes`]],
             action: "Nothing to do now. If it is still missing at 30 minutes, the rounds that need it are refunded automatically.",
             tagOwner: false,
@@ -113,6 +132,8 @@ async function main(): Promise<void> {
   if (ready.length === 0) return;
 
   const hash = await walletClient.writeContract({
+    account: walletClient.account!,
+    chain: walletClient.chain,
     address: contract,
     abi,
     functionName: "recordPrices",
@@ -121,12 +142,12 @@ async function main(): Promise<void> {
   const receipt = await publicClient.waitForTransactionReceipt({ hash, confirmations: 1 });
   for (const item of ready) {
     console.log(
-      `Quick Rounds: ${receipt.status === "success" ? "recorded" : "FAILED to record"} ${new Date(item.time * 1000).toISOString()} ` +
+      `Quick Rounds ${asset}: ${receipt.status === "success" ? "recorded" : "FAILED to record"} ${new Date(item.time * 1000).toISOString()} ` +
         `= ${Number(item.price) / 1e8} USD (${item.source === 1 ? "Coinbase" : "Binance"}) tx ${hash}`,
     );
   }
-  if (receipt.status !== "success") throw new Error(`recordPrices reverted: ${hash}`);
-  if (ready.length > 1) console.log(`Quick Rounds: caught up ${ready.length} boundaries (${ROUND_SECONDS / 60}-minute rounds).`);
+  if (receipt.status !== "success") throw new Error(`${asset} recordPrices reverted: ${hash}`);
+  if (ready.length > 1) console.log(`Quick Rounds ${asset}: caught up ${ready.length} boundaries (${ROUND_SECONDS / 60}-minute rounds).`);
 }
 
 main()

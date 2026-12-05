@@ -34,7 +34,17 @@ import {
  */
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
+
+/** Which asset this deployment is for (QUICK_ROUNDS_ASSET: BTC, ETH, GOLD or SOL; default BTC). Same contract for all. */
+function assetNames(prefix: "VITE_TESTNET_" | "VITE_") {
+  const asset = String(process.env.QUICK_ROUNDS_ASSET ?? "BTC").trim().toUpperCase();
+  if (!["BTC", "ETH", "GOLD", "SOL"].includes(asset)) throw new Error(`QUICK_ROUNDS_ASSET must be BTC, ETH, GOLD or SOL (got ${asset}).`);
+  const part = asset === "BTC" ? "" : `${asset}_`;
+  return { asset, backend: `QUICK_ROUNDS_${part}ADDRESS`, site: `${prefix}QUICK_ROUNDS_${part}ADDRESS`, block: `${prefix}QUICK_ROUNDS_${part}START_BLOCK` };
+}
+
 async function main() {
+  const names = assetNames("VITE_");
   const network = await ethers.provider.getNetwork();
   if (network.chainId !== MAINNET_CHAIN_ID) {
     throw new Error(`Refusing deployment: expected Asset Chain mainnet chain ID ${MAINNET_CHAIN_ID}, got ${network.chainId}.`);
@@ -90,8 +100,8 @@ async function main() {
   for (const [label, ok] of checks) console.log(`${ok ? "PASS" : "FAIL"} ${label}`);
   if (checks.some(([, ok]) => !ok)) throw new Error("Post-deploy checks failed.");
   console.log(`Asset Oracle Quick Rounds (mainnet): ${address} (deployed in block ${receipt?.blockNumber})`);
-  console.log(`Start block for the site's history: VITE_QUICK_ROUNDS_START_BLOCK=${receipt?.blockNumber}`);
-  console.log("NEXT STEP: set QUICK_ROUNDS_ADDRESS and QUICK_ROUNDS_OPERATOR_PRIVATE_KEY on the mainnet bot, and the Quick Rounds address and start block on the mainnet site.");
+  console.log(`Start block for the site's history: ${names.block}=${receipt?.blockNumber}`);
+  console.log(`NEXT STEP (${names.asset}): set ${names.backend} and QUICK_ROUNDS_OPERATOR_PRIVATE_KEY on the mainnet bot, and ${names.site} plus ${names.block} on the mainnet site.`);
 }
 
 main().catch((error) => {

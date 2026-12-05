@@ -1,7 +1,7 @@
 import { ethers } from "hardhat";
 
 /**
- * Deploys Asset Oracle Quick Rounds (5-minute BTC up/down) on the Enugu testnet.
+ * Deploys Asset Oracle Quick Rounds (5-minute up/down on one asset: BTC, ETH, GOLD or SOL) on the Enugu testnet.
  * The owner wallet owns it from the start (no acceptOwnership step). The operator is a dedicated bot wallet that
  * only records prices, separate from the Markets bot so their transactions never clash.
  *
@@ -14,7 +14,17 @@ const ENUGU = {
   usdc: "0xc33741fddEBeA854d265db6F9707900Efb0211a2",
 };
 
+
+/** Which asset this deployment is for (QUICK_ROUNDS_ASSET: BTC, ETH, GOLD or SOL; default BTC). Same contract for all. */
+function assetNames(prefix: "VITE_TESTNET_" | "VITE_") {
+  const asset = String(process.env.QUICK_ROUNDS_ASSET ?? "BTC").trim().toUpperCase();
+  if (!["BTC", "ETH", "GOLD", "SOL"].includes(asset)) throw new Error(`QUICK_ROUNDS_ASSET must be BTC, ETH, GOLD or SOL (got ${asset}).`);
+  const part = asset === "BTC" ? "" : `${asset}_`;
+  return { asset, backend: `QUICK_ROUNDS_${part}ADDRESS`, site: `${prefix}QUICK_ROUNDS_${part}ADDRESS`, block: `${prefix}QUICK_ROUNDS_${part}START_BLOCK` };
+}
+
 async function main() {
+  const names = assetNames("VITE_TESTNET_");
   const network = await ethers.provider.getNetwork();
   if (network.chainId !== ENUGU_CHAIN_ID) throw new Error(`Refusing deployment: chain ${network.chainId} is not Enugu testnet (42421).`);
   const [deployer] = await ethers.getSigners();
@@ -43,9 +53,9 @@ async function main() {
   ];
   for (const [label, ok] of checks) console.log(`${ok ? "PASS" : "FAIL"} ${label}`);
   if (checks.some(([, ok]) => !ok)) throw new Error("Post-deploy checks failed.");
-  console.log(`Asset Oracle Quick Rounds: ${address} (deployed in block ${receipt?.blockNumber} )`);
-  console.log(`Start block for the site's history: VITE_TESTNET_QUICK_ROUNDS_START_BLOCK=${receipt?.blockNumber}`);
-  console.log("NEXT STEP: set QUICK_ROUNDS_ADDRESS and QUICK_ROUNDS_OPERATOR_PRIVATE_KEY on the testnet backend, and VITE_TESTNET_QUICK_ROUNDS_ADDRESS plus VITE_TESTNET_QUICK_ROUNDS_START_BLOCK on the testnet frontend.");
+  console.log(`Asset Oracle Quick Rounds (${names.asset}): ${address} (deployed in block ${receipt?.blockNumber} )`);
+  console.log(`Start block for the site's history: ${names.block}=${receipt?.blockNumber}`);
+  console.log(`NEXT STEP: set ${names.backend}=${address} on the testnet bot (same QUICK_ROUNDS_OPERATOR_PRIVATE_KEY), and ${names.site}=${address} plus ${names.block}=${receipt?.blockNumber} on the testnet site.`);
 }
 
 main().catch((error) => {

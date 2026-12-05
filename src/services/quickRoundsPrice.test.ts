@@ -45,3 +45,20 @@ test("a move of more than 5% between neighbouring boundaries is refused as a bad
   assert.equal(priceJumpTooLarge(p, 1n), true);
   assert.equal(priceJumpTooLarge(0n, p), false); // no previous price: nothing to compare
 });
+
+test("each Quick Rounds asset reads its own Coinbase and Binance market", async () => {
+  const { coinbaseUrl, binanceUrl } = await import("./quickRoundsPrice.js");
+  const t = 1_765_000_200;
+  assert.match(coinbaseUrl(t), /products\/BTC-USD\/candles/);
+  assert.match(coinbaseUrl(t, "ETH"), /products\/ETH-USD\/candles/);
+  assert.match(coinbaseUrl(t, "GOLD"), /products\/PAXG-USD\/candles/);
+  assert.match(binanceUrl(t, "SOL"), /symbol=SOLUSDT/);
+  assert.match(binanceUrl(t, "GOLD"), /symbol=PAXGUSDT/);
+});
+
+test("only assets with an address are switched on, Bitcoin first", async () => {
+  const { configuredQuickAssets } = await import("./quickRoundsPrice.js");
+  assert.deepEqual(configuredQuickAssets({}), []);
+  const on = configuredQuickAssets({ QUICK_ROUNDS_SOL_ADDRESS: "0xS", QUICK_ROUNDS_ADDRESS: "0xB", QUICK_ROUNDS_ETH_ADDRESS: " " });
+  assert.deepEqual(on.map((item) => item.asset), ["BTC", "SOL"]);
+});

@@ -97,15 +97,15 @@ export const BOT_JOBS: readonly BotJob[] = [
     env: {},
   },
   {
-    // Quick Rounds (5-minute BTC up/down): records the BTC price at each 5-minute boundary about 90 seconds after
-    // it, with its own operator wallet. It exits at once unless QUICK_ROUNDS_ADDRESS and
-    // QUICK_ROUNDS_OPERATOR_PRIVATE_KEY are set.
+    // Quick Rounds (5-minute up/down on BTC, ETH, gold and SOL): records each asset's price at each 5-minute boundary
+    // about 90 seconds after it, with its own operator wallet, one asset after another. It exits at once unless
+    // QUICK_ROUNDS_OPERATOR_PRIVATE_KEY and at least one Quick Rounds address are set.
     name: "quick-rounds",
     script: "dist/workers/quickRoundsWorker.js",
     intervalEnv: "BOT_QUICK_ROUNDS_INTERVAL_SECONDS",
     defaultSeconds: 30,
     minSeconds: 15,
-    timeoutSeconds: 90,
+    timeoutSeconds: 180,
     env: {},
   },
 ];

@@ -1,5 +1,8 @@
 /**
- * Quick Rounds prices. The BTC/USD price at a 5-minute boundary T is the close of the 1-minute candle that ends at T
+ * Quick Rounds prices. Each asset has its own Quick Rounds contract (the same contract, deployed once per asset).
+ * Gold uses PAX Gold (PAXG), a token backed 1:1 by one troy ounce of gold, so it trades around the clock like the others.
+ *
+ * The asset's USD price at a 5-minute boundary T is the close of the 1-minute candle that ends at T
  * (the last trade before T), from Coinbase Exchange's public API, or Binance's public market-data API as a backup.
  * Free, no keys. Pure helpers are exported for tests.
  */
@@ -10,12 +13,27 @@ export const SETTLE_DELAY_SECONDS = 90;
 export const PRICE_DEADLINE_SECONDS = 30 * 60;
 export const LAST_TRY_SECONDS = PRICE_DEADLINE_SECONDS - 60;
 
+export type QuickAsset = "BTC" | "ETH" | "GOLD" | "SOL";
+export const QUICK_ASSETS: Record<QuickAsset, { name: string; coinbase: string; binance: string; envAddress: string }> = {
+  BTC: { name: "Bitcoin", coinbase: "BTC-USD", binance: "BTCUSDT", envAddress: "QUICK_ROUNDS_ADDRESS" },
+  ETH: { name: "Ethereum", coinbase: "ETH-USD", binance: "ETHUSDT", envAddress: "QUICK_ROUNDS_ETH_ADDRESS" },
+  GOLD: { name: "Gold (PAXG)", coinbase: "PAXG-USD", binance: "PAXGUSDT", envAddress: "QUICK_ROUNDS_GOLD_ADDRESS" },
+  SOL: { name: "Solana", coinbase: "SOL-USD", binance: "SOLUSDT", envAddress: "QUICK_ROUNDS_SOL_ADDRESS" },
+};
+
+/** Pure: the assets switched on (an address set for them), in a fixed order. */
+export function configuredQuickAssets(env: NodeJS.ProcessEnv = process.env): Array<{ asset: QuickAsset; address: string }> {
+  return (Object.keys(QUICK_ASSETS) as QuickAsset[])
+    .map((asset) => ({ asset, address: env[QUICK_ASSETS[asset].envAddress]?.trim() ?? "" }))
+    .filter((item) => item.address !== "");
+}
+
 export const SOURCE_COINBASE = 1;
 export const SOURCE_BINANCE = 2;
 
 /**
  * The largest move the bot accepts between two neighbouring 5-minute boundaries: 5%. Bitcoin almost never moves
- * that much in 5 minutes, so a bigger jump is treated as a bad reading (an exchange glitch or a broken response).
+ * that much in 5 minutes (nor do Ethereum, gold or Solana in normal trading), so a bigger jump is treated as a bad reading (an exchange glitch or a broken response).
  * That price is not recorded, and if no believable price arrives within 30 minutes the rounds that need it are
  * refunded by the contract, instead of being settled on a wrong number.
  */
@@ -77,24 +95,24 @@ async function getJson(url: string): Promise<unknown> {
   }
 }
 
-export function coinbaseUrl(time: number): string {
+export function coinbaseUrl(time: number, asset: QuickAsset = "BTC"): string {
   const start = new Date((time - 120) * 1000).toISOString();
   const end = new Date(time * 1000).toISOString();
-  return `https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;
+  return `https://api.exchange.coinbase.com/products/${QUICK_ASSETS[asset].coinbase}/candles?granularity=60&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;
 }
 
-export function binanceUrl(time: number): string {
-  return `https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime=${(time - 60) * 1000}&limit=1`;
+export function binanceUrl(time: number, asset: QuickAsset = "BTC"): string {
+  return `https://data-api.binance.vision/api/v3/klines?symbol=${QUICK_ASSETS[asset].binance}&interval=1m&startTime=${(time - 60) * 1000}&limit=1`;
 }
 
 /** The price at boundary `time`: Coinbase first, Binance if Coinbase fails. */
-export async function readQuickPrice(time: number, log: (message: string) => void = console.log): Promise<QuickPrice> {
-  const coinbase = coinbaseUrl(time);
+export async function readQuickPrice(time: number, log: (message: string) => void = console.log, asset: QuickAsset = "BTC"): Promise<QuickPrice> {
+  const coinbase = coinbaseUrl(time, asset);
   try {
     return { time, price: coinbaseCloseAt(await getJson(coinbase), time), source: SOURCE_COINBASE, sourceUrl: coinbase };
   } catch (error) {
-    log(`Coinbase price for ${new Date(time * 1000).toISOString()} failed (${error instanceof Error ? error.message : "unknown"}); trying Binance.`);
+    log(`Coinbase ${asset} price for ${new Date(time * 1000).toISOString()} failed (${error instanceof Error ? error.message : "unknown"}); trying Binance.`);
   }
-  const binance = binanceUrl(time);
+  const binance = binanceUrl(time, asset);
   return { time, price: binanceCloseAt(await getJson(binance), time), source: SOURCE_BINANCE, sourceUrl: binance };
 }
