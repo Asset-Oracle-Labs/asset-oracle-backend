@@ -54,7 +54,8 @@ async function main(): Promise<void> {
     }
     if (autoApprovalEnabled()) {
       const approval = await runAutoApproval({
-        listPending: () => listPendingMarketCandidates(100),
+        // The whole queue each run, oldest first, so nothing is left for the owner just because of volume.
+        listPending: () => listPendingMarketCandidates(1000, "oldest"),
         promote: (candidateId) => reviewMarketCandidate({ candidateId, decision: "PROMOTED", reviewerAddress: "automation-bot" }),
         approve: (proposalId) => decideAutomatedMarketProposal(proposalId, "APPROVED"),
         notifyOwner: (key, text) => notifyOnce(key, text, "admin"),

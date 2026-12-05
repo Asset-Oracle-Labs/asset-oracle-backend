@@ -78,3 +78,11 @@ test("every sports template passes; tennis is switched off until paid", () => {
   assert.ok(sports.every((template) => template.targetValue !== 2.5), "no fixed goals line");
   assert.deepEqual([...generator.PAID_LATER_SOURCES], ["livetennisapi"]);
 });
+
+test("validator load: at most 8 football matches, 4 NBA games and 2 NFL games a day (owner's decision, option A)", () => {
+  const all = JSON.parse(readFileSync("config/market-generation-templates.json", "utf8")) as Array<{ sourceId: string; category: string; fixtures?: { maxPerDay?: number } }>;
+  const cap = (source: string) => [...new Set(all.filter((t) => t.category === "Sports" && t.sourceId === source).map((t) => t.fixtures?.maxPerDay))];
+  assert.deepEqual(cap("football-data"), [8]);
+  assert.deepEqual(cap("api-nba"), [4]);
+  assert.deepEqual(cap("api-american-football"), [2]);
+});
