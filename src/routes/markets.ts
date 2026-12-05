@@ -5,6 +5,7 @@ import { database } from "../config/database.js";
 import { createPublicClient, getAddress, http, isAddress, parseEventLogs } from "viem";
 import { z } from "zod";
 import { marketProposalSchema } from "../services/marketValidation.js";
+import { getTrackRecord } from "../services/trackRecord.js";
 import { getWalletRole, getWalletRoleDetails, isAdminWallet, isMarketCreatorWallet } from "../services/adminAuth.js";
 import {
   createMarketProposal,
@@ -570,6 +571,19 @@ marketsRouter.get("/market-of-the-day", async (_req, res, next) => {
   }
 });
 
+// Milestone 4 track record: every settled market, how often the crowd was right, votes and disputes. Public.
+// ?category=Crypto and ?month=2026-12 filter the list; the headline numbers always cover every settled market.
+marketsRouter.get("/track-record", async (req, res, next) => {
+  try {
+    const category = typeof req.query.category === "string" ? req.query.category.trim().slice(0, 40) : undefined;
+    const month = typeof req.query.month === "string" ? req.query.month.trim() : undefined;
+    res.set("Cache-Control", "public, max-age=60");
+    return res.json(await getTrackRecord({ category: category || undefined, month }));
+  } catch (error) {
+    return next(error);
+  }
+});
+
 // Milestone 3 market page: the crowd's YES share over the last 14 days (hourly points, at most 400), for the odds chart.
 marketsRouter.get("/onchain/:id/odds-history", async (req, res, next) => {
   try {
@@ -876,7 +890,13 @@ marketsRouter.get("/public/:marketId/verification", async (req, res, next) => {
     if (!rec) return res.status(200).json({ verification: null, expectedResultBy: proposal.resolvesAt ? new Date(proposal.resolvesAt).toISOString() : null });
     const votes = results[1].rows;
     const txs = results[2].rows;
-    const finalTx = txs.find((x: any) => x.transaction_type === "FINALIZATION") || null;
+    // Proof link: the bot's recorded finalization, or else the indexed MarketFinalized event.
+    const indexedFinal = await database.query<{ tx_hash: string; block_timestamp: Date }>(
+      `SELECT tx_hash, block_timestamp FROM onchain_stats_events WHERE chain_id=$1 AND manager_address=lower($2) AND market_id=$3 AND event_name='MarketFinalized' ORDER BY block_number DESC LIMIT 1`,
+      [NETWORK.chainId, proposal.onchain_manager_address, id],
+    ).catch(() => ({ rows: [] as Array<{ tx_hash: string; block_timestamp: Date }> }));
+    const finalTx = txs.find((x: any) => x.transaction_type === "FINALIZATION")
+      || (indexedFinal.rows[0] ? { transaction_hash: indexedFinal.rows[0].tx_hash, recorded_at: indexedFinal.rows[0].block_timestamp } : null);
     const payouts = txs.filter((x: any) => x.transaction_type === "PAYOUT");
     return res.status(200).json({ verification: { provider: rec.provider, sourceUrl: rec.source_url, retrievedAt: new Date(rec.retrieved_at).toISOString(), metric: rec.metric, observedValue: Number(rec.observed_value), comparison: rec.comparison, targetValue: Number(rec.target_value), proposedOutcome: rec.proposed_outcome, evidenceHash: rec.evidence_hash, contentHash: rec.content_hash, evidencePayload: evidencePayloadForRecord(rec), recommendationStatus: rec.status, preparedAt: new Date(rec.created_at).toISOString(), validatorCount: votes.length, validatorThreshold: proposal.origin === "AUTOMATED" ? 1 : 2, validatorConsensus: { yes: votes.filter((x: any) => Number(x.outcome) === 1).length, no: votes.filter((x: any) => Number(x.outcome) === 2).length, invalid: votes.filter((x: any) => Number(x.outcome) === 3).length }, validators: votes.map((x: any) => ({ validatorAddress: x.validator_address, outcome: Number(x.outcome), sourceUrl: x.source_url, transactionHash: x.transaction_hash, recordedAt: new Date(x.recorded_at).toISOString() })), finalizationTransaction: finalTx ? { hash: finalTx.transaction_hash, recordedAt: new Date(finalTx.recorded_at).toISOString() } : null, payoutTransactions: payouts.map((x: any) => ({ hash: x.transaction_hash, recordedAt: new Date(x.recorded_at).toISOString() })), settlementStatus: finalTx ? (payouts.length ? "PAYOUTS_PROCESSING" : "FINALIZED") : "AWAITING_FINALIZATION", explorerBaseUrl: process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl } });
   } catch (error) { return next(error); }
