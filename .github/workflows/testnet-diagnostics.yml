@@ -33,11 +33,13 @@ jobs:
     # Read-only counts from the testnet database (only when the DATABASE_URL secret is the testnet one).
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # The backup's read-only connection to the testnet database lives in this environment.
+    environment: asset-oracle-testnet
     timeout-minutes: 5
     steps:
       - name: Generator and publication counts (read-only)
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
           MANAGER: "0xa418e6b107c7455d87f2c6d59941205692e51638"
         run: |
           if [ -z "${DATABASE_URL:-}" ]; then echo "No DATABASE_URL secret"; exit 0; fi
