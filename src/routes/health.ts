@@ -2,6 +2,7 @@ import { Router } from "express";
 import { checkDatabaseConnection } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
 import { startupState } from "../services/startupState.js";
+import { getPublicStatus } from "../services/publicStatus.js";
 
 const healthRouter = Router();
 
@@ -16,6 +17,16 @@ healthRouter.get("/", (_req, res) => {
     ...(startup.ready ? {} : { problem: startup.problem ?? "Start-up is still running.", attempts: startup.attempts }),
     timestamp: new Date().toISOString(),
   });
+});
+
+// Milestone 4 public status page: server, bot jobs, last settlement and last validator vote (safe facts only).
+healthRouter.get("/status", async (_req, res) => {
+  try {
+    res.set("Cache-Control", "public, max-age=30");
+    return res.status(200).json(await getPublicStatus());
+  } catch {
+    return res.status(200).json({ network: NETWORK.label, checkedAt: new Date().toISOString(), server: { ok: true, database: false }, bot: { ok: null, jobs: [] }, chain: {} });
+  }
 });
 
 healthRouter.get("/database", async (_req, res) => {

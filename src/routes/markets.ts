@@ -6,6 +6,8 @@ import { createPublicClient, getAddress, http, isAddress, parseEventLogs } from 
 import { z } from "zod";
 import { marketProposalSchema } from "../services/marketValidation.js";
 import { getTrackRecord } from "../services/trackRecord.js";
+import { getValidatorProfiles } from "../services/validatorProfiles.js";
+import { getTreasuryReport } from "../services/treasuryFees.js";
 import { getWalletRole, getWalletRoleDetails, isAdminWallet, isMarketCreatorWallet } from "../services/adminAuth.js";
 import {
   createMarketProposal,
@@ -577,8 +579,29 @@ marketsRouter.get("/track-record", async (req, res, next) => {
   try {
     const category = typeof req.query.category === "string" ? req.query.category.trim().slice(0, 40) : undefined;
     const month = typeof req.query.month === "string" ? req.query.month.trim() : undefined;
+    const disputedOnly = req.query.disputes === "1" || req.query.disputes === "true";
     res.set("Cache-Control", "public, max-age=60");
-    return res.json(await getTrackRecord({ category: category || undefined, month }));
+    return res.json(await getTrackRecord({ category: category || undefined, month, disputedOnly }));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Milestone 4 validator profiles: each Verify seat's votes, participation, agreement and speed. Public.
+marketsRouter.get("/validator-profiles", async (_req, res, next) => {
+  try {
+    res.set("Cache-Control", "public, max-age=120");
+    return res.json(await getValidatorProfiles());
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Milestone 4 treasury and fees: every fee the Markets contract has paid, and where it went. Public.
+marketsRouter.get("/treasury", async (_req, res, next) => {
+  try {
+    res.set("Cache-Control", "public, max-age=120");
+    return res.json(await getTreasuryReport());
   } catch (error) {
     return next(error);
   }
