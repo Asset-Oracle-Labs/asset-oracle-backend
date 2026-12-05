@@ -18,6 +18,8 @@ permissions:
 jobs:
   send:
     runs-on: ubuntu-latest
+    # The Telegram secrets live in this environment (as for the database backup).
+    environment: asset-oracle-testnet
     steps:
       - uses: actions/checkout@v4
         with:
