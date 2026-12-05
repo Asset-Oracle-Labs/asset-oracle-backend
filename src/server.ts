@@ -12,6 +12,8 @@ import { createSharedRateLimiter } from "./middleware/sharedRateLimit.js";
 import { createPublicMarketsCache } from "./middleware/publicMarketsCache.js";
 import { ownerOnlyActionGuard } from "./middleware/ownerOnlyActions.js";
 import marketsRouter from "./routes/markets.js";
+import engagementRouter from "./routes/engagement.js";
+import { initializeEngagementStore } from "./services/engagementStore.js";
 import releaseCalendarRouter from "./routes/releaseCalendar.js";
 import responsiblePlayRouter, { geoHandler } from "./routes/responsiblePlay.js";
 import { fxHandler } from "./routes/onboarding.js";
@@ -147,6 +149,7 @@ app.use("/api/responsible-play", createRateLimiter({ windowMs: 60_000, max: 30, 
 app.use("/api/geo", createRateLimiter({ windowMs: 60_000, max: 30 }));
 app.use("/api/fx", createRateLimiter({ windowMs: 60_000, max: 30 }));
 app.use("/api/telegram", createRateLimiter({ windowMs: 60_000, max: 20, message: "Too many requests. Wait a minute and try again." }));
+app.use("/api/engagement", createRateLimiter({ windowMs: 60_000, max: 60, message: "Too many requests. Wait a minute and try again." }));
 // The home page statistics make several chain reads; every visitor can share one answer for 30 seconds.
 app.use("/api/stats/dashboard", createPublicMarketsCache({ ttlMs: 30_000 }));
 // Approving and publishing a market are owner-only; this runs before the markets router.
@@ -163,6 +166,8 @@ app.use("/api/referrals", referralsRouter);
 app.use("/api/stats", statsRouter);
 app.use("/api/data-sources", dataSourcesRouter);
 app.use("/api/telegram", telegramRouter);
+// Milestone 5: watchlist, comments, stats, leaderboards, weekly competition, practice mode.
+app.use("/api/engagement", engagementRouter);
 app.use("/api/release-calendar", releaseCalendarRouter);
 // Responsible play: each wallet's own daily limit, cool-off and self-exclusion (enforced on the site).
 app.use("/api/responsible-play", responsiblePlayRouter);
@@ -220,6 +225,7 @@ async function startServer(): Promise<void> {
     await initializeVerifyStore();
     await initializeDataFeedStore();
     await initializeShareCardStore();
+    await initializeEngagementStore();
 
     try {
       const decimals = await loadFeeTokenDecimals();

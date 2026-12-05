@@ -34,6 +34,7 @@ import { removeSettledMarkets, settledRetentionDays } from "../services/settledM
 import { runGasCheck } from "../services/opsMonitor.js";
 import { adminCard } from "../services/adminMessages.js";
 import { lagosNow, reportUnsettledMarkets, sendDailySummary } from "../services/opsReports.js";
+import { runEngagementJobs } from "../services/engagementJobs.js";
 import { deleteExpiredShareCards } from "../services/shareCards.js";
 import { oddsHistoryEnabled, recordOddsSnapshots } from "../services/crowdOdds.js";
 import { notifyStakers, type MarketEvent } from "../services/personalMarketAlerts.js";
@@ -387,6 +388,8 @@ async function main(): Promise<void> {
     } catch (error) {
       console.log("Ops check skipped:", error instanceof Error ? error.message : "Unknown error");
     }
+    // Milestone 5: social posts, competition winners, watchlist alerts and the Mini App button (never throws).
+    await runEngagementJobs();
 
     // Once an hour (mainnet): record the crowd's odds on every open market, for the developer API's odds history.
     if (oddsHistoryEnabled()) {

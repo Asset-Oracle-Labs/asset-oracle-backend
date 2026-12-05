@@ -13,9 +13,11 @@ const MAX_MESSAGE_LENGTH = 3900;
  * Each group has its own chat (TELEGRAM_VALIDATORS_CHAT_ID, TELEGRAM_ADMIN_CHAT_ID). A group without its own setting
  * uses TELEGRAM_CHAT_ID, so a single-group setup keeps working. Purely informational messages are not sent at all.
  */
-export type TelegramAudience = "validators" | "admin";
+export type TelegramAudience = "validators" | "admin" | "social";
 
 export function telegramChatId(audience: TelegramAudience, env: NodeJS.ProcessEnv = process.env): string | null {
+  // Milestone 5: the social media team's group gets the daily posts only, and never falls back to another group.
+  if (audience === "social") return env.TELEGRAM_SOCIAL_CHAT_ID?.trim() || null;
   const own = audience === "admin" ? env.TELEGRAM_ADMIN_CHAT_ID : env.TELEGRAM_VALIDATORS_CHAT_ID;
   return own?.trim() || env.TELEGRAM_CHAT_ID?.trim() || null;
 }
@@ -161,4 +163,13 @@ export async function notifyKeysOnce(keys: string[], htmlText: string, audience:
     console.warn("Could not record or send a digest:", error instanceof Error ? error.message : "unknown error");
     return false;
   }
+}
+
+/**
+ * Milestone 5 Telegram Mini App: the bot's menu button opens the site inside Telegram. Set once a day from the bot
+ * when TELEGRAM_MINI_APP_URL is set (an https address of the site). Returns whether Telegram accepted it.
+ */
+export async function setMiniAppMenuButton(url: string): Promise<boolean> {
+  if (!/^https:\/\//.test(url)) return false;
+  return (await callTelegram("setChatMenuButton", { menu_button: { type: "web_app", text: "Open Asset Oracle", web_app: { url } } })) === 200;
 }
