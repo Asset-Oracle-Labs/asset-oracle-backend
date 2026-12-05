@@ -1,6 +1,6 @@
 name: Social post sample (Telegram)
 
-# Manual only: sends a SAMPLE of the social group posts to the owner's admin group, to check the layout.
+# Manual only: sends a SAMPLE of the social group posts to the SOCIAL group (never the admin group), to check the layout.
 on:
   workflow_dispatch:
 
@@ -21,9 +21,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Send samples to the admin group
+      - name: Send samples to the social group
         env:
           TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          CHAT: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+          # The social media team's group (owner's choice): social content never goes to the admin group.
+          CHAT: "-1005811556722"
           SITE: https://testnet.assetoracleapp.xyz
         run: npx tsx scripts/social-sample.ts

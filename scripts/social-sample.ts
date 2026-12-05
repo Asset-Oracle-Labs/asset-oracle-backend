@@ -1,5 +1,5 @@
-// Sends a SAMPLE of the social group posts (morning big questions, evening results, weekly winners) to the admin
-// group, so the owner can see the layout before real posts go out. Sample data only; nothing is posted publicly.
+// Sends a SAMPLE of the social group posts (morning big questions, evening results, weekly winners) to the social
+// group only, so the team can see the layout. Sample data, clearly marked SAMPLE - not for posting.
 // Usage (GitHub workflow "Social post sample"): TOKEN=… CHAT=… SITE=… npx tsx scripts/social-sample.ts
 import { morningPostText, recapPostText, winnersPostText } from "../src/services/engagementRules.js";
 
@@ -31,7 +31,7 @@ async function main() {
     const response = await fetch(`https://api.telegram.org/bot${TOKEN}/sendMessage`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ chat_id: CHAT, text: `🧪 <b>SAMPLE</b> (social group layout)\n\n${post}`, parse_mode: "HTML", disable_web_page_preview: true }),
+      body: JSON.stringify({ chat_id: CHAT, text: `🧪 <b>SAMPLE - layout only, do not post</b>\n\n${post}`, parse_mode: "HTML", disable_web_page_preview: true }),
     });
     if (!response.ok) throw new Error(`Telegram answered HTTP ${response.status}`);
   }
