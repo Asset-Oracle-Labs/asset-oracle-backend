@@ -1,5 +1,6 @@
 import { database } from "../config/database.js";
 import type { PoolClient } from "pg";
+import { isTeamWallet } from "./referralEligibility.js";
 
 export type PointEventType = "QUALIFIED_PAID_SUBMISSION" | "MARKET_PARTICIPATION" | "QUALIFIED_REFERRAL";
 
@@ -116,6 +117,8 @@ export async function awardLeaderboardPoints(input: PointAwardInput, client?: Po
       throw new Error("Paid-submission points require verified payment and publication transaction hashes.");
     }
   }
+  // Team wallets never earn points.
+  if (isTeamWallet(walletAddress)) return { awarded: false, points: 0, totalPoints: 0 };
   const inserted = await executor.query<{ points: number }>(
     `INSERT INTO leaderboard_point_events (wallet_address, event_type, event_key, points, metadata)
      VALUES ($1, $2, $3, $4, $5::jsonb)
@@ -161,12 +164,18 @@ export type PointsSummary = {
   wallet: string; allTime: number; season: string; seasonPoints: number;
   tier: string | null; nextTier: string | null; pointsToNext: number | null;
   byType: Record<string, number>; boosted: boolean | null;
+  /** Owner, validator, market creator or Support admin wallet: never earns points. */
+  teamWallet: boolean;
 };
 
 /** One wallet's points: all-time, this season, tier, and points per kind of activity. */
 export async function getPointsSummary(wallet: string, now = Date.now()): Promise<PointsSummary> {
   const address = wallet.trim().toLowerCase();
   const season = seasonOf(now);
+  if (isTeamWallet(address)) {
+    const tier = tierFor(0);
+    return { wallet: address, allTime: 0, season, seasonPoints: 0, tier: tier.tier, nextTier: tier.next, pointsToNext: tier.pointsToNext, byType: {}, boosted: null, teamWallet: true };
+  }
   const rows = await database.query<{ event_type: string; all_time: string; this_season: string }>(
     `SELECT event_type, SUM(points)::text AS all_time,
             COALESCE(SUM(points) FILTER (WHERE to_char(created_at AT TIME ZONE 'Africa/Lagos', 'YYYY-MM') = $2), 0)::text AS this_season
@@ -188,6 +197,6 @@ export async function getPointsSummary(wallet: string, now = Date.now()): Promis
   const tier = tierFor(Math.max(0, allTime));
   return {
     wallet: address, allTime, season, seasonPoints, tier: tier.tier, nextTier: tier.next, pointsToNext: tier.pointsToNext,
-    byType, boosted: lastBoost.rows[0]?.boosted ?? null,
+    byType, boosted: lastBoost.rows[0]?.boosted ?? null, teamWallet: false,
   };
 }
