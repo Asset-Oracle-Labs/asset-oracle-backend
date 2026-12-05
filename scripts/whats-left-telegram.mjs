@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Sends docs/WHATS-LEFT.md to the owner's Telegram admin group as one table: S/N and Task, one row per task, numbered
-// straight through, with each section as a heading row. Long lists are split into several messages (Telegram's limit).
+// straight through, with each section as a heading row, drawn like the validator tables and inside a copy block.
+// Long lists are split into several messages (Telegram's limit).
 // Usage: TOKEN=… CHAT=… node scripts/whats-left-telegram.mjs [--print]
 import { readFileSync } from "node:fs";
 
@@ -19,25 +20,49 @@ export function buildRows(markdown) {
   return rows;
 }
 
+// The same grid as the validator digests (botDigests.renderTable): +----+ rules, | columns, long tasks wrap inside
+// their own row. Sent inside <pre>, so Telegram shows it as a block you can copy.
+const SERIAL_WIDTH = 3;
+const TASK_WIDTH = 40;
+
+function wrap(text, width) {
+  const lines = [];
+  let current = "";
+  for (const word of text.split(/\s+/)) {
+    let rest = word;
+    while (rest.length > width) { if (current) { lines.push(current); current = ""; } lines.push(rest.slice(0, width)); rest = rest.slice(width); }
+    if (!rest) continue;
+    if (!current) current = rest;
+    else if (current.length + 1 + rest.length <= width) current = `${current} ${rest}`;
+    else { lines.push(current); current = rest; }
+  }
+  if (current) lines.push(current);
+  return lines.length ? lines : [""];
+}
+
+function gridRow(serial, task) {
+  const cells = [wrap(serial, SERIAL_WIDTH), wrap(task, TASK_WIDTH)];
+  const height = Math.max(...cells.map((lines) => lines.length));
+  return Array.from({ length: height }, (_, line) =>
+    `| ${(cells[0][line] ?? "").padEnd(SERIAL_WIDTH)} | ${(cells[1][line] ?? "").padEnd(TASK_WIDTH)} |`).join("\n");
+}
+
+const RULE = `+${"-".repeat(SERIAL_WIDTH + 2)}+${"-".repeat(TASK_WIDTH + 2)}+`;
+
 export function buildMessages(rows, dateLabel, limit = 3800) {
-  const width = Math.max(3, ...rows.map((row) => row.serial.length));
-  const header = `${"S/N".padEnd(width)} │ Task\n${"─".repeat(width)}─┼─${"─".repeat(30)}`;
-  const line = (row) => row.heading
-    ? `${" ".repeat(width)} │ ▸ ${row.task}`
-    : `${row.serial.padStart(width)} │ ${row.task}`;
   const title = `📋 <b>Asset Oracle: still to do</b> (${escapeHtml(dateLabel)})`;
+  const head = [RULE, gridRow("S/N", "Task"), RULE];
+  const rowText = (row) => `${gridRow(row.heading ? "" : row.serial, row.heading ? `▸ ${row.task}` : row.task)}\n${RULE}`;
+  const wrapMessage = (body, part) => `${title}${part ? ` · part ${part}` : ""}\n<pre>${escapeHtml([...head, ...body].join("\n"))}</pre>`;
   const messages = [];
   let current = [];
-  const wrap = (lines, part) => `${title}${part ? ` · part ${part}` : ""}\n<pre>${escapeHtml(`${header}\n${lines.join("\n")}`)}</pre>`;
   for (const row of rows) {
-    const next = [...current, line(row)];
-    if (wrap(next, messages.length + 1).length > limit && current.length) {
-      messages.push(current);
-      current = [line(row)];
-    } else current = next;
+    const next = [...current, rowText(row)];
+    if (wrapMessage(next, messages.length + 1).length > limit && current.length) { messages.push(current); current = [rowText(row)]; }
+    else current = next;
   }
   if (current.length) messages.push(current);
-  return messages.map((lines, index) => wrap(lines, messages.length > 1 ? index + 1 : 0));
+  return messages.map((body, index) => wrapMessage(body, messages.length > 1 ? index + 1 : 0));
 }
 
 async function main() {
