@@ -216,7 +216,7 @@ function seatOf(wallet: string): number | null {
 }
 
 /** Every settled normal market (newest first, up to 300 in the list) and the headline numbers over all of them. */
-export async function getTrackRecord(filter: { category?: string; month?: string } = {}): Promise<{ summary: TrackRecordSummary; markets: TrackRecordRow[] }> {
+export async function getTrackRecord(filter: { category?: string; month?: string; disputedOnly?: boolean } = {}): Promise<{ summary: TrackRecordSummary; markets: TrackRecordRow[] }> {
   await ensureTable();
   void refreshTrackRecordQuestions();
   const raw = await database.query<RawRow>(
@@ -281,6 +281,7 @@ export async function getTrackRecord(filter: { category?: string; month?: string
   const listed = rows
     .filter((row) => !filter.category || row.category.toLowerCase() === filter.category.toLowerCase())
     .filter((row) => !month || row.settledAt.slice(0, 7) === month)
+    .filter((row) => !filter.disputedOnly || row.disputed)
     .slice(0, LIST_LIMIT);
 
   // Votes for the listed markets: each validator's latest vote on the market's Verify question.
