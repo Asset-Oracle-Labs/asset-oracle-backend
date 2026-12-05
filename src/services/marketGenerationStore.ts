@@ -5,6 +5,7 @@ import type { MarketProposalInput } from "./marketValidation.js";
 import { validateCandidateForPromotion } from "./marketCandidateEligibility.js";
 import { createAutomatedMarketProposal, type StoredMarketProposal } from "./marketStore.js";
 import { CREATED_TODAY_LAGOS_SQL, type GroupQuota } from "./generationLimit.js";
+import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 
 export type MarketCandidate = {
   id: string;
@@ -97,6 +98,7 @@ export async function generateWithinNextCategory<T>(
     // all count; before this, only unreviewed candidates were released and each
     // template produced a single market forever.
     await client.query(`UPDATE market_generation_candidates SET status='EXPIRED' WHERE status IN ('PENDING_REVIEW', 'PROMOTED', 'DISMISSED') AND proposal->>'closesAt' IS NOT NULL AND (proposal->>'closesAt')::timestamptz <= NOW()`);
+    await releaseOldContractCandidates(client);
     const category = selected.category;
     const result = await work(category, client);
     await client.query(
@@ -131,7 +133,7 @@ export async function saveMarketCandidate(
   if (input.quota) {
     const today = await queryExecutor.query(
       `SELECT COUNT(*)::int AS group_count, COUNT(*) FILTER (WHERE template_id = $2)::int AS template_count
-         FROM market_generation_candidates WHERE template_id = ANY($1::text[]) AND ${CREATED_TODAY_LAGOS_SQL}`,
+         FROM market_generation_candidates WHERE template_id = ANY($1::text[]) AND status <> 'EXPIRED' AND ${CREATED_TODAY_LAGOS_SQL}`,
       [input.quota.groupTemplateIds, input.templateId],
     );
     const row = (today.rows[0] ?? {}) as { group_count?: number; template_count?: number };
@@ -337,4 +339,28 @@ export async function reviewMarketCandidate(input: {
   } finally {
     client.release();
   }
+}
+
+/**
+ * After a contract redeploy, a market published on an older contract no longer exists for the site or the bot. Its
+ * candidate is released (EXPIRED), so the generator makes the market again on the current contract, and it stops
+ * counting towards the daily limit. Candidates whose market is on the current contract are never touched.
+ * Returns how many were released.
+ */
+export async function releaseOldContractCandidates(executor?: CandidateQueryExecutor, current = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS): Promise<number> {
+  const manager = current?.trim().toLowerCase() ?? "";
+  if (!/^0x[0-9a-f]{40}$/.test(manager)) return 0;
+  const queryExecutor = executor ?? database as unknown as CandidateQueryExecutor;
+  const result = await queryExecutor.query(
+    `UPDATE market_generation_candidates c SET status = 'EXPIRED'
+      WHERE c.status <> 'EXPIRED'
+        AND EXISTS (SELECT 1 FROM market_proposals p
+                     WHERE lower(btrim(p.question)) = lower(btrim(c.proposal->>'question'))
+                       AND p.onchain_manager_address IS NOT NULL AND lower(p.onchain_manager_address) <> $1)
+        AND NOT EXISTS (SELECT 1 FROM market_proposals p
+                         WHERE lower(btrim(p.question)) = lower(btrim(c.proposal->>'question'))
+                           AND (lower(p.onchain_manager_address) = $1 OR (p.onchain_manager_address IS NULL AND p.status IN ('PENDING_APPROVAL', 'APPROVED') AND p."closesAt" > NOW())))`,
+    [manager],
+  );
+  return result.rowCount ?? 0;
 }
