@@ -1,7 +1,7 @@
 Last built: 2026-12-05
 
 ON HOLD (needs your approval to build)
-1. Range markets
+1. Range markets (11 only): BTC, ETH, SOL, BNB, XRP, RWA, Gold (PAXG), Naira, Cedi, Kenyan shilling, Rand
 
 WAITING
 1. Blocked countries (after the lawyer)
