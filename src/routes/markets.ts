@@ -7,7 +7,7 @@ import { z } from "zod";
 import { marketProposalSchema } from "../services/marketValidation.js";
 import { getTrackRecord } from "../services/trackRecord.js";
 import { getValidatorProfiles } from "../services/validatorProfiles.js";
-import { getTreasuryReport } from "../services/treasuryFees.js";
+import { getFeeRules, getTreasuryReport } from "../services/treasuryFees.js";
 import { getWalletRole, getWalletRoleDetails, isAdminWallet, isMarketCreatorWallet } from "../services/adminAuth.js";
 import {
   createMarketProposal,
@@ -597,14 +597,26 @@ marketsRouter.get("/validator-profiles", async (_req, res, next) => {
   }
 });
 
-// Milestone 4 treasury and fees: every fee the Markets contract has paid, and where it went. Public.
+// Milestone 4 fees, public part (owner's decision): the fee rules and the contract, treasury and pool addresses only.
 marketsRouter.get("/treasury", async (_req, res, next) => {
   try {
-    res.set("Cache-Control", "public, max-age=120");
-    return res.json(await getTreasuryReport());
+    res.set("Cache-Control", "public, max-age=300");
+    return res.json(await getFeeRules());
   } catch (error) {
     return next(error);
   }
+});
+
+// Owner only: fees earned (all-time and 30 days), the split, and recent fee payments.
+marketsRouter.post("/admin/treasury/session", async (req, res, next) => {
+  try {
+    const parsed = z.object({ address: z.string().refine(isAddress, "Invalid wallet address") }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "A valid owner wallet address is required." });
+    const { address } = parsed.data;
+    if (!await verifyWalletSession(sessionToken(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    if (!isAdminWallet(address)) return res.status(403).json({ error: "Only the owner wallet can see fees earned." });
+    return res.status(200).json(await getTreasuryReport());
+  } catch (error) { return next(error); }
 });
 
 // Milestone 3 market page: the crowd's YES share over the last 14 days (hourly points, at most 400), for the odds chart.
