@@ -1,7 +1,7 @@
 import { Router, type Request } from "express";
 import { isAddress } from "viem";
 import { z } from "zod";
-import { isAdminWallet, isRegionalCreatorWallet } from "../services/adminAuth.js";
+import { isAdminWallet } from "../services/adminAuth.js";
 import { bearerToken, verifyWalletSession } from "../services/walletAuth.js";
 import { RELEASE_EVENTS } from "../services/officialReleaseCalendar.js";
 import { checkReleaseSchedule, checkReleaseSubmission } from "../services/releaseSubmissionRules.js";
@@ -37,7 +37,7 @@ router.post("/events/session", async (req, res, next) => {
     const { address } = parsed.data;
     if (!await verifyWalletSession(token(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
     const owner = isAdminWallet(address);
-    if (!owner && !isRegionalCreatorWallet(address)) return res.status(403).json({ error: "Only Regional creators and the owner can submit release dates." });
+    if (!owner) return res.status(403).json({ error: "Only the owner can submit release dates." });
     const events = Object.entries(RELEASE_EVENTS)
       .filter(([, rule]) => owner || rule.regional)
       .map(([event, rule]) => ({ event, officialSites: rule.hosts, needsObservationDate: !rule.observationIsReleaseDay, canRepeat: rule.observationIsReleaseDay }));
@@ -62,7 +62,7 @@ router.post("/submissions/session", async (req, res, next) => {
     const { address, entry } = parsed.data;
     if (!await verifyWalletSession(token(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
     const owner = isAdminWallet(address);
-    if (!owner && !isRegionalCreatorWallet(address)) return res.status(403).json({ error: "Only Regional creators and the owner can submit release dates." });
+    if (!owner) return res.status(403).json({ error: "Only the owner can submit release dates." });
     const checked = checkReleaseSubmission(entry, { isOwner: owner });
     if (!checked.ok) return res.status(400).json({ error: checked.error });
     if (!owner && await countPendingReleaseSubmissions(address) >= MAX_PENDING_PER_WALLET) {
@@ -145,7 +145,7 @@ router.post("/schedules/session", async (req, res, next) => {
     const { address, schedule } = parsed.data;
     if (!await verifyWalletSession(token(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
     const owner = isAdminWallet(address);
-    if (!owner && !isRegionalCreatorWallet(address)) return res.status(403).json({ error: "Only Regional creators and the owner can set release schedules." });
+    if (!owner) return res.status(403).json({ error: "Only the owner can set release schedules." });
     const checked = checkReleaseSchedule(schedule, { isOwner: owner });
     if (!checked.ok) return res.status(400).json({ error: checked.error });
     // The owner's own schedule needs no review: it is approved as it is added.
