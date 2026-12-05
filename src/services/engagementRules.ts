@@ -100,45 +100,87 @@ export function escapeHtml(text: string): string {
 export type PostMarket = { id: string; question: string; yesPercent: number; people: number; closesAt: string };
 export type RecapMarket = { id: string; question: string; outcome: number; favourite: "YES" | "NO" | null };
 
-/** The morning "big questions" post for the social team. */
-export function morningPostText(markets: readonly PostMarket[], siteUrl: string, dateLabel: string): string | null {
-  if (!markets.length) return null;
-  const lines = markets.map((market, index) =>
-    `${index + 1}. ${escapeHtml(market.question)}\n   Crowd: ${Math.round(market.yesPercent)}% YES · ${market.people} ${market.people === 1 ? "person" : "people"}\n   ${siteUrl}/markets/${market.id}`);
-  return [`🔮 <b>Today's big questions</b> (${dateLabel})`, "", ...lines, "", "What do you think? Predict on Asset Oracle."].join("\n");
+const NUMBERS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"];
+const DIVIDER = "━━━━━━━━━━━━━━━━━━";
+const HASHTAGS = "#AssetOracle #PredictionMarkets #Africa";
+
+/** "testnet.assetoracleapp.xyz/markets/12": short enough to read, still a working link when copied to X. */
+function shortLink(siteUrl: string, path: string): string {
+  return `${siteUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")}${path}`;
 }
 
-/** The evening recap post: what settled today and whether the crowd was right. */
+/** "18:00" in Lagos time. */
+function lagosTime(iso: string): string {
+  const date = new Date(Date.parse(iso) + 3_600_000);
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(11, 16);
+}
+
+/**
+ * The morning "big questions" post for the social team: a title, then one block per market (question, crowd,
+ * closing time, link) separated by blank lines, and hashtags, so it can be copied straight to X or a channel.
+ */
+export function morningPostText(markets: readonly PostMarket[], siteUrl: string, dateLabel: string): string | null {
+  if (!markets.length) return null;
+  const blocks = markets.slice(0, NUMBERS.length).map((market, index) => [
+    `${NUMBERS[index]} <b>${escapeHtml(market.question)}</b>`,
+    `     📊 Crowd: ${Math.round(market.yesPercent)}% YES · ${100 - Math.round(market.yesPercent)}% NO`,
+    `     👥 ${market.people} ${market.people === 1 ? "predictor" : "predictors"}${lagosTime(market.closesAt) ? ` · ⏰ closes ${lagosTime(market.closesAt)} (Lagos)` : ""}`,
+    `     👉 ${shortLink(siteUrl, `/markets/${market.id}`)}`,
+  ].join("\n"));
+  return [
+    "🔮 <b>TODAY'S BIG QUESTIONS</b>",
+    `📅 ${escapeHtml(dateLabel)}`,
+    DIVIDER,
+    "",
+    blocks.join("\n\n"),
+    "",
+    DIVIDER,
+    "What's your call? Predict now on Asset Oracle.",
+    HASHTAGS,
+  ].join("\n");
+}
+
+/** The evening recap post: the crowd's score for the day, then each result in its own block. */
 export function recapPostText(markets: readonly RecapMarket[], siteUrl: string, dateLabel: string): string | null {
   if (!markets.length) return null;
   const scored = markets.filter((market) => market.favourite && (market.outcome === 1 || market.outcome === 2));
   const right = scored.filter((market) => (market.favourite === "YES") === (market.outcome === 1)).length;
-  const lines = markets.slice(0, 8).map((market) => {
+  const blocks = markets.slice(0, 8).map((market, index) => {
     const result = market.outcome === 1 ? "YES" : market.outcome === 2 ? "NO" : "Refunded";
-    const verdict = !market.favourite || (market.outcome !== 1 && market.outcome !== 2) ? "" : (market.favourite === "YES") === (market.outcome === 1) ? " · crowd ✅" : " · crowd ❌";
-    return `• ${escapeHtml(market.question)}\n   Result: <b>${result}</b>${verdict}`;
+    const crowd = !market.favourite || (market.outcome !== 1 && market.outcome !== 2)
+      ? ""
+      : (market.favourite === "YES") === (market.outcome === 1) ? " · ✅ crowd was right" : " · ❌ crowd was wrong";
+    return [`${NUMBERS[index]} <b>${escapeHtml(market.question)}</b>`, `     🏁 Result: <b>${result}</b>${crowd}`].join("\n");
   });
   return [
-    `📊 <b>Today's results</b> (${dateLabel})`,
-    scored.length ? `The crowd was right on ${right} of ${scored.length}.` : "",
+    "📊 <b>TODAY'S RESULTS</b>",
+    `📅 ${escapeHtml(dateLabel)}`,
+    ...(scored.length ? [`🎯 The crowd was right on <b>${right} of ${scored.length}</b>`] : []),
+    DIVIDER,
     "",
-    ...lines,
+    blocks.join("\n\n"),
     "",
-    `Every result, vote and proof: ${siteUrl}/markets/track-record`,
-  ].filter((line, index, all) => line !== "" || all[index - 1] !== "").join("\n");
+    DIVIDER,
+    `🔍 Every result, vote and proof: ${shortLink(siteUrl, "/markets/track-record")}`,
+    HASHTAGS,
+  ].join("\n");
 }
 
 /** The weekly competition winners post. */
 export function winnersPostText(weekKey: string, winners: ReadonlyArray<{ wallet: string; wins: number; settled: number }>, prizes: string | null, siteUrl: string): string | null {
   if (!winners.length) return null;
   const medals = ["🥇", "🥈", "🥉"];
-  const lines = winners.slice(0, 3).map((winner, index) => `${medals[index]} ${winner.wallet.slice(0, 6)}…${winner.wallet.slice(-4)} · ${winner.wins} of ${winner.settled} right`);
+  const lines = winners.slice(0, 3).map((winner, index) => `${medals[index]} <code>${winner.wallet.slice(0, 6)}…${winner.wallet.slice(-4)}</code> · ${winner.wins} of ${winner.settled} right`);
   return [
-    `🏆 <b>Weekly prediction competition</b> (week of ${weekKey})`,
+    "🏆 <b>WEEKLY PREDICTION COMPETITION</b>",
+    `📅 Week of ${escapeHtml(weekKey)}`,
+    DIVIDER,
     "",
     ...lines,
-    ...(prizes ? ["", `Prizes: ${escapeHtml(prizes)}`] : []),
+    ...(prizes ? ["", `🎁 Prizes: ${escapeHtml(prizes)}`] : []),
     "",
-    `Top predictors: ${siteUrl}/referrals/predictors`,
+    DIVIDER,
+    `📈 Top predictors: ${shortLink(siteUrl, "/referrals/predictors")}`,
+    HASHTAGS,
   ].join("\n");
 }

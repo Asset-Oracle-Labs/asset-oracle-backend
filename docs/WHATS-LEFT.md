@@ -1,7 +1,8 @@
 Last built: 2026-12-05
 
-TO BUILD
-1. Milestone 6 (Data business): not started
+ON HOLD (needs your approval to build)
+1. ETH Quick Rounds (then Gold, then SOL)
+2. Range markets
 
 WAITING
 1. Blocked countries (after the lawyer)
@@ -12,8 +13,31 @@ WAITING
 6. Ambassadors
 7. Embeddable market widget
 8. Fintech and exchange partnerships
+9. Milestone 6: Data business (all 9 items)
 
 BEFORE MAINNET
 1. Confirm sports plans allow commercial use
 2. Pay for CoinGecko and Open-Meteo
 3. External audit
+4. New mainnet Telegram bot with the right @username
+
+AFTER MAINNET (when funds allow)
+1. API-Sports PRO ($83/month)
+2. Live Tennis API ($9.99/month)
+3. NGX share prices (N125,000/year)
+4. Fuel prices, GlobalPetrolPrices ($450/year)
+
+NEEDS A CONTRACT CHANGE (after the audit is planned)
+1. Cash out early
+2. Multi-outcome markets
+3. Parlays
+4. Limit orders
+
+LATER (Milestone 8)
+1. Full audit report published
+2. On-chain oracle for other apps
+3. Verify for partners
+4. Multi-chain
+5. Partner logo row
+6. Mobile apps
+7. Governance
