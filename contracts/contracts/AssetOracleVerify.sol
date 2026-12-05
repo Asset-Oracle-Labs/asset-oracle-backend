@@ -38,6 +38,8 @@ contract AssetOracleVerify is Ownable2Step {
     uint64 public constant VALIDATOR_REPLACEMENT_DELAY = 48 hours;
     uint64 public constant MIN_CHALLENGE_PERIOD = 1 hours;
     uint64 public constant MAX_CHALLENGE_PERIOD = 7 days;
+    /// @notice The most votes one voteMany call may cast.
+    uint256 public constant MAX_BATCH_VOTES = 25;
 
     /// @dev Same numbering as Asset Oracle Markets, so outcomes pass between them unchanged.
     enum Outcome { UNRESOLVED, YES, NO, INVALID }
@@ -120,6 +122,7 @@ contract AssetOracleVerify is Ownable2Step {
     error ChallengeWindowActive();
     error DeadlineNotReached();
     error OwnershipCannotBeRenounced();
+    error InvalidBatch();
 
     constructor(address initialOwner) Ownable(initialOwner) {
         if (initialOwner == address(0)) revert InvalidAddress();
@@ -224,6 +227,20 @@ contract AssetOracleVerify is Ownable2Step {
         Question storage question = _question(questionId);
         if (question.status != Status.VOTING) revert InvalidStatus();
         _castVote(questionId, question, RESOLUTION_ROUND, outcome, evidenceHash);
+    }
+
+    /// @notice "Vote on all": a validator's votes on several questions in one transaction, each exactly as vote() would
+    /// cast it (same seat, same checks, same evidence rule). A question that has already left voting by the time this
+    /// runs (three other validators agreed first) is skipped, so a race never undoes the other votes; any other refusal
+    /// (not a validator, a second vote, a missing outcome or evidence) refuses the whole call.
+    function voteMany(uint256[] calldata questionIds, Outcome[] calldata outcomes, bytes32[] calldata evidenceHashes) external {
+        uint256 count = questionIds.length;
+        if (count == 0 || count > MAX_BATCH_VOTES || outcomes.length != count || evidenceHashes.length != count) revert InvalidBatch();
+        for (uint256 i = 0; i < count; i++) {
+            Question storage question = _question(questionIds[i]);
+            if (question.status != Status.VOTING) continue;
+            _castVote(questionIds[i], question, RESOLUTION_ROUND, outcomes[i], evidenceHashes[i]);
+        }
     }
 
     /// @notice A validator's vote on a disputed result (a fresh round). Three matching votes decide it.

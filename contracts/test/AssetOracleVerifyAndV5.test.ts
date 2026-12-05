@@ -77,6 +77,26 @@ describe("AssetOracleVerify", function () {
     await expect(f.verify.connect(f.validators[3]).vote(id, YES, E1)).to.be.revertedWithCustomError(f.verify, "InvalidStatus");
   });
 
+  it("voteMany: one transaction votes on several questions, skips ones already decided, and keeps every rule", async function () {
+    const f = await verifyFixture();
+    const [v1, v2, v3, v4] = f.validators;
+    const a = await ask(f, 11), b = await ask(f, 12), c = await ask(f, 13);
+    // Three validators agree on question c first, so it leaves voting before v4's batch.
+    for (const v of [v1, v2, v3]) await f.verify.connect(v).vote(c, YES, E1);
+    await f.verify.connect(v1).voteMany([a, b], [YES, NO], [E1, E2]);
+    await f.verify.connect(v2).voteMany([a, b], [YES, NO], [E1, E2]);
+    await expect(f.verify.connect(v3).voteMany([a, b], [YES, NO], [E1, E2])).to.emit(f.verify, "ResultProposed");
+    // c and a are already proposed: skipped, not refused.
+    await expect(f.verify.connect(v4).voteMany([c, a], [YES, YES], [E1, E1])).to.not.be.reverted;
+    const d = await ask(f, 14);
+    await expect(f.verify.connect(f.outsider).voteMany([d], [YES], [E1])).to.be.revertedWithCustomError(f.verify, "UnauthorizedValidator");
+    await f.verify.connect(v1).vote(d, YES, E1);
+    await expect(f.verify.connect(v1).voteMany([d], [YES], [E1])).to.be.revertedWithCustomError(f.verify, "DuplicateVote");
+    await expect(f.verify.connect(v2).voteMany([d], [YES], [ethers.ZeroHash])).to.be.revertedWithCustomError(f.verify, "InvalidEvidence");
+    await expect(f.verify.connect(v2).voteMany([], [], [])).to.be.revertedWithCustomError(f.verify, "InvalidBatch");
+    await expect(f.verify.connect(v2).voteMany([d], [YES, NO], [E1])).to.be.revertedWithCustomError(f.verify, "InvalidBatch");
+  });
+
   it("votes match only on the same outcome and the same evidence", async function () {
     const f = await verifyFixture();
     const id = await ask(f);
