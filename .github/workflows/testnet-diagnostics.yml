@@ -46,6 +46,16 @@ jobs:
           nonce=$(curl -s -m 20 -X POST -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getTransactionCount\",\"params\":[\"$op\",\"latest\"]}" "$RPC" | jq -r '.result')
           pending=$(curl -s -m 20 -X POST -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getTransactionCount\",\"params\":[\"$op\",\"pending\"]}" "$RPC" | jq -r '.result')
           python3 -c "print('RWA', int('$bal',16)/1e18, '| sent', int('$nonce',16), '| pending', int('$pending',16))"
+          echo "== Wallets that pay testnet gas (RWA)"
+          rpc() { curl -s -m 20 -X POST -H 'content-type: application/json' --data "$1" "$RPC" | jq -r '.result'; }
+          bal() { b=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getBalance\",\"params\":[\"$2\",\"latest\"]}"); python3 -c "print('$1 | $2 | RWA', round(int('$b',16)/1e18,4))"; }
+          bal "Markets bot" 0xc476bcbbF4ebF0D11AfA513B19b70e1f1A1Af39E
+          bal "Quick Rounds bot" 0x70431659dac1d538ccf8f7402c43e272bd2c458b
+          VERIFY=0xb7138d8d8F3f81554E93edAe6F270A8806446C59
+          for i in 0 1 2 3 4; do
+            r=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_call\",\"params\":[{\"to\":\"$VERIFY\",\"data\":\"$(printf '0x35aa2e44%064x' $i)\"},\"latest\"]}")
+            [ -n "$r" ] && [ "$r" != "null" ] && bal "Validator V$((i+1))" "0x${r:26:40}"
+          done
           echo "== Market of the day"; curl -s -m 60 "$API/api/markets/market-of-the-day" | head -c 400; echo
           echo "== Chain: marketCount on the Markets contract"
           data=0xec979082 # marketCount()
