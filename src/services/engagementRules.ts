@@ -139,6 +139,6 @@ export function winnersPostText(weekKey: string, winners: ReadonlyArray<{ wallet
     ...lines,
     ...(prizes ? ["", `Prizes: ${escapeHtml(prizes)}`] : []),
     "",
-    `This week's board: ${siteUrl}/referrals?board=week`,
+    `Top predictors: ${siteUrl}/referrals/predictors`,
   ].join("\n");
 }
