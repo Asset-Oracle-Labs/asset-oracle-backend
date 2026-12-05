@@ -274,3 +274,19 @@ export async function wikipediaViews(article: string, start: string, end: string
 export function addDays(day: string, offset: number): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
 }
+
+/** Display only (Regional cards): the forecast chance of rain on one UTC day, in percent. Never used to resolve. */
+export async function openMeteoRainChance(latitude: number, longitude: number, day: string): Promise<number | null> {
+  checkCoordinates(latitude, longitude);
+  if (!DAY.test(day)) return null;
+  const url = openMeteoUrl("precipitation");
+  url.searchParams.set("latitude", String(latitude));
+  url.searchParams.set("longitude", String(longitude));
+  url.searchParams.set("start_date", day);
+  url.searchParams.set("end_date", day);
+  url.searchParams.set("daily", "precipitation_probability_max");
+  url.searchParams.set("timezone", "UTC");
+  const fetched = await getText("open-meteo", url, [process.env.OPEN_METEO_API_KEY?.trim() ?? ""]);
+  const value = Number((JSON.parse(fetched.text) as { daily?: { precipitation_probability_max?: unknown[] } }).daily?.precipitation_probability_max?.[0]);
+  return Number.isFinite(value) ? Math.round(value) : null;
+}

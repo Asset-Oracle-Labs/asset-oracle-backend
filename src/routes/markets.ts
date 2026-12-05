@@ -5,6 +5,7 @@ import { database } from "../config/database.js";
 import { createPublicClient, getAddress, http, isAddress, parseEventLogs } from "viem";
 import { z } from "zod";
 import { marketProposalSchema } from "../services/marketValidation.js";
+import { regionalReading } from "../services/regionalReadings.js";
 import { getTrackRecord } from "../services/trackRecord.js";
 import { getValidatorProfiles } from "../services/validatorProfiles.js";
 import { getFeeRules, getTreasuryReport } from "../services/treasuryFees.js";
@@ -545,6 +546,18 @@ marketsRouter.get("/public/trend", async (req, res, next) => {
     const trend = await getMarketTrend(request);
     res.set("Cache-Control", trend ? "public, max-age=3600" : "public, max-age=120");
     return res.json(trend ?? { trend: null, change24h: null });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Regional cards: the latest reading for up to 40 Regional markets (display only; cached 20 minutes per market).
+marketsRouter.get("/public/regional-readings", async (req, res, next) => {
+  try {
+    const ids = String(req.query.ids ?? "").split(",").map((id) => id.trim()).filter((id) => /^[A-Za-z0-9_-]{1,80}$/.test(id)).slice(0, 40);
+    const entries = await Promise.all(ids.map(async (id) => [id, await regionalReading(id)] as const));
+    res.set("Cache-Control", "public, max-age=300");
+    return res.json({ readings: Object.fromEntries(entries.filter(([, reading]) => reading)) });
   } catch (error) {
     return next(error);
   }
