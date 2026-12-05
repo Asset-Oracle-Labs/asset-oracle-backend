@@ -6,9 +6,10 @@ DONE TODAY
 - No points for team wallets (owner, validators, market creators, Support admin)
 - Points card redesigned; Points and Responsible play on Portfolio Overview only
 - Opened cards: page behind stays still, card scrolls properly
+- Milestone 4: Track record page and proof links
 
 LEFT TO BUILD
-1. Milestone 4 (Trust): track record page, dispute window on every market, status page, outside validators, validator profiles, bug bounty, treasury and fees page, proof links everywhere
+1. Milestone 4 (Trust): dispute window on every market, status page, outside validators, validator profiles, bug bounty, treasury and fees page
 
 WAITING
 1. Blocked countries (after the lawyer)
