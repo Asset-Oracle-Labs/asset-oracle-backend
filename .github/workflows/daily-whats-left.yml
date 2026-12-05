@@ -1,6 +1,6 @@
 name: Daily what's left (Telegram)
 
-# Every day at 23:00 Lagos time, send docs/WHATS-LEFT.md to the owner's Telegram admin chat, but only on days
+# Every day at 23:00 Lagos time, send docs/WHATS-LEFT.md (as one S/N | Task table) to the owner's Telegram admin chat, but only on days
 # we built: when its "Last built:" date is today (Lagos) or this repository had a commit on main today.
 on:
   schedule:
@@ -43,10 +43,5 @@ jobs:
         env:
           TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           CHAT: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
-        run: |
-          if [ -z "${TOKEN:-}" ] || [ -z "${CHAT:-}" ]; then echo "Telegram secrets missing"; exit 1; fi
-          body=$(sed '1d' docs/WHATS-LEFT.md | head -c 3800)
-          text=$(printf '📋 Asset Oracle: what is left (%s)\n%s' "$(TZ=Africa/Lagos date +'%a %d %b')" "$body")
-          curl -fsS -m 20 "https://api.telegram.org/bot${TOKEN}/sendMessage" \
-            --data-urlencode "chat_id=${CHAT}" \
-            --data-urlencode "text=${text}" > /dev/null
+        # One table: S/N and Task, one row per task, numbered straight through (scripts/whats-left-telegram.mjs).
+        run: node scripts/whats-left-telegram.mjs

@@ -46,16 +46,21 @@ test("comments: trimmed, no links, length limit", () => {
 
 test("social posts", () => {
   const morning = morningPostText([{ id: "7", question: "Will BTC close above <100k>?", yesPercent: 62.4, people: 5, closesAt: "" }], "https://ao.test", "Sat 5 Dec");
-  assert.match(morning!, /Today's big questions/);
+  assert.match(morning!, /TODAY'S BIG QUESTIONS/);
+  assert.match(morning!, /1️⃣ <b>/);
+  assert.match(morning!, /62% YES · 38% NO/);
   assert.match(morning!, /&lt;100k&gt;/);
-  assert.match(morning!, /https:\/\/ao\.test\/markets\/7/);
+  assert.match(morning!, /👉 ao\.test\/markets\/7/);
+  assert.match(morning!, /#AssetOracle/);
   assert.equal(morningPostText([], "x", "y"), null);
   const recap = recapPostText([
     { id: "1", question: "A?", outcome: 1, favourite: "YES" },
     { id: "2", question: "B?", outcome: 1, favourite: "NO" },
     { id: "3", question: "C?", outcome: 3, favourite: null },
   ], "https://ao.test", "Sat 5 Dec");
-  assert.match(recap!, /right on 1 of 2/);
+  assert.match(recap!, /right on <b>1 of 2<\/b>/);
+  assert.match(recap!, /✅ crowd was right/);
+  assert.match(recap!, /❌ crowd was wrong/);
   assert.match(recap!, /Refunded/);
-  assert.match(winnersPostText("2026-11-30", [{ wallet: "0x1234567890abcdef1234567890abcdef12345678", wins: 9, settled: 11 }], "50 USDT", "https://ao.test")!, /🥇 0x1234…5678 · 9 of 11 right/);
+  assert.match(winnersPostText("2026-11-30", [{ wallet: "0x1234567890abcdef1234567890abcdef12345678", wins: 9, settled: 11 }], "50 USDT", "https://ao.test")!, /🥇 <code>0x1234…5678<\/code> · 9 of 11 right/);
 });
