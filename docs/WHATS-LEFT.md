@@ -1,7 +1,7 @@
 Last built: 2026-12-05
 
 TO BUILD
-1. Milestone 4: dispute window on every market, status page, validator profiles, treasury and fees page
+1. Milestone 5 (Engagement and growth): not started
 
 WAITING
 1. Blocked countries (after the lawyer)
