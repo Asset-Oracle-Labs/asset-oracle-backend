@@ -3,7 +3,7 @@ import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { getFeeTokenDecimals } from "./feeToken.js";
-import { referralExclusion } from "./referralEligibility.js";
+import { isTeamWallet, referralExclusion } from "./referralEligibility.js";
 import { checkBooster, type BoosterCheck } from "./holderBooster.js";
 
 /**
@@ -106,6 +106,8 @@ async function pointsToday(wallet: string): Promise<number> {
 async function credit(wallet: string, eventType: typeof CAPPED_TYPES[number], eventKey: string, points: number, metadata: Record<string, unknown>): Promise<number> {
   const address = wallet.toLowerCase();
   if (!/^0x[0-9a-f]{40}$/.test(address) || points <= 0) return 0;
+  // Team wallets (owner, validators, market creators, Support admin) never earn points.
+  if (isTeamWallet(address)) return 0;
   const amount = capped(points, await pointsToday(address));
   if (amount <= 0) return 0;
   const inserted = await database.query(

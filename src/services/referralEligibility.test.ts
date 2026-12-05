@@ -12,3 +12,16 @@ test("owner, validators and market creators are excluded from referrals; normal 
   assert.match(referralExclusion("0xb23c61d8506d1cfbc27d56834e6d684b8ee24f01") ?? "", /Validator/);
   assert.equal(referralExclusion("0x3333333333333333333333333333333333333333"), null);
 });
+
+test("Support admin wallets are team wallets: no referrals and no points", async () => {
+  const { isTeamWallet } = await import("./referralEligibility.js");
+  const support = "0x4444444444444444444444444444444444444444";
+  process.env.REGIONAL_CREATOR_WALLET_ADDRESSES = support;
+  process.env.ADMIN_WALLET_ADDRESS = "0x1111111111111111111111111111111111111111";
+  assert.match(referralExclusion(support) ?? "", /Support admin/);
+  assert.equal(isTeamWallet(support), true);
+  assert.equal(isTeamWallet("0x1111111111111111111111111111111111111111"), true);
+  assert.equal(isTeamWallet("0xb23c61d8506d1cfbc27d56834e6d684b8ee24f01"), true);
+  assert.equal(isTeamWallet("0x3333333333333333333333333333333333333333"), false);
+  delete process.env.REGIONAL_CREATOR_WALLET_ADDRESSES;
+});
