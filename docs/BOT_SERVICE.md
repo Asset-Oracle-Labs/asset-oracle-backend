@@ -24,7 +24,7 @@ free plan can be kept awake with an outside pinger.
 | telegram | 10 s | Reads Start / Stop messages so people can connect personal alerts. | `BOT_TELEGRAM_INTERVAL_SECONDS` (5) |
 | verify | 2 min | Asset Oracle Verify partner questions. Does nothing unless `VERIFY_ENABLED=true`. | `BOT_VERIFY_INTERVAL_SECONDS` (30) |
 | data | 5 min | Asset Oracle Data feeds. Does nothing unless `DATA_FEEDS_ENABLED=true`. | `BOT_DATA_INTERVAL_SECONDS` (60) |
-| quick-rounds | 30 s | Records the BTC price at each 5-minute mark, about 90 s after it. Does nothing unless both Quick Rounds settings are set. | `BOT_QUICK_ROUNDS_INTERVAL_SECONDS` (15) |
+| quick-rounds | 30 s | Records the price of each Quick Rounds asset (BTC, ETH, Gold/PAXG, SOL) at each 5-minute mark, about 90 s after it, one asset after another (timeout 180 s). Does nothing unless the operator key and at least one address are set. | `BOT_QUICK_ROUNDS_INTERVAL_SECONDS` (15) |
 | generator | 06:00–08:30 Lagos, every 30 min | Creates the day's market proposals. On unless `MARKET_PROPOSAL_GENERATOR_ENABLED=false`. Milestone 3: at most `MARKET_GENERATION_DAILY_PER_CATEGORY` (default 7) new **daily** markets per category (Crypto, RWA, Economics, Regional), one question per asset, SHALOM and WNT first. Sports, weekly, monthly, yearly and release markets are outside the limit. Paid-later sources stay off until listed in `MARKET_GENERATION_ENABLE_SOURCES` (tennis: `livetennisapi`). | `BOT_GENERATOR_TIMES` |
 
 The lifecycle job also runs the **launch-ready checks** once an hour: every operating wallet's gas (bot, Quick Rounds
@@ -54,8 +54,19 @@ Set them in the hosting provider's environment settings, never in the repository
   `VERIFY_VALIDATOR_ADDRESSES`, `TELEGRAM_BOT_TOKEN` 🔒 …), but with `BOT_ENABLED=true`.
 - `AUTOMATION_PRIVATE_KEY` 🔒: the wallet that publishes and settles markets (it must have the creator roles on the
   market contract, and some RWA for gas).
-- `QUICK_ROUNDS_ADDRESS` and `QUICK_ROUNDS_OPERATOR_PRIVATE_KEY` 🔒: the Quick Rounds contract and its operator wallet
-  (a separate wallet that only records prices; about 288 transactions a day).
+- `QUICK_ROUNDS_OPERATOR_PRIVATE_KEY` 🔒: the Quick Rounds operator wallet (a separate wallet that only records
+  prices; one wallet for every asset, about 288 transactions a day per asset, so about 1,150 a day for four).
+- One Quick Rounds contract per asset; each one set switches that asset on. Each setting is its own Key / Value row on
+  Render (the Key is the name, the Value only the address):
+
+  | Key | Testnet value |
+  | --- | --- |
+  | `QUICK_ROUNDS_ADDRESS` (Bitcoin) | `0x8476E5dE5f083b3547A1F7f5D1a84C348B5984b2` |
+  | `QUICK_ROUNDS_ETH_ADDRESS` | `0x053Fcfb3909CdA25eAAbeb3dA515e04a19e0F674` |
+  | `QUICK_ROUNDS_GOLD_ADDRESS` | `0x1237f24776AC16BA56B48AD69B7A874a1DE34Ba0` |
+  | `QUICK_ROUNDS_SOL_ADDRESS` | `0xB6ae6A1ABa92706Df58439a9f6F79a0FEe27630b` |
+
+  Removing `QUICK_ROUNDS_ADDRESS` switches Bitcoin off (this happened once on 5 Dec 2026 and its rounds were refunded).
 - Telegram groups: `TELEGRAM_ADMIN_CHAT_ID`, `TELEGRAM_VALIDATORS_CHAT_ID`, and `TELEGRAM_CHAT_ID` set to the admin
   group (see [TELEGRAM_ALERTS.md](TELEGRAM_ALERTS.md)).
 - Worker switches (unset = on): `MARKET_EVIDENCE_WORKER_ENABLED`, `MARKET_RESOLUTION_VERIFICATION_WORKER_ENABLED`,
@@ -68,7 +79,7 @@ them, and every extra copy of a key is one more place it can leak.
 
 ## Quick Rounds safety limits
 
-- The bot refuses a BTC price more than **5%** away from the price 5 minutes earlier (a bad reading). The admins are
+- The bot refuses a price more than **5%** away from the price 5 minutes earlier (a bad reading). The admins are
   told once; if no believable price arrives within 30 minutes, the contract refunds the rounds that need it.
 - The contract enforces the same 5% limit, and a new operator wallet can only take over **48 hours** after the owner
   announces it (`announceOperator`, then anyone calls `applyOperatorChange`).
