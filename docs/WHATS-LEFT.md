@@ -1,8 +1,7 @@
 Last built: 2026-12-05
 
 ON HOLD (needs your approval to build)
-1. ETH Quick Rounds (then Gold, then SOL)
-2. Range markets
+1. Range markets
 
 WAITING
 1. Blocked countries (after the lawyer)
