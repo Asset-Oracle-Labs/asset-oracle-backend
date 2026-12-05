@@ -1,0 +1,345 @@
+import { database } from "../config/database.js";
+import { NETWORK } from "../config/network.js";
+import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
+import { isTeamWallet, refreshKnownValidators } from "./referralEligibility.js";
+import {
+  LEADERBOARD_MIN_SETTLED, PRACTICE_MAX_PICK, PRACTICE_RESET_BELOW, PRACTICE_START,
+  badgesFor, lagosWeek, practiceBalance, practiceOdds, practicePayout, winStreaks, yesPercent,
+} from "./engagementRules.js";
+
+/**
+ * Milestone 5 (engagement) data: watchlist, comments, stats, leaderboards, the weekly competition and practice mode.
+ * Markets are those on the current Markets contract (the ones the site shows), keyed by their on-chain number.
+ */
+
+export const currentManager = (): string => (CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS || "").toLowerCase();
+
+let ready: Promise<void> | null = null;
+export function initializeEngagementStore(): Promise<void> {
+  ready ??= (async () => {
+    await database.query(`CREATE TABLE IF NOT EXISTS engagement_watchlist (
+      wallet TEXT NOT NULL, manager TEXT NOT NULL, market_id NUMERIC(78, 0) NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_yes_pct NUMERIC, close_alerted BOOLEAN NOT NULL DEFAULT FALSE, settle_alerted BOOLEAN NOT NULL DEFAULT FALSE,
+      PRIMARY KEY (wallet, manager, market_id))`);
+    await database.query(`CREATE TABLE IF NOT EXISTS market_comments (
+      id BIGSERIAL PRIMARY KEY, manager TEXT NOT NULL, market_id NUMERIC(78, 0) NOT NULL, wallet TEXT NOT NULL,
+      body TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), hidden BOOLEAN NOT NULL DEFAULT FALSE,
+      hidden_by TEXT, reports INTEGER NOT NULL DEFAULT 0)`);
+    await database.query("CREATE INDEX IF NOT EXISTS market_comments_market_idx ON market_comments (manager, market_id, created_at DESC)");
+    await database.query(`CREATE TABLE IF NOT EXISTS market_comment_reports (
+      comment_id BIGINT NOT NULL REFERENCES market_comments(id) ON DELETE CASCADE, wallet TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (comment_id, wallet))`);
+    await database.query(`CREATE TABLE IF NOT EXISTS competition_weeks (
+      week TEXT PRIMARY KEY, prizes TEXT, sponsor TEXT, updated_by TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+    await database.query(`CREATE TABLE IF NOT EXISTS practice_picks (
+      wallet TEXT NOT NULL, manager TEXT NOT NULL, market_id NUMERIC(78, 0) NOT NULL, yes BOOLEAN NOT NULL,
+      amount INTEGER NOT NULL CHECK (amount > 0), odds_pct INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (wallet, manager, market_id))`);
+    await database.query(`CREATE TABLE IF NOT EXISTS practice_top_ups (
+      wallet TEXT NOT NULL, amount INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+  })().catch((error) => { ready = null; throw error; });
+  return ready;
+}
+
+type MarketRow = { market_id: string; question: string; category: string; closes_at: Date; yes_total: string; no_total: string; people: number; outcome: number | null };
+
+/** Published markets on the current contract with their stakes and (when settled) outcome. */
+export async function marketsWithStakes(ids?: string[]): Promise<Map<string, MarketRow>> {
+  const manager = currentManager();
+  const rows = await database.query<MarketRow>(
+    `SELECT p.onchain_market_id AS market_id, p.question, p.category, p."closesAt" AS closes_at,
+            COALESCE(s.yes_total, '0') AS yes_total, COALESCE(s.no_total, '0') AS no_total, COALESCE(s.people, 0)::int AS people, f.outcome
+       FROM market_proposals p
+       LEFT JOIN (SELECT market_id, SUM(gross_amount) FILTER (WHERE yes_side IS TRUE)::text AS yes_total,
+                         SUM(gross_amount) FILTER (WHERE yes_side IS FALSE)::text AS no_total, COUNT(DISTINCT wallet_address) AS people
+                    FROM onchain_stats_events WHERE chain_id = $1 AND manager_address = $2 AND event_name = 'Staked' GROUP BY market_id) s
+              ON s.market_id::text = p.onchain_market_id
+       LEFT JOIN LATERAL (SELECT outcome FROM onchain_stats_events WHERE chain_id = $1 AND manager_address = $2 AND event_name = 'MarketFinalized'
+                            AND market_id::text = p.onchain_market_id ORDER BY block_number DESC LIMIT 1) f ON TRUE
+      WHERE p.onchain_chain_id = $1 AND lower(p.onchain_manager_address) = $2 AND p.onchain_market_id IS NOT NULL
+        AND p.status = 'APPROVED' AND p.visibility = 'PUBLIC' ${ids ? "AND p.onchain_market_id = ANY($3::text[])" : ""}`,
+    ids ? [NETWORK.chainId, manager, ids] : [NETWORK.chainId, manager],
+  );
+  return new Map(rows.rows.map((row) => [row.market_id, row]));
+}
+
+// ---------------------------------------------------------------- watchlist
+
+export async function setWatch(wallet: string, marketId: string, watch: boolean): Promise<void> {
+  await initializeEngagementStore();
+  if (watch) {
+    const market = (await marketsWithStakes([marketId])).get(marketId);
+    if (!market) throw new Error("Market not found.");
+    await database.query(
+      "INSERT INTO engagement_watchlist (wallet, manager, market_id, last_yes_pct) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+      [wallet, currentManager(), marketId, yesPercent(BigInt(market.yes_total), BigInt(market.no_total))],
+    );
+  } else {
+    await database.query("DELETE FROM engagement_watchlist WHERE wallet = $1 AND manager = $2 AND market_id = $3", [wallet, currentManager(), marketId]);
+  }
+}
+
+export async function listWatch(wallet: string) {
+  await initializeEngagementStore();
+  const rows = await database.query<{ market_id: string; last_yes_pct: string | null }>(
+    "SELECT market_id::text, last_yes_pct::text FROM engagement_watchlist WHERE wallet = $1 AND manager = $2 ORDER BY created_at DESC LIMIT 200",
+    [wallet, currentManager()],
+  );
+  const markets = await marketsWithStakes(rows.rows.map((row) => row.market_id));
+  return rows.rows.flatMap((row) => {
+    const market = markets.get(row.market_id);
+    if (!market) return [];
+    return [{
+      marketId: row.market_id, question: market.question, closesAt: new Date(market.closes_at).toISOString(),
+      yesPercent: yesPercent(BigInt(market.yes_total), BigInt(market.no_total)),
+      followedAtYesPercent: row.last_yes_pct === null ? null : Number(row.last_yes_pct),
+      people: market.people, outcome: market.outcome,
+    }];
+  });
+}
+
+// ---------------------------------------------------------------- comments
+
+export async function listComments(marketId: string) {
+  await initializeEngagementStore();
+  const rows = await database.query<{ id: string; wallet: string; body: string; created_at: Date }>(
+    "SELECT id::text, wallet, body, created_at FROM market_comments WHERE manager = $1 AND market_id = $2 AND hidden = FALSE ORDER BY created_at DESC LIMIT 100",
+    [currentManager(), marketId],
+  );
+  await refreshKnownValidators();
+  return rows.rows.map((row) => ({ id: row.id, wallet: row.wallet, body: row.body, createdAt: new Date(row.created_at).toISOString(), team: isTeamWallet(row.wallet) }));
+}
+
+/** Posts a comment; at most one every 30 seconds and 20 a day per wallet. */
+export async function addComment(wallet: string, marketId: string, body: string): Promise<{ id: string }> {
+  await initializeEngagementStore();
+  if (!(await marketsWithStakes([marketId])).has(marketId)) throw new Error("Market not found.");
+  const recent = await database.query<{ last: Date | null; today: string }>(
+    "SELECT MAX(created_at) AS last, COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '24 hours')::text AS today FROM market_comments WHERE wallet = $1",
+    [wallet],
+  );
+  const last = recent.rows[0]?.last;
+  if (last && Date.now() - new Date(last).getTime() < 30_000) throw new Error("Wait a few seconds before commenting again.");
+  if (Number(recent.rows[0]?.today ?? 0) >= 20) throw new Error("You've reached today's limit of 20 comments.");
+  const inserted = await database.query<{ id: string }>(
+    "INSERT INTO market_comments (manager, market_id, wallet, body) VALUES ($1, $2, $3, $4) RETURNING id::text",
+    [currentManager(), marketId, wallet, body],
+  );
+  return { id: inserted.rows[0].id };
+}
+
+/** One report per wallet per comment; a comment with 5 reports is hidden until a moderator looks. */
+export async function reportComment(wallet: string, commentId: string): Promise<void> {
+  await initializeEngagementStore();
+  const added = await database.query("INSERT INTO market_comment_reports (comment_id, wallet) VALUES ($1, $2) ON CONFLICT DO NOTHING", [commentId, wallet]);
+  if ((added.rowCount ?? 0) > 0) {
+    await database.query("UPDATE market_comments SET reports = reports + 1, hidden = CASE WHEN reports + 1 >= 5 THEN TRUE ELSE hidden END, hidden_by = CASE WHEN reports + 1 >= 5 AND hidden_by IS NULL THEN 'reports' ELSE hidden_by END WHERE id = $1", [commentId]);
+  }
+}
+
+export async function setCommentHidden(moderator: string, commentId: string, hidden: boolean): Promise<void> {
+  await initializeEngagementStore();
+  await database.query("UPDATE market_comments SET hidden = $2, hidden_by = $3 WHERE id = $1", [commentId, hidden, hidden ? moderator : null]);
+}
+
+/** For moderators: reported or recently hidden comments first, then the newest. */
+export async function moderationQueue() {
+  await initializeEngagementStore();
+  const rows = await database.query<{ id: string; market_id: string; wallet: string; body: string; created_at: Date; hidden: boolean; hidden_by: string | null; reports: number }>(
+    `SELECT id::text, market_id::text, wallet, body, created_at, hidden, hidden_by, reports FROM market_comments
+      WHERE manager = $1 ORDER BY (reports > 0 OR hidden) DESC, created_at DESC LIMIT 100`,
+    [currentManager()],
+  );
+  const markets = await marketsWithStakes([...new Set(rows.rows.map((row) => row.market_id))]);
+  return rows.rows.map((row) => ({
+    id: row.id, marketId: row.market_id, question: markets.get(row.market_id)?.question ?? `Market #${row.market_id}`,
+    wallet: row.wallet, body: row.body, createdAt: new Date(row.created_at).toISOString(), hidden: row.hidden, hiddenBy: row.hidden_by, reports: row.reports,
+  }));
+}
+
+// ---------------------------------------------------------------- predictions (stats and leaderboards)
+
+type Prediction = { wallet: string; marketId: string; question: string; category: string; side: "YES" | "NO"; sideShare: number; outcome: number | null; settledAt: Date | null };
+
+/** Every wallet's prediction per market on the current contract: its bigger side, that side's crowd share, and the result. */
+async function predictions(wallet?: string): Promise<Prediction[]> {
+  const manager = currentManager();
+  const rows = await database.query<{ wallet: string; market_id: string; mine_yes: string; mine_no: string; yes_total: string; no_total: string; outcome: number | null; settled_at: Date | null; question: string | null; category: string | null }>(
+    `WITH mine AS (
+       SELECT lower(wallet_address) AS wallet, market_id,
+              COALESCE(SUM(gross_amount) FILTER (WHERE yes_side IS TRUE), 0)::text AS mine_yes,
+              COALESCE(SUM(gross_amount) FILTER (WHERE yes_side IS FALSE), 0)::text AS mine_no
+         FROM onchain_stats_events
+        WHERE chain_id = $1 AND manager_address = $2 AND event_name = 'Staked' AND wallet_address IS NOT NULL ${wallet ? "AND lower(wallet_address) = $3" : ""}
+        GROUP BY lower(wallet_address), market_id
+     ), totals AS (
+       SELECT market_id, COALESCE(SUM(gross_amount) FILTER (WHERE yes_side IS TRUE), 0)::text AS yes_total,
+              COALESCE(SUM(gross_amount) FILTER (WHERE yes_side IS FALSE), 0)::text AS no_total
+         FROM onchain_stats_events WHERE chain_id = $1 AND manager_address = $2 AND event_name = 'Staked' GROUP BY market_id
+     )
+     SELECT m.wallet, m.market_id::text, m.mine_yes, m.mine_no, t.yes_total, t.no_total, f.outcome, f.block_timestamp AS settled_at, p.question, p.category
+       FROM mine m JOIN totals t ON t.market_id = m.market_id
+       LEFT JOIN LATERAL (SELECT outcome, block_timestamp FROM onchain_stats_events WHERE chain_id = $1 AND manager_address = $2
+                            AND event_name = 'MarketFinalized' AND market_id = m.market_id ORDER BY block_number DESC LIMIT 1) f ON TRUE
+       LEFT JOIN LATERAL (SELECT question, category FROM market_proposals WHERE onchain_chain_id = $1 AND lower(onchain_manager_address) = $2
+                            AND onchain_market_id = m.market_id::text LIMIT 1) p ON TRUE`,
+    wallet ? [NETWORK.chainId, manager, wallet] : [NETWORK.chainId, manager],
+  );
+  return rows.rows.map((row) => {
+    const yesSide = BigInt(row.mine_yes) >= BigInt(row.mine_no);
+    const share = yesPercent(BigInt(row.yes_total), BigInt(row.no_total));
+    return {
+      wallet: row.wallet, marketId: row.market_id, question: row.question ?? `Market #${row.market_id}`, category: row.category ?? "Other",
+      side: yesSide ? "YES" : "NO", sideShare: yesSide ? share : 100 - share, outcome: row.outcome, settledAt: row.settled_at,
+    } satisfies Prediction;
+  });
+}
+
+const won = (prediction: Prediction) => (prediction.outcome === 1 && prediction.side === "YES") || (prediction.outcome === 2 && prediction.side === "NO");
+const decided = (prediction: Prediction) => prediction.outcome === 1 || prediction.outcome === 2;
+
+export async function walletStats(wallet: string) {
+  await initializeEngagementStore();
+  const mine = await predictions(wallet);
+  const settled = mine.filter(decided).sort((a, b) => (a.settledAt?.getTime() ?? 0) - (b.settledAt?.getTime() ?? 0));
+  const wins = settled.filter(won);
+  const streaks = winStreaks(settled.map(won));
+  const byCategory = new Map<string, { settled: number; wins: number }>();
+  for (const prediction of settled) {
+    const entry = byCategory.get(prediction.category) ?? { settled: 0, wins: 0 };
+    entry.settled += 1;
+    if (won(prediction)) entry.wins += 1;
+    byCategory.set(prediction.category, entry);
+  }
+  const practice = await practiceSummary(wallet);
+  const bestCalls = [...wins].sort((a, b) => a.sideShare - b.sideShare).slice(0, 3)
+    .map((prediction) => ({ marketId: prediction.marketId, question: prediction.question, side: prediction.side, crowdWithYou: Math.round(prediction.sideShare) }));
+  return {
+    wallet,
+    predictions: mine.length,
+    settled: settled.length,
+    wins: wins.length,
+    winRate: settled.length ? Math.round((wins.length / settled.length) * 1000) / 10 : null,
+    currentStreak: streaks.current,
+    bestStreak: streaks.best,
+    bestCalls,
+    categories: [...byCategory.entries()].map(([category, value]) => ({ category, ...value })).sort((a, b) => b.settled - a.settled),
+    badges: badgesFor({
+      predictions: mine.length, settled: settled.length, wins: wins.length, bestStreak: streaks.best,
+      underdogWins: wins.filter((prediction) => prediction.sideShare <= 30).length,
+      bestCategoryWins: Math.max(0, ...[...byCategory.values()].map((value) => value.wins)),
+      practicePicks: practice.picks,
+    }),
+    practice: { balance: practice.balance, picks: practice.picks, settled: practice.settled, wins: practice.wins },
+  };
+}
+
+/** Top predictors by wins (then win rate) among results settled in the period; team wallets left out. */
+export async function predictorLeaderboard(options: { period: "week" | "all"; category?: string; now?: number }) {
+  await initializeEngagementStore();
+  await refreshKnownValidators();
+  const week = lagosWeek(options.now ?? Date.now());
+  const all = (await predictions()).filter((prediction) => decided(prediction) && prediction.settledAt
+    && (options.period === "all" || (prediction.settledAt.getTime() >= week.startMs && prediction.settledAt.getTime() < week.endMs))
+    && (!options.category || prediction.category.toLowerCase() === options.category.toLowerCase()));
+  const byWallet = new Map<string, { settled: number; wins: number }>();
+  for (const prediction of all) {
+    if (isTeamWallet(prediction.wallet)) continue;
+    const entry = byWallet.get(prediction.wallet) ?? { settled: 0, wins: 0 };
+    entry.settled += 1;
+    if (won(prediction)) entry.wins += 1;
+    byWallet.set(prediction.wallet, entry);
+  }
+  const rows = [...byWallet.entries()]
+    .filter(([, value]) => value.settled >= LEADERBOARD_MIN_SETTLED)
+    .map(([wallet, value]) => ({ wallet, wins: value.wins, settled: value.settled, winRate: Math.round((value.wins / value.settled) * 1000) / 10 }))
+    .sort((a, b) => b.wins - a.wins || b.winRate - a.winRate || a.wallet.localeCompare(b.wallet))
+    .slice(0, 50)
+    .map((row, index) => ({ rank: index + 1, ...row }));
+  return { period: options.period, week: week.key, weekEndsAt: new Date(week.endMs).toISOString(), category: options.category ?? null, minimumSettled: LEADERBOARD_MIN_SETTLED, leaderboard: rows };
+}
+
+// ---------------------------------------------------------------- weekly competition
+
+export async function getCompetition(now = Date.now()) {
+  await initializeEngagementStore();
+  const week = lagosWeek(now);
+  const row = (await database.query<{ prizes: string | null; sponsor: string | null }>("SELECT prizes, sponsor FROM competition_weeks WHERE week = $1", [week.key])).rows[0];
+  const board = await predictorLeaderboard({ period: "week", now });
+  return { week: week.key, endsAt: new Date(week.endMs).toISOString(), prizes: row?.prizes ?? null, sponsor: row?.sponsor ?? null, top: board.leaderboard.slice(0, 10) };
+}
+
+export async function setCompetition(owner: string, input: { prizes: string; sponsor: string; nextWeek: boolean }, now = Date.now()): Promise<void> {
+  await initializeEngagementStore();
+  const week = lagosWeek(input.nextWeek ? lagosWeek(now).endMs + 1000 : now);
+  await database.query(
+    `INSERT INTO competition_weeks (week, prizes, sponsor, updated_by) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (week) DO UPDATE SET prizes = EXCLUDED.prizes, sponsor = EXCLUDED.sponsor, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+    [week.key, input.prizes.trim().slice(0, 300) || null, input.sponsor.trim().slice(0, 80) || null, owner],
+  );
+}
+
+// ---------------------------------------------------------------- practice mode
+
+async function practiceRows(wallet: string) {
+  const picks = await database.query<{ market_id: string; yes: boolean; amount: number; odds_pct: number; created_at: Date }>(
+    "SELECT market_id::text, yes, amount, odds_pct, created_at FROM practice_picks WHERE wallet = $1 AND manager = $2 ORDER BY created_at DESC",
+    [wallet, currentManager()],
+  );
+  const topUps = await database.query<{ total: string | null; last: Date | null }>(
+    "SELECT COALESCE(SUM(amount), 0)::text AS total, MAX(created_at) AS last FROM practice_top_ups WHERE wallet = $1", [wallet]);
+  const markets = await marketsWithStakes(picks.rows.map((row) => row.market_id));
+  const rows = picks.rows.map((row) => {
+    const market = markets.get(row.market_id);
+    const outcome = market?.outcome ?? null;
+    return {
+      marketId: row.market_id, question: market?.question ?? `Market #${row.market_id}`, side: row.yes ? "YES" : "NO",
+      amount: row.amount, oddsPercent: row.odds_pct, outcome, payout: practicePayout(row.amount, row.odds_pct, row.yes, outcome),
+      createdAt: new Date(row.created_at).toISOString(),
+    };
+  });
+  return { rows, topUps: Number(topUps.rows[0]?.total ?? 0), lastTopUp: topUps.rows[0]?.last ?? null };
+}
+
+export async function practiceSummary(wallet: string) {
+  await initializeEngagementStore();
+  const { rows, topUps, lastTopUp } = await practiceRows(wallet);
+  const balance = practiceBalance(rows, topUps);
+  const settled = rows.filter((row) => row.outcome === 1 || row.outcome === 2);
+  return {
+    balance,
+    picks: rows.length,
+    settled: settled.length,
+    wins: settled.filter((row) => (row.payout ?? 0) > 0).length,
+    canTopUp: balance < PRACTICE_RESET_BELOW && (!lastTopUp || Date.now() - new Date(lastTopUp).getTime() > 24 * 3_600_000),
+    recent: rows.slice(0, 20),
+  };
+}
+
+/** A practice pick on an open market: one pick per market, up to 500 points, odds from the crowd right now. */
+export async function placePracticePick(wallet: string, marketId: string, yes: boolean, amount: number) {
+  await initializeEngagementStore();
+  if (!Number.isInteger(amount) || amount < 1 || amount > PRACTICE_MAX_PICK) throw new Error(`Pick between 1 and ${PRACTICE_MAX_PICK} practice points.`);
+  const market = (await marketsWithStakes([marketId])).get(marketId);
+  if (!market) throw new Error("Market not found.");
+  if (new Date(market.closes_at).getTime() <= Date.now() || market.outcome !== null) throw new Error("This market has closed.");
+  const summary = await practiceSummary(wallet);
+  if (amount > summary.balance) throw new Error(`You have ${summary.balance} practice points.`);
+  const share = yesPercent(BigInt(market.yes_total), BigInt(market.no_total));
+  const odds = practiceOdds(yes ? share : 100 - share);
+  const inserted = await database.query(
+    "INSERT INTO practice_picks (wallet, manager, market_id, yes, amount, odds_pct) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+    [wallet, currentManager(), marketId, yes, amount, odds],
+  );
+  if ((inserted.rowCount ?? 0) === 0) throw new Error("You already made a practice pick on this market.");
+  return { odds, potentialPayout: Math.floor((amount * 100) / odds) };
+}
+
+/** Once a day, a wallet under 100 practice points can top back up to 1,000. */
+export async function topUpPractice(wallet: string): Promise<number> {
+  const summary = await practiceSummary(wallet);
+  if (!summary.canTopUp) throw new Error(`Top-ups are for balances under ${PRACTICE_RESET_BELOW} points, once a day.`);
+  const amount = PRACTICE_START - summary.balance;
+  await database.query("INSERT INTO practice_top_ups (wallet, amount) VALUES ($1, $2)", [wallet, amount]);
+  return PRACTICE_START;
+}
