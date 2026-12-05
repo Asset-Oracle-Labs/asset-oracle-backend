@@ -4,7 +4,7 @@ import { z } from "zod";
 import { database } from "../config/database.js";
 import { bearerToken, verifyWalletSession } from "../services/walletAuth.js";
 import { isAdminWallet } from "../services/adminAuth.js";
-import { referralExclusion } from "../services/referralEligibility.js";
+import { referralExclusion, refreshKnownValidators } from "../services/referralEligibility.js";
 import { createReferralCodeValue, fingerprintIp } from "../services/referralStore.js";
 import { getPointsLeaderboard, getPointsSummary, seasonOf, TIERS } from "../services/pointsStore.js";
 import { adjustPoints, DAILY_CAP } from "../services/pointsEngine.js";
@@ -262,12 +262,14 @@ referralsRouter.post("/review/session", async (req, res, next) => {
 });
 
 /** Team wallets (owner, validators, market creators) never appear on leaderboards; ranks close up. */
+// Team wallets also include anyone who has voted as a validator on-chain (refreshKnownValidators).
 function withoutTeamWallets<T extends { wallet: string; rank: number }>(rows: T[]): T[] {
   return rows.filter((row) => referralExclusion(row.wallet) === null).slice(0, 100).map((row, index) => ({ ...row, rank: index + 1 }));
 }
 
 referralsRouter.get("/points-leaderboard", async (req, res, next) => {
   try {
+    await refreshKnownValidators();
     // ?season=current (this month, Lagos time) or YYYY-MM for a season board; anything else is all-time.
     const raw = typeof req.query.season === "string" ? req.query.season.trim() : "";
     const season = raw === "current" ? seasonOf(Date.now()) : /^\d{4}-\d{2}$/.test(raw) ? raw : undefined;
@@ -279,6 +281,7 @@ referralsRouter.get("/points-leaderboard", async (req, res, next) => {
 /** One wallet's points: all-time, this season, tier, booster, and points per kind of activity. Public, like the board. */
 referralsRouter.get("/points/:address", async (req, res, next) => {
   try {
+    await refreshKnownValidators();
     const address = req.params.address;
     if (typeof address !== "string" || !isAddress(address)) return res.status(400).json({ error: "A valid wallet address is required" });
     return res.json({ ...(await getPointsSummary(address)), dailyCap: DAILY_CAP, tiers: TIERS });
@@ -303,6 +306,7 @@ referralsRouter.post("/points/adjust/session", async (req, res, next) => {
 
 referralsRouter.get("/referral-leaderboard", async (_req, res, next) => {
   try {
+    await refreshKnownValidators();
     const result = await database.query<{ wallet: string; referrals: string; points: string }>(
       `SELECT lower(a.referrer_wallet) AS wallet, COUNT(*)::text AS referrals,
               COALESCE(SUM(p.points), 0)::text AS points
@@ -324,6 +328,7 @@ referralsRouter.get("/referral-leaderboard", async (_req, res, next) => {
 
 referralsRouter.get("/total-leaderboard", async (_req, res, next) => {
   try {
+    await refreshKnownValidators();
     const result = await database.query<{ wallet: string; referrals: string; referral_points: string; activity_points: string; total_points: string }>(
       `WITH qualified_referrals AS (
          SELECT lower(referrer_wallet) AS wallet, COUNT(*)::text AS referrals FROM referral_attributions WHERE status = 'QUALIFIED' GROUP BY lower(referrer_wallet)

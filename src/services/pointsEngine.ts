@@ -3,7 +3,7 @@ import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { getFeeTokenDecimals } from "./feeToken.js";
-import { isTeamWallet, referralExclusion } from "./referralEligibility.js";
+import { isTeamWallet, referralExclusion, refreshKnownValidators } from "./referralEligibility.js";
 import { checkBooster, type BoosterCheck } from "./holderBooster.js";
 
 /**
@@ -247,6 +247,7 @@ let lastRun = 0;
  * runs at most once a minute, one at a time (also across servers, by a database lock). Never throws.
  */
 export async function runPointsEngine(now = Date.now()): Promise<{ markets: number; votes: number; boosts: number } | null> {
+  await refreshKnownValidators();
   if (running || now - lastRun < 60_000) return null;
   running = true;
   lastRun = now;

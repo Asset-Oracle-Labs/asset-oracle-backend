@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { referralExclusion } from "./referralEligibility.js";
+process.env.DATABASE_URL ??= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
+const { referralExclusion } = await import("./referralEligibility.js");
 
 test("owner, validators and market creators are excluded from referrals; normal wallets are not", () => {
   const owner = "0x1111111111111111111111111111111111111111";
@@ -24,4 +25,13 @@ test("Support admin wallets are team wallets: no referrals and no points", async
   assert.equal(isTeamWallet("0xb23c61d8506d1cfbc27d56834e6d684b8ee24f01"), true);
   assert.equal(isTeamWallet("0x3333333333333333333333333333333333333333"), false);
   delete process.env.REGIONAL_CREATOR_WALLET_ADDRESSES;
+});
+
+test("anyone who has voted as a validator on-chain is a team wallet, even if not in the settings", async () => {
+  const { isTeamWallet, addKnownValidatorForTest } = await import("./referralEligibility.js");
+  const former = "0x5555555555555555555555555555555555555555";
+  assert.equal(isTeamWallet(former), false);
+  addKnownValidatorForTest(former);
+  assert.equal(isTeamWallet(former), true);
+  assert.match(referralExclusion(former) ?? "", /Validator/);
 });
