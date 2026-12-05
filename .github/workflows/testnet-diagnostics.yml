@@ -33,6 +33,13 @@ jobs:
           data=0xec979082 # marketCount()
           curl -s -m 30 -X POST -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_call\",\"params\":[{\"to\":\"$MANAGER\",\"data\":\"$data\"},\"latest\"]}" "$RPC" | jq -r '.result' | xargs -I{} printf 'marketCount=%d\n' {} || true
 
+      - name: Keep the public market list (for UI checks)
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-markets
+          path: markets.json
+          retention-days: 3
+
   database:
     # Read-only counts from the testnet database (only when the DATABASE_URL secret is the testnet one).
     if: github.ref == 'refs/heads/main'
