@@ -14,6 +14,16 @@ WAITING
 8. Fintech and exchange partnerships
 9. Milestone 6: Data business (all 9 items)
 
+SUPPORT ADMIN (live now: comment moderation; ideas below, not built)
+1. Answer the Contact page inbox
+2. Flag markets with wrong wording, logo or data
+3. Watch stuck or late markets (read-only) and tell the owner
+4. Watch gas wallet levels (read-only) and ask for top-ups
+5. Approve social posts before they go to the social group
+6. Moderate the Telegram community groups
+7. Collect dispute evidence links for the validators
+8. Suggest the market of the day (owner confirms)
+
 BEFORE MAINNET
 1. Confirm sports plans allow commercial use
 2. Pay for CoinGecko and Open-Meteo
