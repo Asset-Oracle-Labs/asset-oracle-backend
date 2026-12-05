@@ -259,13 +259,13 @@ export async function expireRemovedTemplateCandidates(currentTemplateIds: readon
   return result.rowCount ?? 0;
 }
 
-export async function listPendingMarketCandidates(limit = 100): Promise<MarketCandidate[]> {
-  const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+export async function listPendingMarketCandidates(limit = 100, order: "newest" | "oldest" = "newest"): Promise<MarketCandidate[]> {
+  const safeLimit = Math.max(1, Math.min(1000, Math.floor(limit)));
   const result = await database.query(
     `SELECT id, template_id, category, proposal, status, created_at
      FROM market_generation_candidates
      WHERE status='PENDING_REVIEW'
-     ORDER BY created_at DESC LIMIT $1`,
+     ORDER BY created_at ${order === "oldest" ? "ASC" : "DESC"} LIMIT $1`,
     [safeLimit],
   );
   return result.rows.map(mapCandidate);
