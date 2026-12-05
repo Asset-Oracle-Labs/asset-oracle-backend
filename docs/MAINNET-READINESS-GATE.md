@@ -45,10 +45,10 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
   - Before mainnet, confirm the free sports plans (football-data.org, API-Sports free) allow commercial use; if not, mainnet sports wait for API-Sports.
   - After launch, when funds allow (decided 4 Dec 2026): NGX end-of-day share prices (official NGX Market Data API, N125,000/year, annual billing only; All-Share Index is a separate N450,000/year product) and GlobalPetrolPrices fuel price API (USD 450/year, annual only, 2-week free trial; ask for an Africa-only quote and monthly billing). Power-grid data: no API, skipped. Tennis: Live Tennis API Basic ($9.99/month, includes historical results; confirm commercial-use terms); tennis markets are removed from testnet until then and the Tennis tab shows "Not available yet". Every after-launch source keeps its tab or section with a "Not available yet" message until its key is added.
   - Sports, later when funds allow: drop the separate API-Football, API-NBA and API-NFL plans and take the single API-Sports **PRO Plan** ($83/month: all sports, all endpoints, all competitions, 7,500 requests/day, 1 seat). It works with our existing API-Sports code; no rebuild needed. Tennis is not included, so Live Tennis API stays separate. Sports beyond football, basketball/NBA and NFL (baseball, hockey, F1, rugby, volleyball, handball, MMA) each need market templates built before use.
-- [ ] GitHub: branch protection, required checks, approval before deployment workflows.
+- [ ] GitHub: branch protection, required checks, approval before deployment workflows. Needs GitHub Team (private repos on the free plan can't use it; checked 5 Dec 2026).
 - [ ] External smart-contract audit of the exact commit to be deployed; fix and re-review findings.
-- [ ] Upgrade wagmi and vite (major versions) on the site to clear 21 high advisories in the wallet libraries, test wallet connections, then make the site's dependency gate blocking.
-- [ ] Add a lockfile to `contracts/` (`npm install` there once) so contract CI installs reproducibly with `npm ci`.
+- [x] Site wallet-library advisories cleared (5 Dec 2026): the pinned `ws` override was the single root; updated to 8.23.1, `npm audit` reports 0, and the site's dependency gate is now blocking. Test wallet connections on testnet after deploy.
+- [x] `contracts/` has a committed lockfile; contract CI uses `npm ci`.
 
 ## Quick Rounds (5-minute BTC up/down) before mainnet
 
