@@ -28,6 +28,18 @@ jobs:
           ids=$(jq -r 'if type=="array" then . else (.markets // .data // []) end | map(select(.category=="Regional" and (.closesAt // "") > (now|todate))) | .[0:12] | map(.id) | join(",")' markets.json || true)
           jq -r 'if type=="array" then . else (.markets // .data // []) end | map(select(.category=="Regional" and (.closesAt // "") > (now|todate))) | .[0:12][] | "\(.id) | \(.resolutionRule.sourceId) \(.resolutionRule.query.kind // "") | \(.question[0:60])"' markets.json || true
           if [ -n "$ids" ]; then curl -s -m 120 "$API/api/markets/public/regional-readings?ids=$ids" | jq -c '.readings | to_entries[] | {id: .key, value: .value.value, line: .value.line, chance: .value.chance, versus: .value.versusValue}' || true; fi
+          echo "== Quick Rounds: prices recorded for the last 4 five-minute marks (0 = none yet)"
+          now=$(date +%s); last=$(( (now - 120) / 300 * 300 ))
+          for pair in BTC:0x8476E5dE5f083b3547A1F7f5D1a84C348B5984b2 ETH:0x053Fcfb3909CdA25eAAbeb3dA515e04a19e0F674 GOLD:0x1237f24776AC16BA56B48AD69B7A874a1DE34Ba0 SOL:0xB6ae6A1ABa92706Df58439a9f6F79a0FEe27630b; do
+            name=${pair%%:*}; addr=${pair##*:}; line="$name"
+            for i in 3 2 1 0; do
+              t=$(( last - i * 300 )); data=$(printf '0x8e07ba2f%064x' "$t")
+              res=$(curl -s -m 20 -X POST -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_call\",\"params\":[{\"to\":\"$addr\",\"data\":\"$data\"},\"latest\"]}" "$RPC" | jq -r '.result // "0x"')
+              price=$(python3 -c "r='$res'[2:66] or '0'; print(round(int(r,16)/1e8,2))")
+              line="$line | $(date -u -d @$t +%H:%M) $price"
+            done
+            echo "$line"
+          done
           echo "== Market of the day"; curl -s -m 60 "$API/api/markets/market-of-the-day" | head -c 400; echo
           echo "== Chain: marketCount on the Markets contract"
           data=0xec979082 # marketCount()
