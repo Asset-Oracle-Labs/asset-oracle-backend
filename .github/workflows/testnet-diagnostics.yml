@@ -40,6 +40,12 @@ jobs:
             done
             echo "$line"
           done
+          echo "== Quick Rounds operator wallet: gas (RWA) and transactions sent"
+          op=0x70431659dac1d538ccf8f7402c43e272bd2c458b
+          bal=$(curl -s -m 20 -X POST -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getBalance\",\"params\":[\"$op\",\"latest\"]}" "$RPC" | jq -r '.result')
+          nonce=$(curl -s -m 20 -X POST -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getTransactionCount\",\"params\":[\"$op\",\"latest\"]}" "$RPC" | jq -r '.result')
+          pending=$(curl -s -m 20 -X POST -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getTransactionCount\",\"params\":[\"$op\",\"pending\"]}" "$RPC" | jq -r '.result')
+          python3 -c "print('RWA', int('$bal',16)/1e18, '| sent', int('$nonce',16), '| pending', int('$pending',16))"
           echo "== Market of the day"; curl -s -m 60 "$API/api/markets/market-of-the-day" | head -c 400; echo
           echo "== Chain: marketCount on the Markets contract"
           data=0xec979082 # marketCount()
