@@ -16,7 +16,10 @@ API, background workers and smart contracts for **Asset Oracle**, a prediction-m
 | --- | --- | --- |
 | Asset Oracle Verify | `0x0AA49939B48639A34b78514f330B1CCFb2510290` | Five validator seats, 3 of 5 decide. Holds no funds. |
 | Asset Oracle Markets V5 | `0x3636eb0cFB9C5D335A8907F31a7b98E78e25e08d` | YES/NO markets in USDC; results come from Verify. New markets are paused and the generator is off. |
-| Quick Rounds v2 | `0x8476E5dE5f083b3547A1F7f5D1a84C348B5984b2` | 5-minute BTC up/down, deployed in block 4596267. The only product open to testers. |
+| Quick Rounds v2 (Bitcoin) | `0x8476E5dE5f083b3547A1F7f5D1a84C348B5984b2` | 5-minute BTC up/down, deployed in block 4596267. |
+| Quick Rounds (Ethereum) | `0x053Fcfb3909CdA25eAAbeb3dA515e04a19e0F674` | Same contract, ETH prices. Block 4604563. |
+| Quick Rounds (Gold) | `0x1237f24776AC16BA56B48AD69B7A874a1DE34Ba0` | Same contract, PAX Gold (PAXG) prices. Block 4604567. |
+| Quick Rounds (Solana) | `0xB6ae6A1ABa92706Df58439a9f6F79a0FEe27630b` | Same contract, SOL prices. Block 4604570. |
 
 Owner of all three: `0x3d3724d20d9d5db5a40819869057b37465a0c67d`. Older contracts (markets V3, the first Quick Rounds
 contract) are retired; their source stays in `contracts/` for the record.
@@ -67,7 +70,7 @@ Tables are created automatically on startup. Key settings:
 | `ADMIN_WALLET_ADDRESS`, `AUTOMATION_WALLET_ADDRESS` | The owner wallet and the bot's public address. |
 | `VERIFY_VALIDATOR_ADDRESSES` | The five validators (exactly 5, comma-separated). |
 | `BOT_ENABLED` | `false` on the web service, `true` on the bot service. Unset = on for testnet, off for mainnet. |
-| `AUTOMATION_PRIVATE_KEY`, `QUICK_ROUNDS_ADDRESS`, `QUICK_ROUNDS_OPERATOR_PRIVATE_KEY` | Bot service only. |
+| `AUTOMATION_PRIVATE_KEY`, `QUICK_ROUNDS_OPERATOR_PRIVATE_KEY`, `QUICK_ROUNDS_ADDRESS` (BTC), `QUICK_ROUNDS_ETH_ADDRESS`, `QUICK_ROUNDS_GOLD_ADDRESS`, `QUICK_ROUNDS_SOL_ADDRESS` | Bot service only. New assets are deployed with **Actions → Deploy Asset Oracle Quick Rounds** (choose the asset); the run prints the settings to add. |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_*_CHAT_ID` | Alerts ([docs/TELEGRAM_ALERTS.md](docs/TELEGRAM_ALERTS.md)). |
 | `COINGECKO_API_KEY`, `FRED_API_KEY`, `API_FOOTBALL_API_KEY`, ... | Market data providers ([docs/MARKET_DATA_PROVIDERS.md](docs/MARKET_DATA_PROVIDERS.md)). |
 
@@ -114,6 +117,31 @@ Database tables are created with `CHECK` constraints for the configured network 
 | `npm test` | Run the unit tests. |
 | `npm run automate:*` | Run a background worker once (after `npm run build`). |
 | `node dist/workers/botSupervisor.js` | Run the always-on bot (what the bot service runs). |
+
+## Operations (testnet)
+
+**Wallets that pay testnet gas (RWA).** Keep each above 5 RWA, the Quick Rounds bot above 10 (it pays for four assets).
+The bot also warns the admin group when one runs low.
+
+| Wallet | Address |
+| --- | --- |
+| Markets bot | `0xc476bcbbF4ebF0D11AfA513B19b70e1f1A1Af39E` |
+| Quick Rounds bot (all four assets) | `0x70431659dac1d538ccf8f7402c43e272bd2c458b` |
+| Validator V1 | `0xe2d80c543b5f83a1ed75c0e334ae56007cffcf9c` |
+| Validator V2 | `0x9b829cedfaded274dbe89e2495f4816e1195a49d` |
+| Validator V3 | `0x6253307f3c54076d13e4561f2210728fd6668096` |
+| Validator V4 | `0x4f37eaa7a0d1af95502b8abec29ee0ea6cec4470` |
+| Validator V5 | `0x8132b65ca15df458f438a889a5274bc41ec885f0` |
+
+The deployer wallet (`ENUGU_DEPLOYER_PRIVATE_KEY` in GitHub) only pays when a contract is deployed.
+
+**Read-only health check.** Actions → **Testnet diagnostics (read-only)** prints: bot jobs, markets by category,
+Regional readings, the last four Quick Rounds prices for each asset, the gas of every wallet above, and the
+database counts. No secrets, no writes.
+
+**Regional readings.** `GET /api/markets/public/regional-readings?ids=…` (up to 40 Regional markets) returns the latest
+reading for each card (rain and its chance, heat, PM2.5, waves, river flow, quake and fire counts so far, Wikipedia
+views). Display only, cached 20 minutes per market; markets still settle from evidence collected after they close.
 
 ## Security
 
