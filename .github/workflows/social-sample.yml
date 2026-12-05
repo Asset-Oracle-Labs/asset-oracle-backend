@@ -1,0 +1,29 @@
+name: Social post sample (Telegram)
+
+# Manual only: sends a SAMPLE of the social group posts to the owner's admin group, to check the layout.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # The Telegram secrets live in this environment (as for the database backup).
+    environment: asset-oracle-testnet
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Send samples to the admin group
+        env:
+          TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+          SITE: https://testnet.assetoracleapp.xyz
+        run: npx tsx scripts/social-sample.ts
