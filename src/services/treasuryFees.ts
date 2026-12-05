@@ -4,7 +4,8 @@ import { NETWORK, getRpcUrl } from "../config/network.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 
 /**
- * Milestone 4 treasury and fees page: every fee the current Markets contract has paid out, from its own events.
+ * Milestone 4 fees: every fee the current Markets contract has paid out, from its own events. The amounts are for the
+ * owner's Admin page only; the public page shows the fee rules and addresses (getFeeRules).
  *  - TradingFeesReleased(marketId, amount): the 1% trading fee, sent to the treasury once a market closes with both sides
  *    (refunded markets give it back, so it never appears).
  *  - FeesDistributed(marketId, validatorAmount, treasuryAmount): the settlement fee on winners' profit, split between
@@ -162,6 +163,22 @@ async function contractAddresses(manager: string) {
   return addresses;
 }
 
+export type FeeRules = { manager: string | null; treasury: string | null; validatorRewardPool: string | null; tradingFeePercent: number; settlementFeePercent: number | null };
+
+/** Public: how fees work and where they go, without any amounts (owner's decision, 5 Dec 2026). */
+export async function getFeeRules(): Promise<FeeRules> {
+  const manager = (CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS || "").toLowerCase();
+  const contract = manager ? await contractAddresses(manager) : null;
+  return {
+    manager: manager || null,
+    treasury: contract?.treasury ?? null,
+    validatorRewardPool: contract?.pool ?? null,
+    tradingFeePercent: 1,
+    settlementFeePercent: contract?.settlementBps === null || contract?.settlementBps === undefined ? null : contract.settlementBps / 100,
+  };
+}
+
+/** Owner only: fees earned, the split, and recent payments. */
 export async function getTreasuryReport(now = Date.now()): Promise<TreasuryReport> {
   const manager = (CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS || "").toLowerCase();
   await ensureTables();
