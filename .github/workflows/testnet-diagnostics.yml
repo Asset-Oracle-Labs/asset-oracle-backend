@@ -1,0 +1,30 @@
+name: Testnet diagnostics (read-only)
+
+# Manual only. Reads public facts about testnet: the markets the site shows (by category), the public status page
+# (bot jobs), and the Markets contract's market count on chain. No secrets, no writes.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Public markets, status and chain
+        env:
+          API: https://asset-oracle-testnet-backend.onrender.com
+          RPC: https://enugu-rpc.assetchain.org
+          MANAGER: "0xA418e6b107c7455D87f2C6D59941205692E51638"
+        run: |
+          echo "== Status"; curl -s -m 90 "$API/api/health/status" | jq '{server, bot: {ok: .bot.ok, lastActivityAt: .bot.lastActivityAt, jobs: .bot.jobs}, chain}' || true
+          echo "== Public markets"
+          curl -s -m 90 "$API/api/markets/public" -o markets.json || true
+          jq 'if type=="array" then . else (.markets // .data // []) end | {total: length, byCategory: (group_by(.category) | map({(.[0].category): length}) | add), open: map(select((.closesAt // "") > (now|todate))) | length}' markets.json || head -c 400 markets.json
+          jq -r 'if type=="array" then . else (.markets // .data // []) end | sort_by(.closesAt) | reverse | .[0:15][] | "\(.category) | \(.sport // "-") | \(.closesAt) | \(.question[0:70])"' markets.json || true
+          echo "== Market of the day"; curl -s -m 60 "$API/api/markets/market-of-the-day" | head -c 400; echo
+          echo "== Chain: marketCount on the Markets contract"
+          data=0xec979082 # marketCount()
+          curl -s -m 30 -X POST -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_call\",\"params\":[{\"to\":\"$MANAGER\",\"data\":\"$data\"},\"latest\"]}" "$RPC" | jq -r '.result' | xargs -I{} printf 'marketCount=%d\n' {} || true
