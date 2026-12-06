@@ -140,6 +140,23 @@ export function morningPostText(markets: readonly PostMarket[], siteUrl: string,
   ].join("\n");
 }
 
+/** Market of the day, for the social group (owner, 6 Dec 2026: never to the admin group). */
+export function marketOfTheDayPostText(market: { question: string; reason: string; marketId: string | null }, siteUrl: string, dateLabel: string): string {
+  return [
+    "⭐ <b>MARKET OF THE DAY</b>",
+    `📅 ${escapeHtml(dateLabel)}`,
+    DIVIDER,
+    "",
+    `<b>${escapeHtml(market.question)}</b>`,
+    `     ✨ ${escapeHtml(market.reason)}`,
+    `     👉 ${shortLink(siteUrl, market.marketId ? `/markets/${market.marketId}` : "/markets")}`,
+    "",
+    DIVIDER,
+    "What's your call? Predict now on Asset Oracle.",
+    HASHTAGS,
+  ].join("\n");
+}
+
 /** The evening recap post: the crowd's score for the day, then each result in its own block. */
 export function recapPostText(markets: readonly RecapMarket[], siteUrl: string, dateLabel: string): string | null {
   if (!markets.length) return null;

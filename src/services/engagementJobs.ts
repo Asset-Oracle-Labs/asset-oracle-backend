@@ -3,8 +3,9 @@ import { NETWORK } from "../config/network.js";
 import { lagosNow } from "./opsReports.js";
 import { notifyOnce, resetMenuButton, telegramConfigured } from "./telegramNotifier.js";
 import { linkedChats, sendPersonalAlertOnce, telegramAlertsAvailable } from "./telegramLinks.js";
-import { escapeHtml, lagosWeek, morningPostText, oddsMoved, recapPostText, winnersPostText, yesPercent, type PostMarket, type RecapMarket } from "./engagementRules.js";
+import { escapeHtml, lagosWeek, marketOfTheDayPostText, morningPostText, oddsMoved, recapPostText, winnersPostText, yesPercent, type PostMarket, type RecapMarket } from "./engagementRules.js";
 import { currentManager, initializeEngagementStore, marketsWithStakes, predictorLeaderboard } from "./engagementStore.js";
+import { getMarketOfTheDay } from "./marketOfTheDay.js";
 
 /**
  * Milestone 5 bot jobs, run from the lifecycle worker on every pass. Each one is guarded so it sends at most once
@@ -42,6 +43,11 @@ export async function sendSocialPosts(now = Date.now(), env: NodeJS.ProcessEnv =
       .map((market): PostMarket => ({ id: market.market_id, question: market.question, yesPercent: yesPercent(BigInt(market.yes_total), BigInt(market.no_total)), people: market.people, closesAt: new Date(market.closes_at).toISOString() }));
     const text = morningPostText(open, site, dateLabel(clock.date));
     if (text) await notifyOnce(`social-morning:${clock.date}`, text, "social");
+  }
+  // Market of the day goes to the social group (never the admin group), once a day from 08:00 Lagos.
+  if (clock.hour >= hourFrom(env.SOCIAL_MOTD_HOUR_LAGOS, 8)) {
+    const motd = await getMarketOfTheDay(now).catch(() => null);
+    if (motd) await notifyOnce(`social-motd:${clock.date}`, marketOfTheDayPostText({ question: motd.question, reason: motd.reason, marketId: motd.onchainMarketId }, site, dateLabel(clock.date)), "social");
   }
   if (clock.hour >= hourFrom(env.SOCIAL_RECAP_HOUR_LAGOS, 21)) {
     const settledToday = await database.query<{ market_id: string }>(

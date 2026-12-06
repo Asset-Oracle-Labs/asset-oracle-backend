@@ -64,3 +64,12 @@ test("social posts", () => {
   assert.match(recap!, /Refunded/);
   assert.match(winnersPostText("2026-11-30", [{ wallet: "0x1234567890abcdef1234567890abcdef12345678", wins: 9, settled: 11 }], "50 USDT", "https://ao.test")!, /🥇 <code>0x1234…5678<\/code> · 9 of 11 right/);
 });
+
+test("market of the day is a social post with the question, why it was picked and its link", async () => {
+  const { marketOfTheDayPostText } = await import("./engagementRules.js");
+  const text = marketOfTheDayPostText({ question: "Will the naira close below ₦1,450?", reason: "Most staked today", marketId: "42" }, "https://testnet.assetoracleapp.xyz", "Sun 6 Dec");
+  assert.match(text, /MARKET OF THE DAY/);
+  assert.match(text, /Most staked today/);
+  assert.match(text, /\/markets\/42/);
+  assert.doesNotMatch(text, /Market makers|starting pool/);
+});

@@ -22,7 +22,10 @@ import {
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { loadFeeTokenDecimals } from "../services/feeToken.js";
 import { createMarketPublicationAttempt, getLatestMarketPublicationAttempt, initializeMarketStore, listMarketProposals, listAutomatedMarketProposals, recordOnchainPublication, dropWronglySeededBacklog, updateMarketPublicationAttempt } from "../services/marketStore.js";
-import { notifyOnce } from "../services/telegramNotifier.js";
+import { clearFirstSeen, firstSeenMs, notifyOnce } from "../services/telegramNotifier.js";
+
+/** A market that cannot be published is only reported once it has kept failing this long (the bot retries every minute). */
+const PUBLISH_ALERT_AFTER_MS = 30 * 60_000;
 import { processExpiredChangeRequests } from "../services/proposalChangeExpiry.js";
 import { minLeadMinutes, regionalAutoApprovalEnabled, runRegionalCreatorReview } from "../services/regionalCreatorReview.js";
 import { hasOpenProposalWithQuestion, listBotReviewProposals, markBotCheckPassed, rejectBotReviewProposal } from "../services/marketStore.js";
@@ -583,6 +586,7 @@ async function main(): Promise<void> {
             marketId: String(recoveredMarketId),
           });
           console.log(`Recovered publication for proposal ${proposal.id}: market ${recoveredMarketId}`);
+          await clearFirstSeen(`publish-failing:${proposal.id}`);
           continue;
         }
 
@@ -702,16 +706,25 @@ async function main(): Promise<void> {
         marketId: created.args.marketId.toString(),
       });
       console.log(`Published approved proposal ${proposal.id} as market ${created.args.marketId}: ${EXPLORER}/tx/${hash}`);
+      await clearFirstSeen(`publish-failing:${proposal.id}`);
       publishedThisRun.push({
         marketId: created.args.marketId.toString(),
         question: proposal.question.replace(/[<>&]/g, ""),
         closesAtMs: Number(closeTime) * 1000,
       });
       } catch (error) {
-        publicationFailures++;
         const reason = error instanceof Error ? error.message : "Unknown error";
-        publicationReasons.set(shortReason(reason), (publicationReasons.get(shortReason(reason)) ?? 0) + 1);
-        console.error(`Publication for proposal ${proposal.id} needs attention; continuing so other markets can still be settled:`, reason);
+        // Most failures clear by themselves on the next run (a transaction still pending, a busy network), and the
+        // bot then publishes the market. Only a market that has kept failing for 30 minutes is reported to the
+        // admin group, so the owner is never asked to act on something the bot has already done.
+        const failingSince = await firstSeenMs(`publish-failing:${proposal.id}`);
+        if (Date.now() - failingSince < PUBLISH_ALERT_AFTER_MS) {
+          console.warn(`Publication for proposal ${proposal.id} will be retried automatically:`, reason);
+        } else {
+          publicationFailures++;
+          publicationReasons.set(shortReason(reason), (publicationReasons.get(shortReason(reason)) ?? 0) + 1);
+          console.error(`Publication for proposal ${proposal.id} needs attention (failing for 30+ minutes); continuing so other markets can still be settled:`, reason);
+        }
       }
     }
 
@@ -989,8 +1002,13 @@ async function main(): Promise<void> {
     try {
       // Admin group: markets the bot could not move on, approved markets that expired unpublished, and results that
       // disagree with the evidence.
-      await sendDigestOnce(couldNotThisRun.filter((item) => item.action === "close"), (item) => `could-not-close:${item.marketId}`, buildCouldNotDigest, "admin");
-      await sendDigestOnce(couldNotThisRun.filter((item) => item.action === "finalize"), (item) => `could-not-finalize:${item.marketId}`, buildCouldNotDigest, "admin");
+      // Like publishing: a market the bot could not close or finalise is reported only after 30 minutes of retries.
+      const stuck: typeof couldNotThisRun = [];
+      for (const item of couldNotThisRun) {
+        if (Date.now() - await firstSeenMs(`could-not-${item.action}:${item.marketId}`) >= PUBLISH_ALERT_AFTER_MS) stuck.push(item);
+      }
+      await sendDigestOnce(stuck.filter((item) => item.action === "close"), (item) => `could-not-close:${item.marketId}`, buildCouldNotDigest, "admin");
+      await sendDigestOnce(stuck.filter((item) => item.action === "finalize"), (item) => `could-not-finalize:${item.marketId}`, buildCouldNotDigest, "admin");
       await sendDigestOnce(expiredThisRun, (item) => `expired-unpublished:${item.id}`, buildExpiredDigest, "admin");
       // Keyed by outcome too, so a result changed after a dispute is checked again.
       await sendDigestOnce(mismatchRows, (item) => `result-mismatch:${item.marketId}:${item.onchainOutcome}`, buildResultMismatchDigest, "admin");
