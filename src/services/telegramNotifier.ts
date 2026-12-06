@@ -102,6 +102,26 @@ function ensureLogTable(): Promise<void> {
  * If Telegram is unreachable the key is released, so the next run tries again.
  * This never throws: a failed alert must not stop a worker from settling markets.
  */
+/**
+ * When something was first seen (stored in the notification log as "marker:<key>"), so an alert can wait until a
+ * problem has lasted a while instead of firing on a hiccup the bot fixes on its next run. Returns the time in ms.
+ */
+export async function firstSeenMs(key: string, nowMs = Date.now()): Promise<number> {
+  try {
+    await ensureLogTable();
+    await database.query("INSERT INTO notification_log (notification_key) VALUES ($1) ON CONFLICT DO NOTHING", [`marker:${key}`]);
+    const row = await database.query<{ at: string }>("SELECT EXTRACT(EPOCH FROM sent_at) * 1000 AS at FROM notification_log WHERE notification_key = $1", [`marker:${key}`]);
+    return Number(row.rows[0]?.at ?? nowMs);
+  } catch {
+    return nowMs;
+  }
+}
+
+/** Forgets a first-seen marker (the problem is over). */
+export async function clearFirstSeen(key: string): Promise<void> {
+  await database.query("DELETE FROM notification_log WHERE notification_key = $1", [`marker:${key}`]).catch(() => undefined);
+}
+
 export async function notifyOnce(key: string, text: string, audience: TelegramAudience): Promise<void> {
   if (!telegramConfigured(audience)) return;
   try {

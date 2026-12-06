@@ -2,8 +2,6 @@ import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
 import { bigClubCount } from "./footballDataMatches.js";
 import { listPublishedMarkets } from "./marketStore.js";
-import { adminCard } from "./adminMessages.js";
-import { notifyOnce } from "./telegramNotifier.js";
 
 /**
  * Milestone 3 "Market of the day": one headline market a day, picked automatically by importance unless the owner
@@ -76,10 +74,10 @@ export function seedAmount(env: NodeJS.ProcessEnv = process.env): number {
   return Number.isFinite(value) && value > 0 && value <= 1000 ? value : 5;
 }
 
-let cache: { at: number; result: { id: string; question: string; reason: string; seed: number } | null } | null = null;
+let cache: { at: number; result: { id: string; question: string; reason: string; seed: number; onchainMarketId: string | null } | null } | null = null;
 
-/** Today's market of the day (cached 5 minutes), and a once-a-day message asking market makers to seed it. */
-export async function getMarketOfTheDay(nowMs = Date.now()): Promise<{ id: string; question: string; reason: string; seed: number } | null> {
+/** Today's market of the day (cached 5 minutes). Announced to the social group by the engagement job, never to admins. */
+export async function getMarketOfTheDay(nowMs = Date.now()): Promise<{ id: string; question: string; reason: string; seed: number; onchainMarketId: string | null } | null> {
   if (cache && nowMs - cache.at < 5 * 60_000) return cache.result;
   const markets = await listPublishedMarkets({ limit: 2000 });
   const pools = await database.query<{ market_id: string; pool: string }>(
@@ -101,16 +99,8 @@ export async function getMarketOfTheDay(nowMs = Date.now()): Promise<{ id: strin
   }));
   const pick = pickMarketOfTheDay(candidates, nowMs);
   const chosen = pick ? candidates.find((candidate) => candidate.id === pick.id) ?? null : null;
-  const result = pick && chosen ? { id: pick.id, question: chosen.question, reason: pick.reason, seed: seedAmount() } : null;
+  const onchainMarketId = markets.find((market) => market.id === pick?.id)?.onchainMarketId ?? null;
+  const result = pick && chosen ? { id: pick.id, question: chosen.question, reason: pick.reason, seed: seedAmount(), onchainMarketId: onchainMarketId ? String(onchainMarketId) : null } : null;
   cache = { at: nowMs, result };
-  if (result) {
-    void notifyOnce(`market-of-the-day:${NETWORK.name}:${lagosDay(nowMs)}`, adminCard({
-      icon: "⭐",
-      title: "Market of the day",
-      lines: [result.question, `Market makers: please add a starting pool of ${result.seed} ${NETWORK.feeToken.symbol} on YES and on NO.`],
-      facts: [["Why", result.reason]],
-      tagOwner: false,
-    }), "admin").catch(() => undefined);
-  }
   return result;
 }
