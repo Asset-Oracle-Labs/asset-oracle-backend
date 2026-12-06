@@ -166,10 +166,10 @@ export async function notifyKeysOnce(keys: string[], htmlText: string, audience:
 }
 
 /**
- * Milestone 5 Telegram Mini App: the bot's menu button opens the site inside Telegram. Set once a day from the bot
- * when TELEGRAM_MINI_APP_URL is set (an https address of the site). Returns whether Telegram accepted it.
+ * The Telegram mini app is removed (owner, 6 Dec 2026): Telegram's developer terms only allow TON wallets and TON
+ * assets inside mini apps, and Asset Oracle runs on Asset Chain. This puts the bot's menu button back to Telegram's
+ * normal command menu. Plain bots (alerts, posts, links) are not covered by those terms and keep working.
  */
-export async function setMiniAppMenuButton(url: string): Promise<boolean> {
-  if (!/^https:\/\//.test(url)) return false;
-  return (await callTelegram("setChatMenuButton", { menu_button: { type: "web_app", text: "Open Asset Oracle", web_app: { url } } })) === 200;
+export async function resetMenuButton(): Promise<boolean> {
+  return (await callTelegram("setChatMenuButton", { menu_button: { type: "default" } })) === 200;
 }

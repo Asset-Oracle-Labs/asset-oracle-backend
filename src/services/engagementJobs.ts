@@ -1,7 +1,7 @@
 import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
 import { lagosNow } from "./opsReports.js";
-import { notifyOnce, setMiniAppMenuButton, telegramConfigured } from "./telegramNotifier.js";
+import { notifyOnce, resetMenuButton, telegramConfigured } from "./telegramNotifier.js";
 import { linkedChats, sendPersonalAlertOnce, telegramAlertsAvailable } from "./telegramLinks.js";
 import { escapeHtml, lagosWeek, morningPostText, oddsMoved, recapPostText, winnersPostText, yesPercent, type PostMarket, type RecapMarket } from "./engagementRules.js";
 import { currentManager, initializeEngagementStore, marketsWithStakes, predictorLeaderboard } from "./engagementStore.js";
@@ -12,7 +12,7 @@ import { currentManager, initializeEngagementStore, marketsWithStakes, predictor
  *  - Morning "big questions" post and evening results recap to the social team's group (TELEGRAM_SOCIAL_CHAT_ID).
  *  - Weekly competition winners on Monday morning to the admin and social groups (the owner pays prizes by hand).
  *  - Watchlist alerts to people who connected Telegram: odds moved 10+ points, closing within an hour, settled.
- *  - The Mini App menu button, refreshed once a day when TELEGRAM_MINI_APP_URL is set.
+ *  - The bot's menu button kept as Telegram's normal menu (the mini app is removed), checked once a day.
  */
 
 const hourFrom = (value: string | undefined, fallback: number) => Math.min(23, Math.max(0, Math.trunc(Number(value ?? fallback)) || fallback));
@@ -116,11 +116,10 @@ export async function sendWatchlistAlerts(now = Date.now()): Promise<number> {
   return sent;
 }
 
-export async function refreshMiniAppButton(): Promise<void> {
-  const url = process.env.TELEGRAM_MINI_APP_URL?.trim();
-  if (!url || !process.env.TELEGRAM_BOT_TOKEN?.trim()) return;
-  if (!(await onceToday(`mini-app:${lagosNow(Date.now()).date}`))) return;
-  if (!(await setMiniAppMenuButton(url))) console.warn("Telegram did not accept the Mini App menu button. Check TELEGRAM_MINI_APP_URL (https).");
+export async function removeMiniAppButton(): Promise<void> {
+  if (!process.env.TELEGRAM_BOT_TOKEN?.trim()) return;
+  if (!(await onceToday(`menu-button-default:${lagosNow(Date.now()).date}`))) return;
+  if (!(await resetMenuButton())) console.warn("Telegram did not accept resetting the bot's menu button.");
 }
 
 /** Everything above, each step on its own so one failure never stops the others. */
@@ -129,7 +128,7 @@ export async function runEngagementJobs(now = Date.now()): Promise<void> {
     ["social posts", () => sendSocialPosts(now)],
     ["competition winners", () => announceCompetitionWinners(now)],
     ["watchlist alerts", () => sendWatchlistAlerts(now)],
-    ["mini app button", () => refreshMiniAppButton()],
+    ["menu button (mini app removed)", () => removeMiniAppButton()],
   ] as const) {
     try { await job(); } catch (error) { console.warn(`Engagement job "${name}" skipped:`, error instanceof Error ? error.message.slice(0, 160) : "unknown error"); }
   }
