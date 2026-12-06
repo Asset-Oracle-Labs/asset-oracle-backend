@@ -5,7 +5,7 @@ ON HOLD (needs your approval to build)
 
 WAITING
 1. Blocked countries (after the lawyer)
-2. Owllet Add money / Cash out (waiting on Owllet)
+2. Owllet Add money / Cash out: mainnet only, behind a switch (waiting on Owllet: agreement, Asset Chain support)
 3. Bug bounty (after mainnet and the audit)
 4. Passkey wallet and Google login (parked)
 5. Creator markets with fee sharing
