@@ -17,7 +17,10 @@ jobs:
         env:
           API: https://asset-oracle-testnet-backend.onrender.com
           RPC: https://enugu-rpc.assetchain.org
-          MANAGER: "0xA418e6b107c7455D87f2C6D59941205692E51638"
+          MANAGER: "0x6647685320a72415a0dd101c6e80B28854c445f9"
+          OLD_MANAGER: "0xA418e6b107c7455D87f2C6D59941205692E51638"
+          TUSDC: "0x5f7277C83fDbB55D04aa86cef530fF606D8E5dEF"
+          NEW_VERIFY: "0xF5a8498Ff636b01AFff8285777BfFE400fFa3321"
         run: |
           echo "== Status"; curl -s -m 90 "$API/api/health/status" | jq '{server, bot: {ok: .bot.ok, lastActivityAt: .bot.lastActivityAt, jobs: .bot.jobs}, chain}' || true
           echo "== Public markets"
@@ -30,7 +33,7 @@ jobs:
           if [ -n "$ids" ]; then curl -s -m 120 "$API/api/markets/public/regional-readings?ids=$ids" | jq -c '.readings | to_entries[] | {id: .key, value: .value.value, line: .value.line, chance: .value.chance, versus: .value.versusValue}' || true; fi
           echo "== Quick Rounds: prices recorded for the last 4 five-minute marks (0 = none yet)"
           now=$(date +%s); last=$(( (now - 120) / 300 * 300 ))
-          for pair in BTC:0x8476E5dE5f083b3547A1F7f5D1a84C348B5984b2 ETH:0x053Fcfb3909CdA25eAAbeb3dA515e04a19e0F674 GOLD:0x1237f24776AC16BA56B48AD69B7A874a1DE34Ba0 SOL:0xB6ae6A1ABa92706Df58439a9f6F79a0FEe27630b; do
+          for pair in BTC:0x5e54d2A7954f6C9bcA4cF6a22aEAb765A75b25Ef ETH:0x3c69A78e214A06c17a7ef8c29edeF07b711C9b8c GOLD:0x7d786a9E308012DfFA8500086f8F070170D18B2E SOL:0x3CdDDDeDddAEBd8099838D7335daE66005A7129A; do
             name=${pair%%:*}; addr=${pair##*:}; line="$name"
             for i in 3 2 1 0; do
               t=$(( last - i * 300 )); data=$(printf '0x8e07ba2f%064x' "$t")
@@ -51,11 +54,21 @@ jobs:
           bal() { b=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getBalance\",\"params\":[\"$2\",\"latest\"]}"); python3 -c "print('$1 | $2 | RWA', round(int('$b',16)/1e18,4))"; }
           bal "Markets bot" 0xc476bcbbF4ebF0D11AfA513B19b70e1f1A1Af39E
           bal "Quick Rounds bot" 0x70431659dac1d538ccf8f7402c43e272bd2c458b
-          VERIFY=0xb7138d8d8F3f81554E93edAe6F270A8806446C59
+          VERIFY=$NEW_VERIFY
           for i in 0 1 2 3 4; do
             r=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_call\",\"params\":[{\"to\":\"$VERIFY\",\"data\":\"$(printf '0x35aa2e44%064x' $i)\"},\"latest\"]}")
             [ -n "$r" ] && [ "$r" != "null" ] && bal "Validator V$((i+1))" "0x${r:26:40}"
           done
+          echo "== Test USDC (tUSDC) and ownership of the new contracts"
+          call() { rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_call\",\"params\":[{\"to\":\"$1\",\"data\":\"$2\"},\"latest\"]}"; }
+          sup=$(call $TUSDC 0x18160ddd); python3 -c "print('tUSDC supply', int('$sup' or '0x0',16)/1e6)"
+          for c in "Markets V5:$MANAGER" "Verify:$NEW_VERIFY"; do
+            o=$(call ${c##*:} 0x8da5cb5b); p=$(call ${c##*:} 0xe30c3978)
+            echo "${c%%:*} | owner 0x${o:26:40} | pending 0x${p:26:40}"
+          done
+          tok=$(call $MANAGER "$(printf '0xfa4cf8dc%064x' 0)"); echo "Markets V5 USDC slot: 0x${tok:26:40}"
+          echo "== Old markets contract: marketCount"
+          r=$(call $OLD_MANAGER 0xec979082); python3 -c "print('old marketCount', int('$r' or '0x0',16))"
           echo "== Market of the day"; curl -s -m 60 "$API/api/markets/market-of-the-day" | head -c 400; echo
           echo "== Chain: marketCount on the Markets contract"
           data=0xec979082 # marketCount()
@@ -76,7 +89,7 @@ jobs:
       - name: Generator and publication counts (read-only)
         env:
           DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
-          MANAGER: "0xa418e6b107c7455d87f2c6d59941205692e51638"
+          MANAGER: "0x6647685320a72415a0dd101c6e80b28854c445f9"
         run: |
           if [ -z "${DATABASE_URL:-}" ]; then echo "No DATABASE_URL secret"; exit 0; fi
           export PGOPTIONS="-c default_transaction_read_only=on"
