@@ -1,0 +1,58 @@
+import "dotenv/config";
+import { ethers } from "hardhat";
+import {
+  MAINNET_AUTOMATION_WALLET, MAINNET_CHAIN_ID, MAINNET_DEPLOYER, MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS, MAINNET_OWNER,
+  MAINNET_TREASURY, MAINNET_USDT, MAINNET_VALIDATOR_POOL, STABLECOIN_USDT, assertOwnerPinned,
+} from "./mainnet-config";
+import { BNB_CHAIN_ID, BNB_DEPLOY_CONFIRMATION, BNB_USDT, BNB_USDT_DECIMALS } from "./bnb-config";
+import { deployMainnetV6 } from "./deployV6Lib";
+
+/**
+ * Deploys the mainnet set (Verify, Markets V6, position exchange, parlays, results) on Asset Chain mainnet (42420) or
+ * BNB Chain (56), with the pinned wallets, USDT, and the five Verify validators from VERIFY_VALIDATOR_WALLETS.
+ * Nothing is sent unless MAINNET_DEPLOY_CONFIRM holds that chain's phrase. Ownership is offered to the owner wallet,
+ * which accepts on the site (Admin, Accept ownership).
+ */
+const ASSET_CHAIN_CONFIRMATION = "deploy-to-asset-chain-mainnet-42420";
+
+async function main() {
+  const { chainId } = await ethers.provider.getNetwork();
+  const assetChain = chainId === MAINNET_CHAIN_ID;
+  const bnb = chainId === BNB_CHAIN_ID;
+  if (!assetChain && !bnb) throw new Error(`Refusing deployment: chain ${chainId} is neither Asset Chain mainnet (42420) nor BNB Chain (56).`);
+  const phrase = assetChain ? ASSET_CHAIN_CONFIRMATION : BNB_DEPLOY_CONFIRMATION;
+  if (process.env.MAINNET_DEPLOY_CONFIRM !== phrase) throw new Error(`Refusing deployment: MAINNET_DEPLOY_CONFIRM must be ${phrase}. Nothing was sent.`);
+  assertOwnerPinned();
+
+  const [deployer] = await ethers.getSigners();
+  if (!deployer) throw new Error("No deployer configured. Set DEPLOYER_PRIVATE_KEY.");
+  if (deployer.address.toLowerCase() !== MAINNET_DEPLOYER.toLowerCase()) throw new Error(`Refusing deployment: the deployer must be ${MAINNET_DEPLOYER}.`);
+  const balance = await ethers.provider.getBalance(deployer.address);
+  console.log(`Deployer ${deployer.address}: ${ethers.formatEther(balance)} ${bnb ? "BNB" : "RWA"}`);
+
+  const tokenAddress = ethers.getAddress(bnb ? BNB_USDT : MAINNET_USDT);
+  const token = await ethers.getContractAt("@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol:IERC20Metadata", tokenAddress);
+  const decimals = Number(await token.decimals());
+  if (bnb && decimals !== BNB_USDT_DECIMALS) throw new Error(`Refusing deployment: BNB USDT reports ${decimals} decimals, expected 18.`);
+  const validators = (process.env.VERIFY_VALIDATOR_WALLETS ?? "").split(",").map((v) => v.trim()).filter(Boolean).map((v) => ethers.getAddress(v));
+  if (validators.length !== 5 || new Set(validators.map((v) => v.toLowerCase())).size !== 5) throw new Error("Refusing deployment: VERIFY_VALIDATOR_WALLETS must hold five different addresses.");
+  const reserved = [MAINNET_OWNER, MAINNET_DEPLOYER, MAINNET_AUTOMATION_WALLET, MAINNET_TREASURY, MAINNET_VALIDATOR_POOL].map((a) => a.toLowerCase());
+  if (validators.some((v) => reserved.includes(v.toLowerCase()))) throw new Error("Refusing deployment: a validator is also the owner, deployer, bot, treasury or reward pool.");
+
+  const result = await deployMainnetV6({
+    deployer, owner: MAINNET_OWNER, treasury: MAINNET_TREASURY, validatorPool: MAINNET_VALIDATOR_POOL, bot: MAINNET_AUTOMATION_WALLET,
+    tokenAddress, decimals, stablecoinKind: STABLECOIN_USDT, minimumPerSideWholeTokens: MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS, validators,
+  });
+  console.log(`Chain: ${bnb ? "BNB Chain (56)" : "Asset Chain mainnet (42420)"} · USDT ${tokenAddress} (${decimals} decimals)`);
+  console.log(`Verify: ${result.verifyAddress} (block ${result.verifyBlock})`);
+  console.log(`Markets V6: ${result.managerAddress} (block ${result.managerBlock})`);
+  console.log(`Position exchange: ${result.exchangeAddress}`);
+  console.log(`Parlays: ${result.parlayAddress}`);
+  console.log(`Results reader: ${result.resultsAddress}`);
+  console.log("NEXT: the owner accepts ownership of Markets V6, Verify and the exchange on the site (Admin, Accept ownership).");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
