@@ -70,6 +70,13 @@ jobs:
           echo "== Live site: which token and contracts its build uses"
           js=$(curl -s -m 30 https://testnet.assetoracleapp.xyz/ | grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' | head -1)
           if [ -n "$js" ]; then curl -s -m 60 "https://testnet.assetoracleapp.xyz$js" -o site.js; echo "bundle: $js"; curl -sI -m 20 https://testnet.assetoracleapp.xyz/ | grep -iE "^(date|last-modified|etag|age|cf-cache-status|x-render)" || true; for m in tusdc splash-mark.png "Asset Oracle Test USDC"; do printf '%s %s\n' "$m" "$(grep -c "$m" site.js)"; done; curl -s -m 20 -o /dev/null -w "splash-mark.png HTTP %{http_code}\n" https://testnet.assetoracleapp.xyz/splash-mark.png; for a in $TUSDC $MANAGER 0x5e54d2A7954f6C9bcA4cF6a22aEAb765A75b25Ef 0x17086760A4B05c7597985089596d29511344B197; do printf '%s %s\n' "$a" "$(grep -oi "$a" site.js | head -1 >/dev/null && echo FOUND || echo missing)"; done; else echo "site bundle not found"; fi
+          echo "== Logo files as phones see them"
+          for ua in "Mozilla/5.0 (Linux; Android 13; SM-A536B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36" "Mozilla/5.0 (Linux; Android 12; TECNO KI5k; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/119.0 Mobile Safari/537.36 MetaMaskMobile" "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Trust/4.0"; do
+            for f in brand-mark.png splash-mark.png splash-mark.webp icon-192.png; do
+              h=$(curl -s -m 20 -o /tmp/logo.bin -D - -A "$ua" -H "Accept: image/avif,image/webp,image/apng,image/*,*/*;q=0.8" "https://testnet.assetoracleapp.xyz/$f")
+              printf '%s | %s | %s | %s | %s bytes | %s\n' "${ua:0:40}" "$f" "$(echo "$h" | head -1 | tr -d '\r')" "$(echo "$h" | grep -i '^content-type' | tr -d '\r')" "$(stat -c %s /tmp/logo.bin)" "$(echo "$h" | grep -iE '^(cf-cache-status|age|cf-mitigated)' | tr -d '\r' | tr '\n' ' ')"
+            done
+          done
           echo "== Old markets contract: marketCount"
           r=$(call $OLD_MANAGER 0xec979082); python3 -c "print('old marketCount', int('$r' or '0x0',16))"
           echo "== Public markets on the NEW contract (API)"
