@@ -5,6 +5,8 @@ import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOrac
 import { getFeeTokenDecimals } from "./feeToken.js";
 import { isTeamWallet, referralExclusion, refreshKnownValidators } from "./referralEligibility.js";
 import { checkBooster, type BoosterCheck } from "./holderBooster.js";
+import { QUICK_DAILY_CAP, runQuickRoundsPoints } from "./quickRoundsPoints.js";
+import { refreshEarlyTesters } from "./earlyTesters.js";
 
 /**
  * Points v2. Points come only from activity that is real and finished:
@@ -15,6 +17,7 @@ import { checkBooster, type BoosterCheck } from "./holderBooster.js";
  *   settles.
  * - A referral: 20 to the referrer when the invited wallet's first prediction settles.
  * - A validator vote that matches the final result: 15 per question.
+ * - Quick Rounds: 2 per round that ends UP or DOWN, plus 3 for the winning side; at most 100 a day (quickRoundsPoints).
  * - Paid market proposals: 50 when published (pointsStore / paidSubmissionStore, unchanged).
  * - Holder booster: ×2 (a HOLDER_BOOST event equal to the base) for wallets holding 100,000+ SHALOM or a Genesis 625
  *   NFT when the points are credited.
@@ -24,8 +27,8 @@ import { checkBooster, type BoosterCheck } from "./holderBooster.js";
  */
 
 export const DAILY_CAP = 500;
-export const CAPPED_TYPES = ["MARKET_SETTLED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "HOLDER_BOOST"] as const;
-export const BOOSTED_TYPES = ["MARKET_SETTLED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "QUALIFIED_PAID_SUBMISSION"] as const;
+export const CAPPED_TYPES = ["MARKET_SETTLED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "HOLDER_BOOST", "QUICK_ROUND"] as const;
+export const BOOSTED_TYPES = ["MARKET_SETTLED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "QUALIFIED_PAID_SUBMISSION", "QUICK_ROUND"] as const;
 const YES = 1;
 const NO = 2;
 
@@ -92,12 +95,12 @@ async function ensureTables(): Promise<Date> {
   return startedAt;
 }
 
-async function pointsToday(wallet: string): Promise<number> {
+async function pointsToday(wallet: string, types: readonly string[] = CAPPED_TYPES): Promise<number> {
   const result = await database.query<{ total: string }>(
     `SELECT COALESCE(SUM(points), 0)::text AS total FROM leaderboard_point_events
       WHERE lower(wallet_address) = $1 AND event_type = ANY($2::text[])
         AND (created_at AT TIME ZONE 'Africa/Lagos')::date = (NOW() AT TIME ZONE 'Africa/Lagos')::date`,
-    [wallet, [...CAPPED_TYPES]],
+    [wallet, [...types]],
   );
   return Number(result.rows[0]?.total ?? 0);
 }
@@ -108,7 +111,9 @@ async function credit(wallet: string, eventType: typeof CAPPED_TYPES[number], ev
   if (!/^0x[0-9a-f]{40}$/.test(address) || points <= 0) return 0;
   // Team wallets (owner, validators, market creators, Support admin) never earn points.
   if (isTeamWallet(address)) return 0;
-  const amount = capped(points, await pointsToday(address));
+  // Quick Rounds have their own, smaller daily cap inside the overall one.
+  const quickRoom = eventType === "QUICK_ROUND" ? QUICK_DAILY_CAP - await pointsToday(address, ["QUICK_ROUND"]) : Infinity;
+  const amount = Math.min(capped(points, await pointsToday(address)), Math.max(0, quickRoom));
   if (amount <= 0) return 0;
   const inserted = await database.query(
     `INSERT INTO leaderboard_point_events (wallet_address, event_type, event_key, points, metadata)
@@ -246,7 +251,7 @@ let lastRun = 0;
  * One pass of Points v2: settled markets, validator votes, then the holder booster. Called after each indexer batch;
  * runs at most once a minute, one at a time (also across servers, by a database lock). Never throws.
  */
-export async function runPointsEngine(now = Date.now()): Promise<{ markets: number; votes: number; boosts: number } | null> {
+export async function runPointsEngine(now = Date.now()): Promise<{ markets: number; votes: number; quick: number; boosts: number } | null> {
   await refreshKnownValidators();
   if (running || now - lastRun < 60_000) return null;
   running = true;
@@ -263,9 +268,12 @@ export async function runPointsEngine(now = Date.now()): Promise<{ markets: numb
       if (!manager || decimals === null) return null;
       const markets = await settleMarkets(manager, since, decimals);
       const votes = await creditValidatorVotes(manager, since);
+      const quick = await runQuickRoundsPoints((wallet, key, points, metadata) => credit(wallet, "QUICK_ROUND", key, points, metadata))
+        .catch((error) => { console.warn("Quick Rounds points skipped:", error instanceof Error ? error.message : "unknown error"); return 0; });
       const boosts = await applyBooster(since);
-      if (markets + votes + boosts > 0) console.log(`Points: ${markets} market(s) settled, ${votes} validator vote(s), ${boosts} booster award(s).`);
-      return { markets, votes, boosts };
+      await refreshEarlyTesters(now).catch((error) => console.warn("Early testers skipped:", error instanceof Error ? error.message : "unknown error"));
+      if (markets + votes + quick + boosts > 0) console.log(`Points: ${markets} market(s) settled, ${votes} validator vote(s), ${quick} Quick Round award(s), ${boosts} booster award(s).`);
+      return { markets, votes, quick, boosts };
     } finally {
       await lock.query("SELECT pg_advisory_unlock(424242)").catch(() => undefined);
     }

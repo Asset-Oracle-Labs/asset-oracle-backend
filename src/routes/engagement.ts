@@ -8,6 +8,8 @@ import {
   addComment, getCompetition, listComments, listWatch, moderationQueue, placePracticePick, practiceSummary,
   predictorLeaderboard, reportComment, setCommentHidden, setCompetition, setWatch, topUpPractice, walletStats,
 } from "../services/engagementStore.js";
+import { EARLY_TESTER_MIN_SETTLED, listEarlyTesters } from "../services/earlyTesters.js";
+import { NETWORK } from "../config/network.js";
 
 /**
  * Milestone 5 engagement API. Reading is public (comments, stats, leaderboards, competition, practice records);
@@ -97,6 +99,14 @@ engagementRouter.post("/moderation/session", async (req, res, next) => {
 });
 
 // ---------------------------------------------------------------- stats, leaderboards, competition
+
+engagementRouter.get("/early-testers", async (_req, res, next) => {
+  try {
+    res.set("Cache-Control", "public, max-age=300");
+    const wallets = await listEarlyTesters();
+    return res.json({ network: NETWORK.name, minimumSettled: EARLY_TESTER_MIN_SETTLED, count: wallets.length, wallets });
+  } catch (error) { return next(error); }
+});
 
 engagementRouter.get("/stats/:address", async (req, res, next) => {
   try {

@@ -2,6 +2,7 @@ import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { isTeamWallet, refreshKnownValidators } from "./referralEligibility.js";
+import { isEarlyTester } from "./earlyTesters.js";
 import {
   LEADERBOARD_MIN_SETTLED, PRACTICE_MAX_PICK, PRACTICE_RESET_BELOW, PRACTICE_START,
   badgesFor, lagosWeek, practiceBalance, practiceOdds, practicePayout, winStreaks, yesPercent,
@@ -229,6 +230,7 @@ export async function walletStats(wallet: string) {
       underdogWins: wins.filter((prediction) => prediction.sideShare <= 30).length,
       bestCategoryWins: Math.max(0, ...[...byCategory.values()].map((value) => value.wins)),
       practicePicks: practice.picks,
+      earlyTester: await isEarlyTester(wallet).catch(() => false),
     }),
     practice: { balance: practice.balance, picks: practice.picks, settled: practice.settled, wins: practice.wins },
   };
