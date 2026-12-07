@@ -1020,7 +1020,8 @@ export async function moveUnstakedOpenMarkets(input: {
     }
     const moved = movable.length === 0 ? { rowCount: 0 } : await client.query(
       `UPDATE market_proposals
-          SET onchain_market_id = NULL, onchain_tx_hash = NULL, onchain_manager_address = NULL, onchain_chain_id = NULL
+          SET onchain_market_id = NULL, onchain_tx_hash = NULL, onchain_manager_address = NULL, onchain_chain_id = NULL,
+              visibility = 'PRIVATE'
         WHERE id = ANY($1::uuid[]) AND status = 'APPROVED' AND lower(onchain_manager_address) <> $2`,
       [movable, manager],
     );
@@ -1032,4 +1033,18 @@ export async function moveUnstakedOpenMarkets(input: {
   } finally {
     client.release();
   }
+}
+
+/**
+ * Repair (7 Dec 2026): the first market move kept those markets PUBLIC, but the bot only publishes generated markets
+ * that are still PRIVATE (publishing makes them public), so none were published. Approved generated markets that were
+ * never published on any contract go back to PRIVATE so the bot publishes them. Safe to run every time.
+ */
+export async function privatizeUnpublishedAutomated(): Promise<number> {
+  const result = await database.query(
+    `UPDATE market_proposals SET visibility = 'PRIVATE'
+      WHERE origin = 'AUTOMATED' AND status = 'APPROVED' AND visibility = 'PUBLIC'
+        AND onchain_market_id IS NULL AND onchain_tx_hash IS NULL AND onchain_manager_address IS NULL`,
+  );
+  return Number(result.rowCount ?? 0);
 }
