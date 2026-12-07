@@ -159,19 +159,21 @@ contract AssetOracleMarketManagerV6 is Ownable2Step, ReentrancyGuard, IVerifyReq
     }
 
     function _grantRole(bytes32 role, address account) internal {
-        if (_roles[role][account]) return;
         _roles[role][account] = true;
         emit RoleGranted(role, account, msg.sender);
     }
 
     function _revokeRole(bytes32 role, address account) internal {
-        if (!_roles[role][account]) return;
         _roles[role][account] = false;
         emit RoleRevoked(role, account, msg.sender);
     }
 
-    modifier onlyRole(bytes32 role) {
+    function _checkRole(bytes32 role) internal view {
         if (!_roles[role][msg.sender]) revert NotAllowed();
+    }
+
+    modifier onlyRole(bytes32 role) {
+        _checkRole(role);
         _;
     }
 
@@ -588,8 +590,7 @@ contract AssetOracleMarketManagerV6 is Ownable2Step, ReentrancyGuard, IVerifyReq
 
     /// @notice Version 6: name who receives the creator's share of a market's trading fee. Once, before anyone stakes,
     ///         by a market creator (or the owner). The creator cannot be a validator.
-    function setFeeCreator(uint256 marketId, address creator) external {
-        if (!hasRole(MARKET_CREATOR_ROLE, msg.sender) && !hasRole(AUTOMATED_MARKET_CREATOR_ROLE, msg.sender)) revert NotAllowed();
+    function setFeeCreator(uint256 marketId, address creator) external onlyRole(MARKET_CREATOR_ROLE) {
         Market storage market = markets[marketId];
         if (market.id == 0) revert MarketNotFound();
         if (creator == address(0) || isValidator(creator)) revert InvalidAddress();
@@ -600,7 +601,6 @@ contract AssetOracleMarketManagerV6 is Ownable2Step, ReentrancyGuard, IVerifyReq
 
     /// @notice Version 6: allow (or stop) an operator, such as the position exchange, to move your positions.
     function setPositionOperator(address operator, bool approved) external {
-        if (operator == address(0) || operator == msg.sender) revert InvalidAddress();
         positionOperator[msg.sender][operator] = approved;
         emit PositionOperatorSet(msg.sender, operator, approved);
     }
@@ -608,7 +608,7 @@ contract AssetOracleMarketManagerV6 is Ownable2Step, ReentrancyGuard, IVerifyReq
     /// @notice Version 6: move part or all of a position to another wallet while the market is open (before close
     ///         time). The holder, or an operator the holder approved, calls it. The trading fee stays with the wallet
     ///         that paid it (refunded to it if the market is cancelled); the stake moves with the position.
-    function transferPosition(address from, uint256 marketId, bool yesSide, uint256 amount, address to) external nonReentrant {
+    function transferPosition(address from, uint256 marketId, bool yesSide, uint256 amount, address to) external {
         if (msg.sender != from && !positionOperator[from][msg.sender]) revert NotAllowed();
         Market storage market = markets[marketId];
         if (market.id == 0) revert MarketNotFound();

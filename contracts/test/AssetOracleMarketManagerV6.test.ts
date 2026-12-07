@@ -34,9 +34,9 @@ async function fixture() {
 
 describe("AssetOracleMarketManagerV6", function () {
   it("stays under the 24 KB contract size limit", async function () {
-    const hre = await import("hardhat");
+    const { artifacts } = await import("hardhat");
     for (const name of ["AssetOracleMarketManagerV6", "AssetOraclePositionExchange", "AssetOracleParlay", "AssetOracleResults"]) {
-      const artifact = await hre.artifacts.readArtifact(name);
+      const artifact = await artifacts.readArtifact(name);
       const runtime = (artifact.deployedBytecode.length - 2) / 2;
       console.log(`      ${name}: ${runtime} bytes (limit 24576)`);
       expect(runtime, name).to.be.lessThanOrEqual(24_576);
