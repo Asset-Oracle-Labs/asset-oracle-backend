@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { ethers } from "hardhat";
+import { assertTestnetToken } from "./testUsdc";
 import {
   MAINNET_AUTOMATION_WALLET,
   MAINNET_CHAIN_ID,
@@ -70,7 +71,8 @@ async function main() {
     if (!same(owner, ENUGU.owner)) throw new Error(`Refusing deployment: the Enugu trial owner must be ${ENUGU.owner}.`);
     if (!same(treasury, ENUGU.treasury)) throw new Error(`Refusing deployment: the Enugu treasury must be ${ENUGU.treasury}.`);
     if (!same(validatorPool, ENUGU.validatorPool)) throw new Error(`Refusing deployment: the Enugu validator pool must be ${ENUGU.validatorPool}.`);
-    if (!same(tokenAddress, ENUGU.usdc)) throw new Error(`Refusing deployment: the Enugu trial must use test USDC ${ENUGU.usdc}.`);
+    // Asset Chain's test USDC or our own Asset Oracle Test USDC (tUSDC), checked on-chain.
+    console.log(`Testnet token: ${await assertTestnetToken(tokenAddress)} ${tokenAddress}`);
   }
   if (same(deployer.address, owner)) throw new Error("Refusing deployment: use a dedicated deployment wallet, not the owner wallet.");
 

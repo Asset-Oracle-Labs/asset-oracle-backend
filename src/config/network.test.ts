@@ -137,3 +137,16 @@ test("a custom chain needs its own manager address, on testnet and mainnet alike
   assert.doesNotThrow(() => assertNetworkReady({ ...CUSTOM, ASSET_ORACLE_MARKET_MANAGER_ADDRESS: "0x3333333333333333333333333333333333333333" }));
   assert.throws(() => assertNetworkReady({ NETWORK: "mainnet", ...CUSTOM, ASSET_CHAIN_ID: "42420", ASSET_ORACLE_MARKET_MANAGER_ADDRESS: "0x3333333333333333333333333333333333333333" }), /does not match/);
 });
+
+test("TESTNET_FEE_TOKEN_ADDRESS switches testnet to Test USDC; mainnet ignores it", async () => {
+  const { getNetworkProfile } = await import("./network.js");
+  const tusdc = "0x1111111111111111111111111111111111111111";
+  const testnet = getNetworkProfile({ NETWORK: "testnet", TESTNET_FEE_TOKEN_ADDRESS: tusdc } as NodeJS.ProcessEnv);
+  assert.equal(testnet.feeToken.address, tusdc);
+  assert.equal(testnet.feeToken.decimals, 6);
+  assert.equal(testnet.feeToken.symbol, "USDC");
+  const mainnet = getNetworkProfile({ NETWORK: "mainnet", TESTNET_FEE_TOKEN_ADDRESS: tusdc } as NodeJS.ProcessEnv);
+  assert.equal(mainnet.feeToken.address, "0x26E490d30e73c36800788DC6d6315946C4BbEa24");
+  assert.equal(getNetworkProfile({ NETWORK: "testnet" } as NodeJS.ProcessEnv).feeToken.address, "0xc33741fddEBeA854d265db6F9707900Efb0211a2");
+  assert.throws(() => getNetworkProfile({ NETWORK: "testnet", TESTNET_FEE_TOKEN_ADDRESS: "nope" } as NodeJS.ProcessEnv));
+});

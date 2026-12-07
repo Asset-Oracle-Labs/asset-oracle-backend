@@ -64,6 +64,7 @@ Tables are created automatically on startup. Key settings:
 | Variable | Purpose |
 | --- | --- |
 | `NETWORK` | `testnet` (default) or `mainnet`. Picks chain, fee token, CORS list and DB constraints. See [Networks](#networks). |
+| `TESTNET_FEE_TOKEN_ADDRESS` | Testnet only: our Asset Oracle Test USDC (tUSDC). Empty keeps Asset Chain's test USDC. Ignored on mainnet. See [docs/TEST-USDC.md](docs/TEST-USDC.md). |
 | `DATABASE_URL` | Postgres connection string (required). Use a separate database per network. |
 | `FRONTEND_URL`, `PUBLIC_SITE_URL` | Extra CORS origins (comma-separated) and the site address used in alert links. |
 | `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` + `ASSET_ORACLE_NEW_CONTRACT_VERIFIED=true` | The market contract (Markets V5). Ignored unless both are set. |
@@ -133,7 +134,8 @@ The bot also warns the admin group when one runs low.
 | Validator V4 | `0x4f37eaa7a0d1af95502b8abec29ee0ea6cec4470` |
 | Validator V5 | `0x8132b65ca15df458f438a889a5274bc41ec885f0` |
 
-The deployer wallet (`ENUGU_DEPLOYER_PRIVATE_KEY` in GitHub) only pays when a contract is deployed.
+The deployer wallet (`ENUGU_DEPLOYER_PRIVATE_KEY` in GitHub) only pays when a contract is deployed. The **Deploy Asset Oracle Test USDC** run prints its
+address and balance first, and stops without sending anything when it has less than 0.2 RWA.
 
 **Read-only health check.** Actions → **Testnet diagnostics (read-only)** prints: bot jobs, markets by category,
 Regional readings, the last four Quick Rounds prices for each asset, the gas of every wallet above, and the
