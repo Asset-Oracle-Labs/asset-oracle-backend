@@ -1,0 +1,89 @@
+name: Testnet install check (read-only)
+
+# Manual only. Walks the "Install app" flow on the live testnet site the way phones see it: Chrome's own
+# installability check (manifest, icons, service worker), then the install bar in an in-app browser (Android and
+# iPhone), iPhone Safari and Android Chrome. Prints what each one shows. Sends nothing.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: mcr.microsoft.com/playwright:v1.49.1-jammy
+    steps:
+      - name: Walk the install flow
+        run: |
+          mkdir t && cd t && npm init -y >/dev/null && npm i playwright@1.49.1 2>&1 | tail -1
+          cat > t.mjs <<'JS'
+          import { chromium, webkit } from "playwright";
+          const url = "https://testnet.assetoracleapp.xyz/";
+          const log = (...a) => console.log(...a);
+
+          // 1. Chrome's own check: would Chrome offer "Install app"?
+          {
+            const browser = await chromium.launch({ args: ["--enable-features=DesktopPWAsWithoutExtensions"] });
+            const page = await browser.newPage();
+            await page.goto(url, { waitUntil: "load", timeout: 45000 });
+            await page.waitForTimeout(6000);
+            const sw = await page.evaluate(async () => { const r = await navigator.serviceWorker?.getRegistration(); return r ? { scope: r.scope, active: Boolean(r.active) } : null; });
+            const manifest = await page.evaluate(async () => { const l = document.querySelector('link[rel="manifest"]'); if (!l) return "no manifest link"; const r = await fetch(l.href); const j = await r.json().catch(() => null); return { status: r.status, type: r.headers.get("content-type"), name: j?.name, display: j?.display, icons: j?.icons?.map((i) => `${i.src} ${i.sizes} ${i.purpose ?? ""}`) }; });
+            const icons = await page.evaluate(async () => Promise.all(["/icon-192.png", "/icon-512.png", "/icon-maskable-512.png"].map(async (s) => { const r = await fetch(s); return `${s} ${r.status} ${r.headers.get("content-type")}`; })));
+            const cdp = await page.context().newCDPSession(page);
+            const errors = await cdp.send("Page.getInstallabilityErrors").catch((e) => ({ error: String(e) }));
+            log("== 1. Chrome installability");
+            log("service worker:", JSON.stringify(sw));
+            log("manifest:", JSON.stringify(manifest));
+            log("icons:", icons.join(" | "));
+            log("installability errors (empty = Chrome can install):", JSON.stringify(errors));
+            await browser.close();
+          }
+
+          // 2–5. The install bar on each kind of phone.
+          const phones = [
+            ["2. Telegram on Android (in-app)", chromium, "Mozilla/5.0 (Linux; Android 12; TECNO KI5k; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/119.0 Mobile Safari/537.36 Telegram-Android/10.5.0"],
+            ["3. Instagram on iPhone (in-app)", webkit, "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 309.0.0.40.113"],
+            ["4. Safari on iPhone", webkit, "Mozilla/5.0 (iPhone; CPU iPhone OS 17_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Mobile/15E148 Safari/604.1"],
+            ["5. Chrome on Android (no install offer yet)", chromium, "Mozilla/5.0 (Linux; Android 13; SM-A536B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"],
+          ];
+          for (const [name, type, ua] of phones) {
+            const browser = await type.launch();
+            const context = await browser.newContext({ viewport: { width: 390, height: 844 }, userAgent: ua, isMobile: type !== webkit ? true : undefined });
+            const page = await context.newPage();
+            const navigations = [];
+            page.on("framenavigated", (f) => { if (f === page.mainFrame()) navigations.push(f.url()); });
+            page.on("console", (m) => { if (m.type() === "error") navigations.push(`console: ${m.text().slice(0, 120)}`); });
+            await page.goto(url, { waitUntil: "load", timeout: 45000 });
+            await page.waitForTimeout(6500);
+            const bar = page.locator(".install-drop");
+            const shown = await bar.count() > 0;
+            log(`\n== ${name}`);
+            log("install bar shown after 5 s:", shown);
+            if (shown) {
+              const button = bar.locator(".install-drop-btn");
+              log("button says:", await button.innerText());
+              // Catch where an in-app "Open in …" tap sends the phone, without leaving the page.
+              await page.evaluate(() => {
+                const proto = Object.getPrototypeOf(window.location);
+                window.__opened = null;
+                try { Object.defineProperty(window, "__aoOpen", { value: true }); } catch {}
+              });
+              await button.click().catch((e) => log("click failed:", e.message));
+              await page.waitForTimeout(1500);
+              const hint = await bar.locator(".install-drop-hint").innerText().catch(() => "(no hint)");
+              log("after tap, the bar says:", hint);
+              log("page tried to open:", navigations.filter((u) => !u.startsWith(url)).join(" | ") || "(nothing)");
+            }
+            await page.screenshot({ path: `${name.slice(0, 2).replace(/\W/g, "")}.png` });
+            await browser.close();
+          }
+          JS
+          node t.mjs || echo "script exit $?"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: install-check
+          path: t/*.png
