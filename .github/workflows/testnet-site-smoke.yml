@@ -1,0 +1,57 @@
+name: Testnet site smoke test (read-only)
+
+# Manual only. Opens the live testnet site in Chromium and WebKit (Safari engine), as a phone, and prints console
+# errors, page errors, failed requests and what is on screen. Screenshots are kept as an artifact. Sends nothing.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+      - name: Open the site
+        run: |
+          mkdir smoke && cd smoke && npm init -y >/dev/null && npm i playwright@1.49.1 >/dev/null 2>&1 && npx playwright install --with-deps chromium webkit >/dev/null 2>&1
+          cat > s.mjs <<'JS'
+          import { chromium, webkit } from "playwright";
+          const url = "https://testnet.assetoracleapp.xyz/";
+          for (const [name, type, ua] of [
+            ["chromium-android", chromium, "Mozilla/5.0 (Linux; Android 13; SM-A536B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"],
+            ["webkit-iphone", webkit, "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"],
+          ]) {
+            const browser = await type.launch();
+            const page = await browser.newPage({ viewport: { width: 390, height: 844 }, userAgent: ua });
+            const log = [];
+            page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") log.push(`console.${m.type()}: ${m.text().slice(0, 300)}`); });
+            page.on("pageerror", (e) => log.push(`PAGE ERROR: ${String(e).slice(0, 500)}`));
+            page.on("requestfailed", (r) => log.push(`FAILED: ${r.url().slice(0, 150)} ${r.failure()?.errorText}`));
+            page.on("response", (r) => { if (r.status() >= 400) log.push(`HTTP ${r.status()}: ${r.url().slice(0, 150)}`); });
+            const started = Date.now();
+            try { await page.goto(url, { waitUntil: "load", timeout: 45000 }); } catch (e) { log.push(`GOTO: ${e.message.slice(0, 200)}`); }
+            await page.waitForTimeout(12000);
+            const state = await page.evaluate(() => ({
+              splash: Boolean(document.getElementById("ao-splash")),
+              rootChildren: document.getElementById("root")?.children.length ?? -1,
+              text: document.body.innerText.slice(0, 300).replace(/\s+/g, " "),
+              theme: document.documentElement.getAttribute("data-theme"),
+            })).catch((e) => ({ error: String(e) }));
+            await page.screenshot({ path: `${name}.png` });
+            console.log(`\n== ${name} (${Date.now() - started} ms)`);
+            console.log(JSON.stringify(state));
+            for (const line of log.slice(0, 40)) console.log(line);
+            await browser.close();
+          }
+          JS
+          node s.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: site-smoke
+          path: smoke/*.png
