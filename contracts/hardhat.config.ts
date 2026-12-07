@@ -31,6 +31,11 @@ const config: HardhatUserConfig = {
         version: "0.8.28",
         settings: { optimizer: { enabled: true, runs: 1 }, viaIR: true }
       },
+      // Version 6 (mainnet, 7 Dec 2026), sized the same way.
+      "contracts/AssetOracleMarketManagerV6.sol": {
+        version: "0.8.28",
+        settings: { optimizer: { enabled: true, runs: 1 }, viaIR: true }
+      },
       "contracts/AssetOracleVerify.sol": {
         version: "0.8.28",
         settings: { optimizer: { enabled: true, runs: 1 }, viaIR: true }
