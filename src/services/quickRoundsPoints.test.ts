@@ -1,0 +1,43 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
+const { quickRoundPoints, quickCapped, quickContracts, QUICK_DAILY_CAP } = await import("./quickRoundsPoints.js");
+const { qualifiesAsEarlyTester, EARLY_TESTER_MIN_SETTLED } = await import("./earlyTesters.js");
+const { badgesFor } = await import("./engagementRules.js");
+const { CAPPED_TYPES, BOOSTED_TYPES } = await import("./pointsEngine.js");
+const { ALL_POINT_EVENT_TYPES } = await import("./pointsStore.js");
+
+test("a Quick Round: 2 for playing, 5 when right", () => {
+  assert.equal(quickRoundPoints(false), 2);
+  assert.equal(quickRoundPoints(true), 5);
+});
+
+test("Quick Rounds give at most 100 a day, and never more than the overall cap leaves", () => {
+  assert.equal(QUICK_DAILY_CAP, 100);
+  assert.equal(quickCapped(5, 0, 500), 5);
+  assert.equal(quickCapped(5, 97, 500), 3);
+  assert.equal(quickCapped(5, 100, 500), 0);
+  assert.equal(quickCapped(5, 10, 2), 2);
+  assert.equal(quickCapped(5, 10, 0), 0);
+});
+
+test("Quick Rounds points count toward the daily cap, can be boosted and are a stored event type", () => {
+  assert.ok((CAPPED_TYPES as readonly string[]).includes("QUICK_ROUND"));
+  assert.ok((BOOSTED_TYPES as readonly string[]).includes("QUICK_ROUND"));
+  assert.ok((ALL_POINT_EVENT_TYPES as readonly string[]).includes("QUICK_ROUND"));
+});
+
+test("configured Quick Rounds addresses win; invalid ones are ignored", () => {
+  const env = { QUICK_ROUNDS_ADDRESS: "0x8476E5dE5f083b3547A1F7f5D1a84C348B5984b2", QUICK_ROUNDS_ETH_ADDRESS: "nope" } as NodeJS.ProcessEnv;
+  assert.deepEqual(quickContracts(env).map((item) => item.asset), ["BTC"]);
+});
+
+test("Early Tester: 5 or more settled predictions, shown as a badge", () => {
+  assert.equal(EARLY_TESTER_MIN_SETTLED, 5);
+  assert.equal(qualifiesAsEarlyTester(4), false);
+  assert.equal(qualifiesAsEarlyTester(5), true);
+  const base = { predictions: 0, settled: 0, wins: 0, bestStreak: 0, underdogWins: 0, bestCategoryWins: 0, practicePicks: 0 };
+  assert.ok(badgesFor({ ...base, earlyTester: true }).some((badge) => badge.id === "early-tester"));
+  assert.ok(!badgesFor(base).some((badge) => badge.id === "early-tester"));
+});

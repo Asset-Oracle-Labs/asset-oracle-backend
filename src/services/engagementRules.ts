@@ -61,11 +61,14 @@ export type StatsInput = {
   underdogWins: number;
   bestCategoryWins: number;
   practicePicks: number;
+  /** Testnet wallet with 5+ settled predictions (kept on mainnet). */
+  earlyTester?: boolean;
 };
 
 /** The badges a wallet has earned. */
 export function badgesFor(stats: StatsInput): Array<{ id: string; label: string; detail: string }> {
   const list: Array<{ id: string; label: string; detail: string }> = [];
+  if (stats.earlyTester) list.push({ id: "early-tester", label: "Early Tester", detail: "Tested Asset Oracle before mainnet: 5+ settled predictions" });
   if (stats.predictions >= 1) list.push({ id: "first", label: "First call", detail: "Made a first prediction" });
   if (stats.predictions >= 10) list.push({ id: "regular", label: "Regular", detail: "10 predictions" });
   if (stats.predictions >= 50) list.push({ id: "veteran", label: "Veteran", detail: "50 predictions" });
