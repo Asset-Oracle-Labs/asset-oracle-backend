@@ -53,3 +53,22 @@ Backend and bot (Render, a separate service pair and database for BNB), with `NE
 | `ASSET_ORACLE_INDEXER_START_BLOCK` | its block (from the deploy) |
 
 Site build: the same values as `VITE_CUSTOM_CHAIN_*` (see docs/SECOND_CHAIN_READINESS.md), plus the contract addresses.
+
+Bot service only (both chains, mainnet): the bot nudges parlays on and returns buyers' money from ended exchange orders.
+
+| Key | Value |
+| --- | --- |
+| `PARLAY_ADDRESS` | AssetOracleParlay (from the deploy) |
+| `POSITION_EXCHANGE_ADDRESS` | AssetOraclePositionExchange (from the deploy) |
+
+Site (mainnet build):
+
+| Key | Value |
+| --- | --- |
+| `VITE_MARKET_MANAGER_ADDRESS` | Markets V6 |
+| `VITE_POSITION_EXCHANGE_ADDRESS` | AssetOraclePositionExchange |
+| `VITE_PARLAY_ADDRESS` | AssetOracleParlay |
+| `VITE_RESULTS_ADDRESS` | AssetOracleResults |
+
+Range markets (five weekly levels for the 11 tokens) come from config/market-generation-templates.mainnet-extra.json
+and need no setting.
