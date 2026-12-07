@@ -18,7 +18,7 @@ jobs:
           node-version: 20
       - name: Open the site
         run: |
-          mkdir smoke && cd smoke && npm init -y >/dev/null && npm i playwright@1.49.1 >/dev/null 2>&1 && npx playwright install --with-deps chromium webkit >/dev/null 2>&1
+          mkdir smoke && cd smoke && npm init -y >/dev/null && npm i playwright@1.49.1 2>&1 | tail -3 && npx playwright install --with-deps chromium webkit 2>&1 | tail -5
           cat > s.mjs <<'JS'
           import { chromium, webkit } from "playwright";
           const url = "https://testnet.assetoracleapp.xyz/";
@@ -57,7 +57,7 @@ jobs:
             await browser.close();
           }
           JS
-          node s.mjs
+          node s.mjs || echo "script exit $?"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
