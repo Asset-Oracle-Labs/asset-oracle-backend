@@ -67,6 +67,9 @@ jobs:
             echo "${c%%:*} | owner 0x${o:26:40} | pending 0x${p:26:40}"
           done
           tok=$(call $MANAGER "$(printf '0xfa4cf8dc%064x' 0)"); echo "Markets V5 USDC slot: 0x${tok:26:40}"
+          echo "== Live site: which token and contracts its build uses"
+          js=$(curl -s -m 30 https://testnet.assetoracleapp.xyz/ | grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' | head -1)
+          if [ -n "$js" ]; then curl -s -m 60 "https://testnet.assetoracleapp.xyz$js" -o site.js; for a in $TUSDC $MANAGER 0x5e54d2A7954f6C9bcA4cF6a22aEAb765A75b25Ef 0x17086760A4B05c7597985089596d29511344B197; do printf '%s %s\n' "$a" "$(grep -oi "$a" site.js | head -1 >/dev/null && echo FOUND || echo missing)"; done; else echo "site bundle not found"; fi
           echo "== Old markets contract: marketCount"
           r=$(call $OLD_MANAGER 0xec979082); python3 -c "print('old marketCount', int('$r' or '0x0',16))"
           echo "== Market of the day"; curl -s -m 60 "$API/api/markets/market-of-the-day" | head -c 400; echo
@@ -102,5 +105,7 @@ jobs:
           q "SELECT category, status, COALESCE(CASE WHEN lower(onchain_manager_address) = '$MANAGER' THEN 'NEW' ELSE substr(onchain_manager_address,1,10) END, 'none') AS contract, COUNT(*) FROM market_proposals WHERE origin='AUTOMATED' AND \"submittedAt\" >= NOW() - INTERVAL '30 hours' GROUP BY 1,2,3 ORDER BY 1,2,3"
           echo "== Open published markets by contract"
           q "SELECT COALESCE(CASE WHEN lower(onchain_manager_address) = '$MANAGER' THEN 'NEW' ELSE substr(onchain_manager_address,1,10) END, 'none') AS contract, category, COUNT(*) FROM market_proposals WHERE onchain_market_id IS NOT NULL AND \"closesAt\" > NOW() GROUP BY 1,2 ORDER BY 1,2"
+          echo "== Old contract: open markets that hold stakes (would wait 30 days for a refund)"
+          q "SELECT COUNT(DISTINCT p.onchain_market_id) AS open_markets_with_stakes, COUNT(DISTINCT e.wallet_address) AS wallets, COALESCE(SUM(e.gross_amount),0)/1e6 AS usdc FROM market_proposals p JOIN onchain_stats_events e ON lower(e.manager_address) = lower(p.onchain_manager_address) AND e.market_id::text = p.onchain_market_id::text AND e.event_name = 'Staked' WHERE p.onchain_market_id IS NOT NULL AND lower(p.onchain_manager_address) <> '$MANAGER' AND p.\"closesAt\" > NOW() - INTERVAL '3 days'"
           echo "== Recent publish attempts by status"
           q "SELECT status, COUNT(*), MAX(created_at) FROM market_publish_attempts WHERE created_at >= NOW() - INTERVAL '30 hours' GROUP BY 1"
