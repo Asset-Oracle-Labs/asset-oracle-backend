@@ -12,6 +12,7 @@ import { createSharedRateLimiter } from "./middleware/sharedRateLimit.js";
 import { createPublicMarketsCache } from "./middleware/publicMarketsCache.js";
 import { ownerOnlyActionGuard } from "./middleware/ownerOnlyActions.js";
 import marketsRouter from "./routes/markets.js";
+import { widgetRouter } from "./routes/widget.js";
 import engagementRouter from "./routes/engagement.js";
 import { initializeEngagementStore } from "./services/engagementStore.js";
 import releaseCalendarRouter from "./routes/releaseCalendar.js";
@@ -80,7 +81,10 @@ const allowedFrontendOrigins = getAllowedOrigins();
 
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
-app.use(helmet());
+app.use(helmet({ crossOriginResourcePolicy: false }));
+// The embeddable widget's read-only feed is open to every website, so it is mounted before the site-only CORS rule.
+app.use("/api/widget", createRateLimiter({ windowMs: 60_000, max: 120 }), widgetRouter);
+app.use(helmet.crossOriginResourcePolicy({ policy: "same-site" }));
 app.use(cors({
   origin(origin, callback) {
     if (!origin || allowedFrontendOrigins.has(origin.replace(/\/$/, ""))) {
