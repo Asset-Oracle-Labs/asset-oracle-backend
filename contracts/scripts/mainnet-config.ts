@@ -3,7 +3,7 @@
 //
 // Mainnet wallets, confirmed by the project owner on 18 November 2026 and updated on 2 December 2026:
 // - MPCVault: the owner (2 of 3); the treasury and the validator reward pool are also held there.
-// - Deployer: the testnet deployer, reused (it holds no role after deploying).
+// - Deployer: a fresh wallet used only for mainnet (security review, 7 Dec 2026: never reuse the testnet one).
 // - New on 2 December 2026: the Markets bot and the Quick Rounds operator.
 // - Verify validators: the same five as testnet (passed to the deploy as VERIFY_VALIDATOR_WALLETS).
 
@@ -12,8 +12,13 @@ export const MAINNET_CHAIN_ID = 42420n;
 export const MAINNET_OWNER = "0x6b55baE548C14Ee48295981348bAcb2b2AC3dCCf";
 export const MAINNET_TREASURY = "0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77";
 export const MAINNET_VALIDATOR_POOL = "0x327c074c13E399186E5B0535Ef57AbCC90fd4CDD";
-/** Dedicated deployment wallet: used once for the mainnet deploys, then emptied. */
-export const MAINNET_DEPLOYER = "0xa785ceba7db4ec6326d63783a896f15824009b17";
+/**
+ * Dedicated deployment wallet: used once for the mainnet deploys, then emptied. A fresh wallet, never the testnet one
+ * (security review, 7 Dec 2026). Until the owner gives its public address, every mainnet deploy refuses to run.
+ */
+export const MAINNET_DEPLOYER = "0x0000000000000000000000000000000000000000";
+/** The testnet deployer: retired for mainnet, because its key is also used on testnet. */
+export const RETIRED_TESTNET_DEPLOYER = "0xa785ceba7db4ec6326d63783a896f15824009b17";
 /** Dedicated bot (automation) wallet: publishes, closes, finalises, pays out. Never votes. */
 export const MAINNET_AUTOMATION_WALLET = "0x0d48B111C0B5Aa20a54fb1F02Cd7473f3d7E1353";
 /** Quick Rounds operator: only records BTC prices for Quick Rounds. Its own wallet, so it never clashes with the bot. */
@@ -54,6 +59,7 @@ export function assertOwnerPinned(): void {
   if (/^0x0{40}$/i.test(MAINNET_OWNER)) {
     throw new Error("MAINNET_OWNER is not set yet: pin the MPCVault owner wallet in contracts/scripts/mainnet-config.ts first.");
   }
+  assertDeployerPinned();
   if (MAINNET_VALIDATORS.some((validator) => validator.toLowerCase() === MAINNET_OWNER.toLowerCase())) {
     throw new Error("The mainnet owner must not also be a validator.");
   }
@@ -63,6 +69,16 @@ export function assertOwnerPinned(): void {
   }
   if (MAINNET_MARKET_CREATORS.some((creator) => [MAINNET_DEPLOYER, ...MAINNET_VALIDATORS].some((other) => other.toLowerCase() === creator.toLowerCase()))) {
     throw new Error("A market maker must not also be the deployer or a validator.");
+  }
+}
+
+/** Refuse to run until the fresh mainnet deployer is pinned, and never with the testnet deployer. */
+export function assertDeployerPinned(): void {
+  if (/^0x0{40}$/i.test(MAINNET_DEPLOYER)) {
+    throw new Error("MAINNET_DEPLOYER is not set yet: pin the fresh mainnet deployer wallet in contracts/scripts/mainnet-config.ts first.");
+  }
+  if (MAINNET_DEPLOYER.toLowerCase() === RETIRED_TESTNET_DEPLOYER.toLowerCase()) {
+    throw new Error("The testnet deployer must not deploy mainnet. Use the fresh mainnet deployer.");
   }
 }
 
