@@ -579,7 +579,8 @@ type MarketTimes = { closesAt: number; resolvesAt: number; observationAt?: numbe
 
 /**
  * When does a market generated now close and resolve? Without closeAtUtc the times are relative to now.
- * With closeAtUtc the market closes at that clock time today (UTC), and returns null when fewer than
+ * With closeAtUtc the market closes at that clock time today (UTC), or on day N for a closeAfterMinutes of N days
+ * or more, and returns null when fewer than
  * MIN_OPEN_MINUTES remain, so a late run skips the day instead of opening a very short market.
  */
 export function resolveMarketTimes(
@@ -594,7 +595,9 @@ export function resolveMarketTimes(
   }
   const [hours, minutes] = schedule.closeAtUtc.split(":").map(Number);
   const today = new Date(now);
-  const closesAt = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate(), hours, minutes);
+  // A market that runs longer than a day (e.g. a weekly currency range) closes at that clock time on its last day.
+  const extraDays = Math.floor(schedule.closeAfterMinutes / 1440);
+  const closesAt = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + extraDays, hours, minutes);
   if (closesAt - now < MIN_OPEN_MINUTES * 60_000) return null;
   return { closesAt, resolvesAt: closesAt + (schedule.resolveAfterMinutes - schedule.closeAfterMinutes) * 60_000 };
 }
@@ -722,7 +725,8 @@ const SAMPLE_MATCH: Pick<FootballMatch, "home" | "away" | "competitionName" | "k
  * Economics and Regional are capped at 40 curated templates each. Digital Assets and RWA have higher caps to support their curated pools.
  * Every CoinGecko coin, and every CoinMarketCap RWA asset, still shares one request per run.
  */
-const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 60, RWA: 40, Economics: 60, Regional: 120, Sports: 60 };
+// Digital Assets and Economics include the mainnet weekly range ladders (five price levels per asset).
+const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 100, RWA: 40, Economics: 80, Regional: 120, Sports: 60 };
 
 /** Sources switched off until the owner pays for them (tennis: Live Tennis API Basic, after mainnet). */
 export const PAID_LATER_SOURCES = ["livetennisapi"] as const;

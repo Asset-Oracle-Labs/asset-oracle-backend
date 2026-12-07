@@ -88,6 +88,10 @@ const resolutionRuleSchema = z.object({
     maxLongitude: z.number().min(-180).max(180).optional(),
     article: z.string().trim().min(1).max(120).optional(),
     versusArticle: z.string().trim().min(1).max(120).optional(),
+    // Multi-outcome and range markets: several YES/NO markets shown together as one question. groupKey ties them
+    // together (e.g. "range:BTC:2026-12-14"), groupTitle is the shared question. Display only; never used to resolve.
+    groupKey: z.string().regex(/^[A-Za-z0-9:_.-]{1,80}$/).optional(),
+    groupTitle: z.string().trim().min(3).max(140).optional(),
     // What the market's data looked like when it was generated: shown on the card, never used to resolve the market.
     snapshot: z.object({
       value: z.number().finite(),
