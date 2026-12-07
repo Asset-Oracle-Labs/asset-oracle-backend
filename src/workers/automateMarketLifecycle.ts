@@ -14,6 +14,7 @@ import {
   type Hex,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { runV6Keeper } from "../services/v6Keeper.js";
 import { database } from "../config/database.js";
 import {
   CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS,
@@ -1085,6 +1086,14 @@ async function main(): Promise<void> {
     // Personal alerts never affect settlement: every failure is contained inside notifyStakers.
     const personalSent = await notifyStakers(publicClient, manager, personalEvents, process.env.PUBLIC_SITE_URL?.trim() || NETWORK.corsOrigins[0] || "");
     if (personalSent > 0) console.log(`Sent ${personalSent} personal Telegram alert(s).`);
+
+    // Mainnet (Markets V6): roll parlays on and return buyers' money from ended exchange orders. Never blocks settlement.
+    try {
+      const kept = await runV6Keeper({ publicClient, walletClient, waitForReceipt, manager } as unknown as Parameters<typeof runV6Keeper>[0]);
+      if (kept.advanced + kept.closed > 0) console.log(`Moved on ${kept.advanced} parlay(s); returned money from ${kept.closed} ended buy order(s).`);
+    } catch (error) {
+      console.error("Parlay and exchange housekeeping failed:", error instanceof Error ? error.message : "Unknown error");
+    }
 
     // Close proposals whose fee the payer took back after 14 days without a review.
     try {
