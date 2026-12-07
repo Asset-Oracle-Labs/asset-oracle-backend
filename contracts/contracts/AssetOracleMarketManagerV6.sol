@@ -3,7 +3,6 @@ pragma solidity 0.8.28;
 
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
-import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -37,11 +36,10 @@ import {AssetOracleVerify, IVerifyRequester} from "./AssetOracleVerify.sol";
  *      - Validators (as Verify lists them) still cannot stake, and Verify refuses a vote from a validator holding a
  *        position in the market (hasPosition).
  */
-contract AssetOracleMarketManagerV6 is Ownable2Step, AccessControl, ReentrancyGuard, IVerifyRequester {
+contract AssetOracleMarketManagerV6 is Ownable2Step, ReentrancyGuard, IVerifyRequester {
     using SafeERC20 for IERC20;
 
     bytes32 public constant MARKET_CREATOR_ROLE = keccak256("MARKET_CREATOR_ROLE");
-    bytes32 public constant ORACLE_RESOLVER_ROLE = keccak256("ORACLE_RESOLVER_ROLE");
     bytes32 public constant AUTOMATED_MARKET_CREATOR_ROLE = keccak256("AUTOMATED_MARKET_CREATOR_ROLE");
 
     uint256 internal constant BPS = 10_000;
@@ -149,6 +147,34 @@ contract AssetOracleMarketManagerV6 is Ownable2Step, AccessControl, ReentrancyGu
     mapping(uint256 => uint256) public heldTradingFeeByMarket;
     mapping(uint256 => bool) public tradingFeeReleased;
 
+    /// @notice Version 6: roles without OpenZeppelin AccessControl (which no longer fits under the 24 KB limit). The
+    ///         owner grants and revokes them through setMarketCreator and setAutomatedMarketCreator; hasRole and the
+    ///         RoleGranted / RoleRevoked events read the same as AccessControl's.
+    mapping(bytes32 => mapping(address => bool)) private _roles;
+    event RoleGranted(bytes32 indexed role, address indexed account, address indexed sender);
+    event RoleRevoked(bytes32 indexed role, address indexed account, address indexed sender);
+
+    function hasRole(bytes32 role, address account) public view returns (bool) {
+        return _roles[role][account];
+    }
+
+    function _grantRole(bytes32 role, address account) internal {
+        if (_roles[role][account]) return;
+        _roles[role][account] = true;
+        emit RoleGranted(role, account, msg.sender);
+    }
+
+    function _revokeRole(bytes32 role, address account) internal {
+        if (!_roles[role][account]) return;
+        _roles[role][account] = false;
+        emit RoleRevoked(role, account, msg.sender);
+    }
+
+    modifier onlyRole(bytes32 role) {
+        if (!_roles[role][msg.sender]) revert NotAllowed();
+        _;
+    }
+
     /// @notice Version 6: who receives the creator's 20% of each market's trading fee (zero: all to the treasury).
     mapping(uint256 => address) public feeCreatorByMarket;
     /// @notice Version 6: holder => operator => allowed to move the holder's positions (the position exchange).
@@ -231,9 +257,7 @@ contract AssetOracleMarketManagerV6 is Ownable2Step, AccessControl, ReentrancyGu
         verify = AssetOracleVerify(verify_);
         treasury = treasury_;
         validatorRewardPool = validatorRewardPool_;
-        _grantRole(DEFAULT_ADMIN_ROLE, initialOwner);
         _grantRole(MARKET_CREATOR_ROLE, initialOwner);
-        _grantRole(ORACLE_RESOLVER_ROLE, initialOwner);
         _grantRole(AUTOMATED_MARKET_CREATOR_ROLE, initialOwner);
     }
 
@@ -249,16 +273,12 @@ contract AssetOracleMarketManagerV6 is Ownable2Step, AccessControl, ReentrancyGu
         address previousOwner = owner();
         super._transferOwnership(newOwner);
         if (previousOwner != address(0) && newOwner != previousOwner) {
-            _grantRole(DEFAULT_ADMIN_ROLE, newOwner);
-            _revokeRole(DEFAULT_ADMIN_ROLE, previousOwner);
 
             // Ownership carries the initial owner-operated creator/resolver duties.
             // Explicitly revoke these privileges from the former owner to avoid stale authority.
             _grantRole(MARKET_CREATOR_ROLE, newOwner);
-            _grantRole(ORACLE_RESOLVER_ROLE, newOwner);
             _grantRole(AUTOMATED_MARKET_CREATOR_ROLE, newOwner);
             _revokeRole(MARKET_CREATOR_ROLE, previousOwner);
-            _revokeRole(ORACLE_RESOLVER_ROLE, previousOwner);
             _revokeRole(AUTOMATED_MARKET_CREATOR_ROLE, previousOwner);
         }
     }

@@ -34,17 +34,21 @@ async function fixture() {
 
 describe("AssetOracleMarketManagerV6", function () {
   it("stays under the 24 KB contract size limit", async function () {
-    const artifact = await ethers.getContractFactory("AssetOracleMarketManagerV6");
-    const size = (artifact.bytecode.length - 2) / 2;
-    const deployed = (await (await artifact.deploy((await ethers.getSigners())[0].address, (await ethers.getSigners())[1].address, (await ethers.getSigners())[2].address, await (await (await ethers.getContractFactory("AssetOracleVerify")).deploy((await ethers.getSigners())[0].address)).getAddress())).getDeployedCode())!;
-    const runtime = (deployed.length - 2) / 2;
-    console.log(`      V6 init code ${size} bytes, runtime ${runtime} bytes (limit 24576)`);
-    expect(runtime).to.be.lessThanOrEqual(24_576);
+    const hre = await import("hardhat");
+    for (const name of ["AssetOracleMarketManagerV6", "AssetOraclePositionExchange", "AssetOracleParlay", "AssetOracleResults"]) {
+      const artifact = await hre.artifacts.readArtifact(name);
+      const runtime = (artifact.deployedBytecode.length - 2) / 2;
+      console.log(`      ${name}: ${runtime} bytes (limit 24576)`);
+      expect(runtime, name).to.be.lessThanOrEqual(24_576);
+    }
   });
 
   it("pays the creator 20% of the trading fee and the treasury the rest when the market closes with both sides", async function () {
     const f = await fixture();
     await expect(f.manager.connect(f.outsider).setFeeCreator(f.id, f.creator.address)).to.be.revertedWithCustomError(f.manager, "NotAllowed");
+    await expect(f.manager.connect(f.outsider).createAutomatedMarket(1, "Will the test event happen?", "YES if the official source confirms the event by the deadline.", "https://official.example/result", f.closeTime, HOUR))
+      .to.be.revertedWithCustomError(f.manager, "NotAllowed");
+    expect(await f.manager.hasRole(await f.manager.MARKET_CREATOR_ROLE(), f.owner.address)).to.equal(true);
     await expect(f.manager.setFeeCreator(f.id, f.validators[0].address)).to.be.revertedWithCustomError(f.manager, "InvalidAddress");
     await expect(f.manager.setFeeCreator(f.id, f.creator.address)).to.emit(f.manager, "FeeCreatorSet").withArgs(f.id, f.creator.address);
     await expect(f.manager.setFeeCreator(f.id, f.alice.address)).to.be.revertedWithCustomError(f.manager, "InvalidStatus");
