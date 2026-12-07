@@ -61,6 +61,11 @@ const config: HardhatUserConfig = {
       chainId: 42420,
       accounts
     },
+    bnb: {
+      url: process.env.BNB_RPC_URL || "https://bsc-dataseed.bnbchain.org",
+      chainId: 56,
+      accounts
+    },
     ...(hasCustomChain ? { custom: { url: customRpc as string, chainId: customChainId, accounts } } : {})
   },
   etherscan: {

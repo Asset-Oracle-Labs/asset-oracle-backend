@@ -1,0 +1,77 @@
+name: Deploy mainnet set (Markets V6, Verify, exchange, parlays, results)
+
+# Manual only. The mainnet feature set approved on 7 Dec 2026, on Asset Chain mainnet or BNB Chain. Pinned wallets
+# (contracts/scripts/mainnet-config.ts), USDT, the five Verify validators, and a confirmation phrase per chain.
+# Ownership is offered to the owner wallet, which accepts on the site. The live testnet is not touched.
+on:
+  workflow_dispatch:
+    inputs:
+      chain:
+        description: "Which mainnet"
+        required: true
+        type: choice
+        options: [asset-chain, bnb]
+      validators:
+        description: "The five Verify validator addresses, comma-separated"
+        required: true
+        type: string
+      confirm:
+        description: "deploy-to-asset-chain-mainnet-42420 or deploy-to-bnb-mainnet-56"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-mainnet-v6
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: ${{ inputs.chain }}
+    if: github.ref == 'refs/heads/main'
+    environment: ${{ inputs.chain == 'bnb' && 'bnb-mainnet-deploy' || 'asset-chain-mainnet-deploy' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: contracts
+    env:
+      ASSET_CHAIN_MAINNET_RPC_URL: https://mainnet-rpc.assetchain.org
+      BNB_RPC_URL: https://bsc-dataseed.bnbchain.org
+      VERIFY_VALIDATOR_WALLETS: ${{ inputs.validators }}
+    steps:
+      - name: Check the confirmation phrase
+        working-directory: .
+        env:
+          CHAIN: ${{ inputs.chain }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          expected="deploy-to-asset-chain-mainnet-42420"
+          [ "$CHAIN" = "bnb" ] && expected="deploy-to-bnb-mainnet-56"
+          if [ "$CONFIRM" != "$expected" ]; then
+            echo "::error::Confirmation phrase missing or wrong for $CHAIN. Nothing was sent."
+            exit 1
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: npm run compile
+      - name: Run contract tests before deployment
+        run: npm test
+      - name: Deploy
+        env:
+          DEPLOYER_PRIVATE_KEY: ${{ secrets.MAINNET_DEPLOYER_PRIVATE_KEY }}
+          MAINNET_DEPLOY_CONFIRM: ${{ inputs.confirm }}
+          CHAIN: ${{ inputs.chain }}
+        run: |
+          if [ -z "$DEPLOYER_PRIVATE_KEY" ]; then
+            echo "::error::Missing environment secret MAINNET_DEPLOYER_PRIVATE_KEY. Nothing was sent."
+            exit 1
+          fi
+          if [ "$CHAIN" = "bnb" ]; then npm run deploy:v6:bnb; else npm run deploy:v6:assetchain; fi
