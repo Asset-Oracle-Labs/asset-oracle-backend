@@ -12,13 +12,12 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Browsers come preinstalled in Microsoft's Playwright image.
+    container: mcr.microsoft.com/playwright:v1.49.1-jammy
     steps:
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 20
       - name: Open the site
         run: |
-          mkdir smoke && cd smoke && npm init -y >/dev/null && npm i playwright@1.49.1 2>&1 | tail -3 && npx playwright install --with-deps chromium webkit 2>&1 | tail -5
+          mkdir smoke && cd smoke && npm init -y >/dev/null && npm i playwright@1.49.1 2>&1 | tail -3
           cat > s.mjs <<'JS'
           import { chromium, webkit } from "playwright";
           const url = "https://testnet.assetoracleapp.xyz/";
