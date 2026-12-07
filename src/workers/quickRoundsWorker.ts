@@ -4,7 +4,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
-import { dueBoundaries, MAX_MOVE_BPS, priceJumpTooLarge, configuredQuickAssets, QUICK_ASSETS, readQuickPrice, ROUND_SECONDS, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
+import { dueBoundaries, MAX_MOVE_BPS, priceJumpTooLarge, configuredQuickAssets, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, ROUND_SECONDS, sourceName, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
 import { adminCard } from "../services/adminMessages.js";
 
 /**
@@ -90,7 +90,8 @@ async function runAsset(
   };
   for (const time of missing) {
     try {
-      const reading = await readQuickPrice(time, console.log, asset);
+      // Mainnet (security review, 7 Dec 2026): the middle of three exchanges. Testnet's contract takes only one source.
+      const reading = NETWORK.name === "mainnet" ? await readMedianQuickPrice(time, console.log, asset) : await readQuickPrice(time, console.log, asset);
       const previous = await previousPrice(time - ROUND_SECONDS);
       if (priceJumpTooLarge(previous, reading.price)) {
         const when = new Date(time * 1000).toISOString().slice(11, 16);
@@ -120,7 +121,7 @@ async function runAsset(
           `quick-rounds-price:${asset === "BTC" ? "" : `${asset}:`}${time}`,
           adminCard({
             icon: "⚠️", title: `Quick Rounds: no ${label} price for ${when} UTC`,
-            facts: [["Sources", "Coinbase and Binance"], ["Missing for", `${Math.floor(age / 60)} minutes`]],
+            facts: [["Sources", NETWORK.name === "mainnet" ? "Coinbase, Binance and Kraken" : "Coinbase and Binance"], ["Missing for", `${Math.floor(age / 60)} minutes`]],
             action: "Nothing to do now. If it is still missing at 30 minutes, the rounds that need it are refunded automatically.",
             tagOwner: false,
           }),
@@ -143,7 +144,7 @@ async function runAsset(
   for (const item of ready) {
     console.log(
       `Quick Rounds ${asset}: ${receipt.status === "success" ? "recorded" : "FAILED to record"} ${new Date(item.time * 1000).toISOString()} ` +
-        `= ${Number(item.price) / 1e8} USD (${item.source === 1 ? "Coinbase" : "Binance"}) tx ${hash}`,
+        `= ${Number(item.price) / 1e8} USD (${sourceName(item.source)}) tx ${hash}`,
     );
   }
   if (receipt.status !== "success") throw new Error(`${asset} recordPrices reverted: ${hash}`);

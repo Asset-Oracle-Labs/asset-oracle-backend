@@ -5,7 +5,7 @@ import { time } from "@nomicfoundation/hardhat-network-helpers";
 
 const ROUND = 300;
 const DEADLINE = 30 * 60;
-const COINBASE = 1, BINANCE = 2;
+const COINBASE = 1, BINANCE = 2, MEDIAN = 3;
 const S = { NONE: 0, BETTING: 1, LIVE: 2, AWAITING_PRICE: 3, UP: 4, DOWN: 5, REFUND: 6 };
 const USDC = (n: number) => ethers.parseUnits(String(n), 6);
 const PRICE = (usd: number) => BigInt(Math.round(usd * 1e8));
@@ -85,6 +85,16 @@ describe("QuickRounds", function () {
 
     await f.quick.connect(f.outsider).withdrawFees();
     expect(await f.token.balanceOf(f.treasury.address)).to.equal(USDC(2));
+  });
+
+  it("mainnet's middle-of-three-exchanges price settles a round like any single source", async function () {
+    const f = await fixture();
+    expect(await f.quick.SOURCE_MEDIAN()).to.equal(MEDIAN);
+    await f.quick.connect(f.alice).bet(f.round, true, USDC(10));
+    await f.quick.connect(f.bob).bet(f.round, false, USDC(10));
+    await time.increaseTo(f.round + ROUND + 30);
+    await f.quick.connect(f.bot).recordPrices([f.round, f.round + ROUND], [PRICE(90_000), PRICE(90_050)], [MEDIAN, MEDIAN]);
+    expect(await f.quick.stateOf(f.round)).to.equal(S.UP);
   });
 
   it("DOWN wins when the end price is lower", async function () {

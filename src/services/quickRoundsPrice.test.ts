@@ -62,3 +62,17 @@ test("only assets with an address are switched on, Bitcoin first", async () => {
   const on = configuredQuickAssets({ QUICK_ROUNDS_SOL_ADDRESS: "0xS", QUICK_ROUNDS_ADDRESS: "0xB", QUICK_ROUNDS_ETH_ADDRESS: " " });
   assert.deepEqual(on.map((item) => item.asset), ["BTC", "SOL"]);
 });
+
+test("mainnet price: the middle of three exchanges; two must agree within 0.5%", async () => {
+  const { middlePrice, krakenCloseAt, krakenUrl } = await import("./quickRoundsPrice.js");
+  assert.equal(middlePrice([9_000_000n, 9_100_000n, 1n]), 9_000_000n);
+  assert.equal(middlePrice([9_100_000n, 9_000_000n, 9_050_000n]), 9_050_000n);
+  assert.equal(middlePrice([10_000n, 10_040n]), 10_020n);
+  assert.throws(() => middlePrice([10_000n, 10_060n]), /disagree/);
+  assert.throws(() => middlePrice([10_000n]), /Fewer than two/);
+  const t = 1_765_000_200;
+  const body = { error: [], result: { XXBTZUSD: [[t - 120, "1", "1", "1", "90000.1", "0", "0", 1], [t - 60, "1", "1", "1", "90100.25", "0", "0", 1]], last: t } };
+  assert.equal(krakenCloseAt(body, t), 9_010_025_000_000n);
+  assert.throws(() => krakenCloseAt({ error: ["EGeneral:Too many requests"] }, t), /unexpected/);
+  assert.match(krakenUrl(t, "SOL"), /pair=SOLUSD&interval=1/);
+});
