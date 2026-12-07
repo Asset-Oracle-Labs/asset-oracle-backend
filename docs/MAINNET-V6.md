@@ -30,8 +30,8 @@ offers ownership of Markets V6, Verify and the exchange to the owner wallet. The
 ### Before the BNB deploy (owner)
 
 1. GitHub → Settings → Environments: create **`bnb-mainnet-deploy`** and add the secret `MAINNET_DEPLOYER_PRIVATE_KEY`
-   (the same deployer key as Asset Chain mainnet).
-2. Put BNB for gas in: the deployer `0xa785…9B17` (about 0.05 BNB for the deploy), the Markets bot
+   (the fresh mainnet deployer's key, the same on Asset Chain mainnet; never the testnet deployer's).
+2. Put BNB for gas in: the fresh mainnet deployer (about 0.05 BNB for the deploy), the Markets bot
    `0x0d48…1353`, and each of the five validators.
 3. Confirm the owner wallet (MPCVault `0x6b55…dCCf`) can sign on BNB Chain.
 
