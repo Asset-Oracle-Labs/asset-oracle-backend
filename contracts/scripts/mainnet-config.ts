@@ -14,9 +14,9 @@ export const MAINNET_TREASURY = "0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77";
 export const MAINNET_VALIDATOR_POOL = "0x327c074c13E399186E5B0535Ef57AbCC90fd4CDD";
 /**
  * Dedicated deployment wallet: used once for the mainnet deploys, then emptied. A fresh wallet, never the testnet one
- * (security review, 7 Dec 2026). Until the owner gives its public address, every mainnet deploy refuses to run.
+ * (security review, 7 Dec 2026). Pinned by the owner on 7 Dec 2026.
  */
-export const MAINNET_DEPLOYER = "0x0000000000000000000000000000000000000000";
+export const MAINNET_DEPLOYER = "0x0C009579E45ae00E488b8e44A994327A56f795aD";
 /** The testnet deployer: retired for mainnet, because its key is also used on testnet. */
 export const RETIRED_TESTNET_DEPLOYER = "0xa785ceba7db4ec6326d63783a896f15824009b17";
 /** Dedicated bot (automation) wallet: publishes, closes, finalises, pays out. Never votes. */
