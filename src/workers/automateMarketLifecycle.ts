@@ -142,6 +142,30 @@ async function hasRecommendation(resolutionRules: string): Promise<boolean> {
   }
 }
 
+const creatorFeeAbi = [
+  { type: "function", name: "CREATOR_SHARE_OF_TRADING_FEE_BPS", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+  { type: "function", name: "feeCreatorByMarket", stateMutability: "view", inputs: [{ type: "uint256" }], outputs: [{ type: "address" }] },
+  { type: "function", name: "setFeeCreator", stateMutability: "nonpayable", inputs: [{ name: "marketId", type: "uint256" }, { name: "creator", type: "address" }], outputs: [] },
+] as const;
+
+/** Markets V6 only (older contracts have no creator share): name the proposer as the market's fee creator. */
+type BotClients = {
+  publicClient: { readContract: (args: never) => Promise<unknown>; waitForTransactionReceipt: (args: { hash: Hex }) => Promise<unknown> };
+  walletClient: { writeContract: (args: never) => Promise<Hex> };
+};
+
+async function setCreatorFeeRecipient({ publicClient, walletClient }: BotClients, manager: Address, marketId: bigint, creator: Address): Promise<void> {
+  const read = publicClient.readContract as unknown as (args: object) => Promise<unknown>;
+  const supported = await read({ address: manager, abi: creatorFeeAbi, functionName: "CREATOR_SHARE_OF_TRADING_FEE_BPS" }).then(() => true).catch(() => false);
+  if (!supported) return;
+  const current = await read({ address: manager, abi: creatorFeeAbi, functionName: "feeCreatorByMarket", args: [marketId] });
+  if (current !== "0x0000000000000000000000000000000000000000") return;
+  const write = walletClient.writeContract as unknown as (args: object) => Promise<Hex>;
+  const hash = await write({ address: manager, abi: creatorFeeAbi, functionName: "setFeeCreator", args: [marketId, creator] });
+  await publicClient.waitForTransactionReceipt({ hash });
+  console.log(`Market ${marketId}: creator ${creator} gets 20% of its trading fee (${hash}).`);
+}
+
 const managerAbi = [
   { type: "function", name: "marketCount", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
   { type: "function", name: "participantCountByMarket", stateMutability: "view", inputs: [{ name: "marketId", type: "uint256" }], outputs: [{ type: "uint256" }] },
@@ -720,6 +744,13 @@ async function main(): Promise<void> {
         marketId: created.args.marketId.toString(),
       });
       console.log(`Published approved proposal ${proposal.id} as market ${created.args.marketId}: ${EXPLORER}/tx/${hash}`);
+      // Markets V6: the person who proposed the market gets 20% of its trading fee (owner's decision, 7 Dec 2026).
+      // Set right after publishing, before anyone can stake. Never blocks publishing if it fails.
+      if (proposal.origin !== "AUTOMATED" && proposal.walletAddress && /^0x[0-9a-fA-F]{40}$/.test(proposal.walletAddress)) {
+        await setCreatorFeeRecipient({ publicClient, walletClient } as unknown as BotClients, manager, created.args.marketId, getAddress(proposal.walletAddress)).catch((error) => {
+          console.warn(`Creator fee recipient not set for market ${created.args.marketId}:`, error instanceof Error ? error.message : "unknown error");
+        });
+      }
       await clearFirstSeen(`publish-failing:${proposal.id}`);
       publishedThisRun.push({
         marketId: created.args.marketId.toString(),
