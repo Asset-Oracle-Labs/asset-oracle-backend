@@ -1,0 +1,46 @@
+name: Security check (read-only)
+
+# Manual only. Passive checks of the public sites and APIs: security headers, exposed files, source maps,
+# secrets in the site bundle, unknown paths and CORS. No secrets, no writes, no attacks.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Sites and APIs
+        run: |
+          for site in https://testnet.assetoracleapp.xyz https://assetoracleapp.xyz; do
+            echo "================ $site"
+            echo "== Headers (/)"
+            curl -sI -m 30 "$site/" | grep -iE "^(HTTP|strict-transport|x-frame|x-content-type|referrer-policy|permissions-policy|content-security-policy|server|cf-ray|x-render)" || echo "(no response)"
+            echo "== Headers (/markets)"
+            curl -sI -m 30 "$site/markets" | grep -iE "^(HTTP|strict-transport|x-frame|content-security-policy)" || true
+            for p in /.env /.git/config /.git/HEAD /config.json /this-page-does-not-exist; do
+              code=$(curl -s -m 20 -o body.txt -w "%{http_code}" "$site$p")
+              printf '%-28s HTTP %s  %s\n' "$p" "$code" "$(head -c 60 body.txt | tr -d '\n')"
+            done
+            js=$(curl -s -m 30 "$site/" | grep -oE '/assets/[A-Za-z0-9_.-]+\.js' | sort -u)
+            echo "== Bundle files: $(echo "$js" | wc -w)"
+            for f in $js; do
+              curl -s -m 60 "$site$f" -o b.js
+              printf '%s map:%s ' "$f" "$(curl -s -m 20 -o /dev/null -w '%{http_code}' "$site$f.map")"
+              printf 'sourceMappingURL:%s ' "$(grep -c 'sourceMappingURL' b.js)"
+              printf 'hex64:%s ' "$(grep -oE '0x[0-9a-fA-F]{64}' b.js | sort -u | wc -l)"
+              printf 'keywords:%s\n' "$(grep -oiE 'private_?key|PRIVATE KEY|mnemonic|sk_live|DATABASE_URL|AUTOMATION_PRIVATE' b.js | sort -u | tr '\n' ',')"
+            done
+          done
+          for api in https://asset-oracle-testnet-backend.onrender.com; do
+            echo "================ $api"
+            curl -sI -m 90 "$api/api/health" | grep -iE "^(HTTP|strict-transport|x-frame|x-content-type|content-security-policy|access-control|x-powered-by)" || true
+            echo "== CORS from another site (should not allow)"
+            curl -s -m 60 -o /dev/null -D - -H "Origin: https://evil.example" "$api/api/markets/public" | grep -iE "^(HTTP|access-control-allow-origin)" || true
+            echo "== Unknown route and bad input (no stack traces)"
+            curl -s -m 60 "$api/api/does-not-exist" | head -c 300; echo
+            curl -s -m 60 -X POST -H "content-type: application/json" -H "Origin: https://testnet.assetoracleapp.xyz" --data '{bad json' "$api/api/markets/proposals" | head -c 300; echo
+          done
