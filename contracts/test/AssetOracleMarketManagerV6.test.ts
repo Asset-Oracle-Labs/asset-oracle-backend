@@ -1,7 +1,7 @@
 // Asset Oracle Markets V6 (mainnet): V5 plus creator fee sharing and transferable positions (owner's approval,
 // 7 Dec 2026). V5's own behaviour is covered by AssetOracleVerifyAndV5.test.ts; these tests cover what V6 adds.
 import { expect } from "chai";
-import { ethers } from "hardhat";
+import { artifacts, ethers } from "hardhat";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
 
 const HOUR = 3600;
@@ -34,7 +34,6 @@ async function fixture() {
 
 describe("AssetOracleMarketManagerV6", function () {
   it("stays under the 24 KB contract size limit", async function () {
-    const { artifacts } = await import("hardhat");
     for (const name of ["AssetOracleMarketManagerV6", "AssetOraclePositionExchange", "AssetOracleParlay", "AssetOracleResults"]) {
       const artifact = await artifacts.readArtifact(name);
       const runtime = (artifact.deployedBytecode.length - 2) / 2;
