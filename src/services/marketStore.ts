@@ -976,3 +976,60 @@ export async function setHeadlineMarket(proposalId: string, pinned: boolean): Pr
   }
   return mapProposal(row, { includeReview: false });
 }
+
+/**
+ * One-time move (owner's decision, 7 Dec 2026, testnet switch to Asset Oracle Test USDC). Open markets published on an
+ * older markets contract that nobody has staked in are cleared of their old on-chain record, so the bot publishes
+ * them again, with the same question and times, on the current contract. A market with any stake is never moved.
+ * Only approved, public markets closing more than 2 hours from now are moved. Runs once per chain and manager.
+ */
+export async function moveUnstakedOpenMarkets(input: {
+  chainId: number;
+  managerAddress: string;
+  hasStakes: (oldManager: string, marketId: string) => Promise<boolean>;
+}): Promise<{ moved: number; kept: number }> {
+  const manager = input.managerAddress.toLowerCase();
+  const migrationKey = `move_unstaked_open_markets_${input.chainId}_${manager}`;
+  const done = await database.query("SELECT 1 FROM market_store_migrations WHERE migration_key = $1", [migrationKey]);
+  if (done.rows.length > 0) return { moved: 0, kept: 0 };
+  const candidates = await database.query<{ id: string; onchain_manager_address: string; onchain_market_id: string }>(
+    `SELECT id, onchain_manager_address, onchain_market_id::text FROM market_proposals
+      WHERE status = 'APPROVED' AND visibility = 'PUBLIC' AND onchain_chain_id = $1
+        AND onchain_market_id IS NOT NULL AND onchain_manager_address IS NOT NULL
+        AND lower(onchain_manager_address) <> $2
+        AND "closesAt" > NOW() + INTERVAL '2 hours'`,
+    [input.chainId, manager],
+  );
+  const movable: string[] = [];
+  let kept = 0;
+  for (const row of candidates.rows) {
+    // Any doubt (a failed read) keeps the market where it is.
+    const staked = await input.hasStakes(row.onchain_manager_address, row.onchain_market_id).catch(() => true);
+    if (staked) kept += 1; else movable.push(row.id);
+  }
+  const client = await database.connect();
+  try {
+    await client.query("BEGIN");
+    const claimed = await client.query(
+      "INSERT INTO market_store_migrations (migration_key) VALUES ($1) ON CONFLICT DO NOTHING RETURNING migration_key",
+      [migrationKey],
+    );
+    if (claimed.rows.length === 0) {
+      await client.query("ROLLBACK");
+      return { moved: 0, kept: 0 };
+    }
+    const moved = movable.length === 0 ? { rowCount: 0 } : await client.query(
+      `UPDATE market_proposals
+          SET onchain_market_id = NULL, onchain_tx_hash = NULL, onchain_manager_address = NULL, onchain_chain_id = NULL
+        WHERE id = ANY($1::uuid[]) AND status = 'APPROVED' AND lower(onchain_manager_address) <> $2`,
+      [movable, manager],
+    );
+    await client.query("COMMIT");
+    return { moved: Number(moved.rowCount ?? 0), kept };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
