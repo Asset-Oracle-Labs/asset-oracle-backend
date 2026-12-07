@@ -14,11 +14,11 @@ export const PRICE_DEADLINE_SECONDS = 30 * 60;
 export const LAST_TRY_SECONDS = PRICE_DEADLINE_SECONDS - 60;
 
 export type QuickAsset = "BTC" | "ETH" | "GOLD" | "SOL";
-export const QUICK_ASSETS: Record<QuickAsset, { name: string; coinbase: string; binance: string; envAddress: string }> = {
-  BTC: { name: "Bitcoin", coinbase: "BTC-USD", binance: "BTCUSDT", envAddress: "QUICK_ROUNDS_ADDRESS" },
-  ETH: { name: "Ethereum", coinbase: "ETH-USD", binance: "ETHUSDT", envAddress: "QUICK_ROUNDS_ETH_ADDRESS" },
-  GOLD: { name: "Gold (PAXG)", coinbase: "PAXG-USD", binance: "PAXGUSDT", envAddress: "QUICK_ROUNDS_GOLD_ADDRESS" },
-  SOL: { name: "Solana", coinbase: "SOL-USD", binance: "SOLUSDT", envAddress: "QUICK_ROUNDS_SOL_ADDRESS" },
+export const QUICK_ASSETS: Record<QuickAsset, { name: string; coinbase: string; binance: string; kraken: string; envAddress: string }> = {
+  BTC: { name: "Bitcoin", coinbase: "BTC-USD", binance: "BTCUSDT", kraken: "XBTUSD", envAddress: "QUICK_ROUNDS_ADDRESS" },
+  ETH: { name: "Ethereum", coinbase: "ETH-USD", binance: "ETHUSDT", kraken: "ETHUSD", envAddress: "QUICK_ROUNDS_ETH_ADDRESS" },
+  GOLD: { name: "Gold (PAXG)", coinbase: "PAXG-USD", binance: "PAXGUSDT", kraken: "PAXGUSD", envAddress: "QUICK_ROUNDS_GOLD_ADDRESS" },
+  SOL: { name: "Solana", coinbase: "SOL-USD", binance: "SOLUSDT", kraken: "SOLUSD", envAddress: "QUICK_ROUNDS_SOL_ADDRESS" },
 };
 
 /** Pure: the assets switched on (an address set for them), in a fixed order. */
@@ -30,6 +30,10 @@ export function configuredQuickAssets(env: NodeJS.ProcessEnv = process.env): Arr
 
 export const SOURCE_COINBASE = 1;
 export const SOURCE_BINANCE = 2;
+/** Mainnet: the middle price of Coinbase, Binance and Kraken (the contract's SOURCE_MEDIAN). */
+export const SOURCE_MEDIAN = 3;
+/** With only two of the three exchanges answering, they must agree within 0.5% or the boundary waits. */
+export const TWO_SOURCE_MAX_GAP_BPS = 50n;
 
 /**
  * The largest move the bot accepts between two neighbouring 5-minute boundaries: 5%. Bitcoin almost never moves
@@ -45,7 +49,28 @@ export function priceJumpTooLarge(previous: bigint, next: bigint, maxBps: bigint
   const diff = next > previous ? next - previous : previous - next;
   return diff * 10_000n > previous * maxBps;
 }
-export type QuickPrice = { time: number; price: bigint; source: 1 | 2; sourceUrl: string };
+export type QuickPrice = { time: number; price: bigint; source: 1 | 2 | 3; sourceUrl: string };
+
+/** Pure: the source's name for logs and alerts. */
+export function sourceName(source: number): string {
+  return source === SOURCE_MEDIAN ? "middle of Coinbase, Binance and Kraken" : source === SOURCE_BINANCE ? "Binance" : "Coinbase";
+}
+
+/**
+ * Pure: one price from several exchanges. Three readings: the middle one, so one wrong exchange can never decide a
+ * round. Two readings: their average, only when they agree within 0.5%. Fewer: no price (the bot tries again, and the
+ * contract refunds the round if nothing believable arrives within 30 minutes).
+ */
+export function middlePrice(readings: readonly bigint[]): bigint {
+  const sorted = [...readings].filter((value) => value > 0n).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  if (sorted.length >= 3) return sorted[Math.floor(sorted.length / 2)]!;
+  if (sorted.length === 2) {
+    const [low, high] = sorted as [bigint, bigint];
+    if ((high - low) * 10_000n > low * TWO_SOURCE_MAX_GAP_BPS) throw new Error("Only two exchanges answered and they disagree by more than 0.5%.");
+    return (low + high) / 2n;
+  }
+  throw new Error("Fewer than two exchanges answered.");
+}
 
 const TIMEOUT_MS = 8_000;
 
@@ -105,7 +130,37 @@ export function binanceUrl(time: number, asset: QuickAsset = "BTC"): string {
   return `https://data-api.binance.vision/api/v3/klines?symbol=${QUICK_ASSETS[asset].binance}&interval=1m&startTime=${(time - 60) * 1000}&limit=1`;
 }
 
-/** The price at boundary `time`: Coinbase first, Binance if Coinbase fails. */
+/** Kraken OHLC: result[pair] = [[time, open, high, low, close, vwap, volume, count], ...]. The candle at T-60 closes at T. */
+export function krakenCloseAt(body: unknown, time: number): bigint {
+  const record = body as { error?: unknown[]; result?: Record<string, unknown> } | null;
+  if (!record || (Array.isArray(record.error) && record.error.length > 0) || !record.result) throw new Error("Kraken returned an unexpected response.");
+  const rows = Object.entries(record.result).find(([key, value]) => key !== "last" && Array.isArray(value))?.[1] as unknown[] | undefined;
+  const candle = rows?.find((row) => Array.isArray(row) && Number(row[0]) === time - 60) as unknown[] | undefined;
+  if (!candle) throw new Error(`Kraken has no 1-minute candle ending at ${new Date(time * 1000).toISOString()}.`);
+  return toPrice8(String(candle[4]));
+}
+
+export function krakenUrl(time: number, asset: QuickAsset = "BTC"): string {
+  return `https://api.kraken.com/0/public/OHLC?pair=${QUICK_ASSETS[asset].kraken}&interval=1&since=${time - 180}`;
+}
+
+/** Mainnet: the middle of Coinbase, Binance and Kraken at boundary `time` (read at the same time). */
+export async function readMedianQuickPrice(time: number, log: (message: string) => void = console.log, asset: QuickAsset = "BTC"): Promise<QuickPrice> {
+  const sources: Array<[string, string, (body: unknown, time: number) => bigint]> = [
+    ["Coinbase", coinbaseUrl(time, asset), coinbaseCloseAt],
+    ["Binance", binanceUrl(time, asset), binanceCloseAt],
+    ["Kraken", krakenUrl(time, asset), krakenCloseAt],
+  ];
+  const results = await Promise.allSettled(sources.map(async ([, url, parse]) => parse(await getJson(url), time)));
+  const readings: bigint[] = [];
+  results.forEach((result, index) => {
+    if (result.status === "fulfilled") readings.push(result.value);
+    else log(`${sources[index]![0]} ${asset} price for ${new Date(time * 1000).toISOString()} failed (${result.reason instanceof Error ? result.reason.message : "unknown"}).`);
+  });
+  return { time, price: middlePrice(readings), source: SOURCE_MEDIAN, sourceUrl: sources.map(([, url]) => url).join(" | ") };
+}
+
+/** The price at boundary `time`: Coinbase first, Binance if Coinbase fails (testnet; mainnet uses readMedianQuickPrice). */
 export async function readQuickPrice(time: number, log: (message: string) => void = console.log, asset: QuickAsset = "BTC"): Promise<QuickPrice> {
   const coinbase = coinbaseUrl(time, asset);
   try {

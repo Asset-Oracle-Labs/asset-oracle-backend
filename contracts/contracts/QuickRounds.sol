@@ -50,6 +50,9 @@ contract QuickRounds is Ownable2Step, ReentrancyGuard {
     /// @notice Price sources (recorded with each price so a round never mixes two exchanges).
     uint8 public constant SOURCE_COINBASE = 1;
     uint8 public constant SOURCE_BINANCE = 2;
+    /// @notice Mainnet (security review, 7 Dec 2026): the middle price of Coinbase, Binance and Kraken, so one exchange
+    ///         cannot decide a round alone.
+    uint8 public constant SOURCE_MEDIAN = 3;
 
     enum State { NONE, BETTING, LIVE, AWAITING_PRICE, UP, DOWN, REFUND }
 
@@ -172,7 +175,7 @@ contract QuickRounds is Ownable2Step, ReentrancyGuard {
         if (time % ROUND_SECONDS != 0) revert InvalidRound();
         if (block.timestamp < time || block.timestamp >= uint256(time) + PRICE_DEADLINE) revert OutsidePriceWindow();
         if (price == 0 || price > type(uint128).max) revert InvalidPrice();
-        if (source != SOURCE_COINBASE && source != SOURCE_BINANCE) revert InvalidPrice();
+        if (source != SOURCE_COINBASE && source != SOURCE_BINANCE && source != SOURCE_MEDIAN) revert InvalidPrice();
         if (_prices[time].price != 0) revert PriceAlreadyRecorded();
         uint256 previous = _prices[time - ROUND_SECONDS].price;
         if (previous != 0) {
