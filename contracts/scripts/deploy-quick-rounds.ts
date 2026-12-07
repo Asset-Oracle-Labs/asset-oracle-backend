@@ -1,4 +1,5 @@
 import { ethers } from "hardhat";
+import { assertTestnetToken } from "./testUsdc";
 
 /**
  * Deploys Asset Oracle Quick Rounds (5-minute up/down on one asset: BTC, ETH, GOLD or SOL) on the Enugu testnet.
@@ -36,8 +37,11 @@ async function main() {
     }
   }
 
+  // QUICK_ROUNDS_TOKEN_ADDRESS: our Asset Oracle Test USDC (tUSDC); empty keeps Asset Chain's test USDC.
+  const tokenAddress = ethers.getAddress(String(process.env.QUICK_ROUNDS_TOKEN_ADDRESS ?? "").trim() || ENUGU.usdc);
+  console.log(`Testnet token: ${await assertTestnetToken(tokenAddress)} ${tokenAddress}`);
   const Quick = await ethers.getContractFactory("QuickRounds");
-  const quick = await Quick.deploy(ENUGU.owner, ENUGU.usdc, operator, ENUGU.treasury);
+  const quick = await Quick.deploy(ENUGU.owner, tokenAddress, operator, ENUGU.treasury);
   const receipt = await quick.deploymentTransaction()!.wait();
   const address = await quick.getAddress();
 
@@ -45,7 +49,7 @@ async function main() {
     ["owner is the testnet owner", (await quick.owner()).toLowerCase() === ENUGU.owner.toLowerCase()],
     ["operator set", (await quick.operator()).toLowerCase() === operator.toLowerCase()],
     ["treasury set", (await quick.treasury()).toLowerCase() === ENUGU.treasury.toLowerCase()],
-    ["token is test USDC", (await quick.token()).toLowerCase() === ENUGU.usdc.toLowerCase()],
+    ["token is the chosen test token", (await quick.token()).toLowerCase() === tokenAddress.toLowerCase()],
     ["stakes 1 to 100", (await quick.minStake()) === 1_000_000n && (await quick.maxStake()) === 100_000_000n],
     ["fee 10% of profit", (await quick.feeBps()) === 1_000n],
     ["5% price limit between boundaries", (await quick.MAX_MOVE_BPS()) === 500n],

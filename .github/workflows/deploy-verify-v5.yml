@@ -20,6 +20,11 @@ on:
         description: "The 5 Verify validators' public addresses, comma-separated. All 5 must be new wallets the holders created themselves."
         required: true
         type: string
+      test_usdc:
+        description: "Testnet only: the Asset Oracle Test USDC (tUSDC) address. Leave empty to keep Asset Chain's test USDC."
+        required: false
+        type: string
+        default: ""
       confirm:
         description: "Type deploy-verify-v5 (enugu-trial) or deploy-to-asset-chain-mainnet-42420 (mainnet)"
         required: true
@@ -47,7 +52,7 @@ jobs:
       OWNER_WALLET_ADDRESS: "0x3d3724d20d9d5db5a40819869057b37465a0c67d"
       TREASURY_ADDRESS: "0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77"
       VALIDATOR_REWARD_POOL_ADDRESS: "0xb86e97b85e816ed0fe170a2dc3b5558232792553"
-      USDC_TOKEN_ADDRESS: "0xc33741fddEBeA854d265db6F9707900Efb0211a2"
+      USDC_TOKEN_ADDRESS: ${{ inputs.test_usdc != '' && inputs.test_usdc || '0xc33741fddEBeA854d265db6F9707900Efb0211a2' }}
       AUTOMATION_WALLET_ADDRESS: ${{ vars.AUTOMATION_WALLET_ADDRESS }}
       VERIFY_VALIDATOR_WALLETS: ${{ inputs.validators }}
     steps:

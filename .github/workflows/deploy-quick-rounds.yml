@@ -31,6 +31,11 @@ on:
         description: "Quick Rounds operator (bot) wallet's public address. A new wallet used only for this."
         required: true
         type: string
+      test_usdc:
+        description: "Testnet only: the Asset Oracle Test USDC (tUSDC) address. Leave empty to keep Asset Chain's test USDC."
+        required: false
+        type: string
+        default: ""
       confirm:
         description: "Type deploy-quick-rounds (enugu) or deploy-to-asset-chain-mainnet-42420 (mainnet)"
         required: true
@@ -57,6 +62,7 @@ jobs:
       ASSET_CHAIN_RPC_URL: https://enugu-rpc.assetchain.org
       QUICK_ROUNDS_OPERATOR_ADDRESS: ${{ inputs.operator }}
       QUICK_ROUNDS_ASSET: ${{ inputs.asset }}
+      QUICK_ROUNDS_TOKEN_ADDRESS: ${{ inputs.test_usdc }}
     steps:
       - name: Check the confirmation phrase
         working-directory: .

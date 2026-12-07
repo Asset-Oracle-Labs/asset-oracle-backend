@@ -166,7 +166,19 @@ export function applyCustomChain(profile: NetworkProfile, env: NodeJS.ProcessEnv
 }
 
 export function getNetworkProfile(env: NodeJS.ProcessEnv = process.env): NetworkProfile {
-  return applyCustomChain(NETWORK_PROFILES[resolveNetworkName(env)], env);
+  return applyTestnetToken(applyCustomChain(NETWORK_PROFILES[resolveNetworkName(env)], env), env);
+}
+
+/**
+ * Testnet only: TESTNET_FEE_TOKEN_ADDRESS switches the testnet to our own Asset Oracle Test USDC (tUSDC, 6 decimals,
+ * free 100-a-day claim), because Asset Chain's test USDC is hard for testers to get. Ignored on mainnet and on a
+ * custom chain; an invalid value stops start-up.
+ */
+export function applyTestnetToken(profile: NetworkProfile, env: NodeJS.ProcessEnv = process.env): NetworkProfile {
+  const raw = env.TESTNET_FEE_TOKEN_ADDRESS?.trim();
+  if (!raw || profile.name !== "testnet" || profile.customChain) return profile;
+  if (!/^0x[0-9a-fA-F]{40}$/.test(raw)) throw new Error("TESTNET_FEE_TOKEN_ADDRESS must be a 0x address.");
+  return { ...profile, feeToken: { ...profile.feeToken, address: raw as `0x${string}`, decimals: 6 } };
 }
 
 /** The profile for this process. */

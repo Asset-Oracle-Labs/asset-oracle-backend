@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { ethers } from "hardhat";
+import { assertTestnetToken } from "./testUsdc";
 
 const EXPECTED_CHAIN_ID = 42421n;
 const EXPECTED_OWNER = "0x3d3724d20d9d5db5a40819869057b37465a0c67d";
@@ -23,7 +24,8 @@ async function main() {
   const usdcAddress = ethers.getAddress(required("USDC_TOKEN_ADDRESS"));
   if (admin.toLowerCase() !== EXPECTED_OWNER.toLowerCase()) throw new Error("Refusing escrow deployment: owner does not match the confirmed Enugu admin wallet.");
   if (treasury.toLowerCase() !== EXPECTED_TREASURY.toLowerCase()) throw new Error("Refusing escrow deployment: Treasury does not match the confirmed Treasury wallet.");
-  if (usdcAddress.toLowerCase() !== EXPECTED_USDC.toLowerCase()) throw new Error("Refusing escrow deployment: Enugu escrow must use the approved USDC contract.");
+  // Asset Chain's test USDC (EXPECTED_USDC) or our own Asset Oracle Test USDC (tUSDC), checked on-chain.
+  console.log(`Testnet token: ${await assertTestnetToken(usdcAddress)} ${usdcAddress} (Asset Chain's is ${EXPECTED_USDC})`);
 
   const tokenCode = await ethers.provider.getCode(usdcAddress);
   if (tokenCode === "0x") throw new Error("Approved USDC contract has no code on Enugu.");
