@@ -21,7 +21,7 @@ import {
 } from "../config/assetOracle.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { loadFeeTokenDecimals } from "../services/feeToken.js";
-import { createMarketPublicationAttempt, getLatestMarketPublicationAttempt, initializeMarketStore, listMarketProposals, listAutomatedMarketProposals, recordOnchainPublication, dropWronglySeededBacklog, moveUnstakedOpenMarkets, updateMarketPublicationAttempt } from "../services/marketStore.js";
+import { createMarketPublicationAttempt, getLatestMarketPublicationAttempt, initializeMarketStore, listMarketProposals, listAutomatedMarketProposals, recordOnchainPublication, dropWronglySeededBacklog, moveUnstakedOpenMarkets, privatizeUnpublishedAutomated, updateMarketPublicationAttempt } from "../services/marketStore.js";
 import { clearFirstSeen, firstSeenMs, notifyOnce } from "../services/telegramNotifier.js";
 
 /** A market that cannot be published is only reported once it has kept failing this long (the bot retries every minute). */
@@ -350,6 +350,8 @@ async function main(): Promise<void> {
       if (move.moved + move.kept > 0) {
         console.warn(`Moved ${move.moved} open market(s) with no stakes from the old contract to this one; kept ${move.kept} that have stakes.`);
       }
+      const unhidden = await privatizeUnpublishedAutomated();
+      if (unhidden > 0) console.warn(`Queued ${unhidden} moved market(s) for publishing on this contract.`);
     }
     await database.query(`CREATE TABLE IF NOT EXISTS market_lifecycle_transactions (id BIGSERIAL PRIMARY KEY, chain_id INTEGER NOT NULL CHECK (chain_id = ${NETWORK.chainId}), manager_address TEXT NOT NULL, market_id TEXT NOT NULL, transaction_type TEXT NOT NULL, transaction_hash TEXT NOT NULL, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
     // One batch transaction can finalise many markets, so a hash is unique per market, not overall.
