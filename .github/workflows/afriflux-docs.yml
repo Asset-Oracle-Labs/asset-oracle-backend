@@ -25,3 +25,13 @@ jobs:
           curl -sL -m 30 -A "Mozilla/5.0" https://www.afriflux.xyz/api-docs | sed -e 's/<[^>]*>/ /g' | tr -s ' \n' | grep -oiE '.{0,300}(venue data|/v1/venues|deposits|granularity|period|week|month)[^.]{0,400}' | head -60
           echo "================ llms-full excerpt"
           curl -sL -m 30 https://www.afriflux.xyz/llms-full.txt | grep -iE -A6 '/v1/venues' | head -200
+          echo "================ openapi: venue flows + reference venues"
+          curl -sL -m 30 https://api.afriflux.xyz/v1/openapi.json -o openapi.json
+          python3 - <<'PY'
+          import json
+          d=json.load(open("openapi.json"))
+          for p in ["/v1/venues/{slug}/flows","/v1/reference/venues"]:
+              print("PATH",p); print(json.dumps(d["paths"].get(p,{}),indent=1)[:6000])
+          PY
+          echo "================ licensing"
+          curl -sL -m 30 -A "Mozilla/5.0" https://www.afriflux.xyz/api-docs | sed -e 's/<[^>]*>/ /g' | tr -s ' \n' | grep -oiE '.{0,200}(licens|redistribut|commercial|display|attribut)[^.]{0,500}' | sort -u | head -30
