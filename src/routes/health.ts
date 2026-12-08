@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { checkDatabaseConnection } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
+import { getDefaultEvmChain, getEnabledEvmChains, publicEvmChain } from "../config/chainRegistry.js";
 import { startupState } from "../services/startupState.js";
 import { getPublicStatus } from "../services/publicStatus.js";
 
@@ -16,6 +17,21 @@ healthRouter.get("/", (_req, res) => {
     ready: startup.ready,
     ...(startup.ready ? {} : { problem: startup.problem ?? "Start-up is still running.", attempts: startup.attempts }),
     timestamp: new Date().toISOString(),
+  });
+});
+
+/**
+ * Public, read-only network catalogue for the single-site multi-chain frontend.
+ * RPC URLs are intentionally omitted: server-side providers may contain credentials.
+ * This endpoint advertises configured chains; it does not imply that every product
+ * feature has completed its chain-specific migration or that contracts are deployed.
+ */
+healthRouter.get("/chains", (_req, res) => {
+  const chains = getEnabledEvmChains();
+  res.set("Cache-Control", "public, max-age=60");
+  res.status(200).json({
+    defaultChainId: getDefaultEvmChain().chainId,
+    chains: chains.map(publicEvmChain),
   });
 });
 
