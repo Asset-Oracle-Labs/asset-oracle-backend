@@ -14,7 +14,7 @@ import { createRateLimiter } from "./middleware/rateLimit.js";
 import { createSharedRateLimiter } from "./middleware/sharedRateLimit.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { API_DOCS_URL, requireApiKey } from "./middleware/apiKeyAuth.js";
-import { initializeMarketStore, listPublishedMarkets, getPublishedMarketByOnchainId } from "./services/marketStore.js";
+import { initializeMarketStore, listPublishedMarkets, getPublishedMarketByOnchainId, listPublishedMarketsForChain, getPublishedMarketByOnchainIdForChain } from "./services/marketStore.js";
 import { managerScope } from "./services/currentContract.js";
 import { currentManager, delayedCrowds, finalResult, oddsHistory, publicCrowd, readMarketPools, type MarketPools } from "./services/crowdOdds.js";
 import { listOutcomeSummaries } from "./services/settledMarketRemoval.js";
@@ -24,6 +24,7 @@ import { listScheduledReleaseEntries } from "./services/releaseSchedules.js";
 import { toCsv } from "./services/csv.js";
 import { listVerifiedIndicators } from "./services/verifiedIndicators.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "./config/assetOracle.js";
+import { getDefaultEvmChain, getEvmChain } from "./config/chainRegistry.js";
 import { initializeMarketResolutionVerificationStore } from "./services/marketResolutionVerification.js";
 import { bearerToken, initializeWalletAuth, createWalletNonce, createWalletSession, verifyWalletSession, verifyWalletSignature, revokeWalletSession } from "./services/walletAuth.js";
 import { FREE_PLAN, createApiKey, getApiKeyDetails, getWalletPlan, initializeApiKeyStore, listApiKeys, recordPlanPayment, revokeApiKey, API_TERMS_URL, API_TERMS_VERSION } from "./services/apiKeys.js";
@@ -301,12 +302,12 @@ function windowFrom(res: express.Response, requested: Date, access: PlanAccess):
 }
 
 /** Live crowd odds, or (plans with a delay) the odds as they were then. */
-async function crowdsFor(res: express.Response, markets: readonly PublishedMarket[], pools: ReadonlyArray<MarketPools | null>) {
+async function crowdsFor(res: express.Response, markets: readonly PublishedMarket[], pools: ReadonlyArray<MarketPools | null>, chainId = getDefaultEvmChain().chainId) {
   const access = accessFor(res);
   if (access.oddsDelayMinutes === 0) return { crowds: pools.map((p) => publicCrowd(p)), delay: 0 };
-  const manager = currentManager();
+  const manager = currentManager(chainId);
   const ids = markets.map((m) => m.onchainMarketId).filter((id): id is string => Boolean(id));
-  const delayed = manager ? await delayedCrowds(manager, ids, access.oddsDelayMinutes).catch(() => new Map()) : new Map();
+  const delayed = manager ? await delayedCrowds(manager, ids, access.oddsDelayMinutes, Date.now(), chainId).catch(() => new Map()) : new Map();
   return {
     crowds: markets.map((m, index) => finalResult(pools[index] ?? { outcome: 0, status: 0 }) ? publicCrowd(pools[index]) : (m.onchainMarketId ? delayed.get(m.onchainMarketId) ?? null : null)),
     delay: access.oddsDelayMinutes,
@@ -352,7 +353,7 @@ async function poolsFor(markets: readonly PublishedMarket[]): Promise<Array<Mark
       const index = next++;
       const m = markets[index];
       const manager = m.onchainManagerAddress && isAddress(m.onchainManagerAddress) ? m.onchainManagerAddress as `0x${string}` : null;
-      out[index] = manager && m.onchainMarketId ? await readMarketPools(manager, m.onchainMarketId) : null;
+      out[index] = manager && m.onchainMarketId ? await readMarketPools(manager, m.onchainMarketId, m.onchainChainId ?? getDefaultEvmChain().chainId) : null;
     }
   }
   await Promise.all(Array.from({ length: Math.min(6, markets.length) }, worker));
@@ -361,12 +362,17 @@ async function poolsFor(markets: readonly PublishedMarket[]): Promise<Array<Mark
 
 v1.get("/markets", async (req, res, next) => {
   try {
+    const chainId = Number(req.query.chainId ?? getDefaultEvmChain().chainId);
+    if (!Number.isSafeInteger(chainId) || !getEvmChain(chainId)) {
+      return res.status(400).json({ error: "Unsupported or disabled EVM chainId.", code: "UNSUPPORTED_CHAIN" });
+    }
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
     const category = typeof req.query.category === "string" ? req.query.category.toLowerCase() : "";
-    const rows = await listPublishedMarkets({ limit, ...(category ? { category } : {}) });
+    const rows = await listPublishedMarketsForChain({ chainId, limit, ...(category ? { category } : {}) });
     const pools = await poolsFor(rows);
-    const { crowds, delay } = await crowdsFor(res, rows, pools);
+    const { crowds, delay } = await crowdsFor(res, rows, pools, chainId);
     res.json({
+      chainId,
       count: rows.length,
       ...(delay ? { crowdDelayMinutes: delay } : {}),
       markets: rows.map((row, index) => ({ ...publicMarket(row, pools[index]), crowd: crowds[index] })),
@@ -377,11 +383,15 @@ v1.get("/markets", async (req, res, next) => {
 v1.get("/markets/:id", async (req, res, next) => {
   try {
     if (!/^[1-9][0-9]{0,77}$/.test(req.params.id)) return res.status(400).json({ error: "Invalid market ID." });
-    const market = await getPublishedMarketByOnchainId(req.params.id);
+    const chainId = Number(req.query.chainId ?? getDefaultEvmChain().chainId);
+    if (!Number.isSafeInteger(chainId) || !getEvmChain(chainId)) {
+      return res.status(400).json({ error: "Unsupported or disabled EVM chainId.", code: "UNSUPPORTED_CHAIN" });
+    }
+    const market = await getPublishedMarketByOnchainIdForChain({ chainId, marketId: req.params.id });
     if (!market) return res.status(404).json({ error: "Market not found." });
     const [pools] = await poolsFor([market]);
-    const { crowds, delay } = await crowdsFor(res, [market], [pools]);
-    return res.json({ ...publicMarket(market, pools), crowd: crowds[0], ...(delay ? { crowdDelayMinutes: delay } : {}) });
+    const { crowds, delay } = await crowdsFor(res, [market], [pools], chainId);
+    return res.json({ chainId, ...publicMarket(market, pools), crowd: crowds[0], ...(delay ? { crowdDelayMinutes: delay } : {}) });
   } catch (e) { return next(e); }
 });
 
@@ -395,7 +405,9 @@ v1.get("/markets/:id/odds/history", async (req, res, next) => {
   try {
     const id = req.params.id;
     if (!/^[1-9][0-9]{0,77}$/.test(id)) return res.status(400).json({ error: "Invalid market ID.", code: "INVALID_REQUEST" });
-    const market = await getPublishedMarketByOnchainId(id);
+    const chainId = Number(req.query.chainId ?? getDefaultEvmChain().chainId);
+    if (!Number.isSafeInteger(chainId) || !getEvmChain(chainId)) return res.status(400).json({ error: "Unsupported or disabled EVM chainId.", code: "UNSUPPORTED_CHAIN" });
+    const market = await getPublishedMarketByOnchainIdForChain({ chainId, marketId: id });
     if (!market?.onchainManagerAddress) return res.status(404).json({ error: "Market not found.", code: "NOT_FOUND" });
     const range = parseHistoryRange(req.query, Date.now());
     if (!range.ok) return res.status(400).json({ error: range.error, code: "INVALID_REQUEST" });
@@ -405,9 +417,9 @@ v1.get("/markets/:id/odds/history", async (req, res, next) => {
     const from = windowFrom(res, range.from, access);
     range.from = from > to ? to : from;
     range.to = to;
-    const points = await oddsHistory(market.onchainManagerAddress, id, range.from, range.to, range.limit);
+    const points = await oddsHistory(market.onchainManagerAddress, id, range.from, range.to, range.limit, chainId);
     if (req.query.format === "csv") return sendCsv(res, `market-${id}-odds`, ["at", "probabilityYes", "yesPool", "noPool"], points);
-    return res.json({ id, question: market.question, from: range.from.toISOString(), to: range.to.toISOString(), count: points.length, points });
+    return res.json({ id, chainId, question: market.question, from: range.from.toISOString(), to: range.to.toISOString(), count: points.length, points });
   } catch (e) { return next(e); }
 });
 
