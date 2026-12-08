@@ -3,6 +3,7 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import healthRouter from "./routes/health.js";
+import chainAdminRouter from "./routes/chainAdmin.js";
 import { shareCardPagesRouter, shareCardsApiRouter } from "./routes/shareCards.js";
 import { initializeShareCardStore } from "./services/shareCards.js";
 import { startupAttempted, startupFailed, startupState, startupSucceeded } from "./services/startupState.js";
@@ -186,6 +187,7 @@ app.get("/", (_req, res) => {
   res.json({ name: "Asset Oracle API", status: "online", message: "Real-world truth, on-chain." });
 });
 app.use("/api/health", healthRouter);
+app.use("/api/admin/chains", chainAdminRouter);
 // Share cards: stored by signed-in wallets (PNG body), each with its own page to download or share for 10 days.
 app.use("/api/share-cards", shareCardsApiRouter);
 app.use("/s", shareCardPagesRouter);

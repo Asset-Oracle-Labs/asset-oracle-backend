@@ -378,10 +378,12 @@ async function main(): Promise<void> {
       const unhidden = await privatizeUnpublishedAutomated();
       if (unhidden > 0) console.warn(`Queued ${unhidden} moved market(s) for publishing on this contract.`);
     }
-    await database.query(`CREATE TABLE IF NOT EXISTS market_lifecycle_transactions (id BIGSERIAL PRIMARY KEY, chain_id INTEGER NOT NULL CHECK (chain_id = ${NETWORK.chainId}), manager_address TEXT NOT NULL, market_id TEXT NOT NULL, transaction_type TEXT NOT NULL, transaction_hash TEXT NOT NULL, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+    await database.query(`CREATE TABLE IF NOT EXISTS market_lifecycle_transactions (id BIGSERIAL PRIMARY KEY, chain_id INTEGER NOT NULL, manager_address TEXT NOT NULL, market_id TEXT NOT NULL, transaction_type TEXT NOT NULL, transaction_hash TEXT NOT NULL, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+    await database.query(`ALTER TABLE market_lifecycle_transactions DROP CONSTRAINT IF EXISTS market_lifecycle_transactions_chain_id_check`);
     // One batch transaction can finalise many markets, so a hash is unique per market, not overall.
     await database.query("ALTER TABLE market_lifecycle_transactions DROP CONSTRAINT IF EXISTS market_lifecycle_transactions_transaction_hash_key");
-    await database.query("CREATE UNIQUE INDEX IF NOT EXISTS market_lifecycle_transactions_hash_market_idx ON market_lifecycle_transactions (transaction_hash, market_id)");
+    await database.query("DROP INDEX IF EXISTS market_lifecycle_transactions_hash_market_idx");
+    await database.query("CREATE UNIQUE INDEX IF NOT EXISTS market_lifecycle_transactions_chain_hash_market_idx ON market_lifecycle_transactions (chain_id, transaction_hash, market_id)");
     await database.query("CREATE TABLE IF NOT EXISTS bot_periodic_tasks (task_key TEXT PRIMARY KEY, ran_at TIMESTAMPTZ NOT NULL DEFAULT NOW())");
 
     // Once a day: delete old working records (testnet: after 15 days) and settled markets (30 days) so the database stays small.
@@ -891,7 +893,7 @@ async function main(): Promise<void> {
         });
         const receipt = await waitForReceipt(hash);
         if (receipt.status !== "success") throw new Error(`distributeRefunds failed for market ${id}: ${hash}`);
-        await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (transaction_hash, market_id) DO NOTHING`, [manager, String(id), "REFUND", hash]);
+        await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (chain_id, transaction_hash, market_id) DO NOTHING`, [manager, String(id), "REFUND", hash]);
         await database.query(
           "UPDATE market_lifecycle_refund_progress SET next_index = $2, updated_at = NOW() WHERE market_id = $1",
           [String(id), startIndex + batchSize],
@@ -930,7 +932,7 @@ async function main(): Promise<void> {
         });
         const receipt = await waitForReceipt(hash);
         if (receipt.status !== "success") throw new Error(`distributePayouts failed for market ${id}: ${hash}`);
-        await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (transaction_hash, market_id) DO NOTHING`, [manager, String(id), "PAYOUT", hash]);
+        await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (chain_id, transaction_hash, market_id) DO NOTHING`, [manager, String(id), "PAYOUT", hash]);
         await database.query(
           "UPDATE market_lifecycle_payout_progress SET next_index = $2, updated_at = NOW() WHERE market_id = $1",
           [String(id), startIndex + Number(batchSize)],
@@ -997,7 +999,7 @@ async function main(): Promise<void> {
       personalEvents.push({ marketId: item.marketId, question: item.question, kind: "closed" });
     });
     await applyQueue(finalizeQueue, "finalizeMarkets", "finalizeMarket", [3], async (item, hash) => {
-      await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (transaction_hash, market_id) DO NOTHING`, [manager, item.marketId, "FINALIZATION", hash]);
+      await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (chain_id, transaction_hash, market_id) DO NOTHING`, [manager, item.marketId, "FINALIZATION", hash]);
       console.log(`Finalized validator-resolved market ${item.marketId}: ${EXPLORER}/tx/${hash}`);
       finalizedThisRun.push({ marketId: item.marketId, question: item.question, outcome: outcomeLabel(Number(item.outcome)) });
       personalEvents.push({ marketId: item.marketId, question: item.question, kind: "finalized", outcome: Number(item.outcome) });
