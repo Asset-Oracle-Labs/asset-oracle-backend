@@ -152,7 +152,7 @@ marketsRouter.put("/proposals/:id/session", async (req, res, next) => {
     const idResult = z.string().uuid().safeParse(req.params.id);
     const parsed = z.object({
       address: z.string().refine(isAddress, "Invalid wallet address"),
-      proposal: marketProposalSchema,
+      proposal: manualMarketProposalSchema,
     }).safeParse(req.body);
     if (!idResult.success || !parsed.success) {
       return res.status(400).json({ error: "A valid proposal ID, wallet address, and updated proposal are required." });
