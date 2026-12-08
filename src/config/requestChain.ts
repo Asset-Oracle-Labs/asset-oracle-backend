@@ -26,7 +26,7 @@ export function resolveRequestChain(
     readValue(input.query, "chainId"),
     readValue(input.body, "chainId"),
     input.header,
-  ].filter((value): value is string | number => value !== undefined && value !== null && value !== "");
+  ].filter((value): value is string | number => value !== undefined && value !== null);
 
   const parsed = values.map(parseChainId);
   if (parsed.some((value) => value === null)) {
