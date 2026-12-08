@@ -14,7 +14,7 @@ import { createRateLimiter } from "./middleware/rateLimit.js";
 import { createSharedRateLimiter } from "./middleware/sharedRateLimit.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { API_DOCS_URL, requireApiKey } from "./middleware/apiKeyAuth.js";
-import { initializeMarketStore, listPublishedMarkets, getPublishedMarketByOnchainId, listPublishedMarketsForChain, getPublishedMarketByOnchainIdForChain } from "./services/marketStore.js";
+import { initializeMarketStore, listPublishedMarkets, listPublishedMarketsForChain, getPublishedMarketByOnchainIdForChain } from "./services/marketStore.js";
 import { managerScope } from "./services/currentContract.js";
 import { currentManager, delayedCrowds, finalResult, oddsHistory, publicCrowd, readMarketPools, type MarketPools } from "./services/crowdOdds.js";
 import { listOutcomeSummaries } from "./services/settledMarketRemoval.js";
