@@ -104,11 +104,11 @@ The addresses above are placeholders and must never be deployed or used. The act
 
 The feature branch now migrates the full transaction indexer to the allowlisted EVM registry:
 
-- \`EVM_CHAIN_INDEXER_ENABLED=true\` enables the registry-driven indexer. The existing \`ASSET_CHAIN_INDEXER_ENABLED=true\` flag remains as a backwards-compatible enable switch.
+- `EVM_CHAIN_INDEXER_ENABLED=true` enables the registry-driven indexer. The existing `ASSET_CHAIN_INDEXER_ENABLED=true` flag remains as a backwards-compatible enable switch.
 - Each enabled **mainnet** chain gets its own RPC client, confirmation depth, database cursor and polling loop. RPC endpoints are tried through the configured fallback list.
 - A chain whose RPC fails or whose start block is missing is skipped independently; it does not prevent another configured chain from starting.
-- The indexer never guesses a historical start block from a contract deployment. Set \`deploymentBlocks.indexer\` on that chain's registry entry, or set \`EVM_INDEXER_START_BLOCKS_JSON\` to a JSON object keyed by chain ID, for example \`{"42420":123456,"56":987654}\`.
-- The existing \`ASSET_CHAIN_INDEXER_START_BLOCK\` remains a fallback only for Asset Chain mainnet (chain ID 42420).
-- The chain's registry \`confirmations\` value controls the safe indexing head. Optional shared tuning variables are \`EVM_INDEXER_POLL_MS\`, \`EVM_INDEXER_BLOCKS_PER_POLL\` and \`EVM_INDEXER_REORG_DEPTH\`; the existing \`ASSET_CHAIN_INDEXER_*\` tuning variables remain fallback values.
+- The indexer never guesses a historical start block from a contract deployment. Set `deploymentBlocks.indexer` on that chain's registry entry, or set `EVM_INDEXER_START_BLOCKS_JSON` to a JSON object keyed by chain ID, for example `{"42420":123456,"56":987654}`.
+- The existing `ASSET_CHAIN_INDEXER_START_BLOCK` remains a fallback only for Asset Chain mainnet (chain ID 42420).
+- The chain's registry `confirmations` value controls the safe indexing head. Optional shared tuning variables are `EVM_INDEXER_POLL_MS`, `EVM_INDEXER_BLOCKS_PER_POLL` and `EVM_INDEXER_REORG_DEPTH`; the existing `ASSET_CHAIN_INDEXER_*` tuning variables remain fallback values.
 
 Only enable indexing for chains with verified mainnet RPC endpoints and a reviewed historical start block. A chain without that configuration is intentionally skipped rather than indexed from an arbitrary height.
