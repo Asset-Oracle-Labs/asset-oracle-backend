@@ -72,7 +72,7 @@ router.post("/diagnostics", async (req, res) => {
       readiness: {
         configuration: managerConfigured && hasConfiguredToken,
         marketManager: managerDeployed,
-        canEnableProductTraffic: rpc.status === "healthy" && managerDeployed && hasConfiguredToken,
+        minimumChecksPassed: rpc.status === "healthy" && managerDeployed && hasConfiguredToken,
       },
     };
   }));
