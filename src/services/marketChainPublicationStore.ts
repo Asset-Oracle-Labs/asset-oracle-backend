@@ -155,7 +155,7 @@ export async function listMarketChainPublications(input: {
         AND cp.visibility = 'PUBLIC' AND p.status = 'APPROVED'
         ${categoryFilter ? `AND ${categoryFilter}` : ""}
       ORDER BY cp.published_at DESC
-      LIMIT ${values.length}`,
+      LIMIT $${values.length}`,
     values,
   );
   return result.rows as Array<Record<string, unknown>>;
