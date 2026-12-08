@@ -190,9 +190,7 @@ export async function initializeMarketStore(): Promise<void> {
   // Fail closed on startup: stored metadata alone is not proof of a valid on-chain
   // publication. Public visibility is set only by the publication route after it
   // verifies the receipt, manager, MarketCreated event, and actual market type.
-  await database.query(`
-    DROP INDEX IF EXISTS market_proposals_onchain_tx_hash_unique
-  ;
+  await database.query("DROP INDEX IF EXISTS market_proposals_onchain_tx_hash_unique");
   await database.query(`
     CREATE UNIQUE INDEX IF NOT EXISTS market_proposals_onchain_tx_hash_unique
     ON market_proposals (onchain_chain_id, onchain_tx_hash)
