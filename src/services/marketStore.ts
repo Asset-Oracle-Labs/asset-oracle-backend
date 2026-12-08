@@ -5,6 +5,7 @@ import { NETWORK } from "../config/network.js";
 import type { MarketProposalInput } from "./marketValidation.js";
 import { currentContractCondition, managerScope } from "./currentContract.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
+import { initializeMarketChainPublicationStore } from "./marketChainPublicationStore.js";
 
 export type ProposalStatus = "PENDING_APPROVAL" | "CHANGES_REQUESTED" | "APPROVED" | "REJECTED";
 
@@ -224,6 +225,7 @@ export async function initializeMarketStore(): Promise<void> {
     ON market_publish_attempts (chain_id, manager_address, status, proposal_id)
     WHERE status IN ('PREPARED', 'SUBMITTED', 'RECONCILIATION_REQUIRED', 'PUBLISHED')
   `);
+  await initializeMarketChainPublicationStore();
   await database.query(`
     CREATE TABLE IF NOT EXISTS market_store_migrations (
       migration_key TEXT PRIMARY KEY,
