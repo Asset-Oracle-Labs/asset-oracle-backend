@@ -55,7 +55,7 @@ function parseChain(input: unknown): EvmChainConfig {
   const chainId = Number(raw.chainId);
   if (!Number.isSafeInteger(chainId) || chainId <= 0) throw new Error(`Invalid chainId for ${key}.`);
   const environment = raw.environment;
-  if (environment !== "mainnet" && environment !== "testnet") throw new Error(`Invalid environment for ${key}.`);
+  if (environment !== "mainnet") throw new Error(`Only mainnet EVM chains are supported by this registry (${key}).`);
   const rpcUrlsRaw = raw.rpcUrls;
   if (!Array.isArray(rpcUrlsRaw) || rpcUrlsRaw.length === 0) throw new Error(`${key} needs at least one RPC URL.`);
   const rpcUrls = rpcUrlsRaw.map((url, i) => httpsUrl(url, `${key}.rpcUrls[${i}]`));
