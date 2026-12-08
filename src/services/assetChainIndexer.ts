@@ -179,7 +179,9 @@ async function initializeChainIndexer(chain: EvmChainConfig, startBlock: bigint)
 
   const interval = intEnv("EVM_INDEXER_POLL_MS", intEnv("ASSET_CHAIN_INDEXER_POLL_MS", 15000, 5000, 300000), 5000, 300000);
   const maxBlocks = intEnv("EVM_INDEXER_BLOCKS_PER_POLL", intEnv("ASSET_CHAIN_INDEXER_BLOCKS_PER_POLL", 3, 1, 20), 1, 20);
-  const confirmations = BigInt(chain.confirmations);
+  const confirmations = BigInt(chain.chainId === 42420
+    ? intEnv("EVM_INDEXER_CONFIRMATIONS", intEnv("ASSET_CHAIN_INDEXER_CONFIRMATIONS", chain.confirmations, 1, 10000), 1, 10000)
+    : chain.confirmations);
   const reorgDepth = BigInt(intEnv("EVM_INDEXER_REORG_DEPTH", intEnv("ASSET_CHAIN_INDEXER_REORG_DEPTH", 12, 3, 100), 3, 100));
 
   const poll = async (): Promise<void> => {
