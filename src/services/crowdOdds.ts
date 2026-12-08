@@ -1,7 +1,8 @@
 import { createPublicClient, getAddress, http, isAddress } from "viem";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { database } from "../config/database.js";
-import { NETWORK, getRpcUrl, type NetworkName } from "../config/network.js";
+import { NETWORK, type NetworkName } from "../config/network.js";
+import { createEvmPublicClient, getEvmChain } from "../config/chainRegistry.js";
 
 /**
  * Crowd odds: what the people staking on a market think, read from the market's own YES and NO pools on Asset Chain.
@@ -48,14 +49,20 @@ export function oddsHistoryEnabled(env: NodeJS.ProcessEnv = process.env, network
   return network === "mainnet";
 }
 
-export function currentManager(): `0x${string}` | null {
-  const manager = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS?.trim();
+export function currentManager(chainId = NETWORK.chainId): `0x${string}` | null {
+  const configured = getEvmChain(chainId)?.contracts.marketManager;
+  const legacy = chainId === NETWORK.chainId ? CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS : undefined;
+  const manager = (configured ?? legacy)?.trim();
   return manager && isAddress(manager) ? getAddress(manager) : null;
 }
 
-let client: ReturnType<typeof createPublicClient> | null = null;
-function chain() {
-  client ??= createPublicClient({ transport: http(getRpcUrl()) });
+const clients = new Map<number, ReturnType<typeof createEvmPublicClient>>();
+function chain(chainId: number) {
+  let client = clients.get(chainId);
+  if (!client) {
+    client = createEvmPublicClient(chainId);
+    clients.set(chainId, client);
+  }
   return client;
 }
 
@@ -63,11 +70,11 @@ const CACHE_MS = 60_000;
 const cache = new Map<string, { at: number; value: Promise<MarketPools | null> }>();
 
 /** One market's pools and outcome, cached for a minute. Null when it cannot be read. */
-export function readMarketPools(manager: `0x${string}`, marketId: string): Promise<MarketPools | null> {
-  const key = `${manager.toLowerCase()}:${marketId}`;
+export function readMarketPools(manager: `0x${string}`, marketId: string, chainId = NETWORK.chainId): Promise<MarketPools | null> {
+  const key = `${chainId}:${manager.toLowerCase()}:${marketId}`;
   const known = cache.get(key);
   if (known && Date.now() - known.at < CACHE_MS) return known.value;
-  const value = chain().readContract({ address: manager, abi: GET_MARKET_ABI, functionName: "getMarket", args: [BigInt(marketId)] })
+  const value = chain(chainId).readContract({ address: manager, abi: GET_MARKET_ABI, functionName: "getMarket", args: [BigInt(marketId)] })
     .then((market) => ({
       yes: market.totalYes, no: market.totalNo, total: market.totalStaked, outcome: Number(market.outcome), status: Number(market.status),
       resolvedAt: Number(market.resolvedAt) > 0 ? Number(market.resolvedAt) * 1000 : null,
@@ -79,13 +86,13 @@ export function readMarketPools(manager: `0x${string}`, marketId: string): Promi
 }
 
 /** Many markets' pools, a few at a time so the RPC is not flooded. */
-export async function readManyPools(manager: `0x${string}`, marketIds: readonly string[], concurrency = 6): Promise<Map<string, MarketPools | null>> {
+export async function readManyPools(manager: `0x${string}`, marketIds: readonly string[], concurrency = 6, chainId = NETWORK.chainId): Promise<Map<string, MarketPools | null>> {
   const result = new Map<string, MarketPools | null>();
   let next = 0;
   async function worker() {
     while (next < marketIds.length) {
       const id = marketIds[next++];
-      result.set(id, await readMarketPools(manager, id));
+      result.set(id, await readMarketPools(manager, id, chainId));
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, marketIds.length) }, worker));
@@ -159,7 +166,7 @@ export async function recordOddsSnapshots(now = Date.now()): Promise<number> {
  * The crowd's odds as they were `delayMinutes` ago (the last hourly snapshot at or before then), for plans that see
  * odds with a delay. A market with no snapshot that old gets null.
  */
-export async function delayedCrowds(manager: string, marketIds: readonly string[], delayMinutes: number, now = Date.now()) {
+export async function delayedCrowds(manager: string, marketIds: readonly string[], delayMinutes: number, now = Date.now(), chainId = NETWORK.chainId) {
   const result = new Map<string, ReturnType<typeof publicCrowd>>();
   if (marketIds.length === 0) return result;
   await initializeOddsHistoryStore();
@@ -167,7 +174,7 @@ export async function delayedCrowds(manager: string, marketIds: readonly string[
     `SELECT DISTINCT ON (market_id) market_id, yes_pool::text, no_pool::text FROM market_odds_history
      WHERE chain_id = $1 AND manager_address = lower($2) AND market_id = ANY($3::text[]) AND recorded_at <= $4
      ORDER BY market_id, recorded_at DESC`,
-    [NETWORK.chainId, manager, [...marketIds], new Date(now - delayMinutes * 60_000)],
+    [chainId, manager, [...marketIds], new Date(now - delayMinutes * 60_000)],
   );
   for (const row of rows.rows) {
     const yes = BigInt(row.yes_pool.split(".")[0]);
@@ -177,13 +184,13 @@ export async function delayedCrowds(manager: string, marketIds: readonly string[
   return result;
 }
 
-export async function oddsHistory(manager: string, marketId: string, from: Date, to: Date, limit: number) {
+export async function oddsHistory(manager: string, marketId: string, from: Date, to: Date, limit: number, chainId = NETWORK.chainId) {
   await initializeOddsHistoryStore();
   const rows = await database.query<{ recorded_at: Date; yes_pool: string; no_pool: string; probability_yes: string | null }>(
     `SELECT recorded_at, yes_pool::text, no_pool::text, probability_yes::text FROM market_odds_history
      WHERE chain_id = $1 AND manager_address = lower($2) AND market_id = $3 AND recorded_at >= $4 AND recorded_at <= $5
      ORDER BY recorded_at ASC LIMIT $6`,
-    [NETWORK.chainId, manager, marketId, from, to, limit],
+    [chainId, manager, marketId, from, to, limit],
   );
   return rows.rows.map((row) => ({
     at: new Date(row.recorded_at).toISOString(),
