@@ -54,7 +54,7 @@ test("chain-scoped catalogue maps only the requested chain publication rows", as
   assert.match(sql, /cp\.chain_id = \$1/);
   assert.match(sql, /cp\.visibility = 'PUBLIC'/);
   assert.match(sql, /p\.status = 'APPROVED'/);
-  assert.match(sql, /LOWER\\(p\\.category\\)/);
+  assert.equal(sql.includes("LOWER(p.category) = $3"), true);
   assert.deepEqual(values, [NETWORK.chainId, "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "digital assets", 25]);
 });
 
