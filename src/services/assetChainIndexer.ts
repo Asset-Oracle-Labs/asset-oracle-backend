@@ -254,16 +254,16 @@ export async function initializeAssetChainIndexer(): Promise<void> {
   const overrides = parseStartBlockOverrides(process.env.EVM_INDEXER_START_BLOCKS_JSON);
   await schema();
   let initialized = 0;
-  for (const chain of chains) {
-    if (initializedChains.has(chain.chainId)) continue;
+  await Promise.all(chains.map(async (chain) => {
+    if (initializedChains.has(chain.chainId)) return;
     if (chain.environment !== "mainnet") {
       console.warn("Skipping " + chain.name + " (" + chain.chainId + "): indexer supports mainnet only.");
-      continue;
+      return;
     }
     const startBlock = resolveIndexerStartBlock(chain, overrides, process.env.ASSET_CHAIN_INDEXER_START_BLOCK);
     if (startBlock === null) {
       console.error("Skipping " + chain.name + " (" + chain.chainId + "): configure deploymentBlocks.indexer or EVM_INDEXER_START_BLOCKS_JSON before enabling indexing for this chain.");
-      continue;
+      return;
     }
     try {
       await initializeChainIndexer(chain, startBlock);
@@ -272,6 +272,6 @@ export async function initializeAssetChainIndexer(): Promise<void> {
       console.error("Could not initialize " + chain.name + " (" + chain.chainId + ") indexer; other chains will continue independently:",
         error instanceof Error ? error.message : "Unknown error");
     }
-  }
+  }));
   if (!initialized) console.warn("No mainnet EVM indexers were initialized. Check per-chain RPC and start-block configuration.");
 }
