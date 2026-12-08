@@ -82,6 +82,8 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
     usgs: ["count"],
     "nasa-firms": ["count"],
     wikipedia: ["views", "views_lead"],
+    // AfriFlux: one product's money in (US dollars) or depositing wallets on one complete UTC day.
+    afriflux: ["inflow_usd", "wallets"],
   };
   if (fixed[provider]?.includes(metric)) return true;
   if (provider === "coingecko") return /^market_data\.(?:current_price|average_price_24h|market_cap|total_volume|circulating_supply)\.[a-z0-9-]{2,12}$/i.test(metric);

@@ -1,3 +1,4 @@
+import { AFRIFLUX_METRICS, afrifluxKey, afrifluxRecentLine, type AfrifluxMetric } from "./afrifluxProvider.js";
 import { categoryQuotaFor, dailyPerCategoryLimit, dailyPerGroupLimit, groupQuotaFor, isDailyTemplate, lagosDayIndex, planDailyTemplates, rotateTemplatesForDay } from "./generationLimit.js";
 import {
   ASSETCLAW_POOL_METRICS, assetClawTokenEligible, fetchAssetClawListingSnapshot, fetchAssetClawTokenInfo, fetchAssetClawTokenList,
@@ -72,6 +73,10 @@ export const NFL_MAX_RESOLUTION_DELAY_MINUTES = LONG_SPORTS_MAX_RESOLUTION_DELAY
  */
 export const WEATHER_MAX_RESOLUTION_DELAY_MINUTES = 1590;
 const WEATHER_SOURCE = "open-meteo";
+/** AfriFlux (mainnet Regional, 8 Dec 2026): a product's money in or wallets on one UTC day, set up like weather. */
+const AFRIFLUX_SOURCE = "afriflux";
+/** Markets about one whole UTC day (tomorrow): close at 23:30 the night before, read after the day ends. */
+const DAY_SOURCES = new Set([WEATHER_SOURCE, AFRIFLUX_SOURCE]);
 /** Sources whose markets count something over a period (week, month or year). */
 const WINDOW_SOURCES = new Set(["usgs", "nasa-firms", "wikipedia"]);
 /** Sources whose price can settle a month-end or year-end market (read at the close). */
@@ -335,12 +340,18 @@ const generationTemplateSchema = z.object({
   if (isSports && template.query.date && template.dateOffsetDays !== undefined) {
     context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "Use either a fixed query.date or dateOffsetDays, not both." });
   }
-  const isWeather = templateSource === WEATHER_SOURCE;
+  const isWeather = DAY_SOURCES.has(templateSource);
   if (!isSports && !isWeather && template.dateOffsetDays !== undefined) {
-    context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "dateOffsetDays is only valid for Sports and weather (Open-Meteo) templates." });
+    context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "dateOffsetDays is only valid for Sports, weather (Open-Meteo) and AfriFlux templates." });
   }
   if (isWeather && (template.dateOffsetDays !== 1 || template.closeAtUtc !== "23:30" || !template.question.includes("{{weatherDate}}"))) {
-    context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "Weather templates are about tomorrow: dateOffsetDays 1, closeAtUtc 23:30 and {{weatherDate}} in the question." });
+    context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "Weather and AfriFlux templates are about tomorrow: dateOffsetDays 1, closeAtUtc 23:30 and {{weatherDate}} in the question." });
+  }
+  if (templateSource === AFRIFLUX_SOURCE) {
+    if (!(AFRIFLUX_METRICS as readonly string[]).includes(template.metric.trim()) || typeof template.query.venue !== "string"
+        || template.targetMode !== "percent_from_spot" || template.category !== "Regional") {
+      context.addIssue({ code: "custom", path: ["query", "venue"], message: "An AfriFlux template is Regional, names query.venue, uses inflow_usd or wallets, and percent_from_spot." });
+    }
   }
   if (isFixture) {
     const settings = normalizeFixtureSettings(template.fixtures!, template.metric.trim(), templateSource);
@@ -382,7 +393,7 @@ const generationTemplateSchema = z.object({
     if (delay < 30 || delay > WEATHER_MAX_RESOLUTION_DELAY_MINUTES) {
       context.addIssue({ code: "custom", path: ["resolveAfterMinutes"], message: `A count market over a period resolves between 30 and ${WEATHER_MAX_RESOLUTION_DELAY_MINUTES} minutes after closing (data can be published the next day).` });
     }
-  } else if (templateSource === WEATHER_SOURCE) {
+  } else if (DAY_SOURCES.has(templateSource)) {
     if (template.resolveAfterMinutes - template.closeAfterMinutes > WEATHER_MAX_RESOLUTION_DELAY_MINUTES ||
         template.resolveAfterMinutes - template.closeAfterMinutes < 24 * 60 + 30) {
       context.addIssue({ code: "custom", path: ["resolveAfterMinutes"], message: `A weather market resolves between 24.5 hours (after its day ends) and ${WEATHER_MAX_RESOLUTION_DELAY_MINUTES} minutes after closing.` });
@@ -472,6 +483,7 @@ function supportsDynamicTarget(template: { sourceId: string; metric: string; que
   if (source === "exchangerate") return typeof template.query.base === "string" && typeof template.query.quote === "string";
   // Open-Meteo kinds: the line is the place's recent average. Count markets: the line is the previous period's count.
   if (source === WEATHER_SOURCE) return typeof template.query.kind === "string";
+  if (source === AFRIFLUX_SOURCE) return typeof template.query.venue === "string" && (AFRIFLUX_METRICS as readonly string[]).includes(metric);
   if (source === "usgs" || source === "nasa-firms") return metric === "count";
   if (source === "wikipedia") return metric === "views" && typeof template.query.article === "string";
   if (source === "coinmarketcap-rwa") {
@@ -676,7 +688,7 @@ function resolveTemplate(template: z.infer<typeof generationTemplateSchema>, now
     Object.assign(query, windowPeriod(template.window, now));
   }
   let weatherDate = "";
-  if (template.sourceId.trim().toLowerCase() === WEATHER_SOURCE && template.dateOffsetDays !== undefined) {
+  if (DAY_SOURCES.has(template.sourceId.trim().toLowerCase()) && template.dateOffsetDays !== undefined) {
     const day = utcDateOffset(now, template.dateOffsetDays);
     query.startDate = day;
     query.endDate = day;
@@ -1206,6 +1218,12 @@ export async function generateNextMarketCandidate(): Promise<{
         let value: number | null = null;
         if (source === WEATHER_SOURCE && typeof template.query.kind === "string") {
           value = await openMeteoRecentLine(template.query.kind as OpenMeteoKind, Number(template.query.latitude), Number(template.query.longitude), now);
+        } else if (source === AFRIFLUX_SOURCE) {
+          // The product's own last 7 complete days, moved by the template's percentage (never a fixed number).
+          if (!afrifluxKey()) continue;
+          value = await afrifluxRecentLine(String(template.query.venue), template.metric.trim() as AfrifluxMetric,
+            String(template.query.startDate), template.targetOffsetPercent ?? 0);
+          if (value === null || value <= 0) continue;
         } else if (WINDOW_SOURCES.has(source)) {
           const previous = previousPeriod({ startDate: String(template.query.startDate), endDate: String(template.query.endDate) });
           if (source === "usgs") {
@@ -1317,7 +1335,8 @@ export async function generateNextMarketCandidate(): Promise<{
           // "Unchanged means refund" markets start from the exact current value, never a rounded one.
           // Regional lines are already rounded (and a count's line may be 0), so they are used as they are.
           const regionalLine = WINDOW_SOURCES.has(template.sourceId.trim().toLowerCase())
-            || (template.sourceId.trim().toLowerCase() === WEATHER_SOURCE && typeof template.query.kind === "string");
+            || (template.sourceId.trim().toLowerCase() === WEATHER_SOURCE && typeof template.query.kind === "string")
+            || template.sourceId.trim().toLowerCase() === AFRIFLUX_SOURCE;
           const value = template.refundIfUnchanged || regionalLine
             ? spot
             : computeDynamicTarget(spot, template.targetOffsetPercent ?? 0, template.targetRounding);

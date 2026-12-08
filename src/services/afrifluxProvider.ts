@@ -1,0 +1,178 @@
+import { createHash } from "node:crypto";
+import type { DataSourceResult } from "./dataProviders.js";
+
+/**
+ * AfriFlux (owner-approved, 8 Dec 2026): daily stablecoin money flows for African apps and exchanges, from
+ * GET /v1/venues/{slug}/flows?grain=daily. Mainnet Regional markets, two a day per product:
+ * - "inflow_usd": money customers deposited that UTC day, in US dollars;
+ * - "wallets": wallets that deposited that day.
+ * Nothing is hard-coded: a product is found by its name in AfriFlux's venue list, and each market's line is the
+ * product's own average of its last 7 complete days, moved by the template's targetOffsetPercent.
+ * A day settles only once AfriFlux marks it complete; until then the reading throws and the market is retried.
+ * The key (AFRIFLUX_API_KEY) goes in a header and never appears in a stored source link.
+ */
+
+const BASE_URL = "https://api.afriflux.xyz/v1";
+const TIMEOUT_MS = 20_000;
+const MAX_BYTES = 2_000_000;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const LINE_DAYS = 7;
+const VENUE_LIST_TTL_MS = 6 * 3600_000;
+
+export const AFRIFLUX_METRICS = ["inflow_usd", "wallets"] as const;
+export type AfrifluxMetric = typeof AFRIFLUX_METRICS[number];
+
+export type AfrifluxPoint = { period: string; complete: boolean; inflow_usd: number | null; wallets: number | null };
+
+export function afrifluxKey(env: NodeJS.ProcessEnv = process.env): string {
+  return env.AFRIFLUX_API_KEY?.trim() ?? "";
+}
+
+async function afrifluxGet(path: string, params: Record<string, string> = {}): Promise<{ text: string; sourceUrl: string; retrievedAt: string }> {
+  const key = afrifluxKey();
+  if (!key) throw new Error("AFRIFLUX_API_KEY is not set.");
+  const url = new URL(`${BASE_URL}${path}`);
+  for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    try {
+      const response = await fetch(url, { headers: { accept: "application/json", authorization: `Bearer ${key}` }, signal: controller.signal });
+      // AfriFlux asks clients to retry a rate-limited call after a second.
+      if (response.status === 429 && attempt === 0) { await new Promise((resolve) => setTimeout(resolve, 1_100)); continue; }
+      if (!response.ok) throw new Error(`AfriFlux returned HTTP ${response.status}.`);
+      const text = await response.text();
+      if (Buffer.byteLength(text, "utf8") > MAX_BYTES) throw new Error("AfriFlux response exceeded the size limit.");
+      return { text, sourceUrl: url.toString(), retrievedAt: new Date().toISOString() };
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") throw new Error("AfriFlux request timed out.");
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw new Error("AfriFlux rate limit: try again later.");
+}
+
+/** Pure: "Paj Cash" and "paj-cash" match; spaces, dots and case are ignored. */
+export function normalizeVenueName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/** Pure: the venue list from /v1/reference/venues, wherever the array sits in the response. */
+export function parseVenueList(body: unknown): Array<{ slug: string; name: string }> {
+  const seen: Array<{ slug: string; name: string }> = [];
+  const visit = (value: unknown, depth: number) => {
+    if (depth > 4 || !value || typeof value !== "object") return;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item && typeof item === "object" && typeof (item as { slug?: unknown }).slug === "string") {
+          const entry = item as { slug: string; name?: unknown };
+          seen.push({ slug: entry.slug, name: typeof entry.name === "string" ? entry.name : entry.slug });
+        } else visit(item, depth + 1);
+      }
+      return;
+    }
+    for (const child of Object.values(value as Record<string, unknown>)) visit(child, depth + 1);
+  };
+  visit(body, 0);
+  return seen;
+}
+
+/** Pure: the slug for a product name (or slug), or null when AfriFlux does not track it. */
+export function findVenueSlug(venues: ReadonlyArray<{ slug: string; name: string }>, wanted: string): string | null {
+  const target = normalizeVenueName(wanted);
+  if (!target) return null;
+  return venues.find((venue) => normalizeVenueName(venue.name) === target || normalizeVenueName(venue.slug) === target)?.slug ?? null;
+}
+
+let venueCache: { at: number; list: Promise<Array<{ slug: string; name: string }>> } | null = null;
+
+export async function afrifluxVenueSlug(name: string, nowMs = Date.now()): Promise<string | null> {
+  if (!venueCache || nowMs - venueCache.at > VENUE_LIST_TTL_MS) {
+    const list = afrifluxGet("/reference/venues").then((fetched) => parseVenueList(JSON.parse(fetched.text)));
+    venueCache = { at: nowMs, list };
+    list.catch(() => { venueCache = null; });
+  }
+  return findVenueSlug(await venueCache.list, name);
+}
+
+/** Pure: the daily points of a flows response. */
+export function parseFlowPoints(body: unknown): AfrifluxPoint[] {
+  const data = (body as { data?: { points?: unknown } } | null)?.data;
+  const points = Array.isArray(data?.points) ? data!.points as unknown[] : [];
+  const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+  return points.flatMap((raw) => {
+    const point = raw as Record<string, unknown>;
+    if (!point || typeof point.period !== "string" || !DAY.test(point.period.slice(0, 10))) return [];
+    return [{ period: point.period.slice(0, 10), complete: point.complete === true, inflow_usd: number(point.inflow_usd), wallets: number(point.wallets) }];
+  });
+}
+
+async function dailyFlows(slug: string, from: string, to: string) {
+  if (!/^[a-z0-9-]{1,60}$/.test(slug)) throw new Error("Invalid AfriFlux venue slug.");
+  if (!DAY.test(from) || !DAY.test(to)) throw new Error("Invalid AfriFlux date.");
+  const fetched = await afrifluxGet(`/venues/${slug}/flows`, { grain: "daily", from, to });
+  return { fetched, points: parseFlowPoints(JSON.parse(fetched.text)) };
+}
+
+function addDays(day: string, offset: number): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** Pure: a clean line. Dollars to 3 significant figures (e.g. $512,000), wallets to a whole number. */
+export function roundLine(metric: AfrifluxMetric, value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  if (metric === "wallets") return Math.max(1, Math.round(value));
+  const step = 10 ** Math.max(0, Math.floor(Math.log10(value)) - 2);
+  return Math.round(value / step) * step;
+}
+
+/**
+ * Pure: the line from the last `days` complete days before `beforeDay`: their average, moved by `offsetPercent`
+ * (+5 = 5% above the average), then rounded. Null with fewer than 5 complete days or no activity.
+ */
+export function lineFromPoints(points: readonly AfrifluxPoint[], metric: AfrifluxMetric, beforeDay: string, offsetPercent = 0, days = LINE_DAYS): number | null {
+  const values = points
+    .filter((point) => point.complete && point.period < beforeDay && typeof point[metric] === "number")
+    .sort((a, b) => (a.period < b.period ? 1 : -1))
+    .slice(0, days)
+    .map((point) => point[metric] as number);
+  if (values.length < Math.min(5, days)) return null;
+  const average = values.reduce((sum, value) => sum + value, 0) / values.length;
+  const line = roundLine(metric, average * (1 + offsetPercent / 100));
+  return line > 0 ? line : null;
+}
+
+/** The generator's line for a product's market about `day` (tomorrow): its own last 7 complete days. */
+export async function afrifluxRecentLine(venue: string, metric: AfrifluxMetric, day: string, offsetPercent = 0): Promise<number | null> {
+  const slug = await afrifluxVenueSlug(venue);
+  if (!slug) return null;
+  const { points } = await dailyFlows(slug, addDays(day, -10), addDays(day, -1));
+  return lineFromPoints(points, metric, day, offsetPercent);
+}
+
+/** Pure: the settled point for `day`; throws until AfriFlux marks the day complete. */
+export function completeDay(points: readonly AfrifluxPoint[], day: string): AfrifluxPoint {
+  const point = points.find((item) => item.period === day);
+  if (!point) throw new Error(`AfriFlux has no figure for ${day} yet.`);
+  if (!point.complete) throw new Error(`AfriFlux has not finished ${day} yet.`);
+  return point;
+}
+
+/** Evidence: one product's figures for one complete UTC day. data.inflow_usd and data.wallets are the metrics. */
+export async function afrifluxDayEvidence(venue: string, day: string): Promise<DataSourceResult<{
+  venue: string; slug: string; day: string; inflow_usd: number | null; wallets: number | null; complete: true;
+}>> {
+  const slug = await afrifluxVenueSlug(venue);
+  if (!slug) throw new Error(`AfriFlux does not track ${venue}.`);
+  const { fetched, points } = await dailyFlows(slug, day, day);
+  const point = completeDay(points, day);
+  return {
+    provider: "afriflux",
+    sourceUrl: fetched.sourceUrl,
+    retrievedAt: fetched.retrievedAt,
+    contentHash: createHash("sha256").update(fetched.text).digest("hex"),
+    data: { venue, slug, day, inflow_usd: point.inflow_usd, wallets: point.wallets, complete: true },
+  };
+}

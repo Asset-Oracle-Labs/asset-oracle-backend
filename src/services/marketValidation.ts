@@ -87,6 +87,8 @@ const resolutionRuleSchema = z.object({
     minLongitude: z.number().min(-180).max(180).optional(),
     maxLongitude: z.number().min(-180).max(180).optional(),
     article: z.string().trim().min(1).max(120).optional(),
+    // AfriFlux: the product's name as AfriFlux lists it (its slug is looked up, never hard-coded).
+    venue: z.string().trim().min(2).max(60).optional(),
     versusArticle: z.string().trim().min(1).max(120).optional(),
     // Multi-outcome and range markets: several YES/NO markets shown together as one question. groupKey ties them
     // together (e.g. "range:BTC:2026-12-14"), groupTitle is the shared question. Display only; never used to resolve.
@@ -178,6 +180,7 @@ function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, opt
     usgs: ["startDate", "endDate", "minMagnitude"],
     "nasa-firms": ["country", "startDate", "endDate"],
     wikipedia: ["article", "startDate", "endDate"],
+    afriflux: ["venue", "startDate"],
   };
   const missing = (requiredQueryFields[sourceId] ?? []).filter((field) => !query || query[field as keyof typeof query] === undefined);
   if (sourceId === "gdelt" && (!query?.requiredTerms || query.requiredTerms.length < 2)) {
