@@ -17,7 +17,7 @@ export async function initializeValidatorEvidenceStore(): Promise<void> {
   await database.query(`
     CREATE TABLE IF NOT EXISTS validator_source_links (
       id BIGSERIAL PRIMARY KEY,
-      chain_id INTEGER NOT NULL CHECK (chain_id = ${NETWORK.chainId}),
+      chain_id INTEGER NOT NULL,
       manager_address TEXT NOT NULL,
       market_id TEXT NOT NULL,
       validator_address TEXT NOT NULL,
@@ -28,6 +28,7 @@ export async function initializeValidatorEvidenceStore(): Promise<void> {
       UNIQUE (chain_id, manager_address, market_id, validator_address)
     )
   `);
+  await database.query(`ALTER TABLE validator_source_links DROP CONSTRAINT IF EXISTS validator_source_links_chain_id_check`);
   await database.query(`ALTER TABLE validator_source_links ADD COLUMN IF NOT EXISTS figure NUMERIC`);
 }
 
