@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { checkDatabaseConnection } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
-import { getDefaultEvmChain, getEnabledEvmChains, publicEvmChain } from "../config/chainRegistry.js";
+import { getDefaultEvmChain, getEnabledEvmChains, publicEvmChain, verifyEvmChainRpc } from "../config/chainRegistry.js";
 import { startupState } from "../services/startupState.js";
 import { getPublicStatus } from "../services/publicStatus.js";
 
@@ -33,6 +33,20 @@ healthRouter.get("/chains", (_req, res) => {
     defaultChainId: getDefaultEvmChain().chainId,
     chains: chains.map(publicEvmChain),
   });
+});
+
+/** Check one allowlisted chain independently; a secondary RPC outage does not take down the API. */
+healthRouter.get("/chains/:chainId/rpc", async (req, res) => {
+  const chainId = Number(req.params.chainId);
+  if (!Number.isSafeInteger(chainId) || chainId <= 0 || !getEnabledEvmChains().some((chain) => chain.chainId === chainId)) {
+    return res.status(404).json({ status: "unknown", error: "Chain is not configured or enabled." });
+  }
+  try {
+    await verifyEvmChainRpc(chainId);
+    return res.status(200).json({ status: "healthy", chainId, checkedAt: new Date().toISOString() });
+  } catch {
+    return res.status(503).json({ status: "unavailable", chainId, checkedAt: new Date().toISOString() });
+  }
 });
 
 // Milestone 4 public status page: server, bot jobs, last settlement and last validator vote (safe facts only).
