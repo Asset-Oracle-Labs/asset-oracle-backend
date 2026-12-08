@@ -126,7 +126,7 @@ async function indexOneBlock(client: ReturnType<typeof createPublicClient>, chai
 
 const initializedChains = new Set<number>();
 
-function parseStartBlockOverrides(raw: string | undefined): Record<string, number> {
+export function parseStartBlockOverrides(raw: string | undefined): Record<string, number> {
   if (!raw?.trim()) return {};
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw new Error("EVM_INDEXER_START_BLOCKS_JSON must be valid JSON."); }
