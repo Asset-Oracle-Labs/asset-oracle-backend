@@ -1,4 +1,4 @@
-import { createPublicClient, getAddress, http, isAddress } from "viem";
+import { getAddress, isAddress } from "viem";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { database } from "../config/database.js";
 import { NETWORK, type NetworkName } from "../config/network.js";
