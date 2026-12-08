@@ -54,7 +54,8 @@ test("chain-scoped catalogue maps only the requested chain publication rows", as
   assert.match(sql, /cp\.chain_id = \$1/);
   assert.match(sql, /cp\.visibility = 'PUBLIC'/);
   assert.match(sql, /p\.status = 'APPROVED'/);
-  assert.deepEqual(values, [NETWORK.chainId, "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 25]);
+  assert.match(sql, /LOWER\\(p\\.category\\)/);
+  assert.deepEqual(values, [NETWORK.chainId, "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "digital assets", 25]);
 });
 
 test("chain-scoped lookup rejects malformed market IDs without querying", async () => {
