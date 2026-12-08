@@ -148,7 +148,7 @@ export async function listMarketChainPublications(input: {
   const result = await database.query(
     `SELECT p.*, cp.market_id AS onchain_market_id, cp.transaction_hash AS onchain_tx_hash,
             cp.manager_address AS onchain_manager_address, cp.chain_id AS onchain_chain_id,
-            cp.visibility AS publication_visibility, cp.published_at
+            cp.visibility AS visibility, cp.published_at
        FROM market_chain_publications cp
        JOIN market_proposals p ON p.id = cp.proposal_id
       WHERE cp.chain_id = $1 AND lower(cp.manager_address) = $2
