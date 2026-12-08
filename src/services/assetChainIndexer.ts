@@ -1,8 +1,6 @@
-import { createPublicClient, http } from "viem";
+import { createPublicClient, fallback, http } from "viem";
 import { database } from "../config/database.js";
-import { NETWORK, getRpcUrl } from "../config/network.js";
-
-const CHAIN_ID = NETWORK.chainId;
+import { getEnabledEvmChains, type EvmChainConfig } from "../config/chainRegistry.js";
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const ZERO = "0x0000000000000000000000000000000000000000";
 
@@ -126,64 +124,152 @@ async function indexOneBlock(client: ReturnType<typeof createPublicClient>, chai
   return block.hash;
 }
 
-let initialized=false;
-export async function initializeAssetChainIndexer():Promise<void>{
-  if(initialized)return;
-  if(process.env.ASSET_CHAIN_INDEXER_ENABLED!=="true"){console.log("Full Asset Chain indexer is disabled.");return;}
-  const chainId=intEnv("ASSET_CHAIN_ID",CHAIN_ID,1,2147483647);
-  if(chainId!==CHAIN_ID)throw new Error(`Asset Chain full indexer is configured for ${NETWORK.label} (${CHAIN_ID}); ASSET_CHAIN_ID is ${chainId}.`);
-  if(NETWORK.name==="mainnet"&&!process.env.ASSET_CHAIN_INDEXER_START_BLOCK?.trim())throw new Error("ASSET_CHAIN_INDEXER_START_BLOCK is required on mainnet.");
-  const start=BigInt(intEnv("ASSET_CHAIN_INDEXER_START_BLOCK",0,0,2147483647));
-  const rpc=getRpcUrl();
-  const client=createPublicClient({transport:http(rpc,{timeout:30000})});
-  const actual=await client.getChainId(); if(actual!==chainId)throw new Error(`Asset Chain RPC mismatch: expected ${chainId}, got ${actual}`);
-  await schema();
-  await database.query(`INSERT INTO asset_chain_indexer_cursors(chain_id,start_block,last_indexed_block,last_block_hash)
-    VALUES($1,$2,$3,NULL) ON CONFLICT(chain_id) DO NOTHING`,[chainId,start.toString(),(start-1n).toString()]);
-  const stored=await database.query<{start_block:string,last_indexed_block:string,last_block_hash:string|null}>(
-    "SELECT start_block,last_indexed_block,last_block_hash FROM asset_chain_indexer_cursors WHERE chain_id=$1",[chainId]);
-  const effectiveStart=BigInt(stored.rows[0].start_block);
-  initialized=true;
-  const interval=intEnv("ASSET_CHAIN_INDEXER_POLL_MS",15000,5000,300000);
-  const maxBlocks=intEnv("ASSET_CHAIN_INDEXER_BLOCKS_PER_POLL",3,1,20);
-  const confirmations=BigInt(intEnv("ASSET_CHAIN_INDEXER_CONFIRMATIONS",3,1,100));
-  const poll=async()=>{
-    try{
-      const cursor=await database.query<{last_indexed_block:string,last_block_hash:string|null}>(
-        "SELECT last_indexed_block,last_block_hash FROM asset_chain_indexer_cursors WHERE chain_id=$1",[chainId]);
-      let last=BigInt(cursor.rows[0].last_indexed_block);
-      if(cursor.rows[0].last_block_hash){
-        const canonical=await client.getBlock({blockNumber:last});
-        if(canonical.hash?.toLowerCase()!==cursor.rows[0].last_block_hash?.toLowerCase()){
-          const rewind=BigInt(intEnv("ASSET_CHAIN_INDEXER_REORG_DEPTH",12,3,100));
-          const ancestor=last>rewind&&last-rewind>=effectiveStart?last-rewind:effectiveStart-1n;
-          const db=await database.connect();
-          try{await db.query("BEGIN");
-            for(const table of ["asset_chain_transfers","asset_chain_logs","asset_chain_transactions","asset_chain_blocks"])
-              await db.query(`DELETE FROM ${table} WHERE chain_id=$1 AND block_number>$2`,[chainId,ancestor.toString()]);
-            const ancestorBlock=ancestor>=0n?await client.getBlock({blockNumber:ancestor}).catch(()=>null):null;
+const initializedChains = new Set<number>();
+
+function parseStartBlockOverrides(raw: string | undefined): Record<string, number> {
+  if (!raw?.trim()) return {};
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { throw new Error("EVM_INDEXER_START_BLOCKS_JSON must be valid JSON."); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("EVM_INDEXER_START_BLOCKS_JSON must be an object keyed by chain ID.");
+  const result: Record<string, number> = {};
+  for (const [chainId, value] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!/^[1-9]\d*$/.test(chainId) || !Number.isSafeInteger(Number(chainId))) throw new Error("Invalid chain ID in EVM_INDEXER_START_BLOCKS_JSON: " + chainId);
+    const block = Number(value);
+    if (!Number.isSafeInteger(block) || block < 0) throw new Error("Invalid start block for chain " + chainId + " in EVM_INDEXER_START_BLOCKS_JSON.");
+    result[chainId] = block;
+  }
+  return result;
+}
+
+/** Resolve an explicit historical start point for each chain; never guess from a contract deployment. */
+export function resolveIndexerStartBlock(
+  chain: Pick<EvmChainConfig, "chainId" | "deploymentBlocks">,
+  overrides: Readonly<Record<string, number>>,
+  legacyAssetChainStartBlock?: string,
+): bigint | null {
+  const configured = chain.deploymentBlocks.indexer ?? overrides[String(chain.chainId)];
+  if (configured !== undefined) return BigInt(configured);
+  if (chain.chainId === 42420 && legacyAssetChainStartBlock?.trim()) {
+    const value = Number(legacyAssetChainStartBlock);
+    if (Number.isSafeInteger(value) && value >= 0) return BigInt(value);
+  }
+  return null;
+}
+
+async function initializeChainIndexer(chain: EvmChainConfig, startBlock: bigint): Promise<void> {
+  const chainId = chain.chainId;
+  if (chain.environment !== "mainnet") {
+    console.warn("Skipping " + chain.name + " indexer: only mainnet chains are supported.");
+    return;
+  }
+  const client = createPublicClient({
+    transport: fallback(chain.rpcUrls.map((url) => http(url, { timeout: 30000, retryCount: 1, retryDelay: 300 }))),
+  });
+  const actual = await client.getChainId();
+  if (actual !== chainId) throw new Error(chain.name + " RPC mismatch: expected " + chainId + ", got " + actual + ".");
+
+  await database.query(\`INSERT INTO asset_chain_indexer_cursors(chain_id,start_block,last_indexed_block,last_block_hash)
+    VALUES($1,$2,$3,NULL) ON CONFLICT(chain_id) DO NOTHING\`,
+    [chainId, startBlock.toString(), (startBlock - 1n).toString()]);
+  const stored = await database.query<{start_block:string,last_indexed_block:string,last_block_hash:string|null}>(
+    "SELECT start_block,last_indexed_block,last_block_hash FROM asset_chain_indexer_cursors WHERE chain_id=$1", [chainId]);
+  if (!stored.rows[0]) throw new Error(chain.name + " indexer cursor could not be initialized.");
+  const effectiveStart = BigInt(stored.rows[0].start_block);
+  initializedChains.add(chainId);
+
+  const interval = intEnv("EVM_INDEXER_POLL_MS", intEnv("ASSET_CHAIN_INDEXER_POLL_MS", 15000, 5000, 300000), 5000, 300000);
+  const maxBlocks = intEnv("EVM_INDEXER_BLOCKS_PER_POLL", intEnv("ASSET_CHAIN_INDEXER_BLOCKS_PER_POLL", 3, 1, 20), 1, 20);
+  const confirmations = BigInt(chain.confirmations);
+  const reorgDepth = BigInt(intEnv("EVM_INDEXER_REORG_DEPTH", intEnv("ASSET_CHAIN_INDEXER_REORG_DEPTH", 12, 3, 100), 3, 100));
+
+  const poll = async (): Promise<void> => {
+    try {
+      const cursor = await database.query<{last_indexed_block:string,last_block_hash:string|null}>(
+        "SELECT last_indexed_block,last_block_hash FROM asset_chain_indexer_cursors WHERE chain_id=$1", [chainId]);
+      if (!cursor.rows[0]) throw new Error("Indexer cursor disappeared.");
+      let last = BigInt(cursor.rows[0].last_indexed_block);
+      if (cursor.rows[0].last_block_hash) {
+        const canonical = await client.getBlock({blockNumber:last});
+        if (canonical.hash?.toLowerCase() !== cursor.rows[0].last_block_hash?.toLowerCase()) {
+          const ancestor = last > reorgDepth && last - reorgDepth >= effectiveStart ? last - reorgDepth : effectiveStart - 1n;
+          const db = await database.connect();
+          try {
+            await db.query("BEGIN");
+            for (const table of ["asset_chain_transfers","asset_chain_logs","asset_chain_transactions","asset_chain_blocks"]) {
+              await db.query(\`DELETE FROM \${table} WHERE chain_id=$1 AND block_number>$2\`, [chainId, ancestor.toString()]);
+            }
+            const ancestorBlock = ancestor >= 0n ? await client.getBlock({blockNumber:ancestor}).catch(() => null) : null;
             await db.query("UPDATE asset_chain_indexer_cursors SET last_indexed_block=$2,last_block_hash=$3,updated_at=NOW() WHERE chain_id=$1",
-              [chainId,ancestor.toString(),ancestorBlock?.hash??null]);
-            await db.query("DELETE FROM asset_chain_wallets WHERE chain_id=$1",[chainId]);
-            await db.query(`INSERT INTO asset_chain_wallets(chain_id,wallet_address,first_seen_block,last_seen_block)
+              [chainId, ancestor.toString(), ancestorBlock?.hash ?? null]);
+            await db.query("DELETE FROM asset_chain_wallets WHERE chain_id=$1", [chainId]);
+            await db.query(\`INSERT INTO asset_chain_wallets(chain_id,wallet_address,first_seen_block,last_seen_block)
               SELECT $1,wallet,MIN(block_number),MAX(block_number) FROM (
                 SELECT from_address wallet,block_number FROM asset_chain_transactions WHERE chain_id=$1
                 UNION ALL SELECT to_address,block_number FROM asset_chain_transactions WHERE chain_id=$1 AND to_address IS NOT NULL
                 UNION ALL SELECT from_address,block_number FROM asset_chain_transfers WHERE chain_id=$1
                 UNION ALL SELECT to_address,block_number FROM asset_chain_transfers WHERE chain_id=$1
-              ) x WHERE wallet<>$2 GROUP BY wallet`,[chainId,ZERO]);
-            await db.query("COMMIT"); last=ancestor;
-          }catch(error){await db.query("ROLLBACK");throw error;}finally{db.release();}
-          console.warn(`Asset Chain indexer reorg detected; rewound to block ${ancestor}`);
+              ) x WHERE wallet<>$2 GROUP BY wallet\`, [chainId, ZERO]);
+            await db.query("COMMIT");
+            last = ancestor;
+          } catch (error) {
+            await db.query("ROLLBACK");
+            throw error;
+          } finally {
+            db.release();
+          }
+          console.warn(chain.name + " indexer reorg detected; rewound to block " + ancestor + ".");
         }
       }
-      const head=await client.getBlockNumber(), safeHead=head>confirmations?head-confirmations:0n;
-      let processed=0;
-      while(last<safeHead&&processed<maxBlocks){last++;await indexOneBlock(client,chainId,last);processed++;}
-      if(processed)console.log(`Asset Chain indexer stored ${processed} confirmed blocks through ${last}`);
-    }catch(error){console.error("Asset Chain indexer poll failed:",error instanceof Error?error.message:"Unknown error");}
-    setTimeout(()=>{void poll();},interval).unref();
+      const head = await client.getBlockNumber();
+      const safeHead = head > confirmations ? head - confirmations : 0n;
+      let processed = 0;
+      while (last < safeHead && processed < maxBlocks) {
+        last++;
+        await indexOneBlock(client, chainId, last);
+        processed++;
+      }
+      if (processed) console.log(chain.name + " indexer stored " + processed + " confirmed blocks through " + last + ".");
+    } catch (error) {
+      console.error(chain.name + " indexer poll failed:", error instanceof Error ? error.message : "Unknown error");
+    }
+    setTimeout(() => { void poll(); }, interval).unref();
   };
+
   void poll();
-  console.log(`Asset Chain full indexer initialized on ${NETWORK.label} from block ${effectiveStart}`);
+  console.log(chain.name + " mainnet indexer initialized from block " + effectiveStart + ".");
+}
+
+export async function initializeAssetChainIndexer(): Promise<void> {
+  if (process.env.EVM_CHAIN_INDEXER_ENABLED !== "true" && process.env.ASSET_CHAIN_INDEXER_ENABLED !== "true") {
+    console.log("Multi-chain EVM indexer is disabled.");
+    return;
+  }
+  const chains = getEnabledEvmChains();
+  if (!chains.length) {
+    console.warn("Multi-chain EVM indexer is enabled, but no EVM chains are enabled.");
+    return;
+  }
+  const overrides = parseStartBlockOverrides(process.env.EVM_INDEXER_START_BLOCKS_JSON);
+  await schema();
+  let initialized = 0;
+  for (const chain of chains) {
+    if (initializedChains.has(chain.chainId)) continue;
+    if (chain.environment !== "mainnet") {
+      console.warn("Skipping " + chain.name + " (" + chain.chainId + "): indexer supports mainnet only.");
+      continue;
+    }
+    const startBlock = resolveIndexerStartBlock(chain, overrides, process.env.ASSET_CHAIN_INDEXER_START_BLOCK);
+    if (startBlock === null) {
+      console.error("Skipping " + chain.name + " (" + chain.chainId + "): configure deploymentBlocks.indexer or EVM_INDEXER_START_BLOCKS_JSON before enabling indexing for this chain.");
+      continue;
+    }
+    try {
+      await initializeChainIndexer(chain, startBlock);
+      if (initializedChains.has(chain.chainId)) initialized++;
+    } catch (error) {
+      console.error("Could not initialize " + chain.name + " (" + chain.chainId + ") indexer; other chains will continue independently:",
+        error instanceof Error ? error.message : "Unknown error");
+    }
+  }
+  if (!initialized) console.warn("No mainnet EVM indexers were initialized. Check per-chain RPC and start-block configuration.");
 }
