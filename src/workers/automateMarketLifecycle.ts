@@ -378,7 +378,8 @@ async function main(): Promise<void> {
       const unhidden = await privatizeUnpublishedAutomated();
       if (unhidden > 0) console.warn(`Queued ${unhidden} moved market(s) for publishing on this contract.`);
     }
-    await database.query(`CREATE TABLE IF NOT EXISTS market_lifecycle_transactions (id BIGSERIAL PRIMARY KEY, chain_id INTEGER NOT NULL CHECK (chain_id = ${NETWORK.chainId}), manager_address TEXT NOT NULL, market_id TEXT NOT NULL, transaction_type TEXT NOT NULL, transaction_hash TEXT NOT NULL, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+    await database.query(`CREATE TABLE IF NOT EXISTS market_lifecycle_transactions (id BIGSERIAL PRIMARY KEY, chain_id INTEGER NOT NULL, manager_address TEXT NOT NULL, market_id TEXT NOT NULL, transaction_type TEXT NOT NULL, transaction_hash TEXT NOT NULL, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+    await database.query(`ALTER TABLE market_lifecycle_transactions DROP CONSTRAINT IF EXISTS market_lifecycle_transactions_chain_id_check`);
     // One batch transaction can finalise many markets, so a hash is unique per market, not overall.
     await database.query("ALTER TABLE market_lifecycle_transactions DROP CONSTRAINT IF EXISTS market_lifecycle_transactions_transaction_hash_key");
     await database.query("CREATE UNIQUE INDEX IF NOT EXISTS market_lifecycle_transactions_hash_market_idx ON market_lifecycle_transactions (transaction_hash, market_id)");
