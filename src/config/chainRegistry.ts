@@ -1,3 +1,4 @@
+import { createPublicClient, fallback, http } from "viem";
 import { NETWORK, getRpcUrl, type NetworkProfile } from "./network.js";
 
 export type EvmContractSet = {
@@ -23,7 +24,7 @@ export type EvmChainConfig = {
   environment: "mainnet" | "testnet";
   rpcUrls: readonly string[];
   explorerUrl: string;
-  nativeCurrency: { name: string; symbol: string; decimals: 18 };
+  nativeCurrency: { name: string; symbol: string; decimals: number };
   confirmations: number;
   enabled: boolean;
   default: boolean;
@@ -66,6 +67,8 @@ function parseChain(input: unknown): EvmChainConfig {
   if (!native || typeof native.name !== "string" || typeof native.symbol !== "string" || !native.name.trim() || !native.symbol.trim()) {
     throw new Error(`${key} needs nativeCurrency.name and nativeCurrency.symbol.`);
   }
+  const nativeDecimals = Number(native.decimals ?? 18);
+  if (!Number.isInteger(nativeDecimals) || nativeDecimals < 0 || nativeDecimals > 36) throw new Error(`Invalid native currency decimals for ${key}.`);
   const confirmations = Number(raw.confirmations ?? 3);
   if (!Number.isInteger(confirmations) || confirmations < 1 || confirmations > 10000) throw new Error(`Invalid confirmations for ${key}.`);
   const contractsRaw = (raw.contracts ?? {}) as Record<string, unknown>;
@@ -92,7 +95,7 @@ function parseChain(input: unknown): EvmChainConfig {
   return {
     key, chainId, name: String(raw.name ?? "").trim() || key,
     environment, rpcUrls, explorerUrl: httpsUrl(raw.explorerUrl, `${key}.explorerUrl`),
-    nativeCurrency: { name: native.name, symbol: native.symbol, decimals: 18 },
+    nativeCurrency: { name: native.name, symbol: native.symbol, decimals: nativeDecimals },
     confirmations, enabled: raw.enabled !== false, default: raw.default === true,
     contracts, tokens, deploymentBlocks,
   };
@@ -149,6 +152,25 @@ export function getDefaultEvmChain(): EvmChainConfig {
   const chain = getEnabledEvmChains().find((item) => item.default);
   if (!chain) throw new Error("No enabled default EVM chain is configured.");
   return chain;
+}
+
+/** Create a server-side public client with ordered RPC failover for one allowlisted chain. */
+export function createEvmPublicClient(chainId: number) {
+  const chain = getEvmChain(chainId);
+  if (!chain) throw new Error(`Unsupported or disabled EVM chainId ${chainId}.`);
+  return createPublicClient({
+    transport: fallback(chain.rpcUrls.map((url) => http(url, { retryCount: 1, retryDelay: 300 }))),
+  });
+}
+
+/** Fail closed when an RPC endpoint is misconfigured or points at a different network. */
+export async function verifyEvmChainRpc(chainId: number): Promise<void> {
+  const chain = getEvmChain(chainId);
+  if (!chain) throw new Error(`Unsupported or disabled EVM chainId ${chainId}.`);
+  const actualChainId = await createEvmPublicClient(chainId).getChainId();
+  if (actualChainId !== chain.chainId) {
+    throw new Error(`RPC mismatch for ${chain.key}: configured chainId ${chain.chainId}, RPC reports ${actualChainId}.`);
+  }
 }
 
 /** Public metadata only: never expose server-side RPC URLs or provider credentials. */
