@@ -15,7 +15,7 @@ export type ChainMarketPublication = {
 
 function configuredManager(chainId: number, requested?: string): string {
   const chain = getEvmChain(chainId);
-  if (!chain) throw new Error(`Unsupported or disabled EVM chainId ${chainId}.`);
+  if (!chain || chain.environment !== "mainnet") throw new Error(`Unsupported, disabled, or non-mainnet EVM chainId ${chainId}.`);
   const configured = chain.contracts.marketManager
     ?? (chainId === NETWORK.chainId ? CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS : undefined);
   if (!configured) throw new Error(`No market manager is configured for chainId ${chainId}.`);
