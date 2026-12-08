@@ -49,3 +49,12 @@ test("registry rejects non-HTTPS RPC URLs and malformed token addresses", () => 
   malformed.tokens.USDC.address = "not-an-address";
   assert.throws(() => parseEvmChainRegistry(JSON.stringify([malformed])), /Invalid bad-token.tokens.USDC address/);
 });
+
+test("multi-chain registry rejects non-mainnet environments", () => {
+  const testnet = chain("not-mainnet", 42421, true);
+  testnet.environment = "testnet";
+  assert.throws(
+    () => parseEvmChainRegistry(JSON.stringify([testnet])),
+    /Only mainnet EVM chains are supported/,
+  );
+});
