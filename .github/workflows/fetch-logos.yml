@@ -1,0 +1,82 @@
+name: Fetch product logos (read-only)
+
+# Manual only. Downloads candidate logos for named products from their own websites and AfriFlux's public venue
+# pages, and uploads them as a build artifact for review. Commits nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      names:
+        description: "Comma-separated product names (as on AfriFlux)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch
+        env:
+          NAMES: ${{ inputs.names }}
+        run: |
+          mkdir -p out
+          python3 - <<'PY'
+          import os, re, json, urllib.request, urllib.parse
+          UA={"User-Agent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124 Safari/537.36"}
+          def get(url, binary=False):
+              req=urllib.request.Request(url, headers=UA)
+              with urllib.request.urlopen(req, timeout=25) as r:
+                  data=r.read(4_000_000); ct=r.headers.get("content-type","")
+                  return (data if binary else data.decode("utf-8","ignore")), ct, r.geturl()
+          report={}
+          for name in [n.strip() for n in os.environ["NAMES"].split(",") if n.strip()]:
+              slug=re.sub(r"[^a-z0-9]+","-",name.lower()).strip("-")
+              info={"afriflux_page":None,"site":None,"candidates":[]}
+              for page in [f"https://www.afriflux.xyz/venues/{slug}", f"https://www.afriflux.xyz/venues/{slug.replace('-','')}"]:
+                  try:
+                      html,_,final=get(page); info["afriflux_page"]=final
+                      sites=[u for u in re.findall(r'href="(https?://[^"]+)"',html) if "afriflux" not in u and not re.search(r"(twitter|x\.com|linkedin|github|google|t\.me|instagram|facebook|youtube|mailto)",u)]
+                      info["site_links"]=sites[:8]
+                      imgs=[urllib.parse.urljoin(final,u) for u in re.findall(r'(?:src|href)="([^"]+\.(?:png|svg|webp|jpg|jpeg)[^"]*)"',html,re.I) if re.search(r"logo|venue|brand|icon",u,re.I)]
+                      info["candidates"]+=imgs[:6]
+                      break
+                  except Exception as e:
+                      info["afriflux_error"]=str(e)[:120]
+              report[name]=info
+              n=0
+              for i,url in enumerate(dict.fromkeys(info["candidates"])):
+                  try:
+                      data,ct,_=get(url,True)
+                      ext="svg" if "svg" in ct or url.lower().endswith(".svg") else "img"
+                      open(f"out/{slug}-afriflux-{i}.{ext}","wb").write(data); n+=1
+                  except Exception as e:
+                      pass
+              for site in info.get("site_links",[])[:3]:
+                  try:
+                      html,_,final=get(site)
+                      icons=re.findall(r'<link[^>]+rel="[^"]*(?:apple-touch-icon|icon)[^"]*"[^>]*>',html,re.I)
+                      metas=re.findall(r'<meta[^>]+property="og:image"[^>]+content="([^"]+)"',html,re.I)
+                      urls=[urllib.parse.urljoin(final,m) for m in (re.findall(r'href="([^"]+)"'," ".join(icons))+metas)]
+                      urls.append(urllib.parse.urljoin(final,"/apple-touch-icon.png"))
+                      info.setdefault("site_icons",[]).extend(urls[:8])
+                      for j,u in enumerate(dict.fromkeys(urls[:8])):
+                          try:
+                              data,ct,_=get(u,True)
+                              if len(data)<200: continue
+                              ext="svg" if "svg" in ct or u.lower().endswith(".svg") else ("ico" if "icon" in ct and "png" not in ct else "img")
+                              open(f"out/{slug}-site-{j}.{ext}","wb").write(data)
+                          except Exception: pass
+                      break
+                  except Exception as e:
+                      info["site_error"]=str(e)[:120]
+          json.dump(report,open("out/report.json","w"),indent=1)
+          print(json.dumps(report,indent=1))
+          PY
+          ls -la out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: logos
+          path: out
+          retention-days: 3
