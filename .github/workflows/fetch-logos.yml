@@ -8,6 +8,10 @@ on:
       names:
         description: "Comma-separated product names (as on AfriFlux)"
         required: true
+      urls:
+        description: "Optional: comma-separated website addresses whose app icons to print too"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -88,6 +92,26 @@ jobs:
               if [ "$code" = "200" ] && [[ "$type" == image/* ]]; then
                 echo "LOGO $slug $ext $(base64 -w0 "logo.$ext")"
                 break
+              fi
+            done
+          done
+      - name: Print app icons from the given websites (base64)
+        if: inputs.urls != ''
+        env:
+          URLS: ${{ inputs.urls }}
+        run: |
+          IFS=',' read -ra list <<< "$URLS"
+          for site in "${list[@]}"; do
+            host=$(echo "$site" | sed -E 's#https?://##; s#/.*##')
+            curl -sL -m 20 -A "Mozilla/5.0" "$site" -o page.html || true
+            icons=$(grep -oiE '<link[^>]+rel="[^"]*(apple-touch-icon|icon)[^"]*"[^>]*>' page.html | grep -oE 'href="[^"]+"' | sed -E 's/href="//; s/"$//' | head -6)
+            n=0
+            for path in $icons /apple-touch-icon.png /apple-touch-icon-precomposed.png; do
+              case "$path" in http*) url="$path";; //*) url="https:$path";; /*) url="https://$host$path";; *) url="https://$host/$path";; esac
+              curl -sL -m 20 -A "Mozilla/5.0" -o icon.bin "$url" || continue
+              type=$(file -b --mime-type icon.bin); size=$(stat -c %s icon.bin)
+              if [[ "$type" == image/* ]] && [ "$size" -gt 300 ]; then
+                echo "ICON $host-$n $type $(base64 -w0 icon.bin)"; n=$((n+1))
               fi
             done
           done
