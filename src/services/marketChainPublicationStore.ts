@@ -132,21 +132,31 @@ export async function recordMarketChainPublication(input: {
 
 /** Chain-scoped published market rows; market IDs are never resolved across chains. */
 export async function listMarketChainPublications(input: {
-  chainId: number; managerAddress?: string; limit?: number;
+  chainId: number; managerAddress?: string; limit?: number; category?: string;
 }): Promise<Array<Record<string, unknown>>> {
   const manager = configuredManager(input.chainId, input.managerAddress);
   const limit = Math.min(5000, Math.max(1, Math.trunc(Number(input.limit ?? 100)) || 100));
+  const values: unknown[] = [input.chainId, manager];
+  const category = input.category?.trim().toLowerCase();
+  const categoryFilter = category
+    ? (category === "crypto" || category === "digital assets"
+      ? "(LOWER(p.category) = $3 OR LOWER(p.category) = 'crypto' OR LOWER(p.category) = 'digital assets')"
+      : "LOWER(p.category) = $3")
+    : "";
+  if (category) values.push(category);
+  values.push(limit);
   const result = await database.query(
     `SELECT p.*, cp.market_id AS onchain_market_id, cp.transaction_hash AS onchain_tx_hash,
             cp.manager_address AS onchain_manager_address, cp.chain_id AS onchain_chain_id,
-            cp.visibility AS publication_visibility, cp.published_at
+            cp.visibility AS visibility, cp.published_at
        FROM market_chain_publications cp
        JOIN market_proposals p ON p.id = cp.proposal_id
       WHERE cp.chain_id = $1 AND lower(cp.manager_address) = $2
         AND cp.visibility = 'PUBLIC' AND p.status = 'APPROVED'
+        ${categoryFilter ? `AND ${categoryFilter}` : ""}
       ORDER BY cp.published_at DESC
-      LIMIT $3`,
-    [input.chainId, manager, limit],
+      LIMIT $${values.length}`,
+    values,
   );
   return result.rows as Array<Record<string, unknown>>;
 }
@@ -158,7 +168,7 @@ export async function getMarketChainPublication(input: {
   const result = await database.query(
     `SELECT p.*, cp.market_id AS onchain_market_id, cp.transaction_hash AS onchain_tx_hash,
             cp.manager_address AS onchain_manager_address, cp.chain_id AS onchain_chain_id,
-            cp.visibility AS publication_visibility, cp.published_at
+            cp.visibility AS visibility, cp.published_at
        FROM market_chain_publications cp
        JOIN market_proposals p ON p.id = cp.proposal_id
       WHERE cp.chain_id = $1 AND lower(cp.manager_address) = $2

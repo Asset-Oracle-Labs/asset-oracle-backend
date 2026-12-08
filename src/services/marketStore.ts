@@ -5,7 +5,7 @@ import { NETWORK } from "../config/network.js";
 import type { MarketProposalInput } from "./marketValidation.js";
 import { currentContractCondition, managerScope } from "./currentContract.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
-import { initializeMarketChainPublicationStore } from "./marketChainPublicationStore.js";
+import { initializeMarketChainPublicationStore, listMarketChainPublications, getMarketChainPublication } from "./marketChainPublicationStore.js";
 
 export type ProposalStatus = "PENDING_APPROVAL" | "CHANGES_REQUESTED" | "APPROVED" | "REJECTED";
 
@@ -576,6 +576,28 @@ export async function listPublishedMarkets(options: { limit?: number; category?:
 
   // Public listings never carry a reviewer's private note.
   return result.rows.map((row) => mapProposal(row, { includeReview: false }));
+}
+
+/**
+ * Chain-scoped public market catalogue. A proposal may have independent publications on
+ * multiple EVM networks; never resolve a market number without its chain configuration.
+ */
+export async function listPublishedMarketsForChain(options: {
+  chainId: number; limit?: number; category?: string;
+}): Promise<StoredMarketProposal[]> {
+  const rows = await listMarketChainPublications({
+    chainId: options.chainId, limit: options.limit, category: options.category,
+  });
+  return rows.map((row) => mapProposal(row as unknown as MarketProposalRow, { includeReview: false }));
+}
+
+/** Chain-scoped lookup. Numeric market IDs are only unique within a manager on a chain. */
+export async function getPublishedMarketByOnchainIdForChain(input: {
+  chainId: number; marketId: string;
+}): Promise<StoredMarketProposal | undefined> {
+  if (!/^[1-9][0-9]*$/.test(input.marketId)) return undefined;
+  const row = await getMarketChainPublication(input);
+  return row ? mapProposal(row as unknown as MarketProposalRow, { includeReview: false }) : undefined;
 }
 
 /** Fetch one already-published market without loading the complete public catalogue. */

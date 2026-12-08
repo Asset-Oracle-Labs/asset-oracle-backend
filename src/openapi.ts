@@ -32,7 +32,7 @@ export function openApiDocument(serverUrls: readonly string[] = ["https://api-te
       title: "Asset Oracle API",
       version: "v1",
       description:
-        "Published prediction markets on Asset Chain, their results and the evidence behind each result (Asset Oracle " +
+        "Published prediction markets on configured EVM chains, their results and the evidence behind each result (Asset Oracle " +
         "Markets), and checked data feeds (Asset Oracle Data). Every value carries its provider, source link, times and a " +
         "fingerprint. Send your key in the X-API-Key header. Rate limits: RateLimit-* headers per minute, " +
         "X-RateLimit-Daily-* per UTC day; HTTP 429 with Retry-After when over.",
@@ -54,13 +54,14 @@ export function openApiDocument(serverUrls: readonly string[] = ["https://api-te
         get: {
           ...keyed, tags: ["Markets"], summary: "List published markets",
           parameters: [
+            { name: "chainId", in: "query", schema: { type: "integer", minimum: 1 }, description: "Enabled EVM chain ID. Defaults to the configured primary chain." },
             { name: "category", in: "query", schema: { type: "string", enum: ["digital assets", "sports", "economics", "rwa", "regional"] } },
             { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 50 } },
           ],
           responses: { "200": json({ type: "object", properties: { count: { type: "integer" }, markets: { type: "array", items: ref("Market") } } }), ...errors },
         },
       },
-      "/v1/markets/{id}": { get: { ...keyed, tags: ["Markets"], summary: "Get a market", parameters: [idParam], responses: { "200": json(ref("Market")), ...errors } } },
+      "/v1/markets/{id}": { get: { ...keyed, tags: ["Markets"], summary: "Get a market", parameters: [idParam, { name: "chainId", in: "query", schema: { type: "integer", minimum: 1 }, description: "Enabled EVM chain ID. Defaults to the configured primary chain." }], responses: { "200": json(ref("Market")), ...errors } } },
       "/v1/markets/{id}/result": {
         get: {
           ...keyed, tags: ["Markets"], summary: "A market's result, evidence, validator votes and finalisation",
@@ -71,8 +72,8 @@ export function openApiDocument(serverUrls: readonly string[] = ["https://api-te
       "/v1/markets/{id}/odds/history": {
         get: {
           ...keyed, tags: ["Markets"], summary: "The crowd's probability of YES over time",
-          description: "Recorded every hour while the market is open (mainnet), from the market's own YES and NO pools on Asset Chain.",
-          parameters: [idParam, ...[
+          description: "Recorded every hour while the market is open (mainnet), from the market's own YES and NO pools on the selected EVM chain.",
+          parameters: [idParam, { name: "chainId", in: "query", schema: { type: "integer", minimum: 1 }, description: "Enabled EVM chain ID. Defaults to the configured primary chain." }, ...[
             { name: "from", in: "query", schema: { type: "string", format: "date-time" } },
             { name: "to", in: "query", schema: { type: "string", format: "date-time" } },
             { name: "limit", in: "query", schema: { type: "integer", minimum: 1, default: 500 } },
