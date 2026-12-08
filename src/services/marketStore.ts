@@ -191,8 +191,12 @@ export async function initializeMarketStore(): Promise<void> {
   // publication. Public visibility is set only by the publication route after it
   // verifies the receipt, manager, MarketCreated event, and actual market type.
   await database.query(`
+    DROP INDEX IF EXISTS market_proposals_onchain_tx_hash_unique
+  ;
+  await database.query(`
     CREATE UNIQUE INDEX IF NOT EXISTS market_proposals_onchain_tx_hash_unique
-    ON market_proposals (onchain_tx_hash) WHERE onchain_tx_hash IS NOT NULL
+    ON market_proposals (onchain_chain_id, onchain_tx_hash)
+    WHERE onchain_tx_hash IS NOT NULL AND onchain_chain_id IS NOT NULL
   `);
   await database.query(`
     CREATE UNIQUE INDEX IF NOT EXISTS market_proposals_onchain_market_unique
@@ -204,7 +208,7 @@ export async function initializeMarketStore(): Promise<void> {
     CREATE TABLE IF NOT EXISTS market_publish_attempts (
       id BIGSERIAL PRIMARY KEY,
       proposal_id UUID NOT NULL REFERENCES market_proposals(id) ON DELETE CASCADE,
-      chain_id INTEGER NOT NULL CHECK (chain_id = ${NETWORK.chainId}),
+      chain_id INTEGER NOT NULL,
       manager_address TEXT NOT NULL,
       attempt_number INTEGER NOT NULL CHECK (attempt_number > 0),
       status TEXT NOT NULL CHECK (status IN ('PREPARED', 'SUBMITTED', 'RECONCILIATION_REQUIRED', 'PUBLISHED', 'FAILED')),
@@ -216,6 +220,7 @@ export async function initializeMarketStore(): Promise<void> {
       UNIQUE (proposal_id, chain_id, manager_address, attempt_number)
     )
   `);
+  await database.query(`ALTER TABLE market_publish_attempts DROP CONSTRAINT IF EXISTS market_publish_attempts_chain_id_check`);
   await database.query(`
     CREATE INDEX IF NOT EXISTS market_publish_attempts_recovery_idx
     ON market_publish_attempts (chain_id, manager_address, status, proposal_id)
