@@ -143,6 +143,9 @@ export type PlanTemplate = QuotaTemplate & {
 
 /** True for a market that opens and closes within a day (the ones the daily limit applies to). */
 export function isDailyTemplate(template: PlanTemplate): boolean {
+  // AfriFlux products (mainnet Regional): each of the chosen products gets its two markets every day, outside the
+  // 7-a-day rotation, so none is left out.
+  if ((template as { sourceId?: string }).sourceId?.trim().toLowerCase() === "afriflux") return false;
   return template.category !== "Sports" && template.window === undefined && template.release === undefined
     && template.fixtures === undefined && template.closeAfterMinutes <= 1440;
 }

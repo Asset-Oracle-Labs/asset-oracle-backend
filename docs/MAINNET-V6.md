@@ -72,3 +72,7 @@ Site (mainnet build):
 
 Range markets (five weekly levels for the 11 tokens) come from config/market-generation-templates.mainnet-extra.json
 and need no setting.
+
+AfriFlux markets (mainnet Regional, "Stablecoin apps"): set `AFRIFLUX_API_KEY` on both mainnet backend services.
+Without it these markets are simply not made. Each of the 10 products gets "money in tomorrow" and "wallets
+tomorrow"; the line is the product's own 7-day average (templates' targetOffsetPercent moves it up or down).

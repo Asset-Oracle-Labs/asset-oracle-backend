@@ -11,6 +11,7 @@ import {
 } from "./dataProviders.js";
 import { defiLlamaCoinPriceAt, defiLlamaRwaOverview, dexscreenerBestPair } from "./rwaDataProviders.js";
 import { exchangeRateLatest, frankfurterCovers, frankfurterRate, ratesAgree } from "./exchangeRateProvider.js";
+import { afrifluxDayEvidence } from "./afrifluxProvider.js";
 import { firmsCount, openMeteoDayEvidence, usgsCount, wikipediaViews, type OpenMeteoKind } from "./regionalProviders.js";
 import { footballDataMatch } from "./footballDataProvider.js";
 import { nbaGame } from "./nbaProvider.js";
@@ -236,6 +237,11 @@ export async function fetchRuleEvidence(input: {
       result = query.kind
         ? await openMeteoDayEvidence(query.kind as OpenMeteoKind, query.latitude, query.longitude, query.startDate)
         : await openMeteoHistorical(query.latitude, query.longitude, query.startDate, query.endDate);
+      break;
+    case "afriflux":
+      if (!query.venue || !query.startDate) throw new Error("AfriFlux evidence requires query.venue and query.startDate.");
+      // Throws until AfriFlux marks the day complete, so the market is retried rather than settled on a partial day.
+      result = await afrifluxDayEvidence(query.venue, query.startDate);
       break;
     case "usgs":
       if (!query.startDate || !query.endDate || query.minMagnitude === undefined) {
