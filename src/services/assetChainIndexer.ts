@@ -168,8 +168,8 @@ async function initializeChainIndexer(chain: EvmChainConfig, startBlock: bigint)
   const actual = await client.getChainId();
   if (actual !== chainId) throw new Error(chain.name + " RPC mismatch: expected " + chainId + ", got " + actual + ".");
 
-  await database.query(\`INSERT INTO asset_chain_indexer_cursors(chain_id,start_block,last_indexed_block,last_block_hash)
-    VALUES($1,$2,$3,NULL) ON CONFLICT(chain_id) DO NOTHING\`,
+  await database.query(`INSERT INTO asset_chain_indexer_cursors(chain_id,start_block,last_indexed_block,last_block_hash)
+    VALUES($1,$2,$3,NULL) ON CONFLICT(chain_id) DO NOTHING`,
     [chainId, startBlock.toString(), (startBlock - 1n).toString()]);
   const stored = await database.query<{start_block:string,last_indexed_block:string,last_block_hash:string|null}>(
     "SELECT start_block,last_indexed_block,last_block_hash FROM asset_chain_indexer_cursors WHERE chain_id=$1", [chainId]);
@@ -198,19 +198,19 @@ async function initializeChainIndexer(chain: EvmChainConfig, startBlock: bigint)
           try {
             await db.query("BEGIN");
             for (const table of ["asset_chain_transfers","asset_chain_logs","asset_chain_transactions","asset_chain_blocks"]) {
-              await db.query(\`DELETE FROM ${table} WHERE chain_id=$1 AND block_number>$2\`, [chainId, ancestor.toString()]);
+              await db.query(`DELETE FROM ${table} WHERE chain_id=$1 AND block_number>$2`, [chainId, ancestor.toString()]);
             }
             const ancestorBlock = ancestor >= 0n ? await client.getBlock({blockNumber:ancestor}).catch(() => null) : null;
             await db.query("UPDATE asset_chain_indexer_cursors SET last_indexed_block=$2,last_block_hash=$3,updated_at=NOW() WHERE chain_id=$1",
               [chainId, ancestor.toString(), ancestorBlock?.hash ?? null]);
             await db.query("DELETE FROM asset_chain_wallets WHERE chain_id=$1", [chainId]);
-            await db.query(\`INSERT INTO asset_chain_wallets(chain_id,wallet_address,first_seen_block,last_seen_block)
+            await db.query(`INSERT INTO asset_chain_wallets(chain_id,wallet_address,first_seen_block,last_seen_block)
               SELECT $1,wallet,MIN(block_number),MAX(block_number) FROM (
                 SELECT from_address wallet,block_number FROM asset_chain_transactions WHERE chain_id=$1
                 UNION ALL SELECT to_address,block_number FROM asset_chain_transactions WHERE chain_id=$1 AND to_address IS NOT NULL
                 UNION ALL SELECT from_address,block_number FROM asset_chain_transfers WHERE chain_id=$1
                 UNION ALL SELECT to_address,block_number FROM asset_chain_transfers WHERE chain_id=$1
-              ) x WHERE wallet<>$2 GROUP BY wallet\`, [chainId, ZERO]);
+              ) x WHERE wallet<>$2 GROUP BY wallet`, [chainId, ZERO]);
             await db.query("COMMIT");
             last = ancestor;
           } catch (error) {
