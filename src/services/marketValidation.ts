@@ -209,10 +209,14 @@ export const marketProposalSchema = marketProposalShape.superRefine((market, con
   refineMarket(market, context, { allowHumanValidation: false }));
 
 /**
- * Regional creator proposals: the same rules, plus validator-voted markets (sourceId "human-validation"), which
- * validators settle from the resolution criteria and the sources named in them.
+ * Manually submitted proposals are settled by validators from the proposal's stated resolution criteria.
+ * Provider-backed/automated proposals continue to use marketProposalSchema and must name an enabled provider.
  */
-export const regionalCreatorProposalSchema = marketProposalShape.superRefine((market, context) =>
+export const manualMarketProposalSchema = marketProposalShape.superRefine((market, context) =>
   refineMarket(market, context, { allowHumanValidation: true }));
 
+/** Backwards-compatible name used by the Regional creator workflow. */
+export const regionalCreatorProposalSchema = manualMarketProposalSchema;
+
 export type MarketProposalInput = z.infer<typeof marketProposalSchema>;
+export type ManualMarketProposalInput = z.infer<typeof manualMarketProposalSchema>;
