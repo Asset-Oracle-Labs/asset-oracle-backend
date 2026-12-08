@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { marketProposalSchema } from "./marketValidation.js";
+import { marketProposalSchema, manualMarketProposalSchema } from "./marketValidation.js";
 
 function validProposal(comparison: string = "AT_LEAST") {
   const closesAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
@@ -219,4 +219,45 @@ test("market proposals reject metrics not supported by their selected provider",
   const proposal = validProposal();
   proposal.resolutionRule.metric = "response.length";
   assert.equal(marketProposalSchema.safeParse(proposal).success, false);
+});
+
+test("manual proposals accept validator-decided human validation while provider proposals remain strict", () => {
+  const base = validProposal();
+  const manual = {
+    ...base,
+    resolutionRule: {
+      sourceId: "human-validation",
+      metric: "market-outcome",
+      comparison: "EQUALS",
+      targetValue: 1,
+      observationTime: base.resolvesAt,
+      description: "Validators decide from the official sources and resolution criteria stated in this proposal.",
+    },
+  };
+  assert.equal(manualMarketProposalSchema.safeParse(manual).success, true);
+  assert.equal(marketProposalSchema.safeParse(manual).success, false);
+  assert.equal(manualMarketProposalSchema.safeParse({
+    ...manual,
+    resolutionRule: { ...manual.resolutionRule, metric: "price_usd" },
+  }).success, false);
+});
+
+test("manual validator-decided proposals support all standard market categories", () => {
+  const base = validProposal();
+  for (const category of ["Digital Assets", "Sports", "Economics", "RWA", "Regional"]) {
+    const proposal = {
+      ...base,
+      category,
+      ...(category === "Sports" ? { sport: "football" } : {}),
+      resolutionRule: {
+        sourceId: "human-validation",
+        metric: "market-outcome",
+        comparison: "EQUALS",
+        targetValue: 1,
+        observationTime: base.resolvesAt,
+        description: "Validators decide from the official sources and resolution criteria stated in this proposal.",
+      },
+    };
+    assert.equal(manualMarketProposalSchema.safeParse(proposal).success, true, category);
+  }
 });

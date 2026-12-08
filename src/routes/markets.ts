@@ -4,7 +4,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { database } from "../config/database.js";
 import { createPublicClient, getAddress, http, isAddress, parseEventLogs } from "viem";
 import { z } from "zod";
-import { marketProposalSchema } from "../services/marketValidation.js";
+import { marketProposalSchema, manualMarketProposalSchema } from "../services/marketValidation.js";
 import { regionalReading } from "../services/regionalReadings.js";
 import { getTrackRecord } from "../services/trackRecord.js";
 import { getValidatorProfiles } from "../services/validatorProfiles.js";
@@ -120,7 +120,7 @@ marketsRouter.post("/proposals/session", async (req, res, next) => {
   try {
     const parsed = z.object({
       address: z.string().refine(isAddress, "Invalid wallet address"),
-      proposal: marketProposalSchema,
+      proposal: manualMarketProposalSchema,
     }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "A valid wallet address and proposal are required." });
     const { address, proposal } = parsed.data;
@@ -152,7 +152,7 @@ marketsRouter.put("/proposals/:id/session", async (req, res, next) => {
     const idResult = z.string().uuid().safeParse(req.params.id);
     const parsed = z.object({
       address: z.string().refine(isAddress, "Invalid wallet address"),
-      proposal: marketProposalSchema,
+      proposal: manualMarketProposalSchema,
     }).safeParse(req.body);
     if (!idResult.success || !parsed.success) {
       return res.status(400).json({ error: "A valid proposal ID, wallet address, and updated proposal are required." });
@@ -418,7 +418,7 @@ marketsRouter.post("/paid-submissions/quote", async (req, res, next) => {
 
 
 marketsRouter.post("/proposals/validate", (req, res) => {
-  const result = marketProposalSchema.safeParse(req.body);
+  const result = manualMarketProposalSchema.safeParse(req.body);
 
   if (!result.success) {
     return res.status(400).json({

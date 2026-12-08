@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { isAddress } from "viem";
 import { z } from "zod";
-import { marketProposalSchema } from "../services/marketValidation.js";
+import { manualMarketProposalSchema } from "../services/marketValidation.js";
 
 import { getPaidSubmissionConfig } from "../services/paidSubmissionConfig.js";
 import { getPaymentConfirmations } from "../config/network.js";
@@ -24,7 +24,7 @@ function sessionToken(req: import("express").Request): string {
 router.post("/intent", async (req, res, next) => {
   try {
     const parsed = z.object({
-      proposal: marketProposalSchema,
+      proposal: manualMarketProposalSchema,
       quoteId: z.string().uuid(),
       address: z.string().refine(isAddress, "Invalid wallet address"),
     }).safeParse(req.body);
