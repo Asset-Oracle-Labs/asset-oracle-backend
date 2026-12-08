@@ -585,13 +585,10 @@ export async function listPublishedMarkets(options: { limit?: number; category?:
 export async function listPublishedMarketsForChain(options: {
   chainId: number; limit?: number; category?: string;
 }): Promise<StoredMarketProposal[]> {
-  const rows = await listMarketChainPublications({ chainId: options.chainId, limit: options.limit });
-  const category = options.category?.trim().toLowerCase();
-  return rows
-    .filter((row) => !category || String(row.category ?? '').toLowerCase() === category ||
-      ((category === 'crypto' || category === 'digital assets') &&
-       ['crypto', 'digital assets'].includes(String(row.category ?? '').toLowerCase())))
-    .map((row) => mapProposal(row as unknown as MarketProposalRow, { includeReview: false }));
+  const rows = await listMarketChainPublications({
+    chainId: options.chainId, limit: options.limit, category: options.category,
+  });
+  return rows.map((row) => mapProposal(row as unknown as MarketProposalRow, { includeReview: false }));
 }
 
 /** Chain-scoped lookup. Numeric market IDs are only unique within a manager on a chain. */
