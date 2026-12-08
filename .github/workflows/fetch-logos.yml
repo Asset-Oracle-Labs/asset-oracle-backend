@@ -75,6 +75,22 @@ jobs:
           print(json.dumps(report,indent=1))
           PY
           ls -la out
+      - name: Print each product's logo (base64, for review; artifacts can't be downloaded everywhere)
+        env:
+          NAMES: ${{ inputs.names }}
+        run: |
+          IFS=',' read -ra list <<< "$NAMES"
+          for name in "${list[@]}"; do
+            slug=$(echo "$name" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
+            for ext in svg png jpg jpeg webp; do
+              code=$(curl -sL -m 20 -A "Mozilla/5.0" -o "logo.$ext" -w "%{http_code}" "https://www.afriflux.xyz/market-assets/venues/$slug.$ext")
+              type=$(file -b --mime-type "logo.$ext")
+              if [ "$code" = "200" ] && [[ "$type" == image/* ]]; then
+                echo "LOGO $slug $ext $(base64 -w0 "logo.$ext")"
+                break
+              fi
+            done
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: logos
