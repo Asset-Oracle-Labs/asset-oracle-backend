@@ -196,7 +196,7 @@ async function initializeChainIndexer(chain: EvmChainConfig, startBlock: bigint)
           try {
             await db.query("BEGIN");
             for (const table of ["asset_chain_transfers","asset_chain_logs","asset_chain_transactions","asset_chain_blocks"]) {
-              await db.query(\`DELETE FROM \${table} WHERE chain_id=$1 AND block_number>$2\`, [chainId, ancestor.toString()]);
+              await db.query(\`DELETE FROM ${table} WHERE chain_id=$1 AND block_number>$2\`, [chainId, ancestor.toString()]);
             }
             const ancestorBlock = ancestor >= 0n ? await client.getBlock({blockNumber:ancestor}).catch(() => null) : null;
             await db.query("UPDATE asset_chain_indexer_cursors SET last_indexed_block=$2,last_block_hash=$3,updated_at=NOW() WHERE chain_id=$1",
