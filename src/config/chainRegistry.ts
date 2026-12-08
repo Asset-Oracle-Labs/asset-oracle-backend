@@ -11,11 +11,7 @@ export type EvmContractSet = {
   results?: `0x${string}`;
 };
 
-export type EvmTokenConfig = {
-  symbol: string;
-  address: `0x${string}`;
-  decimals: number | null;
-};
+export type EvmTokenConfig = { symbol: string; address: `0x${string}`; decimals: number | null };
 
 export type EvmChainConfig = {
   key: string;
@@ -101,27 +97,8 @@ function parseChain(input: unknown): EvmChainConfig {
   };
 }
 
-function legacyProfile(profile: NetworkProfile): EvmChainConfig {
-  return {
-    key: profile.name === "testnet" ? "asset-chain-testnet" : "asset-chain",
-    chainId: profile.chainId,
-    name: profile.chainName,
-    environment: profile.name,
-    rpcUrls: [getRpcUrl(process.env, profile)],
-    explorerUrl: profile.explorerUrl,
-    nativeCurrency: { name: profile.nativeSymbol, symbol: profile.nativeSymbol, decimals: 18 },
-    confirmations: 3,
-    enabled: true,
-    default: true,
-    contracts: {},
-    tokens: { [profile.feeToken.symbol]: { symbol: profile.feeToken.symbol, address: profile.feeToken.address, decimals: profile.feeToken.decimals } },
-    deploymentBlocks: {},
-  };
-}
-
-function loadRegistry(): readonly EvmChainConfig[] {
-  const raw = process.env.EVM_CHAINS_JSON?.trim();
-  if (!raw) return [legacyProfile(NETWORK)];
+/** Parse and validate the complete chain catalogue. Exported for deterministic unit tests. */
+export function parseEvmChainRegistry(raw: string): readonly EvmChainConfig[] {
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw new Error("EVM_CHAINS_JSON must be valid JSON."); }
   if (!Array.isArray(parsed) || parsed.length === 0) throw new Error("EVM_CHAINS_JSON must be a non-empty JSON array.");
@@ -136,6 +113,23 @@ function loadRegistry(): readonly EvmChainConfig[] {
   const defaults = chains.filter((chain) => chain.default && chain.enabled);
   if (defaults.length !== 1) throw new Error("EVM_CHAINS_JSON must contain exactly one enabled default chain.");
   return chains;
+}
+
+function legacyProfile(profile: NetworkProfile): EvmChainConfig {
+  return {
+    key: profile.name === "testnet" ? "asset-chain-testnet" : "asset-chain",
+    chainId: profile.chainId, name: profile.chainName, environment: profile.name,
+    rpcUrls: [getRpcUrl(process.env, profile)], explorerUrl: profile.explorerUrl,
+    nativeCurrency: { name: profile.nativeSymbol, symbol: profile.nativeSymbol, decimals: 18 },
+    confirmations: 3, enabled: true, default: true, contracts: {},
+    tokens: { [profile.feeToken.symbol]: { symbol: profile.feeToken.symbol, address: profile.feeToken.address, decimals: profile.feeToken.decimals } },
+    deploymentBlocks: {},
+  };
+}
+
+function loadRegistry(): readonly EvmChainConfig[] {
+  const raw = process.env.EVM_CHAINS_JSON?.trim();
+  return raw ? parseEvmChainRegistry(raw) : [legacyProfile(NETWORK)];
 }
 
 export const EVM_CHAINS = loadRegistry();
