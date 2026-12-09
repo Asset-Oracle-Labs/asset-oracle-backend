@@ -1,5 +1,5 @@
 import express from "express";
-import { NETWORK } from "../config/network.js";
+import { resolveVerifyChain } from "../services/verifyChain.js";
 import { isVerifyRequestId, isVerifyStatus, maxOpenRequests, parseDisputeRequest, parseVerifyRequest, publicVerifyRequest, verifyAccess } from "../services/verifyRequests.js";
 import { cancelVerifyRequest, createVerifyRequest, getApiKeyWallet, getVerifyRequest, listVerifyRequests } from "../services/verifyStore.js";
 import { fileDispute, getDispute, listVotes } from "../services/verifyResolutionStore.js";
@@ -12,12 +12,23 @@ import { partnerCallbackSecret } from "../services/verifyAttestation.js";
  */
 const verifyRouter = express.Router();
 
-// Pilot access: Verify switched on, the right network, and a key whose wallet is an enrolled partner.
+// Resolve the requested chain from the server-side allowlist before checking partner access.
+verifyRouter.use((req, res, next) => {
+  try {
+    res.locals.verifyChain = resolveVerifyChain({ query: req.query, body: req.body, header: req.header("x-chain-id") });
+    return next();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Invalid chain selection.";
+    return res.status(400).json({ error: message, code: "INVALID_CHAIN_SELECTION" });
+  }
+});
+
+// Pilot access: Verify switched on, the selected network, and a key whose wallet is an enrolled partner.
 verifyRouter.use(async (_req, res, next) => {
   try {
     const keyId = typeof res.locals.apiKeyId === "string" ? res.locals.apiKeyId : "";
     const wallet = keyId ? await getApiKeyWallet(keyId) : null;
-    const access = verifyAccess({ network: NETWORK.name, wallet });
+    const access = verifyAccess({ network: res.locals.verifyChain.chain.environment, wallet });
     if (!access.ok) return res.status(access.status).json({ error: access.error, code: access.code });
     res.locals.partnerWallet = wallet;
     return next();
@@ -27,7 +38,7 @@ verifyRouter.use(async (_req, res, next) => {
 });
 
 // The Verify signing address and EIP-712 format, so partners can check signed results.
-verifyRouter.get("/signer", (_req, res) => res.json(verifySignerInfo()));
+verifyRouter.get("/signer", (_req, res) => res.json(verifySignerInfo(res.locals.verifyChain.chainId)));
 
 // This partner's callback secret, for checking the X-Asset-Oracle-Signature header on callbacks.
 verifyRouter.get("/callback-secret", (_req, res) => {
@@ -41,7 +52,7 @@ verifyRouter.post("/requests", async (req, res, next) => {
     const parsed = parseVerifyRequest(req.body);
     if (!parsed.ok) return res.status(400).json({ error: "The request is not valid.", code: "INVALID_REQUEST", issues: parsed.issues });
     const result = await createVerifyRequest({
-      wallet: res.locals.partnerWallet, keyId: res.locals.apiKeyId, maxOpen: maxOpenRequests(), request: parsed.value,
+      wallet: res.locals.partnerWallet, keyId: res.locals.apiKeyId, maxOpen: maxOpenRequests(), chainId: res.locals.verifyChain.chainId, request: parsed.value,
     });
     if ("duplicate" in result) {
       return res.status(409).json({ error: "A request with this externalId already exists.", code: "DUPLICATE_EXTERNAL_ID", id: result.id });

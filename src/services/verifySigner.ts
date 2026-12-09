@@ -22,11 +22,11 @@ export function verifySigner(env: NodeJS.ProcessEnv = process.env): Signer | nul
 }
 
 /** What partners need to check signatures. */
-export function verifySignerInfo() {
+export function verifySignerInfo(chainId = NETWORK.chainId) {
   const signer = verifySigner();
   return {
     signer: signer?.address ?? null,
-    domain: verifyDomain(NETWORK.chainId),
+    domain: verifyDomain(chainId),
     primaryType: "VerifyResult" as const,
     types: VERIFY_RESULT_TYPES,
   };
@@ -45,7 +45,7 @@ export async function attestVerifyResult(row: Parameters<typeof verifyResultMess
   const signer = verifySigner();
   const message = verifyResultMessage(row);
   if (!signer || !message) return null;
-  const domain = verifyDomain(NETWORK.chainId);
+  const domain = verifyDomain(Number(row.chain_id));
   const signature = await signer.signTypedData({ domain, types: VERIFY_RESULT_TYPES, primaryType: "VerifyResult", message });
   return { signer: signer.address, domain, primaryType: "VerifyResult", message: messageForJson(message), signature };
 }
