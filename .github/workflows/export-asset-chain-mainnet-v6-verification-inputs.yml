@@ -74,6 +74,12 @@ jobs:
             'Do not use these files for BNB Chain, Base, or Enugu Testnet.',
             '',
           ];
+          for (const b of builds) {
+            const contracts = Object.entries(b.output?.contracts || {})
+              .filter(([source, cs]) => names.some((name) => source.endsWith('/' + name + '.sol') && cs[name]?.evm?.bytecode?.object))
+              .map(([source, cs]) => source + ' [' + Object.keys(cs).join(',') + ']');
+            if (contracts.length) console.log('BUILD INFO ' + b.id + ' runs=' + b.input?.settings?.optimizer?.runs + ' viaIR=' + b.input?.settings?.viaIR + ' contracts=' + contracts.join('; '));
+          }
           const expectedRuns = {
             AssetOracleVerify: 1,
             AssetOracleMarketManagerV6: 1,
