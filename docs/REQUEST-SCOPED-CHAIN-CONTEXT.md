@@ -19,3 +19,15 @@ When a route adopts the middleware, it can read the resolved context from `res.l
 ## Safety boundary
 
 This change does not enable Base or alter production environment variables. Do not add a chain to the enabled production registry until its contracts, tokens, roles, deployment blocks, worker flows, payment paths, and frontend wallet integration have been verified. No testnet user rollout is required or introduced by this change.
+
+## Market publication and catalogue migration
+
+The next opt-in step adds chain selection to the existing owner-authenticated market publication recorder and public market catalogue:
+
+- Omitting `chainId` keeps the existing single-network behavior unchanged, including the separately hosted testnet flow.
+- Supplying `chainId` resolves only an enabled mainnet entry from the server-side chain registry.
+- The market manager address, RPC failover list, and explorer URL come only from that registry (with the existing Asset Chain manager retained as a compatibility fallback for its own chain).
+- Verified publications on explicitly selected registry chains are stored in `market_chain_publications`, keyed by proposal, chain, and manager. The public catalogue reads those chain-scoped rows.
+- A configured chain without a verified market-manager address is unavailable; the API does not accept client-provided RPC or contract addresses.
+
+This stage covers publication receipt verification and public catalogue reads only. It does not yet migrate trading, staking, liquidity, payment/escrow, Verify, worker settlement, or frontend wallet transaction flows. Do not enable Base or announce a new chain to users based on this stage alone.
