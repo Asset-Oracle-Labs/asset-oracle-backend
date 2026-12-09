@@ -84,10 +84,11 @@ jobs:
             if (!build) throw new Error('No exact build-info match for deployed artifact ' + name);
             const entry = Object.keys(build.input.sources).find((s) => s.endsWith('/' + name + '.sol'));
             if (!entry) throw new Error('No source entry found for ' + name);
-            const keep = closure(build.input, entry);
+            const sources = closure(entry);
             const input = {
-              ...build.input,
-              sources: Object.fromEntries(Object.entries(build.input.sources).filter(([source]) => keep.has(source))),
+              language: 'Solidity',
+              sources,
+              settings: build.input.settings,
             };
             const filename = name + '-standard-input.json';
             fs.writeFileSync(path.join(out, filename), JSON.stringify(input, null, 2));
