@@ -1,0 +1,60 @@
+name: Export Base V6 verification compiler inputs
+
+on:
+  push:
+    branches:
+      - ops/base-v6-verification-input
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - name: Checkout deployment commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 2a73a529a0aad22aee7f312a8a434bfb56a36393
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Install exact lockfile dependencies
+        run: npm ci
+      - name: Compile contracts with deployment configuration
+        run: npm run compile
+      - name: Export exact Standard JSON compiler inputs
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const root = path.resolve("artifacts/build-info");
+          const out = path.resolve("base-v6-verification-input");
+          fs.mkdirSync(out, { recursive: true });
+          const targets = [
+            ["contracts/AssetOracleMarketManagerV6.sol", "AssetOracleMarketManagerV6", "AssetOracleMarketManagerV6-standard-input.json"],
+            ["contracts/AssetOracleVerify.sol", "AssetOracleVerify", "AssetOracleVerify-standard-input.json"],
+            ["contracts/AssetOraclePositionExchange.sol", "AssetOraclePositionExchange", "AssetOraclePositionExchange-standard-input.json"]
+          ];
+          const files = fs.readdirSync(root).filter(f => f.endsWith(".json"));
+          const buildInfos = files.map(f => JSON.parse(fs.readFileSync(path.join(root, f), "utf8")));
+          for (const [source, contract, filename] of targets) {
+            const match = buildInfos.find(info => info.output?.contracts?.[source]?.[contract] && info.input?.sources?.[source]);
+            if (!match) throw new Error("No matching Hardhat build-info entry for " + source + ":" + contract);
+            fs.writeFileSync(path.join(out, filename), JSON.stringify(match.input));
+            console.log("Exported " + filename + " from exact compiled input");
+          }
+          NODE
+      - name: Upload verification inputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: base-v6-standard-json
+          path: contracts/base-v6-verification-input/*.json
+          if-no-files-found: error
+          retention-days: 30
