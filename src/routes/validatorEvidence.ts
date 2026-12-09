@@ -12,13 +12,6 @@ import { database } from "../config/database.js";
 
 const router = Router();
 const managerAbi = [{
-  type: "function", name: "hasVoted", stateMutability: "view",
-  inputs: [{ name: "marketId", type: "uint256" }, { name: "validator", type: "address" }],
-  outputs: [{ name: "", type: "bool" }],
-}, {
-  type: "function", name: "isValidator", stateMutability: "view",
-  inputs: [{ name: "account", type: "address" }], outputs: [{ name: "", type: "bool" }],
-}, {
   type: "function", name: "verify", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "address" }],
 }, {
   type: "function", name: "verifyQuestionId", stateMutability: "view",
