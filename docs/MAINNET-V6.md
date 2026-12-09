@@ -19,9 +19,9 @@ markets (as the football match card does).
 
 GitHub → Actions → **Deploy mainnet set (Markets V6, Verify, exchange, parlays, results)**, branch `main`:
 
-- `chain`: `asset-chain` or `bnb`
+- `chain`: `asset-chain`, `bnb` or `base`
 - `validators`: the five Verify validator addresses, comma-separated
-- `confirm`: `deploy-to-asset-chain-mainnet-42420` or `deploy-to-bnb-mainnet-56`
+- `confirm`: `deploy-to-asset-chain-mainnet-42420`, `deploy-to-bnb-mainnet-56` or `deploy-to-base-mainnet-8453`
 
 It runs every contract test first, then deploys with the pinned wallets (`contracts/scripts/mainnet-config.ts`) and
 offers ownership of Markets V6, Verify and the exchange to the owner wallet. Then the owner accepts each on the site
@@ -76,3 +76,31 @@ and need no setting.
 AfriFlux markets (mainnet Regional, "Stablecoin apps"): set `AFRIFLUX_API_KEY` on both mainnet backend services.
 Without it these markets are simply not made. Each of the 10 products gets "money in tomorrow" and "wallets
 tomorrow"; the line is the product's own 7-day average (templates' targetOffsetPercent moves it up or down).
+
+## Base Mainnet deployment
+
+Base is an additional, isolated mainnet target. Enugu Testnet settings and deployments are unchanged.
+
+**Base fee token (USDT-only):**
+
+| Field | Value |
+| --- | --- |
+| Chain ID | `8453` |
+| RPC | `https://mainnet.base.org` |
+| Explorer | `https://basescan.org` |
+| USDT contract | `0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2` |
+| Symbol / decimals | `USDT` / `6` |
+| Native gas token | `ETH` |
+| Confirmation phrase | `deploy-to-base-mainnet-8453` |
+
+**Important token distinction:** the selected Base contract is shown by BaseScan as *Bridged Tether USD*. It is not issued by, redeemable by, or affiliated with Tether. Asset Oracle will label and validate this exact bridged representation as USDT on Base. Do not silently substitute USDC or another token contract.
+
+### Before deploying to Base (owner)
+
+1. In GitHub → Settings → Environments, create `base-mainnet-deploy` and add `MAINNET_DEPLOYER_PRIVATE_KEY` for the already-pinned mainnet deployer.
+2. Fund the pinned deployer `0x0C00…95aD` with Base ETH for deployment gas. Fund the automation wallet and five validators with Base ETH if they will submit transactions on Base.
+3. Confirm the MPCVault owner `0x6b55…dCCf` can sign and accept ownership on Base.
+4. Run `npm run preflight:base` from `contracts`; it is read-only and checks the Base chain, token contract, USDT symbol, six decimals, pinned deployer and ETH balance.
+5. Only after those checks and wallet readiness, manually run the GitHub Actions workflow with `chain=base`, the five validator addresses, and confirmation phrase `deploy-to-base-mainnet-8453`.
+
+Use a separate Base backend/bot service pair and database. Configure its chain catalogue with chain ID `8453`, the Base RPC/explorer, the exact USDT contract above, `USDT`, and six decimals. Add the deployed V6 contract addresses only after the deployment succeeds and ownership is accepted.
