@@ -5,11 +5,12 @@ import {
   MAINNET_TREASURY, MAINNET_USDT, MAINNET_VALIDATOR_POOL, STABLECOIN_USDT, assertOwnerPinned,
 } from "./mainnet-config";
 import { BNB_CHAIN_ID, BNB_DEPLOY_CONFIRMATION, BNB_USDT, BNB_USDT_DECIMALS } from "./bnb-config";
+import { BASE_CHAIN_ID, BASE_DEPLOY_CONFIRMATION, BASE_USDT, BASE_USDT_DECIMALS } from "./base-config";
 import { deployMainnetV6 } from "./deployV6Lib";
 
 /**
  * Deploys the mainnet set (Verify, Markets V6, position exchange, parlays, results) on Asset Chain mainnet (42420) or
- * BNB Chain (56), with the pinned wallets, USDT, and the five Verify validators from VERIFY_VALIDATOR_WALLETS.
+ * BNB Chain (56) or Base Mainnet (8453), with the pinned wallets, USDT, and the five Verify validators from VERIFY_VALIDATOR_WALLETS.
  * Nothing is sent unless MAINNET_DEPLOY_CONFIRM holds that chain's phrase. Ownership is offered to the owner wallet,
  * which accepts on the site (Admin, Accept ownership).
  */
@@ -19,8 +20,9 @@ async function main() {
   const { chainId } = await ethers.provider.getNetwork();
   const assetChain = chainId === MAINNET_CHAIN_ID;
   const bnb = chainId === BNB_CHAIN_ID;
-  if (!assetChain && !bnb) throw new Error(`Refusing deployment: chain ${chainId} is neither Asset Chain mainnet (42420) nor BNB Chain (56).`);
-  const phrase = assetChain ? ASSET_CHAIN_CONFIRMATION : BNB_DEPLOY_CONFIRMATION;
+  const base = chainId === BASE_CHAIN_ID;
+  if (!assetChain && !bnb && !base) throw new Error(`Refusing deployment: chain ${chainId} is not an approved mainnet (Asset Chain 42420, BNB 56, Base 8453).`);
+  const phrase = assetChain ? ASSET_CHAIN_CONFIRMATION : bnb ? BNB_DEPLOY_CONFIRMATION : BASE_DEPLOY_CONFIRMATION;
   if (process.env.MAINNET_DEPLOY_CONFIRM !== phrase) throw new Error(`Refusing deployment: MAINNET_DEPLOY_CONFIRM must be ${phrase}. Nothing was sent.`);
   assertOwnerPinned();
 
@@ -28,12 +30,16 @@ async function main() {
   if (!deployer) throw new Error("No deployer configured. Set DEPLOYER_PRIVATE_KEY.");
   if (deployer.address.toLowerCase() !== MAINNET_DEPLOYER.toLowerCase()) throw new Error(`Refusing deployment: the deployer must be ${MAINNET_DEPLOYER}.`);
   const balance = await ethers.provider.getBalance(deployer.address);
-  console.log(`Deployer ${deployer.address}: ${ethers.formatEther(balance)} ${bnb ? "BNB" : "RWA"}`);
+  console.log(`Deployer ${deployer.address}: ${ethers.formatEther(balance)} ${bnb ? "BNB" : base ? "ETH" : "RWA"}`);
 
-  const tokenAddress = ethers.getAddress(bnb ? BNB_USDT : MAINNET_USDT);
+  const tokenAddress = ethers.getAddress(bnb ? BNB_USDT : base ? BASE_USDT : MAINNET_USDT);
+  if ((await ethers.provider.getCode(tokenAddress)) === "0x") throw new Error(`Refusing deployment: no token contract code at ${tokenAddress}.`);
   const token = await ethers.getContractAt("@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol:IERC20Metadata", tokenAddress);
-  const decimals = Number(await token.decimals());
+  const [symbol, decimalsRaw] = await Promise.all([token.symbol(), token.decimals()]);
+  const decimals = Number(decimalsRaw);
+  if (String(symbol) !== "USDT") throw new Error(`Refusing deployment: configured fee token reports symbol ${symbol}, expected USDT.`);
   if (bnb && decimals !== BNB_USDT_DECIMALS) throw new Error(`Refusing deployment: BNB USDT reports ${decimals} decimals, expected 18.`);
+  if (base && decimals !== BASE_USDT_DECIMALS) throw new Error(`Refusing deployment: Base USDT reports ${decimals} decimals, expected ${BASE_USDT_DECIMALS}.`);
   const validators = (process.env.VERIFY_VALIDATOR_WALLETS ?? "").split(",").map((v) => v.trim()).filter(Boolean).map((v) => ethers.getAddress(v));
   if (validators.length !== 5 || new Set(validators.map((v) => v.toLowerCase())).size !== 5) throw new Error("Refusing deployment: VERIFY_VALIDATOR_WALLETS must hold five different addresses.");
   const reserved = [MAINNET_OWNER, MAINNET_DEPLOYER, MAINNET_AUTOMATION_WALLET, MAINNET_TREASURY, MAINNET_VALIDATOR_POOL].map((a) => a.toLowerCase());
@@ -43,7 +49,8 @@ async function main() {
     deployer, owner: MAINNET_OWNER, treasury: MAINNET_TREASURY, validatorPool: MAINNET_VALIDATOR_POOL, bot: MAINNET_AUTOMATION_WALLET,
     tokenAddress, decimals, stablecoinKind: STABLECOIN_USDT, minimumPerSideWholeTokens: MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS, validators,
   });
-  console.log(`Chain: ${bnb ? "BNB Chain (56)" : "Asset Chain mainnet (42420)"} · USDT ${tokenAddress} (${decimals} decimals)`);
+  console.log(`Chain: ${bnb ? "BNB Chain (56)" : base ? "Base Mainnet (8453)" : "Asset Chain mainnet (42420)"} · USDT ${tokenAddress} (${decimals} decimals)`);
+  if (base) console.log("NOTICE: Base fee token is the bridged USDT representation selected by the owner, not a Tether-issued Base deployment.");
   console.log(`Verify: ${result.verifyAddress} (block ${result.verifyBlock})`);
   console.log(`Markets V6: ${result.managerAddress} (block ${result.managerBlock})`);
   console.log(`Position exchange: ${result.exchangeAddress}`);

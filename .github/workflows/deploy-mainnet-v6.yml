@@ -1,6 +1,6 @@
 name: Deploy mainnet set (Markets V6, Verify, exchange, parlays, results)
 
-# Manual only. The mainnet feature set approved on 7 Dec 2026, on Asset Chain mainnet or BNB Chain. Pinned wallets
+# Manual only. The mainnet feature set approved on 7 Dec 2026, on Asset Chain mainnet, BNB Chain or Base Mainnet. Pinned wallets
 # (contracts/scripts/mainnet-config.ts), USDT, the five Verify validators, and a confirmation phrase per chain.
 # Ownership is offered to the owner wallet, which accepts on the site. The live testnet is not touched.
 on:
@@ -10,13 +10,13 @@ on:
         description: "Which mainnet"
         required: true
         type: choice
-        options: [asset-chain, bnb]
+        options: [asset-chain, bnb, base]
       validators:
         description: "The five Verify validator addresses, comma-separated"
         required: true
         type: string
       confirm:
-        description: "deploy-to-asset-chain-mainnet-42420 or deploy-to-bnb-mainnet-56"
+        description: "deploy-to-asset-chain-mainnet-42420, deploy-to-bnb-mainnet-56 or deploy-to-base-mainnet-8453"
         required: true
         type: string
 
@@ -31,7 +31,7 @@ jobs:
   deploy:
     name: ${{ inputs.chain }}
     if: github.ref == 'refs/heads/main'
-    environment: ${{ inputs.chain == 'bnb' && 'bnb-mainnet-deploy' || 'asset-chain-mainnet-deploy' }}
+    environment: ${{ inputs.chain == 'bnb' && 'bnb-mainnet-deploy' || inputs.chain == 'base' && 'base-mainnet-deploy' || 'asset-chain-mainnet-deploy' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -40,6 +40,7 @@ jobs:
     env:
       ASSET_CHAIN_MAINNET_RPC_URL: https://mainnet-rpc.assetchain.org
       BNB_RPC_URL: https://bsc-dataseed.bnbchain.org
+      BASE_RPC_URL: https://mainnet.base.org
       VERIFY_VALIDATOR_WALLETS: ${{ inputs.validators }}
     steps:
       - name: Check the confirmation phrase
@@ -49,7 +50,8 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
         run: |
           expected="deploy-to-asset-chain-mainnet-42420"
-          [ "$CHAIN" = "bnb" ] && expected="deploy-to-bnb-mainnet-56"
+          if [ "$CHAIN" = "bnb" ]; then expected="deploy-to-bnb-mainnet-56"; fi
+          if [ "$CHAIN" = "base" ]; then expected="deploy-to-base-mainnet-8453"; fi
           if [ "$CONFIRM" != "$expected" ]; then
             echo "::error::Confirmation phrase missing or wrong for $CHAIN. Nothing was sent."
             exit 1
@@ -74,4 +76,9 @@ jobs:
             echo "::error::Missing environment secret MAINNET_DEPLOYER_PRIVATE_KEY. Nothing was sent."
             exit 1
           fi
-          if [ "$CHAIN" = "bnb" ]; then npm run deploy:v6:bnb; else npm run deploy:v6:assetchain; fi
+          case "$CHAIN" in
+            bnb) npm run deploy:v6:bnb ;;
+            base) npm run deploy:v6:base ;;
+            asset-chain) npm run deploy:v6:assetchain ;;
+            *) echo "::error::Unsupported chain $CHAIN"; exit 1 ;;
+          esac

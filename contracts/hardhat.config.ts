@@ -66,6 +66,12 @@ const config: HardhatUserConfig = {
       chainId: 56,
       accounts
     },
+    // Base Mainnet. Kept separate from the Enugu testnet and existing mainnet RPCs.
+    base: {
+      url: process.env.BASE_RPC_URL || "https://mainnet.base.org",
+      chainId: 8453,
+      accounts
+    },
     ...(hasCustomChain ? { custom: { url: customRpc as string, chainId: customChainId, accounts } } : {})
   },
   etherscan: {
