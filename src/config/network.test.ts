@@ -115,6 +115,7 @@ test("a complete custom chain replaces the chain settings and keeps testnet or m
   assert.equal(p.label, "Example Chain mainnet");
   assert.equal(p.nativeSymbol, "ETH");
   assert.equal(p.customChain, true);
+  assert.equal(p.workerKey, "chain-8453");
   assert.deepEqual(p.feeToken, { symbol: "USDC", address: CUSTOM.CUSTOM_CHAIN_FEE_TOKEN_ADDRESS, decimals: null, stablecoinIndex: 0 });
   assert.equal(p.defaultStatsIndexerStartBlock, null);
   assert.deepEqual([...p.corsOrigins], ["https://example.assetoracleapp.xyz"]);

@@ -152,6 +152,8 @@ export function applyCustomChain(profile: NetworkProfile, env: NodeJS.ProcessEnv
     explorerUrl: urls[1],
     nativeSymbol: read("CUSTOM_CHAIN_NATIVE_SYMBOL") || "ETH",
     customChain: true,
+    // A dedicated worker-state namespace prevents a custom chain from sharing cursors with Asset Chain.
+    workerKey: `chain-${chainId}`,
     feeToken: {
       symbol,
       address: address as `0x${string}`,
