@@ -75,7 +75,7 @@ async function main() {
     const verifyCode = await client.getBytecode({ address: verify });
     assertCheck(verifyCode && verifyCode !== "0x", "Asset Oracle Verify contract has no bytecode.");
     const actualValidators = await client.readContract({ address: verify, abi: verifyAbi, functionName: "getValidators" });
-    const roster = actualValidators.map(getAddress);
+    const roster = actualValidators.map((wallet) => getAddress(wallet));
     assertCheck(roster.length === 5 && roster.every((wallet, index) => wallet === expectedValidators[index]), "On-chain Verify validator roster does not match VERIFY_VALIDATOR_ADDRESSES.");
     assertCheck(tokenConfig[2] && getAddress(tokenConfig[0]) === USDC && Number(tokenConfig[1]) === 6, "Canonical manager USDC configuration does not match the expected token.");
     assertCheck(!usdtConfig[2] && !cngnConfig[2], "Initial Enugu deployment must leave unverified USDT and cNGN disabled.");
