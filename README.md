@@ -63,7 +63,7 @@ Tables are created automatically on startup. Key settings:
 
 | Variable | Purpose |
 | --- | --- |
-| `NETWORK` | `testnet` (default) or `mainnet`. Picks chain, fee token, CORS list and DB constraints. See [Networks](#networks). |
+| `NETWORK` | `testnet` (default) or `mainnet`. Picks testnet/mainnet policy. Additional mainnet EVM deployments use the `CUSTOM_CHAIN_*` settings below. See [Networks](#networks). |
 | `TESTNET_FEE_TOKEN_ADDRESS` | Testnet only: our Asset Oracle Test USDC (tUSDC). Empty keeps Asset Chain's test USDC. Ignored on mainnet. See [docs/TEST-USDC.md](docs/TEST-USDC.md). |
 | `DATABASE_URL` | Postgres connection string (required). Use a separate database per network. |
 | `FRONTEND_URL`, `PUBLIC_SITE_URL` | Extra CORS origins (comma-separated) and the site address used in alert links. |
@@ -72,7 +72,7 @@ Tables are created automatically on startup. Key settings:
 | `VERIFY_VALIDATOR_ADDRESSES` | The five validators (exactly 5, comma-separated). |
 | `BOT_ENABLED` | `false` on the web service, `true` on the bot service. Unset = on for testnet, off for mainnet. |
 | `AUTOMATION_PRIVATE_KEY`, `QUICK_ROUNDS_OPERATOR_PRIVATE_KEY`, `QUICK_ROUNDS_ADDRESS` (BTC), `QUICK_ROUNDS_ETH_ADDRESS`, `QUICK_ROUNDS_GOLD_ADDRESS`, `QUICK_ROUNDS_SOL_ADDRESS` | Bot service only. New assets are deployed with **Actions → Deploy Asset Oracle Quick Rounds** (choose the asset); the run prints the settings to add. |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_*_CHAT_ID` | Alerts ([docs/TELEGRAM_ALERTS.md](docs/TELEGRAM_ALERTS.md)). |
+| `EVM_CHAINS_JSON` | Optional allowlist of mainnet EVM chains for chain-aware market reads/publication. Exactly one enabled chain must be marked `default`. |\n| `CUSTOM_CHAIN_*` | Configures this deployment for one additional EVM chain (for example BNB Smart Chain or Base). See [Custom EVM chain deployment](docs/CUSTOM-EVM-CHAIN-DEPLOYMENT.md). |\n| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_*_CHAT_ID` | Alerts ([docs/TELEGRAM_ALERTS.md](docs/TELEGRAM_ALERTS.md)). |
 | `COINGECKO_API_KEY`, `FRED_API_KEY`, `API_FOOTBALL_API_KEY`, ... | Market data providers ([docs/MARKET_DATA_PROVIDERS.md](docs/MARKET_DATA_PROVIDERS.md)). |
 
 See `.env.example` for the full, commented list.
@@ -106,7 +106,7 @@ A mainnet service additionally needs, after the contracts are deployed:
 - `BOT_ENABLED=true` on the bot service (on mainnet the bot stays off until this is set on purpose).
 - `ASSET_ORACLE_INDEXER_START_BLOCK` / `ASSET_CHAIN_INDEXER_START_BLOCK` if the indexers are enabled (no default on mainnet).
 
-Database tables are created with `CHECK` constraints for the configured network (e.g. `chain_id = 42420`, `token = 'USDT'` on mainnet). On an existing testnet database nothing changes: the tables already exist with the testnet values.
+Paid-submission quotes and intents persist their originating `chain_id`; existing rows are backfilled during startup. Payment verification checks the stored chain against the configured RPC, and transaction-hash uniqueness is scoped by chain. Testnet continues to use its existing Enugu chain ID, USDC token, and fee policy.
 
 ## Scripts
 
