@@ -49,7 +49,7 @@ jobs:
               if (!fs.existsSync(diskPath)) throw new Error('Missing imported source: ' + source + ' (' + diskPath + ')');
               const content = fs.readFileSync(diskPath, 'utf8');
               sources[source] = { content };
-              const importPattern = /import\\s+(?:[^'"]*?from\\s+)?["']([^"']+)["']\\s*;/g;
+              const importPattern = /import\s+(?:[^'"]*?from\s+)?["']([^"']+)["']\s*;/g;
               for (const match of content.matchAll(importPattern)) {
                 const specifier = match[1];
                 const target = specifier.startsWith('.')
@@ -105,7 +105,7 @@ jobs:
             );
             console.log(name + ': ' + filename + ' (' + Object.keys(sources).length + ' source files, solc ' + build.solcLongVersion + ')');
           }
-          fs.writeFileSync(path.join(out, 'INSTRUCTIONS.txt'), instructions.join('\\n'));
+          fs.writeFileSync(path.join(out, 'INSTRUCTIONS.txt'), instructions.join('\n'));
           NODE
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
