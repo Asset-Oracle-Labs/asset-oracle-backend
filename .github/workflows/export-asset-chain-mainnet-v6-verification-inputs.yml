@@ -1,0 +1,110 @@
+name: Export Asset Chain Mainnet V6 verification inputs
+
+on:
+  push:
+    branches:
+      - ops/asset-chain-mainnet-v6-verification-inputs
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: npm run compile
+      - name: Export exact Standard JSON inputs for all five Asset Chain Mainnet V6 contracts
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const names = [
+            'AssetOracleVerify',
+            'AssetOracleMarketManagerV6',
+            'AssetOraclePositionExchange',
+            'AssetOracleParlay',
+            'AssetOracleResults',
+          ];
+          const buildDir = path.join('artifacts', 'build-info');
+          const builds = fs.readdirSync(buildDir)
+            .filter((f) => f.endsWith('.json'))
+            .map((f) => JSON.parse(fs.readFileSync(path.join(buildDir, f), 'utf8')));
+          const closure = (input, entry) => {
+            const keep = new Set();
+            const visit = (source) => {
+              if (keep.has(source) || !input.sources[source]) return;
+              keep.add(source);
+              const content = input.sources[source].content;
+              for (const match of content.matchAll(/import\\s+(?:[^'"]*from\\s+)?["']([^"']+)["']/g)) {
+                let target = match[1];
+                if (target.startsWith('.')) target = path.posix.normalize(path.posix.join(path.posix.dirname(source), target));
+                visit(target);
+              }
+            };
+            visit(entry);
+            return keep;
+          };
+          const out = 'asset-chain-mainnet-verification';
+          fs.mkdirSync(out, { recursive: true });
+          const addresses = {
+            AssetOracleVerify: '0x44ffDbf5AC02D7Fe7BcEa91C8Cef3e212203962D',
+            AssetOracleMarketManagerV6: '0xeEAdC533d97cC4A04c94863cad52b2b098D74c37',
+            AssetOraclePositionExchange: '0xC02A2621Dae6E6599d69b0773f21890c828f8F37',
+            AssetOracleParlay: '0x0286192214244B667Fcd20D98766F9df16e2110b',
+            AssetOracleResults: '0xA356e98F1fbCad37Cd02889a4107cD8657036D0F',
+          };
+          const instructions = [
+            'Asset Oracle — Asset Chain Mainnet V6 contract verification',
+            'Network: Asset Chain Mainnet',
+            'Chain ID: 42420',
+            'Explorer: https://scan.assetchain.org',
+            'Deployment source commit: d79691d135d45bbc9b98678da5ccc6c088c5a8c6',
+            '',
+            'These are Solidity Standard JSON compiler input files. In the explorer, choose Solidity (Standard-Json-Input), upload the matching JSON, and submit for the corresponding deployed address below.',
+            'Do not use these files for BNB Chain, Base, or Enugu Testnet.',
+            '',
+          ];
+          for (const name of names) {
+            const build = builds.find((b) =>
+              Object.entries(b.output?.contracts || {}).some(([source, contracts]) =>
+                source.endsWith('/' + name + '.sol') && contracts[name]?.evm?.bytecode?.object));
+            if (!build) throw new Error('No compiler build found for ' + name);
+            const entry = Object.keys(build.input.sources).find((s) => s.endsWith('/' + name + '.sol'));
+            if (!entry) throw new Error('No source entry found for ' + name);
+            const keep = closure(build.input, entry);
+            if (!keep.has(entry)) throw new Error('Source closure missing entry for ' + name);
+            const input = {
+              ...build.input,
+              sources: Object.fromEntries(Object.entries(build.input.sources).filter(([source]) => keep.has(source))),
+            };
+            const filename = name + '-standard-input.json';
+            fs.writeFileSync(path.join(out, filename), JSON.stringify(input, null, 2));
+            const settings = build.input.settings || {};
+            instructions.push(
+              name,
+              '  Deployed address: ' + addresses[name],
+              '  JSON file: ' + filename,
+              '  Compiler: ' + build.solcLongVersion,
+              '  Optimizer: ' + (settings.optimizer?.enabled ? 'enabled' : 'disabled') + ', runs ' + settings.optimizer?.runs,
+              '  viaIR: ' + Boolean(settings.viaIR),
+              '  Included source files: ' + keep.size,
+              '',
+            );
+            console.log(name + ': ' + filename + ' (' + keep.size + ' source files, solc ' + build.solcLongVersion + ')');
+          }
+          fs.writeFileSync(path.join(out, 'INSTRUCTIONS.txt'), instructions.join('\n'));
+          NODE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: asset-chain-mainnet-v6-standard-json
+          path: contracts/asset-chain-mainnet-verification
