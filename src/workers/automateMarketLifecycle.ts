@@ -18,7 +18,6 @@ import { runV6Keeper } from "../services/v6Keeper.js";
 import { database } from "../config/database.js";
 import {
   CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS,
-  HUMAN_VALIDATOR_ADDRESSES,
 } from "../config/assetOracle.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { loadFeeTokenDecimals } from "../services/feeToken.js";
@@ -294,23 +293,15 @@ async function main(): Promise<void> {
   const code = await publicClient.getBytecode({ address: manager });
   if (!code || code === "0x") throw new Error("No contract bytecode found at the configured market manager.");
   const roster = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "validatorRosterConfigured" });
-  if (!roster) throw new Error("Validator roster is not configured; automation stopped.");
-  // Version 5 markets take every result from Asset Oracle Verify, which holds the validators. Older contracts
-  // have no verify() and keep their own validators, checked below.
+  if (!roster) throw new Error("Markets V5 validator roster is not configured; automation stopped.");
+  if (activeValidatorAddresses().length !== 5) throw new Error("Exactly five VERIFY_VALIDATOR_ADDRESSES are required; legacy validator fallback is disabled.");
   const verifyAddress = await publicClient
     .readContract({ address: manager, abi: managerAbi, functionName: "verify" })
     .then((value) => getAddress(value), () => null);
-  if (verifyAddress) {
-    const verifyCode = await publicClient.getBytecode({ address: verifyAddress });
-    if (!verifyCode || verifyCode === "0x") throw new Error("Version 5 market manager points at an address with no Verify contract; automation stopped.");
-    console.log(`Version 5 market manager: results come from Asset Oracle Verify at ${verifyAddress}.`);
-  }
-  for (let index = 0; !verifyAddress && index < HUMAN_VALIDATOR_ADDRESSES.length; index++) {
-    const configuredValidator = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "validators", args: [BigInt(index)] });
-    if (getAddress(configuredValidator) !== getAddress(HUMAN_VALIDATOR_ADDRESSES[index])) {
-      throw new Error(`Validator roster mismatch at index ${index}; expected ${HUMAN_VALIDATOR_ADDRESSES[index]}, got ${configuredValidator}. Automation stopped.`);
-    }
-  }
+  if (!verifyAddress) throw new Error("Markets V5 must point to Asset Oracle Verify. Legacy market-validator settlement is disabled.");
+  const verifyCode = await publicClient.getBytecode({ address: verifyAddress });
+  if (!verifyCode || verifyCode === "0x") throw new Error("Market manager points at an address with no Verify contract; automation stopped.");
+  console.log(`Markets V5 settlement uses Asset Oracle Verify at ${verifyAddress}.`);
   const feeTokenDecimals = await loadFeeTokenDecimals(NETWORK);
   const token = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "stablecoins", args: [STABLECOIN_INDEX] });
   if (!token[2] || getAddress(token[0]) !== getAddress(FEE_TOKEN) || Number(token[1]) !== feeTokenDecimals) {
@@ -1006,7 +997,7 @@ async function main(): Promise<void> {
           publicClient.readContract({ address: manager, abi: managerAbi, functionName: "validatorRewardPool" }),
         ]);
         const minimum = FEE_SWEEP_MIN_WHOLE_TOKENS * 10n ** BigInt(feeTokenDecimals);
-        const recipients = [...new Set([treasury, pool, ...HUMAN_VALIDATOR_ADDRESSES, ...activeValidatorAddresses()].map((value) => getAddress(value)))];
+        const recipients = [...new Set([treasury, pool, ...activeValidatorAddresses()].map((value) => getAddress(value)))];
         for (const recipient of recipients) {
           const owed = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "withdrawable", args: [recipient, FEE_TOKEN] });
           if (owed < minimum) continue;
