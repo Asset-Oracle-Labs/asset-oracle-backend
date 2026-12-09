@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ASSET_CHAIN_TESTNET_USDC_ADDRESS, getPaidSubmissionConfig } from "./paidSubmissionConfig.js";
+import { ASSET_ORACLE_TESTNET_TUSDC_ADDRESS, getPaidSubmissionConfig } from "./paidSubmissionConfig.js";
 
 const validEnv: NodeJS.ProcessEnv = {
   ASSET_ORACLE_PAID_SUBMISSIONS_TESTNET_ENABLED: "true",
