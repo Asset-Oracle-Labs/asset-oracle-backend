@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { resolveRequestChain } from "./requestChain.js";
 import type { EvmChainConfig } from "./chainRegistry.js";
+import { NETWORK } from "./network.js";
 
 const chain = (chainId: number, key: string, isDefault = false, enabled = true, environment: "mainnet" | "testnet" = "mainnet"): EvmChainConfig => ({
   key, chainId, name: key, environment, rpcUrls: ["https://rpc.example.test"],
@@ -49,7 +50,7 @@ test("malformed, fractional, zero and unsafe chain IDs are rejected", () => {
   assert.throws(() => resolveRequestChain({ query: { chainId: Number.MAX_SAFE_INTEGER + 1 } }, registry), /Invalid chainId/);
 });
 
-test("unknown, disabled and testnet chains are rejected", () => {
+test("unknown, disabled and unrelated testnet chains are rejected", () => {
   for (const chainId of ["1", "137", "97"]) {
     assert.throws(() => resolveRequestChain({ query: { chainId } }, registry), /Unsupported or disabled mainnet/);
   }
@@ -57,4 +58,12 @@ test("unknown, disabled and testnet chains are rejected", () => {
 
 test("a missing mainnet default fails closed", () => {
   assert.throws(() => resolveRequestChain({}, [chain(56, "bnb-smart-chain")]), /No enabled default mainnet/);
+});
+
+test("the configured deployment testnet is accepted when explicitly requested", () => {
+  if (NETWORK.name !== "testnet") return;
+  const result = resolveRequestChain({ query: { chainId: String(NETWORK.chainId) } }, registry);
+  assert.equal(result.chainId, NETWORK.chainId);
+  assert.equal(result.chain.environment, "testnet");
+  assert.equal(result.source, "request");
 });

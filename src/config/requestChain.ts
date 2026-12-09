@@ -1,5 +1,6 @@
 import type { Request, RequestHandler } from "express";
 import { EVM_CHAINS, type EvmChainConfig } from "./chainRegistry.js";
+import { NETWORK, getRpcUrl, type NetworkProfile } from "./network.js";
 
 export type RequestChainContext = {
   chain: EvmChainConfig;
@@ -16,11 +17,12 @@ export type RequestChainInput = {
 /**
  * Resolve a requested chain only from the server-side allowlist.
  * A missing chainId uses the configured default; conflicting or malformed
- * values fail closed. This resolver deliberately permits mainnet entries only.
+ * values fail closed. Mainnet registry entries and this deployment's own network profile are allowed.
  */
 export function resolveRequestChain(
   input: RequestChainInput,
   chains: readonly EvmChainConfig[] = EVM_CHAINS,
+  network: Pick<NetworkProfile, "name" | "chainId"> = NETWORK,
 ): RequestChainContext {
   const values = [
     readValue(input.query, "chainId"),
@@ -38,15 +40,27 @@ export function resolveRequestChain(
   }
 
   const enabledMainnets = chains.filter((chain) => chain.enabled && chain.environment === "mainnet");
-  const chainId = unique[0] ?? enabledMainnets.find((chain) => chain.default)?.chainId;
-  if (chainId === undefined) {
-    throw new Error("No enabled default mainnet chain is configured.");
-  }
+  // Permit only the network this backend deployment is configured to serve.
+  // This keeps testnet available even when EVM_CHAINS_JSON lists mainnets only.
+  const deploymentChain: EvmChainConfig = {
+    key: NETWORK.customChain ? "deployment-" + network.chainId : network.name === "testnet" ? "asset-chain-testnet" : "asset-chain",
+    chainId: network.chainId,
+    name: NETWORK.chainName,
+    environment: network.name,
+    rpcUrls: [getRpcUrl()],
+    explorerUrl: NETWORK.explorerUrl,
+    nativeCurrency: { name: NETWORK.nativeSymbol, symbol: NETWORK.nativeSymbol, decimals: 18 },
+    confirmations: 3, enabled: true, default: true, contracts: {},
+    tokens: { [NETWORK.feeToken.symbol]: { symbol: NETWORK.feeToken.symbol, address: NETWORK.feeToken.address, decimals: NETWORK.feeToken.decimals } },
+    deploymentBlocks: {},
+  };
+  const allowedChains = network.name === "testnet" ? [...enabledMainnets, deploymentChain] : enabledMainnets;
+  const defaultChain = enabledMainnets.find((chain) => chain.default);
+  const chainId = unique[0] ?? defaultChain?.chainId;
+  if (chainId === undefined) throw new Error("No enabled default mainnet chain is configured.");
+  const chain = allowedChains.find((item) => item.chainId === chainId);
+  if (!chain) throw new Error("Unsupported or disabled mainnet chainId " + chainId + ".");
 
-  const chain = enabledMainnets.find((item) => item.chainId === chainId);
-  if (!chain) {
-    throw new Error(`Unsupported or disabled mainnet chainId ${chainId}.`);
-  }
   return { chain, chainId, source: unique.length ? "request" : "default" };
 }
 

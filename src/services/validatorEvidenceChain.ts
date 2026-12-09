@@ -17,11 +17,11 @@ export function resolveValidatorEvidenceChain(
   ].some((value) => value !== undefined && value !== null);
 
   if (!selected && network.name === "testnet") {
-    const chain = chains.find((item) => item.enabled && item.environment === "testnet" && item.chainId === network.chainId);
-    if (!chain) throw new Error("The configured testnet validator-evidence chain is not available in the chain registry.");
-    return { chain, chainId: chain.chainId, source: "default" };
+    // Resolve the deployment's own testnet profile even when the optional
+    // multi-chain registry contains mainnet entries only.
+    return resolveRequestChain({ ...input, header: network.chainId }, chains, network);
   }
-  return resolveRequestChain(input, chains);
+  return resolveRequestChain(input, chains, network);
 }
 
 function readChainId(container: unknown): unknown {
