@@ -53,11 +53,26 @@ export async function initializeMarketResolutionVerificationStore(): Promise<voi
   await database.query("ALTER TABLE market_resolution_recommendations ADD COLUMN IF NOT EXISTS content_hash TEXT");
   await database.query("ALTER TABLE market_resolution_recommendations ADD COLUMN IF NOT EXISTS chain_id INTEGER");
   await database.query("ALTER TABLE market_resolution_recommendations ADD COLUMN IF NOT EXISTS manager_address TEXT");
-  await database.query("UPDATE market_resolution_recommendations r SET chain_id=COALESCE(r.chain_id,p.onchain_chain_id,$1), manager_address=COALESCE(r.manager_address,p.onchain_manager_address,$2) FROM market_proposals p WHERE p.id=r.proposal_id", [NETWORK.chainId, CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS.toLowerCase()]);
+  await database.query("UPDATE market_resolution_recommendations r SET chain_id=COALESCE(r.chain_id,p.onchain_chain_id,$1), manager_address=COALESCE(r.manager_address,p.onchain_manager_address,$2) FROM market_proposals p WHERE p.id=r.proposal_id AND (r.chain_id IS NULL OR r.manager_address IS NULL)", [NETWORK.chainId, CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS.toLowerCase()]);
   await database.query("ALTER TABLE market_resolution_recommendations ALTER COLUMN chain_id SET NOT NULL");
   await database.query("ALTER TABLE market_resolution_recommendations ALTER COLUMN manager_address SET NOT NULL");
-  await database.query("ALTER TABLE market_resolution_recommendations DROP CONSTRAINT IF EXISTS market_resolution_recommendations_pkey");
-  await database.query("ALTER TABLE market_resolution_recommendations ADD CONSTRAINT market_resolution_recommendations_pkey PRIMARY KEY (proposal_id, chain_id, manager_address)");
+  await database.query(`
+    DO $
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid = 'market_resolution_recommendations'::regclass
+          AND contype = 'p' AND pg_get_constraintdef(oid) = 'PRIMARY KEY (proposal_id)'
+      ) THEN
+        ALTER TABLE market_resolution_recommendations DROP CONSTRAINT market_resolution_recommendations_pkey;
+      END IF;
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid = 'market_resolution_recommendations'::regclass
+          AND contype = 'p' AND pg_get_constraintdef(oid) = 'PRIMARY KEY (proposal_id, chain_id, manager_address)'
+      ) THEN
+        ALTER TABLE market_resolution_recommendations ADD CONSTRAINT market_resolution_recommendations_pkey PRIMARY KEY (proposal_id, chain_id, manager_address);
+      END IF;
+    END $;
+  `);
   // Keep prior recommendation versions immutable when a demonstrably misaligned,
   // still-unreviewed recommendation is safely revalidated.
   await database.query(`
@@ -76,7 +91,7 @@ export async function initializeMarketResolutionVerificationStore(): Promise<voi
   `);
   await database.query("ALTER TABLE market_resolution_recommendation_history ADD COLUMN IF NOT EXISTS chain_id INTEGER");
   await database.query("ALTER TABLE market_resolution_recommendation_history ADD COLUMN IF NOT EXISTS manager_address TEXT");
-  await database.query("UPDATE market_resolution_recommendation_history h SET chain_id=COALESCE(h.chain_id,p.onchain_chain_id,$1), manager_address=COALESCE(h.manager_address,p.onchain_manager_address,$2) FROM market_proposals p WHERE p.id=h.proposal_id", [NETWORK.chainId, CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS.toLowerCase()]);
+  await database.query("UPDATE market_resolution_recommendation_history h SET chain_id=COALESCE(h.chain_id,p.onchain_chain_id,$1), manager_address=COALESCE(h.manager_address,p.onchain_manager_address,$2) FROM market_proposals p WHERE p.id=h.proposal_id AND (h.chain_id IS NULL OR h.manager_address IS NULL)", [NETWORK.chainId, CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS.toLowerCase()]);
   await database.query("ALTER TABLE market_resolution_recommendation_history ALTER COLUMN chain_id SET NOT NULL");
   await database.query("ALTER TABLE market_resolution_recommendation_history ALTER COLUMN manager_address SET NOT NULL");
 }
