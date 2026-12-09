@@ -76,6 +76,7 @@ export async function initializePaidSubmissionStore(): Promise<void> {
     ALTER TABLE paid_market_submissions ADD COLUMN IF NOT EXISTS quote_id UUID
   `);
   await database.query(`ALTER TABLE paid_market_submissions ADD COLUMN IF NOT EXISTS chain_id INTEGER`);
+  await database.query(`UPDATE paid_market_submissions s SET chain_id = q.chain_id FROM paid_submission_quotes q WHERE s.quote_id = q.id AND s.chain_id IS NULL`);
   await database.query(`UPDATE paid_market_submissions SET chain_id = ${NETWORK.chainId} WHERE chain_id IS NULL`);
   await database.query(`ALTER TABLE paid_market_submissions ALTER COLUMN chain_id SET NOT NULL`);
   await database.query(`DO $ DECLARE c RECORD; BEGIN FOR c IN SELECT conname FROM pg_constraint WHERE conrelid = 'paid_market_submissions'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) ~* 'network.*token' LOOP EXECUTE format('ALTER TABLE paid_market_submissions DROP CONSTRAINT %I', c.conname); END LOOP; END $`);
