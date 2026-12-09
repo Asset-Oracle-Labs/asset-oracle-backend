@@ -45,7 +45,7 @@ jobs:
               if (keep.has(source) || !input.sources[source]) return;
               keep.add(source);
               const content = input.sources[source].content;
-              for (const match of content.matchAll(/import\\s+(?:[^'"]*from\\s+)?["']([^"']+)["']/g)) {
+              for (const match of content.matchAll(/import\s+(?:[^'"]*from\s+)?["']([^"']+)["']/g)) {
                 let target = match[1];
                 if (target.startsWith('.')) target = path.posix.normalize(path.posix.join(path.posix.dirname(source), target));
                 visit(target);
