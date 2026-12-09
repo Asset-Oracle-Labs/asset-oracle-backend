@@ -70,6 +70,8 @@ Tables are created automatically on startup. Key settings:
 | `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` + `ASSET_ORACLE_NEW_CONTRACT_VERIFIED=true` | The market contract (Markets V5). Ignored unless both are set. |
 | `ADMIN_WALLET_ADDRESS`, `AUTOMATION_WALLET_ADDRESS` | The owner wallet and the bot's public address. |
 | `VERIFY_VALIDATOR_ADDRESSES` | The five validators (exactly 5, comma-separated). |
+
+Validator authorization and settlement use only this five-wallet Verify roster. There is no fallback to the retired three-wallet V3/V4 roster; missing or invalid configuration fails closed. Legacy V3/V4 contract sources and historical data are retained for reference, but their validator voting workflow is retired.
 | `BOT_ENABLED` | `false` on the web service, `true` on the bot service. Unset = on for testnet, off for mainnet. |
 | `AUTOMATION_PRIVATE_KEY`, `QUICK_ROUNDS_OPERATOR_PRIVATE_KEY`, `QUICK_ROUNDS_ADDRESS` (BTC), `QUICK_ROUNDS_ETH_ADDRESS`, `QUICK_ROUNDS_GOLD_ADDRESS`, `QUICK_ROUNDS_SOL_ADDRESS` | Bot service only. New assets are deployed with **Actions → Deploy Asset Oracle Quick Rounds** (choose the asset); the run prints the settings to add. |
 | `EVM_CHAINS_JSON` | Optional allowlist of mainnet EVM chains for chain-aware market reads/publication. Exactly one enabled chain must be marked `default`. |\n| `CUSTOM_CHAIN_*` | Configures this deployment for one additional EVM chain (for example BNB Smart Chain or Base). See [Custom EVM chain deployment](docs/CUSTOM-EVM-CHAIN-DEPLOYMENT.md). |\n| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_*_CHAT_ID` | Alerts ([docs/TELEGRAM_ALERTS.md](docs/TELEGRAM_ALERTS.md)). |
