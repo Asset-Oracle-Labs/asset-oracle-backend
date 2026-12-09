@@ -41,27 +41,36 @@ async function main() {
 
   const existingVerifyAddress = process.env.EXISTING_VERIFY_ADDRESS?.trim();
   const existingManagerAddress = process.env.EXISTING_MANAGER_ADDRESS?.trim();
+  const existingExchangeAddress = process.env.EXISTING_EXCHANGE_ADDRESS?.trim();
+  const existingParlayAddress = process.env.EXISTING_PARLAY_ADDRESS?.trim();
+  const existingResultsAddress = process.env.EXISTING_RESULTS_ADDRESS?.trim();
   if (base && !existingVerifyAddress) {
     throw new Error("Refusing Base deployment: set EXISTING_VERIFY_ADDRESS to the already-deployed Base Verify contract. This resume run must not create a duplicate Verify contract.");
   }
   if (existingVerifyAddress && !ethers.isAddress(existingVerifyAddress)) throw new Error("EXISTING_VERIFY_ADDRESS is not a valid address.");
   if (base && !existingManagerAddress) throw new Error("Refusing Base deployment: set EXISTING_MANAGER_ADDRESS to the already-deployed Markets V6 manager. This resume run must not create a duplicate manager.");
   if (existingManagerAddress && !ethers.isAddress(existingManagerAddress)) throw new Error("EXISTING_MANAGER_ADDRESS is not a valid address.");
+  for (const [name, value] of [["EXISTING_EXCHANGE_ADDRESS", existingExchangeAddress], ["EXISTING_PARLAY_ADDRESS", existingParlayAddress], ["EXISTING_RESULTS_ADDRESS", existingResultsAddress]] as const) {
+    if (value && !ethers.isAddress(value)) throw new Error(`${name} is not a valid address.`);
+  }
 
   const result = await deployMainnetV6({
     deployer, owner: MAINNET_OWNER, treasury: MAINNET_TREASURY, validatorPool: MAINNET_VALIDATOR_POOL, bot: MAINNET_AUTOMATION_WALLET,
     tokenAddress, decimals, stablecoinKind: STABLECOIN_USDT, minimumPerSideWholeTokens: MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS, validators,
     ...(existingVerifyAddress ? { existingVerifyAddress } : {}),
     ...(existingManagerAddress ? { existingManagerAddress } : {}),
+    ...(existingExchangeAddress ? { existingExchangeAddress } : {}),
+    ...(existingParlayAddress ? { existingParlayAddress } : {}),
+    ...(existingResultsAddress ? { existingResultsAddress } : {}),
   });
   console.log(`Chain: ${bnb ? "BNB Chain (56)" : base ? "Base Mainnet (8453)" : "Asset Chain mainnet (42420)"} · USDT ${tokenAddress} (${decimals} decimals)`);
   if (base) console.log("NOTICE: Base fee token is the bridged USDT representation selected by the owner, not a Tether-issued Base deployment.");
-  console.log(`Verify: ${result.verifyAddress} ${result.verifyBlock ? `(block ${result.verifyBlock})` : "(reused existing deployment)"}`);
-  console.log(`Markets V6: ${result.managerAddress} (block ${result.managerBlock})`);
+  console.log(`Verify: ${result.verifyAddress}`);
+  console.log(`Markets V6: ${result.managerAddress}`);
   console.log(`Position exchange: ${result.exchangeAddress}`);
   console.log(`Parlays: ${result.parlayAddress}`);
   console.log(`Results reader: ${result.resultsAddress}`);
-  console.log("NEXT: the owner accepts ownership of Markets V6, Verify and the exchange on the site (Admin, Accept ownership).");
+  console.log("NEXT: the owner accepts the pending ownership offers for Markets V6, Verify and the Position Exchange.");
 }
 
 main().catch((error) => {

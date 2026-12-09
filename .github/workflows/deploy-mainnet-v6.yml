@@ -21,6 +21,18 @@ on:
         description: "Base resume only: existing Markets V6 manager address"
         required: false
         type: string
+      existing_exchange_address:
+        description: "Resume only: existing Position Exchange address (leave blank if not deployed)"
+        required: false
+        type: string
+      existing_parlay_address:
+        description: "Resume only: existing Parlay address (leave blank if not deployed)"
+        required: false
+        type: string
+      existing_results_address:
+        description: "Resume only: existing Results reader address (leave blank if not deployed)"
+        required: false
+        type: string
       confirm:
         description: "deploy-to-asset-chain-mainnet-42420, deploy-to-bnb-mainnet-56 or deploy-to-base-mainnet-8453"
         required: true
@@ -50,6 +62,9 @@ jobs:
       VERIFY_VALIDATOR_WALLETS: ${{ inputs.validators }}
       EXISTING_VERIFY_ADDRESS: ${{ inputs.existing_verify_address }}
       EXISTING_MANAGER_ADDRESS: ${{ inputs.existing_manager_address }}
+      EXISTING_EXCHANGE_ADDRESS: ${{ inputs.existing_exchange_address }}
+      EXISTING_PARLAY_ADDRESS: ${{ inputs.existing_parlay_address }}
+      EXISTING_RESULTS_ADDRESS: ${{ inputs.existing_results_address }}
     steps:
       - name: Check the confirmation phrase
         working-directory: .
