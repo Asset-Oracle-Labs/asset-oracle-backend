@@ -22,7 +22,7 @@ export function resolveVerifyChain(
   if (!hasExplicitSelection && network.name === "testnet") {
     // Resolve the deployment's own testnet profile even when the optional
     // multi-chain registry contains mainnet entries only.
-    return resolveRequestChain({ ...input, header: network.chainId }, chains);
+    return resolveRequestChain({ ...input, header: network.chainId }, chains, network);
   }
 
   return resolveRequestChain(input, chains);
