@@ -40,15 +40,19 @@ async function main() {
   if (validators.some((v) => reserved.includes(v.toLowerCase()))) throw new Error("Refusing deployment: a validator is also the owner, deployer, bot, treasury or reward pool.");
 
   const existingVerifyAddress = process.env.EXISTING_VERIFY_ADDRESS?.trim();
+  const existingManagerAddress = process.env.EXISTING_MANAGER_ADDRESS?.trim();
   if (base && !existingVerifyAddress) {
     throw new Error("Refusing Base deployment: set EXISTING_VERIFY_ADDRESS to the already-deployed Base Verify contract. This resume run must not create a duplicate Verify contract.");
   }
   if (existingVerifyAddress && !ethers.isAddress(existingVerifyAddress)) throw new Error("EXISTING_VERIFY_ADDRESS is not a valid address.");
+  if (base && !existingManagerAddress) throw new Error("Refusing Base deployment: set EXISTING_MANAGER_ADDRESS to the already-deployed Markets V6 manager. This resume run must not create a duplicate manager.");
+  if (existingManagerAddress && !ethers.isAddress(existingManagerAddress)) throw new Error("EXISTING_MANAGER_ADDRESS is not a valid address.");
 
   const result = await deployMainnetV6({
     deployer, owner: MAINNET_OWNER, treasury: MAINNET_TREASURY, validatorPool: MAINNET_VALIDATOR_POOL, bot: MAINNET_AUTOMATION_WALLET,
     tokenAddress, decimals, stablecoinKind: STABLECOIN_USDT, minimumPerSideWholeTokens: MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS, validators,
     ...(existingVerifyAddress ? { existingVerifyAddress } : {}),
+    ...(existingManagerAddress ? { existingManagerAddress } : {}),
   });
   console.log(`Chain: ${bnb ? "BNB Chain (56)" : base ? "Base Mainnet (8453)" : "Asset Chain mainnet (42420)"} · USDT ${tokenAddress} (${decimals} decimals)`);
   if (base) console.log("NOTICE: Base fee token is the bridged USDT representation selected by the owner, not a Tether-issued Base deployment.");

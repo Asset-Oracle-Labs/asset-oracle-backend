@@ -14,7 +14,11 @@ on:
         required: true
         type: string
       existing_verify_address:
-        description: "Base resume only: existing Verify contract address; leave blank for other chains"
+        description: "Base resume only: existing Verify contract address"
+        required: false
+        type: string
+      existing_manager_address:
+        description: "Base resume only: existing Markets V6 manager address"
         required: false
         type: string
       confirm:
@@ -45,6 +49,7 @@ jobs:
       BASE_RPC_URL: https://mainnet.base.org
       VERIFY_VALIDATOR_WALLETS: ${{ inputs.validators }}
       EXISTING_VERIFY_ADDRESS: ${{ inputs.existing_verify_address }}
+      EXISTING_MANAGER_ADDRESS: ${{ inputs.existing_manager_address }}
     steps:
       - name: Check the confirmation phrase
         working-directory: .

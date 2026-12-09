@@ -18,12 +18,14 @@ export type DeployV6Input = {
   minimumPerSideWholeTokens: bigint;
   validators: string[];
   existingVerifyAddress?: string;
+  existingManagerAddress?: string;
 };
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export async function deployMainnetV6(input: DeployV6Input) {
   const { deployer, owner, treasury, validatorPool, bot, tokenAddress, decimals, stablecoinKind, validators } = input;
+  const txSigner = new ethers.NonceManager(deployer);
   const wait = async (tx: Promise<{ wait: () => Promise<unknown> }>) => (await tx).wait();
 
   let verify;
@@ -34,7 +36,7 @@ export async function deployMainnetV6(input: DeployV6Input) {
     if ((await ethers.provider.getCode(verifyAddress)) === "0x") {
       throw new Error(`Refusing resume: no contract code at existing Verify address ${verifyAddress}.`);
     }
-    verify = await ethers.getContractAt("AssetOracleVerify", verifyAddress, deployer);
+    verify = await ethers.getContractAt("AssetOracleVerify", verifyAddress, txSigner);
     const [onChainValidators, currentOwner, rosterReady] = await Promise.all([
       verify.getValidators(), verify.owner(), verify.validatorRosterConfigured(),
     ]);
@@ -48,7 +50,7 @@ export async function deployMainnetV6(input: DeployV6Input) {
     }
     console.log(`RESUME: reusing verified Asset Oracle Verify at ${verifyAddress}; no new Verify contract will be deployed.`);
   } else {
-    const created = await (await ethers.getContractFactory("AssetOracleVerify", deployer)).deploy(deployer.address);
+    const created = await (await ethers.getContractFactory("AssetOracleVerify", txSigner)).deploy(deployer.address);
     await created.waitForDeployment();
     verify = created;
     verifyAddress = await verify.getAddress();
@@ -56,11 +58,33 @@ export async function deployMainnetV6(input: DeployV6Input) {
     await wait(verify.configureValidators(validators as unknown as [string, string, string, string, string]));
   }
 
-  const manager = await (await ethers.getContractFactory("AssetOracleMarketManagerV6", deployer)).deploy(deployer.address, treasury, validatorPool, verifyAddress);
-  await manager.waitForDeployment();
-  const managerAddress = await manager.getAddress();
-  const managerBlock = (await manager.deploymentTransaction()!.wait())?.blockNumber;
-  await wait(manager.configureStablecoin(stablecoinKind, tokenAddress, decimals));
+  let manager;
+  let managerAddress: string;
+  let managerBlock: number | undefined;
+  if (input.existingManagerAddress) {
+    managerAddress = ethers.getAddress(input.existingManagerAddress);
+    if ((await ethers.provider.getCode(managerAddress)) === "0x") throw new Error(`Refusing resume: no contract code at existing Markets V6 address ${managerAddress}.`);
+    manager = await ethers.getContractAt("AssetOracleMarketManagerV6", managerAddress, txSigner);
+    const [currentOwner, currentVerify, currentTreasury, currentPool] = await Promise.all([
+      manager.owner(), manager.verify(), manager.treasury(), manager.validatorRewardPool(),
+    ]);
+    if (!same(currentOwner, deployer.address)) throw new Error(`Refusing resume: Markets V6 owner is ${currentOwner}, not deployer ${deployer.address}.`);
+    if (!same(currentVerify, verifyAddress) || !same(currentTreasury, treasury) || !same(currentPool, validatorPool)) {
+      throw new Error("Refusing resume: existing Markets V6 constructor configuration does not match this deployment.");
+    }
+    console.log(`RESUME: reusing Markets V6 at ${managerAddress}; no duplicate manager will be deployed.`);
+  } else {
+    const createdManager = await (await ethers.getContractFactory("AssetOracleMarketManagerV6", txSigner)).deploy(deployer.address, treasury, validatorPool, verifyAddress);
+    await createdManager.waitForDeployment();
+    manager = createdManager;
+    managerAddress = await manager.getAddress();
+    managerBlock = (await createdManager.deploymentTransaction()!.wait())?.blockNumber;
+  }
+  const currentStablecoin = await manager.stablecoins(stablecoinKind);
+  if (!currentStablecoin.enabled) await wait(manager.configureStablecoin(stablecoinKind, tokenAddress, decimals));
+  else if (!same(currentStablecoin.token, tokenAddress) || Number(currentStablecoin.decimals) !== decimals) {
+    throw new Error("Refusing resume: existing Markets V6 has a different stablecoin configuration.");
+  }
   if (!(await verify.isRequester(managerAddress))) await wait(verify.setRequester(managerAddress, true));
   await wait(manager.setMarketCreator(bot, true));
   await wait(manager.setAutomatedMarketCreator(bot, true));
@@ -69,11 +93,11 @@ export async function deployMainnetV6(input: DeployV6Input) {
   await wait(manager.setDisputeBond(stablecoinKind, 5n * unit));
   await wait(manager.setMinimumPerSide(stablecoinKind, input.minimumPerSideWholeTokens * unit));
 
-  const exchange = await (await ethers.getContractFactory("AssetOraclePositionExchange", deployer)).deploy(deployer.address, managerAddress, tokenAddress, treasury);
+  const exchange = await (await ethers.getContractFactory("AssetOraclePositionExchange", txSigner)).deploy(deployer.address, managerAddress, tokenAddress, treasury);
   await exchange.waitForDeployment();
-  const parlay = await (await ethers.getContractFactory("AssetOracleParlay", deployer)).deploy(managerAddress, tokenAddress);
+  const parlay = await (await ethers.getContractFactory("AssetOracleParlay", txSigner)).deploy(managerAddress, tokenAddress);
   await parlay.waitForDeployment();
-  const results = await (await ethers.getContractFactory("AssetOracleResults", deployer)).deploy(managerAddress);
+  const results = await (await ethers.getContractFactory("AssetOracleResults", txSigner)).deploy(managerAddress);
   await results.waitForDeployment();
 
   // Checks before anything is handed over.
