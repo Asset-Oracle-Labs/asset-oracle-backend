@@ -579,7 +579,11 @@ marketsRouter.get("/public/awaiting-result", async (req, res, next) => {
   try {
     const requested = typeof req.query.manager === "string" && isAddress(req.query.manager.trim()) ? req.query.manager.trim() : null;
     const manager = requested ?? (CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS || null);
-    const markets = await listMarketsAwaitingResult({ manager });
+    const requestedChainId = typeof req.query.chainId === "string" ? Number(req.query.chainId) : NETWORK.chainId;
+    if (!Number.isSafeInteger(requestedChainId) || requestedChainId <= 0) {
+      return res.status(400).json({ error: "Invalid chainId." });
+    }
+    const markets = await listMarketsAwaitingResult({ manager, chainId: requestedChainId });
     res.set("Cache-Control", "public, max-age=30");
     return res.json({ manager, markets });
   } catch (error) {

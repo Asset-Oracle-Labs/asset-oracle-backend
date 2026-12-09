@@ -500,27 +500,28 @@ export const MAX_PUBLISHED_MARKETS = 5000;
  * finalization yet: the ones validators may still need to vote on. The validator page reads only these from
  * the chain instead of scanning every market. Newest closing time first, at most 200.
  */
-export async function listMarketsAwaitingResult(options: { days?: number; manager?: string | null } = {}): Promise<Array<{ marketId: string; closesAt: string }>> {
+export async function listMarketsAwaitingResult(options: { days?: number; manager?: string | null; chainId?: number } = {}): Promise<Array<{ marketId: string; closesAt: string }>> {
   const days = Math.min(60, Math.max(1, Math.trunc(Number(options.days ?? 14)) || 14));
+  const chainId = Number.isSafeInteger(options.chainId) && Number(options.chainId) > 0 ? Number(options.chainId) : NETWORK.chainId;
   // The caller names the contract it reads (the site sends its own), so the market numbers always belong to it.
   const manager = typeof options.manager === "string" && /^0x[0-9a-fA-F]{40}$/.test(options.manager.trim()) ? options.manager.trim().toLowerCase() : null;
-  const values: unknown[] = [days];
+  const values: unknown[] = [days, chainId];
   if (manager) values.push(manager);
-  const contractFilter = manager ? "lower(p.onchain_manager_address) = $2" : currentContractCondition("p");
+  const contractFilter = manager ? "lower(p.onchain_manager_address) = $3" : currentContractCondition("p");
   const result = await database.query<{ onchain_market_id: string; closesAt: Date | string }>(
     `SELECT p.onchain_market_id, p."closesAt"
      FROM market_proposals p
      WHERE p.status = 'APPROVED'
        AND p.onchain_market_id ~ '^[1-9][0-9]*$'
        AND p.onchain_manager_address ~ '^0x[0-9a-fA-F]{40}$'
-       AND p.onchain_chain_id = ${NETWORK.chainId}
+       AND p.onchain_chain_id = $2
        AND p.visibility = 'PUBLIC'
        AND ${contractFilter}
        AND p."closesAt" <= NOW()
        AND p."closesAt" > NOW() - make_interval(days => $1)
        AND NOT EXISTS (
          SELECT 1 FROM market_lifecycle_transactions t
-         WHERE t.chain_id = ${NETWORK.chainId}
+         WHERE t.chain_id = $2
            AND t.manager_address = lower(p.onchain_manager_address)
            AND t.market_id = p.onchain_market_id
            AND t.transaction_type = 'FINALIZATION'
