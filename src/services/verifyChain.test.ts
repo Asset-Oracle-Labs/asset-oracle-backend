@@ -28,6 +28,11 @@ test("Verify accepts enabled mainnet chain selection from query, body or header"
   assert.equal(resolveVerifyChain({ header: "56" }, registry, { name: "mainnet", chainId: 42420 }).chainId, 56);
 });
 
+test("Verify accepts only the configured testnet when the deployment is testnet", () => {
+  assert.equal(resolveVerifyChain({ body: { chainId: 42421 } }, registry, { name: "testnet", chainId: 42421 }).source, "request");
+  assert.throws(() => resolveVerifyChain({ body: { chainId: 42420 } }, registry, { name: "testnet", chainId: 42421 }), /Only the configured testnet/);
+});
+
 test("Verify rejects conflicting or unsupported chain selections", () => {
   assert.throws(() => resolveVerifyChain({ query: { chainId: "56" }, header: "8453" }, registry, { name: "mainnet", chainId: 42420 }), /Conflicting chainId/);
   assert.throws(() => resolveVerifyChain({ query: { chainId: "42421" } }, registry, { name: "mainnet", chainId: 42420 }), /Unsupported or disabled mainnet/);

@@ -53,6 +53,7 @@ import { evidencePayloadForRecord } from "../services/marketResolutionVerificati
 import { getMarketTrend, parseTrendRequest } from "../services/marketTrends.js";
 import { getMarketOfTheDay } from "../services/marketOfTheDay.js";
 import { oddsHistory } from "../services/crowdOdds.js";
+import { resolveVerifyChain } from "../services/verifyChain.js";
 import { getPublishedMarketByOnchainId, getPublishedMarketByOnchainIdForChain } from "../services/marketStore.js";
 
 const marketsRouter = Router();
@@ -67,12 +68,14 @@ const walletAuthSchema = z.object({
   address: z.string().refine(isAddress, "Invalid wallet address"),
   message: z.string().min(1),
   signature: z.string().regex(/^0x[0-9a-fA-F]+$/, "Invalid signature"),
+  chainId: z.number().int().positive().optional(),
 });
 
 marketsRouter.post("/auth/nonce", async (req, res, next) => {
   try {
     const result = z.object({
       address: z.string().refine(isAddress, "Invalid wallet address"),
+      chainId: z.number().int().positive().optional(),
     }).safeParse(req.body);
 
     if (!result.success) {
@@ -81,7 +84,8 @@ marketsRouter.post("/auth/nonce", async (req, res, next) => {
       });
     }
 
-    const { nonce, message } = await createWalletNonce(result.data.address, req.header("origin"));
+    const chain = resolveVerifyChain({ body: req.body, header: req.header("x-chain-id") });
+    const { nonce, message } = await createWalletNonce(result.data.address, req.header("origin"), chain.chainId);
     return res.status(200).json({ nonce, message });
   } catch (error) {
     return next(error);
@@ -93,7 +97,7 @@ marketsRouter.post("/auth/session", async (req, res, next) => {
     const result = walletAuthSchema.safeParse(req.body);
     if (!result.success) return res.status(400).json({ error: "Valid wallet authentication is required" });
     const { address, message, signature } = result.data;
-    if (!await verifyWalletSignature(address, signature as `0x${string}`, message)) return res.status(401).json({ error: "Wallet verification failed. Request a new nonce and sign again." });
+    if (!await verifyWalletSignature(address, signature as `0x${string}`, message, result.data.chainId)) return res.status(401).json({ error: "Wallet verification failed. Request a new nonce and sign again." });
     const role = getWalletRole(address);
     // Wallets with admin powers in the app get short sessions (12 hours).
     const session = await createWalletSession(address, { privileged: role !== "USER" });
