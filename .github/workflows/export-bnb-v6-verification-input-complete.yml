@@ -67,10 +67,14 @@ jobs:
             '',
           ];
           for (const name of names) {
+            const artifactPath = path.join('artifacts', 'contracts', name + '.sol', name + '.json');
+            const artifact = JSON.parse(fs.readFileSync(artifactPath, 'utf8'));
+            const deployed = (artifact.deployedBytecode || '').replace(/^0x/, '');
             const build = builds.find((b) =>
               Object.entries(b.output?.contracts || {}).some(([source, contracts]) =>
-                source.endsWith('/' + name + '.sol') && contracts[name]?.evm?.bytecode?.object));
-            if (!build) throw new Error('No compiler build found for ' + name);
+                source.endsWith('/' + name + '.sol') &&
+                (contracts[name]?.evm?.deployedBytecode?.object || '') === deployed));
+            if (!build) throw new Error('No exact build-info match for deployed artifact ' + name);
             const entry = Object.keys(build.input.sources).find((s) => s.endsWith('/' + name + '.sol'));
             if (!entry) throw new Error('No source entry found for ' + name);
             const keep = closure(build.input, entry);
