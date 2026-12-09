@@ -45,7 +45,7 @@ test("allows only exact 10 USDC testnet proposal payments", () => {
     network: "MAINNET", token: "USDC", configuredToken: "USDT", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
   }), /not enabled/);
   assert.throws(() => validateSubmissionPayment({
-    network: "TESTNET", token: "USDC", amountAtomic: "999", expectedAmountAtomic: "10000000",
+    network: "TESTNET", token: "USDC", configuredToken: "USDC", amountAtomic: "999", expectedAmountAtomic: "10000000",
   }), /does not match/);
 });
 
@@ -61,7 +61,7 @@ test("mainnet accepts only USDT proposal payments", () => {
     network: "MAINNET", token: "USDT", configuredToken: "USDT", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
   }));
   assert.throws(() => validateSubmissionPayment({
-    network: "MAINNET", token: "USDC", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
+    network: "MAINNET", token: "USDC", configuredToken: "USDT", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
   }), /not enabled/);
 });
 
