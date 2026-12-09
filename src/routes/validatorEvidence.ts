@@ -1,19 +1,17 @@
 import { Router } from "express";
-import { createPublicClient, decodeFunctionData, getAddress, http, isAddress } from "viem";
+import { decodeFunctionData, getAddress, isAddress, type Address } from "viem";
 import { z } from "zod";
 import { bearerToken, verifyWalletSession } from "../services/walletAuth.js";
 import { getHumanValidatorNumber } from "../services/adminAuth.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
-import { NETWORK, getRpcUrl } from "../config/network.js";
+import { NETWORK } from "../config/network.js";
+import { createEvmPublicClient } from "../config/chainRegistry.js";
+import { resolveValidatorEvidenceChain } from "../services/validatorEvidenceChain.js";
 import { listValidatorSourceLinks, recordValidatorSourceLink } from "../services/validatorEvidenceStore.js";
 import { evidenceHashAccepted } from "../services/validatorEvidenceVerification.js";
 import { database } from "../config/database.js";
 
 const router = Router();
-const managerAddress = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS && isAddress(CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS)
-  ? getAddress(CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS)
-  : null;
-const rpcUrl = getRpcUrl();
 const voteAbi = [{ type: "function", name: "resolveMarket", stateMutability: "nonpayable", inputs: [{ name: "marketId", type: "uint256" }, { name: "outcome", type: "uint8" }, { name: "evidenceHash", type: "bytes32" }], outputs: [] }] as const;
 const managerAbi = [{
   type: "function", name: "hasVoted", stateMutability: "view",
@@ -37,16 +35,36 @@ const verifyAbi = [{
 }] as const;
 
 /** The Verify contract behind a version 5 manager, or null for older managers (no verify()). Read once. */
-let verifyAddressCache: Promise<`0x${string}` | null> | null = null;
-function verifyAddressOf(manager: `0x${string}`): Promise<`0x${string}` | null> {
-  verifyAddressCache ??= client.readContract({ address: manager, abi: managerAbi, functionName: "verify" })
-    .then((value) => getAddress(value), () => null);
-  return verifyAddressCache;
+const verifyAddressCache = new Map<string, Promise<Address | null>>();
+function verifyAddressOf(manager: Address, chainId: number, client: ReturnType<typeof createEvmPublicClient>): Promise<Address | null> {
+  const key = chainId + ":" + manager.toLowerCase();
+  let pending = verifyAddressCache.get(key);
+  if (!pending) {
+    pending = client.readContract({ address: manager, abi: managerAbi, functionName: "verify" })
+      .then((value) => getAddress(value), () => null);
+    verifyAddressCache.set(key, pending);
+  }
+  return pending;
 }
-const client = createPublicClient({ transport: http(rpcUrl) });
 
-async function isConfiguredNetworkRpc(): Promise<boolean> {
-  return Number(await client.getChainId()) === NETWORK.chainId;
+function managerFor(chain: { chainId: number; contracts: { marketManager?: Address } }): Address | null {
+  const configured = chain.contracts.marketManager
+    ?? (chain.chainId === NETWORK.chainId ? CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS : undefined);
+  return configured && isAddress(configured) ? getAddress(configured) : null;
+}
+
+router.use((req, res, next) => {
+  try {
+    res.locals.verifyChain = resolveValidatorEvidenceChain({ query: req.query, body: req.body, header: req.header("x-chain-id") });
+    return next();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Invalid chain selection.";
+    return res.status(400).json({ error: message, code: "INVALID_CHAIN_SELECTION" });
+  }
+});
+
+async function isConfiguredNetworkRpc(client: ReturnType<typeof createEvmPublicClient>, chainId: number): Promise<boolean> {
+  return Number(await client.getChainId()) === chainId;
 }
 
 function sessionToken(req: import("express").Request): string {
@@ -67,11 +85,14 @@ router.get("/:marketId", async (req, res, next) => {
       managerAddress: addressSchema,
     }).safeParse({ marketId: req.params.marketId, managerAddress: req.query.managerAddress });
     if (!parsed.success) return res.status(400).json({ error: "A valid market ID and manager address are required." });
-    if (!managerAddress) return res.status(503).json({ error: `${NETWORK.label} market manager is not configured until deployment verification is complete.` });
+    const chain = res.locals.verifyChain.chain;
+    const chainId = res.locals.verifyChain.chainId;
+    const managerAddress = managerFor(chain);
+    if (!managerAddress) return res.status(503).json({ error: `Market manager is not configured for ${chain.name}.` });
     if (getAddress(parsed.data.managerAddress) !== managerAddress) {
       return res.status(400).json({ error: "Unsupported market manager." });
     }
-    const links = await listValidatorSourceLinks(parsed.data.marketId, managerAddress);
+    const links = await listValidatorSourceLinks(parsed.data.marketId, managerAddress, chainId);
     return res.status(200).json({ links });
   } catch (error) { return next(error); }
 });
@@ -93,16 +114,20 @@ router.post("/", async (req, res, next) => {
     if (!await verifyWalletSession(sessionToken(req), input.address)) {
       return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
     }
-    if (!managerAddress) return res.status(503).json({ error: `${NETWORK.label} market manager is not configured until deployment verification is complete.` });
-    const verifyAddress = await verifyAddressOf(managerAddress);
+    const chain = res.locals.verifyChain.chain;
+    const chainId = res.locals.verifyChain.chainId;
+    const managerAddress = managerFor(chain);
+    if (!managerAddress) return res.status(503).json({ error: `Market manager is not configured for ${chain.name}.` });
+    const client = createEvmPublicClient(chainId);
+    const verifyAddress = await verifyAddressOf(managerAddress, chainId, client);
     // Version 5: Verify's validators (read on-chain through the manager); older managers: the configured list.
     const validator = verifyAddress
       ? await client.readContract({ address: managerAddress, abi: managerAbi, functionName: "isValidator", args: [getAddress(input.address)] })
       : Boolean(getHumanValidatorNumber(input.address));
     if (!validator) return res.status(403).json({ error: "Only configured validators can record vote evidence." });
     if (getAddress(input.managerAddress) !== managerAddress) return res.status(400).json({ error: "Unsupported market manager." });
-    if (!await isConfiguredNetworkRpc()) {
-      return res.status(503).json({ error: `Validator evidence verification RPC is not ${NETWORK.label} (chain ID ${NETWORK.chainId}).` });
+    if (!await isConfiguredNetworkRpc(client, chainId)) {
+      return res.status(503).json({ error: `Validator evidence verification RPC does not report ${chain.name} (chain ID ${chainId}).` });
     }
 
     const receipt = await client.getTransactionReceipt({ hash: input.transactionHash as `0x${string}` });
@@ -135,10 +160,11 @@ router.post("/", async (req, res, next) => {
     // The market's prepared evidence (if any): its fingerprint is accepted with its own link.
     const prepared = await database.query<{ source_url: string; evidence_hash: string }>(`
       SELECT r.source_url, r.evidence_hash FROM market_resolution_recommendations r
-      INNER JOIN market_proposals p ON p.id = r.proposal_id
-      WHERE p.onchain_market_id::text = $1 AND lower(p.onchain_manager_address) = lower($2)
+      INNER JOIN market_chain_publications cp ON cp.proposal_id = r.proposal_id
+        AND cp.chain_id = r.chain_id AND lower(cp.manager_address) = lower(r.manager_address)
+      WHERE r.chain_id = $1 AND lower(r.manager_address) = lower($2) AND cp.market_id = $3
       LIMIT 1
-    `, [input.marketId, managerAddress]);
+    `, [chainId, managerAddress, input.marketId]);
     const preparedEvidence = prepared.rows[0] ? { sourceUrl: prepared.rows[0].source_url, evidenceHash: prepared.rows[0].evidence_hash } : null;
     if (!evidenceHashAccepted(votedEvidenceHash, input.sourceUrl, preparedEvidence)) {
       return res.status(400).json({ error: "The on-chain evidence hash does not commit to the submitted source URL." });
@@ -156,6 +182,7 @@ router.post("/", async (req, res, next) => {
 
     const link = await recordValidatorSourceLink({
       marketId: input.marketId,
+      chainId,
       managerAddress,
       validatorAddress: getAddress(input.address),
       outcome: input.outcome,
