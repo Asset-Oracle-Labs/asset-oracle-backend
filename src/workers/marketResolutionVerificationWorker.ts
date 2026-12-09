@@ -177,6 +177,8 @@ async function main(): Promise<void> {
         voteRows.push({
           key: String(market.onchainChainId) + ":" + String(market.onchainManagerAddress || "").toLowerCase() + ":" + market.id,
           marketId: market.onchainMarketId ?? "?",
+          chainId,
+          managerAddress,
           question: market.question.replace(/[<>&]/g, ""),
           outcome: recommendation.proposedOutcome,
           provider: recommendation.provider,

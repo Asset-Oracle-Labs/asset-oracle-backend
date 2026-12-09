@@ -274,6 +274,9 @@ function formatPlainNumber(value: number): string {
 
 export type VoteItem = {
   marketId: string;
+  /** Exact chain and market-manager scope; market IDs are not globally unique. */
+  chainId?: number;
+  managerAddress?: string;
   question: string;
   outcome: string;
   observedValue: number;
@@ -299,9 +302,19 @@ export function buildVoteDigest(items: VoteItem[]): string {
     item.question,
   ]);
   const sources = [...new Set(items.map((item) => item.provider).filter(Boolean))];
+  // IDs are only unique within a chain + manager. Include that exact scope in the alert
+  // so validators can select the correct deployment instead of opening the wrong dashboard.
+  const scopes = [...new Map(items
+    .filter((item) => Number.isSafeInteger(item.chainId) && (item.chainId ?? 0) > 0 && /^0x[0-9a-fA-F]{40}$/.test(item.managerAddress ?? ""))
+    .map((item) => {
+      const manager = item.managerAddress!;
+      const shortManager = `${manager.slice(0, 10)}…${manager.slice(-6)}`;
+      return [`${item.chainId}:${manager.toLowerCase()}`, `Chain ID ${item.chainId} · manager ${shortManager}`] as const;
+    }))].map(([, label]) => label);
   return withMentions([
     `<b>🗳️ ${items.length} ${plural(items.length, "market needs", "markets need")} your vote</b>`,
     "Open the Validators page now, check the evidence and approve the outcome shown. At the latest, vote before the time shown.",
+    ...scopes.map((scope) => `Target deployment: ${escapeHtml(scope)}`),
     "",
     tableBlock(columns, rows),
     sources.length ? `Sources: ${escapeHtml(sources.join(", "))}.` : "",

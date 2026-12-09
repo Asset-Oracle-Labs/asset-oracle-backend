@@ -172,6 +172,23 @@ test("the vote table shows outcome, value against target, source and the vote-by
   assert.match(text, /Automated markets need one validator vote; manual markets need two that agree/);
 });
 
+test("the validator vote alert identifies the exact chain and manager deployment", () => {
+  const text = buildVoteDigest([{
+    marketId: "147",
+    chainId: 42421,
+    managerAddress: "0x123456789012345678901234567890123456abcd",
+    question: "Will the Cedi supply grow?",
+    outcome: "YES",
+    observedValue: 268824,
+    targetValue: 268443,
+    comparison: "ABOVE",
+    provider: "coingecko",
+    voteByMs: CLOSE,
+  }]);
+  assert.match(text, /Target deployment: Chain ID 42421 · manager 0x12345678…56abcd/);
+  assert.match(text, /#147/);
+});
+
 test("validators are told the vote rule of their network", () => {
   assert.equal(votesRule("mainnet"), "Every market needs two validator votes that agree.");
   assert.match(votesRule("testnet"), /Automated markets need one validator vote/);
