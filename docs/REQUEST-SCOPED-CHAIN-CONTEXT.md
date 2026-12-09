@@ -31,3 +31,9 @@ The next opt-in step adds chain selection to the existing owner-authenticated ma
 - A configured chain without a verified market-manager address is unavailable; the API does not accept client-provided RPC or contract addresses.
 
 This stage covers publication receipt verification and public catalogue reads only. It does not yet migrate trading, staking, liquidity, payment/escrow, Verify, worker settlement, or frontend wallet transaction flows. Do not enable Base or announce a new chain to users based on this stage alone.
+
+## Chain-scoped market verification reads
+
+The public market verification endpoint also accepts an optional `chainId`. With an explicit chain selection it resolves the market through the chain-scoped publication store and filters validator links, lifecycle transactions, and indexed finalization events by that chain and manager. The explorer base URL is taken from the same server-side chain configuration.
+
+When `chainId` is omitted, the existing single-network lookup remains in place. A supplied manager address is only accepted when it matches the configured manager for the selected chain. This is read-path support only; it does not migrate resolution workers, validator signing, or settlement transactions.
