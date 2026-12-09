@@ -1,8 +1,6 @@
 name: Deploy mainnet set (Markets V6, Verify, exchange, parlays, results)
 
-# Manual only. The mainnet feature set approved on 7 Dec 2026, on Asset Chain mainnet, BNB Chain or Base Mainnet. Pinned wallets
-# (contracts/scripts/mainnet-config.ts), USDT, the five Verify validators, and a confirmation phrase per chain.
-# Ownership is offered to the owner wallet, which accepts on the site. The live testnet is not touched.
+# Manual only. Base can resume using an existing Verify contract after validating its on-chain validator roster.
 on:
   workflow_dispatch:
     inputs:
@@ -14,6 +12,10 @@ on:
       validators:
         description: "The five Verify validator addresses, comma-separated"
         required: true
+        type: string
+      existing_verify_address:
+        description: "Base resume only: existing Verify contract address; leave blank for other chains"
+        required: false
         type: string
       confirm:
         description: "deploy-to-asset-chain-mainnet-42420, deploy-to-bnb-mainnet-56 or deploy-to-base-mainnet-8453"
@@ -42,6 +44,7 @@ jobs:
       BNB_RPC_URL: https://bsc-dataseed.bnbchain.org
       BASE_RPC_URL: https://mainnet.base.org
       VERIFY_VALIDATOR_WALLETS: ${{ inputs.validators }}
+      EXISTING_VERIFY_ADDRESS: ${{ inputs.existing_verify_address }}
     steps:
       - name: Check the confirmation phrase
         working-directory: .
