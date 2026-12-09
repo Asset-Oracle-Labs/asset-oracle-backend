@@ -77,7 +77,6 @@ export async function initializePaidSubmissionStore(): Promise<void> {
     ALTER TABLE paid_market_submissions ADD COLUMN IF NOT EXISTS quote_id UUID
   `);
   await database.query(`ALTER TABLE paid_market_submissions ADD COLUMN IF NOT EXISTS chain_id INTEGER`);
-  await database.query(`UPDATE paid_market_submissions s SET chain_id = COALESCE(q.chain_id, ${NETWORK.chainId}) FROM paid_submission_quotes q WHERE s.quote_id = q.id AND s.chain_id IS NULL`);
   await database.query(`UPDATE paid_market_submissions SET chain_id = ${NETWORK.chainId} WHERE chain_id IS NULL`);
   await database.query(`ALTER TABLE paid_market_submissions ALTER COLUMN chain_id SET NOT NULL`);
   await database.query(`ALTER TABLE paid_market_submissions DROP CONSTRAINT IF EXISTS paid_market_submissions_payment_tx_hash_key`);
@@ -107,7 +106,7 @@ export async function recordConfirmedSubmissionPayment(input: {
   }
   const result = await database.query(
     `UPDATE paid_market_submissions
-     SET status = 'PAID_PENDING_REVIEW', payment_tx_hash = $2, updated_at = NOW()
+     SET status = 'PAID_PENDING_REVIEW', payment_tx_hash = $3, updated_at = NOW()
      WHERE id = $1 AND chain_id = $2 AND status = 'AWAITING_PAYMENT' AND payment_tx_hash IS NULL
      RETURNING id`,
     [input.id, input.chainId, input.paymentTxHash.toLowerCase()],
