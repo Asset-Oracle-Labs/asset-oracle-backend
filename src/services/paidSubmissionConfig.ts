@@ -3,8 +3,8 @@ import { getNetworkProfile, type FeeTokenSymbol, type SubmissionNetwork } from "
 import { getFeeTokenDecimals } from "./feeToken.js";
 
 /** Approved Asset Chain Enugu testnet USDC address confirmed by the project preflight. */
-export const ASSET_CHAIN_TESTNET_USDC_ADDRESS =
-  getAddress("0xc33741fddEBeA854d265db6F9707900Efb0211a2");
+export const ASSET_ORACLE_TESTNET_TUSDC_ADDRESS =
+  getAddress("0x5f7277C83fDbB55D04aa86cef530fF606D8E5dEF");
 
 export type PaidSubmissionTokenConfig = {
   symbol: FeeTokenSymbol;
