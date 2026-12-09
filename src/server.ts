@@ -224,8 +224,8 @@ async function startServer(): Promise<void> {
     await initializeWalletAuth();
     await initializeReferralStore();
     await initializePointsStore();
-    await initializePaidSubmissionStore();
     await initializeSubmissionQuoteStore();
+    await initializePaidSubmissionStore();
     await initializeTelegramLinkStore();
     await initializeApiKeyStore();
     await initializeVerifyStore();

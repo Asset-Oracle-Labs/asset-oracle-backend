@@ -47,8 +47,12 @@ router.post("/intent", async (req, res, next) => {
     await verifyPaidProposalEscrowConfig({
       rpcUrl: config.rpcUrl, chainId: config.chainId, escrowAddress: config.escrowAddress!,
       usdcAddress: config.token.address, treasuryAddress: config.treasuryAddress!, adminAddress,
+      tokenSymbol: config.token.symbol, expectedTokenDecimals: config.token.decimals!,
     });
     const quote = await getActiveSubmissionQuote({ quoteId, walletAddress: address });
+    if (quote && (quote.chainId !== config.chainId || quote.network !== config.network)) {
+      return res.status(409).json({ error: "Quote belongs to a different network. Request a new quote." });
+    }
     if (!quote) return res.status(409).json({ error: "Quote is missing, expired, already used, or belongs to another wallet. Request a new quote." });
     const tokenConfig = quote.token === config.token.symbol ? config.token : null;
     if (!tokenConfig || tokenConfig.address.toLowerCase() !== quote.tokenAddress.toLowerCase() ||
@@ -101,6 +105,9 @@ router.post("/verify-payment", async (req, res, next) => {
     }
 
     const config = getPaidSubmissionConfig();
+    if (context.quote.chainId !== config.chainId || context.quote.network !== config.network) {
+      return res.status(409).json({ error: "Submission payment belongs to a different network than this service." });
+    }
     const rpcUrl = config.rpcUrl;
     const chainId = config.chainId;
     const confirmations = getPaymentConfirmations();
@@ -112,6 +119,7 @@ router.post("/verify-payment", async (req, res, next) => {
     await verifyPaidProposalEscrowConfig({
       rpcUrl, chainId, escrowAddress: config.escrowAddress!,
       usdcAddress: config.token.address, treasuryAddress: config.treasuryAddress!, adminAddress,
+      tokenSymbol: config.token.symbol, expectedTokenDecimals: config.token.decimals!,
     });
     const tokenConfig = context.quote.token === config.token.symbol ? config.token : null;
     if (!tokenConfig || tokenConfig.address.toLowerCase() !== context.quote.tokenAddress.toLowerCase() ||
@@ -133,7 +141,7 @@ router.post("/verify-payment", async (req, res, next) => {
         verified.tokenAddress.toLowerCase() !== tokenConfig.address.toLowerCase()) {
       return res.status(400).json({ error: "Verified transfer does not match the stored payment quote." });
     }
-    await recordConfirmedSubmissionPayment({ id: submissionId, paymentTxHash: verified.transactionHash });
+    await recordConfirmedSubmissionPayment({ id: submissionId, chainId: context.quote.chainId, paymentTxHash: verified.transactionHash });
     return res.status(200).json({ status: "PAID_PENDING_REVIEW", message: "Payment verified. The market is now awaiting admin review; it has not been published." });
   } catch (error) {
     if (error instanceof Error && /wrong chain|did not succeed|sender does not match|not sent to|confirmation depth|exact (USDC|USDT) transfer|escrow event|not awaiting payment|already recorded|proposal identifier/i.test(error.message)) {

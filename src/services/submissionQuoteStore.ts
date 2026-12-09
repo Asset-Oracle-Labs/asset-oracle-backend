@@ -14,8 +14,9 @@ export async function initializeSubmissionQuoteStore(): Promise<void> {
     CREATE TABLE IF NOT EXISTS paid_submission_quotes (
       id UUID PRIMARY KEY,
       wallet_address TEXT NOT NULL,
-      network TEXT NOT NULL CHECK (network = '${NETWORK.submissionNetwork}'),
-      token TEXT NOT NULL CHECK (token = '${NETWORK.feeToken.symbol}'),
+      network TEXT NOT NULL CONSTRAINT paid_submission_quotes_network_allowed CHECK (network IN ('MAINNET', 'TESTNET')),
+      chain_id INTEGER NOT NULL CHECK (chain_id > 0),
+      token TEXT NOT NULL CONSTRAINT paid_submission_quotes_token_allowed CHECK (token IN ('USDC', 'USDT')),
       token_address TEXT NOT NULL,
       token_decimals INTEGER NOT NULL CHECK (token_decimals BETWEEN 0 AND 36),
       amount_atomic NUMERIC(78, 0) NOT NULL CHECK (amount_atomic > 0),
@@ -28,6 +29,12 @@ export async function initializeSubmissionQuoteStore(): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+  await database.query(`ALTER TABLE paid_submission_quotes ADD COLUMN IF NOT EXISTS chain_id INTEGER`);
+  await database.query(`UPDATE paid_submission_quotes SET chain_id = ${NETWORK.chainId} WHERE chain_id IS NULL`);
+  await database.query(`ALTER TABLE paid_submission_quotes ALTER COLUMN chain_id SET NOT NULL`);
+  await database.query(`ALTER TABLE paid_submission_quotes DROP CONSTRAINT IF EXISTS paid_submission_quotes_network_check`);
+  await database.query(`ALTER TABLE paid_submission_quotes DROP CONSTRAINT IF EXISTS paid_submission_quotes_token_check`);
+  await database.query(`DO $ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'paid_submission_quotes_network_allowed' AND conrelid = 'paid_submission_quotes'::regclass) THEN ALTER TABLE paid_submission_quotes ADD CONSTRAINT paid_submission_quotes_network_allowed CHECK (network IN ('MAINNET', 'TESTNET')); END IF; IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'paid_submission_quotes_token_allowed' AND conrelid = 'paid_submission_quotes'::regclass) THEN ALTER TABLE paid_submission_quotes ADD CONSTRAINT paid_submission_quotes_token_allowed CHECK (token IN ('USDC', 'USDT')); END IF; END $`);
   await database.query(`CREATE INDEX IF NOT EXISTS paid_submission_quotes_wallet_idx ON paid_submission_quotes(wallet_address, created_at DESC)`);
 }
 
@@ -38,10 +45,10 @@ export async function persistSubmissionQuote(input: {
   const id = randomUUID();
   await database.query(
     `INSERT INTO paid_submission_quotes
-      (id, wallet_address, network, token, token_address, token_decimals, amount_atomic,
+      (id, wallet_address, network, chain_id, token, token_address, token_decimals, amount_atomic,
        usd_value, issued_at_ms, expires_at_ms, rate_source, ngn_per_usd)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-    [id, input.walletAddress.toLowerCase(), input.quote.network, input.quote.token,
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+    [id, input.walletAddress.toLowerCase(), input.quote.network, input.quote.chainId, input.quote.token,
       input.quote.tokenAddress, input.quote.tokenDecimals, input.quote.amountAtomic,
       input.quote.usdValue, input.quote.issuedAtMs, input.quote.expiresAtMs,
       input.quote.rateSource, null],
@@ -56,12 +63,12 @@ export async function getActiveSubmissionQuote(input: {
   nowMs?: number;
 }): Promise<StoredSubmissionQuote | null> {
   const result = await database.query<{
-    id: string; wallet_address: string; token: FeeTokenSymbol;
+    id: string; wallet_address: string; network: "MAINNET" | "TESTNET"; chain_id: number; token: FeeTokenSymbol;
     token_address: string; token_decimals: number; amount_atomic: string;
     usd_value: string; issued_at_ms: string; expires_at_ms: string;
     rate_source: string; ngn_per_usd: string | null; used_at: string | null;
   }>(
-    `SELECT id, wallet_address, token, token_address, token_decimals, amount_atomic,
+    `SELECT id, wallet_address, network, chain_id, token, token_address, token_decimals, amount_atomic,
        usd_value, issued_at_ms, expires_at_ms, rate_source, ngn_per_usd, used_at
      FROM paid_submission_quotes
      WHERE id = $1 AND wallet_address = $2 AND used_at IS NULL AND expires_at_ms > $3`,
@@ -72,7 +79,8 @@ export async function getActiveSubmissionQuote(input: {
   return {
     id: row.id,
     walletAddress: row.wallet_address,
-    network: NETWORK.submissionNetwork,
+    network: row.network,
+    chainId: row.chain_id,
     token: row.token,
     tokenAddress: row.token_address as `0x${string}`,
     tokenDecimals: row.token_decimals,

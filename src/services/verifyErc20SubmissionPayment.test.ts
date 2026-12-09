@@ -11,6 +11,7 @@ import type { SubmissionQuote } from "./paidSubmissionQuote.js";
 
 const quote: SubmissionQuote = {
   network: "TESTNET",
+  chainId: 42421,
   token: "USDC",
   tokenAddress: "0x2222222222222222222222222222222222222222",
   tokenDecimals: 6,
@@ -34,7 +35,7 @@ const transferEventAbi = [{
 
 const baseInput = {
   rpcUrl: "https://rpc.example.invalid",
-  expectedChainId: 12345,
+  expectedChainId: 42421,
   minimumConfirmations: 2,
   transactionHash: `0x${"a".repeat(64)}`,
   authenticatedWallet: "0x1111111111111111111111111111111111111111",
@@ -62,7 +63,7 @@ function transferLog(to: Address, amount = 10_000_000n) {
 
 function mockClient(overrides: Record<string, unknown> = {}): PublicClient {
   return {
-    getChainId: async () => 12345,
+    getChainId: async () => 42421,
     readContract: async () => 6,
     getTransactionReceipt: async () => ({ status: "success", blockNumber: 100n, logs: [] }),
     getTransaction: async () => ({
