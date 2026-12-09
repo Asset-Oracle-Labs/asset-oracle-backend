@@ -41,7 +41,7 @@ export type VerifyAttestation = {
 };
 
 /** The signed result for a proposed or final request, or null (not decided yet, or no signing key configured). */
-export async function attestVerifyResult(row: Parameters<typeof verifyResultMessage>[0]): Promise<VerifyAttestation | null> {
+export async function attestVerifyResult(row: Parameters<typeof verifyResultMessage>[0] & { chain_id: number }): Promise<VerifyAttestation | null> {
   const signer = verifySigner();
   const message = verifyResultMessage(row);
   if (!signer || !message) return null;
