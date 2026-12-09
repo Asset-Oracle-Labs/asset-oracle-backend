@@ -85,13 +85,13 @@ export async function initializePointsStore(): Promise<void> {
   `);
   await database.query(`
     CREATE INDEX IF NOT EXISTS leaderboard_point_events_wallet_idx
-    ON leaderboard_point_events (lower(wallet_address))
+    ON leaderboard_point_events (lower(wallet_address::text))
   `);
   // Backfill qualified referrals; pending and flagged referrals earn no points.
   await database.query(`
     INSERT INTO leaderboard_point_events (wallet_address, event_type, event_key, points, metadata)
-    SELECT lower(referrer_wallet), 'QUALIFIED_REFERRAL', 'referral:' || lower(invited_wallet), 5,
-           jsonb_build_object('invitedWallet', lower(invited_wallet), 'backfilled', true)
+    SELECT lower(referrer_wallet::text), 'QUALIFIED_REFERRAL', 'referral:' || lower(invited_wallet::text), 5,
+           jsonb_build_object('invitedWallet', lower(invited_wallet::text), 'backfilled', true)
     FROM referral_attributions
     WHERE status = 'QUALIFIED'
       AND referrer_wallet ~* '^0x[a-f0-9]{40}$'
@@ -138,7 +138,7 @@ export async function awardLeaderboardPoints(input: PointAwardInput, client?: Po
     }
   }
   const total = await executor.query<{ total_points: string }>(
-    "SELECT COALESCE(SUM(points), 0)::text AS total_points FROM leaderboard_point_events WHERE lower(wallet_address) = $1",
+    "SELECT COALESCE(SUM(points), 0)::text AS total_points FROM leaderboard_point_events WHERE lower(wallet_address::text) = $1",
     [walletAddress],
   );
   return { awarded, points: awarded ? input.points : 0, totalPoints: Number(total.rows[0]?.total_points ?? 0) };
@@ -148,12 +148,12 @@ export async function getPointsLeaderboard(limit = 100, season?: string): Promis
   const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
   const bySeason = typeof season === "string" && /^\d{4}-\d{2}$/.test(season);
   const result = await database.query<{ wallet: string; points: string }>(
-    `SELECT lower(wallet_address) AS wallet, SUM(points)::text AS points
+    `SELECT lower(wallet_address::text) AS wallet, SUM(points)::text AS points
      FROM leaderboard_point_events
      ${bySeason ? "WHERE to_char(created_at AT TIME ZONE 'Africa/Lagos', 'YYYY-MM') = $2" : ""}
-     GROUP BY lower(wallet_address)
+     GROUP BY lower(wallet_address::text)
      HAVING SUM(points) > 0
-     ORDER BY SUM(points) DESC, lower(wallet_address) ASC
+     ORDER BY SUM(points) DESC, lower(wallet_address::text) ASC
      LIMIT $1`,
     bySeason ? [safeLimit, season] : [safeLimit],
   );
@@ -179,7 +179,7 @@ export async function getPointsSummary(wallet: string, now = Date.now()): Promis
   const rows = await database.query<{ event_type: string; all_time: string; this_season: string }>(
     `SELECT event_type, SUM(points)::text AS all_time,
             COALESCE(SUM(points) FILTER (WHERE to_char(created_at AT TIME ZONE 'Africa/Lagos', 'YYYY-MM') = $2), 0)::text AS this_season
-       FROM leaderboard_point_events WHERE lower(wallet_address) = $1 GROUP BY event_type`,
+       FROM leaderboard_point_events WHERE lower(wallet_address::text) = $1 GROUP BY event_type`,
     [address, season],
   );
   const byType: Record<string, number> = {};
@@ -191,7 +191,7 @@ export async function getPointsSummary(wallet: string, now = Date.now()): Promis
     seasonPoints += Number(row.this_season);
   }
   const lastBoost = await database.query<{ boosted: boolean }>(
-    "SELECT boosted FROM points_boost_checks WHERE lower(wallet_address) = $1 ORDER BY checked_at DESC LIMIT 1",
+    "SELECT boosted FROM points_boost_checks WHERE lower(wallet_address::text) = $1 ORDER BY checked_at DESC LIMIT 1",
     [address],
   ).catch(() => ({ rows: [] as Array<{ boosted: boolean }> }));
   const tier = tierFor(Math.max(0, allTime));

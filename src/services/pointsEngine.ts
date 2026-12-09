@@ -83,7 +83,7 @@ async function ensureTables(): Promise<Date> {
       event_id BIGINT PRIMARY KEY, wallet_address TEXT NOT NULL, boosted BOOLEAN NOT NULL,
       proof JSONB NOT NULL DEFAULT '{}'::jsonb, checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`);
-  await database.query("CREATE INDEX IF NOT EXISTS points_boost_checks_wallet_idx ON points_boost_checks (lower(wallet_address), checked_at DESC)");
+  await database.query("CREATE INDEX IF NOT EXISTS points_boost_checks_wallet_idx ON points_boost_checks (lower(wallet_address::text), checked_at DESC)");
   // Points v2 starts the first time this runs; earlier settlements were paid under the old rules.
   await database.query(
     "INSERT INTO points_engine_state (key, value) VALUES ('v2_started_at', $1) ON CONFLICT (key) DO NOTHING",
@@ -98,7 +98,7 @@ async function ensureTables(): Promise<Date> {
 async function pointsToday(wallet: string, types: readonly string[] = CAPPED_TYPES): Promise<number> {
   const result = await database.query<{ total: string }>(
     `SELECT COALESCE(SUM(points), 0)::text AS total FROM leaderboard_point_events
-      WHERE lower(wallet_address) = $1 AND event_type = ANY($2::text[])
+      WHERE lower(wallet_address::text) = $1 AND event_type = ANY($2::text[])
         AND (created_at AT TIME ZONE 'Africa/Lagos')::date = (NOW() AT TIME ZONE 'Africa/Lagos')::date`,
     [wallet, [...types]],
   );

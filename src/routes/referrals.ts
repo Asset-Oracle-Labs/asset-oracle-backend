@@ -72,8 +72,8 @@ referralsRouter.get("/me/session", async (req, res, next) => {
       database.query<{ code: string }>("SELECT code FROM referral_codes WHERE owner_wallet = $1", [wallet]),
       database.query<{ status: string; total: string }>("SELECT status, COUNT(*)::text AS total FROM referral_attributions WHERE referrer_wallet = $1 GROUP BY status", [wallet]),
       database.query<{ rank: string }>("WITH leaderboard AS (SELECT referrer_wallet, RANK() OVER (ORDER BY COUNT(*) DESC, referrer_wallet ASC) AS rank FROM referral_attributions WHERE status = 'QUALIFIED' GROUP BY referrer_wallet) SELECT rank::text AS rank FROM leaderboard WHERE referrer_wallet = $1", [wallet]),
-      database.query<{ points: string }>("SELECT COALESCE(SUM(points), 0)::text AS points FROM leaderboard_point_events WHERE lower(wallet_address) = $1 AND event_type IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED')", [wallet]),
-      database.query<{ points: string }>("SELECT COALESCE(SUM(points), 0)::text AS points FROM leaderboard_point_events WHERE lower(wallet_address) = $1", [wallet]),
+      database.query<{ points: string }>("SELECT COALESCE(SUM(points), 0)::text AS points FROM leaderboard_point_events WHERE lower(wallet_address::text) = $1 AND event_type IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED')", [wallet]),
+      database.query<{ points: string }>("SELECT COALESCE(SUM(points), 0)::text AS points FROM leaderboard_point_events WHERE lower(wallet_address::text) = $1", [wallet]),
     ]);
     const counts = Object.fromEntries(countsResult.rows.map((row) => [row.status, Number(row.total)]));
     return res.json({
@@ -308,16 +308,16 @@ referralsRouter.get("/referral-leaderboard", async (_req, res, next) => {
   try {
     await refreshKnownValidators();
     const result = await database.query<{ wallet: string; referrals: string; points: string }>(
-      `SELECT lower(a.referrer_wallet) AS wallet, COUNT(*)::text AS referrals,
+      `SELECT lower(a.referrer_wallet::text) AS wallet, COUNT(*)::text AS referrals,
               COALESCE(SUM(p.points), 0)::text AS points
        FROM referral_attributions a
        LEFT JOIN leaderboard_point_events p
          ON p.event_type IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED')
-        AND p.event_key = 'referral:' || lower(a.invited_wallet)
-        AND lower(p.wallet_address) = lower(a.referrer_wallet)
+        AND p.event_key = 'referral:' || lower(a.invited_wallet::text)
+        AND lower(p.wallet_address::text) = lower(a.referrer_wallet::text)
        WHERE a.status = 'QUALIFIED'
-       GROUP BY lower(a.referrer_wallet)
-       ORDER BY COUNT(*) DESC, COALESCE(SUM(p.points), 0) DESC, lower(a.referrer_wallet) ASC
+       GROUP BY lower(a.referrer_wallet::text)
+       ORDER BY COUNT(*) DESC, COALESCE(SUM(p.points), 0) DESC, lower(a.referrer_wallet::text) ASC
        LIMIT 150`
     );
     return res.json({ period: "ALL_TIME", leaderboard: withoutTeamWallets(result.rows.map((row) => ({
@@ -331,11 +331,11 @@ referralsRouter.get("/total-leaderboard", async (_req, res, next) => {
     await refreshKnownValidators();
     const result = await database.query<{ wallet: string; referrals: string; referral_points: string; activity_points: string; total_points: string }>(
       `WITH qualified_referrals AS (
-         SELECT lower(referrer_wallet) AS wallet, COUNT(*)::text AS referrals FROM referral_attributions WHERE status = 'QUALIFIED' GROUP BY lower(referrer_wallet)
+         SELECT lower(referrer_wallet::text) AS wallet, COUNT(*)::text AS referrals FROM referral_attributions WHERE status = 'QUALIFIED' GROUP BY lower(referrer_wallet::text)
        ), points AS (
-         SELECT lower(wallet_address) AS wallet, SUM(points) FILTER (WHERE event_type IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED'))::text AS referral_points,
+         SELECT lower(wallet_address::text) AS wallet, SUM(points) FILTER (WHERE event_type IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED'))::text AS referral_points,
                 SUM(points) FILTER (WHERE event_type NOT IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED'))::text AS activity_points, SUM(points)::text AS total_points
-         FROM leaderboard_point_events GROUP BY lower(wallet_address)
+         FROM leaderboard_point_events GROUP BY lower(wallet_address::text)
        ), wallets AS (SELECT wallet FROM points UNION SELECT wallet FROM qualified_referrals)
        SELECT w.wallet, COALESCE(r.referrals, '0') AS referrals, COALESCE(p.referral_points, '0') AS referral_points,
               COALESCE(p.activity_points, '0') AS activity_points, COALESCE(p.total_points, '0') AS total_points

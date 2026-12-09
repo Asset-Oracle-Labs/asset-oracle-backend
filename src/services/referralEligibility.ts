@@ -38,10 +38,10 @@ export function refreshKnownValidators(now = Date.now()): Promise<void> {
   knownValidatorsLoading = (async () => {
     try {
       const rows = await database.query<{ wallet: string }>(
-        `SELECT DISTINCT lower(wallet_address) AS wallet FROM onchain_stats_events WHERE event_name = 'VoteSubmitted' AND wallet_address IS NOT NULL
-         UNION SELECT DISTINCT lower(validator_address) FROM validator_source_links WHERE validator_address IS NOT NULL`,
+        `SELECT DISTINCT lower(wallet_address::text) AS wallet FROM onchain_stats_events WHERE event_name = 'VoteSubmitted' AND wallet_address IS NOT NULL
+         UNION SELECT DISTINCT lower(validator_address::text) FROM validator_source_links WHERE validator_address IS NOT NULL`,
       ).catch(() => database.query<{ wallet: string }>(
-        "SELECT DISTINCT lower(wallet_address) AS wallet FROM onchain_stats_events WHERE event_name = 'VoteSubmitted' AND wallet_address IS NOT NULL",
+        "SELECT DISTINCT lower(wallet_address::text) AS wallet FROM onchain_stats_events WHERE event_name = 'VoteSubmitted' AND wallet_address IS NOT NULL",
       ));
       for (const row of rows.rows) if (/^0x[0-9a-f]{40}$/.test(row.wallet)) knownValidators.add(row.wallet);
       knownValidatorsAt = now;
