@@ -17,6 +17,7 @@ const config: PaidSubmissionConfig = {
 test("creates an exact 10 USDC testnet quote in atomic units with expiry", () => {
   const quote = createPaidSubmissionQuote({ token: "USDC", nowMs: 1_000_000, config });
   assert.equal(quote.network, "TESTNET");
+  assert.equal(quote.chainId, 42421);
   assert.equal(quote.token, "USDC");
   assert.equal(quote.amountAtomic, "10000000");
   assert.equal(quote.tokenDecimals, 6);

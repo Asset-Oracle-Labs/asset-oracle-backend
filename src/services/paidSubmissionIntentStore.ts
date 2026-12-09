@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { keccak256, stringToHex } from "viem";
 import { database } from "../config/database.js";
 import type { MarketProposalInput } from "./marketValidation.js";
-import { NETWORK, type FeeTokenSymbol, type SubmissionNetwork } from "../config/network.js";
+import { type FeeTokenSymbol, type SubmissionNetwork } from "../config/network.js";
 
 export type PaidSubmissionIntentResult = {
   submissionId: string;
@@ -156,7 +156,7 @@ export async function getPaidSubmissionPaymentContext(input: {
             q.network, q.chain_id, q.token, q.token_address, q.token_decimals, q.amount_atomic,
             q.usd_value, q.issued_at_ms, q.expires_at_ms, q.rate_source, q.ngn_per_usd
      FROM paid_market_submissions s
-     JOIN paid_submission_quotes q ON q.id = s.quote_id
+     JOIN paid_submission_quotes q ON q.id = s.quote_id AND q.chain_id = s.chain_id AND q.network = s.network
      WHERE s.id = $1 AND s.wallet_address = $2`,
     [input.submissionId, input.walletAddress.toLowerCase()],
   );
