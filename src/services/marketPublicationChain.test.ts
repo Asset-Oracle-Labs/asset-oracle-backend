@@ -59,10 +59,23 @@ test("explicit Asset Chain and BNB selections resolve only registry addresses an
   assert.equal(bnb?.explorerUrl, "https://scan.bnb.example");
 });
 
-test("malformed, unknown, disabled and testnet chain IDs fail closed", () => {
-  for (const requestedChainId of ["0", "-1", "56.1", "abc", 0, 1.5, 999, 42421, 123456]) {
+test("explicit current testnet chain resolves through the server-configured manager", () => {
+  const result = resolveMarketPublicationChain({ ...baseInput, requestedChainId: NETWORK.chainId });
+  assert.equal(result?.source, "legacy");
+  assert.equal(result?.chainId, NETWORK.chainId);
+  assert.equal(result?.managerAddress, assetManager);
+  assert.deepEqual(result?.rpcUrls, ["https://legacy-rpc.example"]);
+  assert.equal(result?.explorerUrl, "https://legacy-scan.example");
+});
+
+test("malformed, unknown and disabled chain IDs fail closed", () => {
+  for (const requestedChainId of ["0", "-1", "56.1", "abc", 0, 1.5, 999, 123456]) {
     assert.equal(resolveMarketPublicationChain({ ...baseInput, requestedChainId }), undefined);
   }
+});
+
+test("current testnet remains unavailable when no server-configured manager exists", () => {
+  assert.equal(resolveMarketPublicationChain({ ...baseInput, legacyManager: "", requestedChainId: NETWORK.chainId }), undefined);
 });
 
 test("explicit secondary chain without a manager deployment is unavailable", () => {
