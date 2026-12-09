@@ -14,7 +14,7 @@ import {
   createMarketProposal,
   updateOwnedMarketProposal,
   getMarketProposal,
-  MAX_PUBLISHED_MARKETS, listPublishedMarkets, listMarketsAwaitingResult,
+  MAX_PUBLISHED_MARKETS, listPublishedMarkets, listPublishedMarketsForChain, listMarketsAwaitingResult,
   listMarketProposals,
   listApprovedMarketProposalsForEvidence,
   listMarketProposalsByWallet,
@@ -37,6 +37,9 @@ import { getOwnerHealth } from "../services/ownerHealth.js";
 import { createPaidSubmissionQuote } from "../services/paidSubmissionQuote.js";
 import { getPaidSubmissionConfig } from "../services/paidSubmissionConfig.js";
 import { NETWORK, getPaymentConfirmations, getRpcUrl, proposalFeeAtomic } from "../config/network.js";
+import { EVM_CHAINS, createEvmPublicClient } from "../config/chainRegistry.js";
+import { resolveMarketPublicationChain } from "../services/marketPublicationChain.js";
+import { recordMarketChainPublication } from "../services/marketChainPublicationStore.js";
 import { persistSubmissionQuote } from "../services/submissionQuoteStore.js";
 import { decideMarketProposalAtomically, markPaidSubmissionPublishedForProposal } from "../services/paidSubmissionStore.js";
 import { decidePaidMarketProposalAtomically } from "../services/decidePaidMarketProposal.js";
@@ -648,16 +651,32 @@ marketsRouter.get("/onchain/:id/odds-history", async (req, res, next) => {
   }
 });
 
-marketsRouter.get("/public", async (_req, res, next) => {
+marketsRouter.get("/public", async (req, res, next) => {
   try {
+    // Omitted chainId preserves the existing single-network catalogue. Explicit selection is
+    // resolved only through the server registry and uses chain-scoped publication rows.
+    const publicationChain = resolveMarketPublicationChain({
+      requestedChainId: req.query.chainId,
+      network: NETWORK,
+      legacyManager: CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS,
+      legacyRpcUrl: getRpcUrl(),
+      legacyExplorerUrl: process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl,
+      chains: EVM_CHAINS,
+    });
+    if (!publicationChain) {
+      return res.status(400).json({ error: "Unsupported or unconfigured mainnet chainId.", code: "UNSUPPORTED_CHAIN" });
+    }
     // Every published market (up to the store's safety ceiling). On-chain reads stay light: a market
     // in a final state is read once and remembered, and the rest are read 10 at a time.
-    const markets = await listPublishedMarkets({ limit: MAX_PUBLISHED_MARKETS });
-    const rpcUrl = getRpcUrl();
-    const client = createPublicClient({ transport: http(rpcUrl) });
+    const markets = publicationChain.source === "registry"
+      ? await listPublishedMarketsForChain({ chainId: publicationChain.chainId, limit: MAX_PUBLISHED_MARKETS })
+      : await listPublishedMarkets({ limit: MAX_PUBLISHED_MARKETS });
+    const client = publicationChain.source === "registry"
+      ? createEvmPublicClient(publicationChain.chainId)
+      : createPublicClient({ transport: http(publicationChain.rpcUrls[0]) });
     const chainId = await client.getChainId();
-    if (chainId !== NETWORK.chainId) {
-      return res.status(503).json({ error: `Configured RPC does not report ${NETWORK.label}.` });
+    if (chainId !== publicationChain.chainId) {
+      return res.status(503).json({ error: `Configured RPC does not report chainId ${publicationChain.chainId}.` });
     }
 
     const lifecycleNames = ["OPEN", "CLOSED", "DISPUTED", "SETTLED", "REFUNDABLE", "CANCELLED", "ARBITRATION"] as const;
@@ -680,7 +699,7 @@ marketsRouter.get("/public", async (_req, res, next) => {
       // If an individual read fails, return null rather than guessing a status.
       if (!market.onchainMarketId || !market.onchainManagerAddress ||
           !isAddress(market.onchainManagerAddress) ||
-          getAddress(market.onchainManagerAddress) !== getAddress(CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS)) {
+          getAddress(market.onchainManagerAddress) !== getAddress(publicationChain.managerAddress)) {
         return { ...market, onchainLifecycleStatus: null, teamIdentity: acceptedTeamIdentity.get(market.id) ?? null, assetIdentity };
       }
       const finalKey = `${market.onchainManagerAddress.toLowerCase()}:${market.onchainMarketId}`;
@@ -709,6 +728,7 @@ marketsRouter.get("/public", async (_req, res, next) => {
     });
 
     return res.status(200).json({
+      ...(publicationChain.source === "registry" ? { chainId: publicationChain.chainId } : {}),
       markets: marketsWithLifecycle,
       count: marketsWithLifecycle.length,
     });
@@ -802,6 +822,7 @@ marketsRouter.post("/admin/proposals/:id/publish/session", async (req, res, next
       txHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
       marketId: z.string().regex(/^[1-9][0-9]*$/),
       address: z.string().refine(isAddress, "Invalid wallet address"),
+      chainId: z.number().int().positive().optional(),
     }).safeParse(req.body);
     if (!idResult.success || !bodyResult.success) {
       return res.status(400).json({ error: "A valid proposal ID, transaction hash, market ID, and wallet authentication are required." });
@@ -822,14 +843,26 @@ marketsRouter.post("/admin/proposals/:id/publish/session", async (req, res, next
       return res.status(409).json({ error: "Only approved proposals can be linked to an on-chain market." });
     }
 
-    const manager = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS;
-    const rpcUrl = getRpcUrl();
-    const expectedChainId = Number(process.env.ASSET_CHAIN_ID || String(NETWORK.chainId));
-    if (!manager || !isAddress(manager) || expectedChainId !== NETWORK.chainId) {
-      return res.status(503).json({ error: `A verified ${NETWORK.label} manager address and chain configuration are required.` });
+    const publicationChain = resolveMarketPublicationChain({
+      requestedChainId: bodyResult.data.chainId,
+      network: NETWORK,
+      legacyManager: CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS,
+      legacyRpcUrl: getRpcUrl(),
+      legacyExplorerUrl: process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl,
+      chains: EVM_CHAINS,
+    });
+    if (!publicationChain) {
+      return res.status(503).json({
+        error: bodyResult.data.chainId === undefined
+          ? `A verified ${NETWORK.label} manager address and chain configuration are required.`
+          : "This mainnet chain is not fully configured for market publication.",
+        code: "CHAIN_PUBLICATION_NOT_CONFIGURED",
+      });
     }
-
-    const client = createPublicClient({ transport: http(rpcUrl) });
+    const { managerAddress: manager, chainId: expectedChainId } = publicationChain;
+    const client = publicationChain.source === "registry"
+      ? createEvmPublicClient(expectedChainId)
+      : createPublicClient({ transport: http(publicationChain.rpcUrls[0]) });
     const actualChainId = await client.getChainId();
     if (actualChainId !== expectedChainId) {
       return res.status(503).json({ error: `Configured RPC does not report the expected ${NETWORK.label} chain ID.` });
@@ -885,27 +918,38 @@ marketsRouter.post("/admin/proposals/:id/publish/session", async (req, res, next
       return res.status(status).json({ error: evidenceError });
     }
 
-    const stored = await recordOnchainPublication({
-      id: proposal.id,
-      marketId,
-      txHash: txHash.toLowerCase(),
-      managerAddress: getAddress(manager),
-      chainId: actualChainId,
-    });
+    const stored = publicationChain.source === "registry"
+      ? await recordMarketChainPublication({
+          proposalId: proposal.id,
+          marketId,
+          transactionHash: txHash.toLowerCase(),
+          managerAddress: getAddress(manager),
+          chainId: actualChainId,
+        })
+      : await recordOnchainPublication({
+          id: proposal.id,
+          marketId,
+          txHash: txHash.toLowerCase(),
+          managerAddress: getAddress(manager),
+          chainId: actualChainId,
+        });
     if (!stored) {
       return res.status(409).json({ error: "Publication could not be recorded. Confirm the proposal is still approved and has not already been published." });
     }
     await markPaidSubmissionPublishedForProposal({ proposalId: proposal.id, marketId });
+    const storedProposal = publicationChain.source === "registry"
+      ? { ...proposal, onchainMarketId: marketId, onchainTxHash: txHash.toLowerCase(), onchainManagerAddress: getAddress(manager), onchainChainId: actualChainId, visibility: "PUBLIC" as const }
+      : stored;
 
     return res.status(200).json({
       message: "Verified on-chain publication recorded.",
-      proposal: stored,
+      proposal: storedProposal,
       publication: {
         marketId,
         txHash: txHash.toLowerCase(),
         managerAddress: getAddress(manager),
         chainId: actualChainId,
-        explorerUrl: `${process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl}/tx/${txHash}`,
+        explorerUrl: `${publicationChain.explorerUrl}/tx/${txHash}`,
       },
     });
   } catch (error) {
