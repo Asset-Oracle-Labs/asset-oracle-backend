@@ -107,6 +107,7 @@ import {
   VERIFY_DISPUTE_TIMEOUT_SECONDS,
 } from "./marketLifecyclePolicy.js";
 import { botAutomationEnabled, botAutomationStatus } from "./automationSwitch.js";
+import { initializeMarketLifecycleProgressStore } from "./marketLifecycleProgressStore.js";
 
 const chain = defineChain({
   id: NETWORK.chainId,
@@ -343,6 +344,7 @@ async function main(): Promise<void> {
   }
 
   try {
+    await initializeMarketLifecycleProgressStore(lockClient, NETWORK.chainId, manager);
     await initializeMarketStore();
     // Tell the owner, at most every 6 hours, when the bot wallet is running out of gas. Skipped
     // while the chain's gas price is zero: then the bot needs no RWA at all.
@@ -450,20 +452,7 @@ async function main(): Promise<void> {
       }
     }
 
-    await database.query(`
-      CREATE TABLE IF NOT EXISTS market_lifecycle_refund_progress (
-        market_id TEXT PRIMARY KEY,
-        next_index INTEGER NOT NULL DEFAULT 0,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `);
-    await database.query(`
-      CREATE TABLE IF NOT EXISTS market_lifecycle_payout_progress (
-        market_id TEXT PRIMARY KEY,
-        next_index INTEGER NOT NULL DEFAULT 0,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `);
+    // Refund and payout progress tables are initialized with chain + manager scoped keys above.
     await database.query(`
       CREATE TABLE IF NOT EXISTS market_lifecycle_worker_state (
         worker_key TEXT PRIMARY KEY,
@@ -875,12 +864,12 @@ async function main(): Promise<void> {
         // The money can only go to each participant; anyone skipped can still claim it.
         const participantCount = Number(await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "participantCountByMarket", args: [BigInt(id)] }));
         await database.query(
-          "INSERT INTO market_lifecycle_refund_progress (market_id, next_index) VALUES ($1, 0) ON CONFLICT (market_id) DO NOTHING",
-          [String(id)],
+          "INSERT INTO market_lifecycle_refund_progress (chain_id, manager_address, market_id, next_index) VALUES ($1, $2, $3, 0) ON CONFLICT (chain_id, manager_address, market_id) DO NOTHING",
+          [NETWORK.chainId, manager.toLowerCase(), String(id)],
         );
         const progress = await database.query<{ next_index: number }>(
-          "SELECT next_index FROM market_lifecycle_refund_progress WHERE market_id = $1",
-          [String(id)],
+          "SELECT next_index FROM market_lifecycle_refund_progress WHERE chain_id = $1 AND manager_address = $2 AND market_id = $3",
+          [NETWORK.chainId, manager.toLowerCase(), String(id)],
         );
         const startIndex = Number(progress.rows[0]?.next_index ?? 0);
         if (participantCount === 0 || !Number.isInteger(startIndex) || startIndex < 0 || startIndex >= participantCount) continue;
@@ -895,8 +884,8 @@ async function main(): Promise<void> {
         if (receipt.status !== "success") throw new Error(`distributeRefunds failed for market ${id}: ${hash}`);
         await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (chain_id, transaction_hash, market_id) DO NOTHING`, [manager, String(id), "REFUND", hash]);
         await database.query(
-          "UPDATE market_lifecycle_refund_progress SET next_index = $2, updated_at = NOW() WHERE market_id = $1",
-          [String(id), startIndex + batchSize],
+          "UPDATE market_lifecycle_refund_progress SET next_index = $4, updated_at = NOW() WHERE chain_id = $1 AND manager_address = $2 AND market_id = $3",
+          [NETWORK.chainId, manager.toLowerCase(), String(id), startIndex + batchSize],
         );
         refundBatchesProcessed++;
         console.log(`Sent refunds for market ${id} (participants ${startIndex}-${startIndex + batchSize - 1}): ${EXPLORER}/tx/${hash}`);
@@ -904,23 +893,23 @@ async function main(): Promise<void> {
         const participantCount = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "participantCountByMarket", args: [BigInt(id)] });
         const claimCount = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "claimCountByMarket", args: [BigInt(id)] });
         if (participantCount === 0n || claimCount >= participantCount) {
-          await database.query("DELETE FROM market_lifecycle_payout_progress WHERE market_id = $1", [String(id)]);
+          await database.query("DELETE FROM market_lifecycle_payout_progress WHERE chain_id = $1 AND manager_address = $2 AND market_id = $3", [NETWORK.chainId, manager.toLowerCase(), String(id)]);
           continue;
         }
 
         await database.query(
-          "INSERT INTO market_lifecycle_payout_progress (market_id, next_index) VALUES ($1, 0) ON CONFLICT (market_id) DO NOTHING",
-          [String(id)],
+          "INSERT INTO market_lifecycle_payout_progress (chain_id, manager_address, market_id, next_index) VALUES ($1, $2, $3, 0) ON CONFLICT (chain_id, manager_address, market_id) DO NOTHING",
+          [NETWORK.chainId, manager.toLowerCase(), String(id)],
         );
         const progress = await database.query<{ next_index: number }>(
-          "SELECT next_index FROM market_lifecycle_payout_progress WHERE market_id = $1",
-          [String(id)],
+          "SELECT next_index FROM market_lifecycle_payout_progress WHERE chain_id = $1 AND manager_address = $2 AND market_id = $3",
+          [NETWORK.chainId, manager.toLowerCase(), String(id)],
         );
         const startIndex = normalizePayoutStartIndex(Number(participantCount), Number(progress.rows[0]?.next_index ?? 0));
         if (startIndex === 0 && Number(progress.rows[0]?.next_index ?? 0) !== 0) {
           await database.query(
-            "UPDATE market_lifecycle_payout_progress SET next_index = 0, updated_at = NOW() WHERE market_id = $1",
-            [String(id)],
+            "UPDATE market_lifecycle_payout_progress SET next_index = 0, updated_at = NOW() WHERE chain_id = $1 AND manager_address = $2 AND market_id = $3",
+            [NETWORK.chainId, manager.toLowerCase(), String(id)],
           );
         }
         const batchSize = BigInt(getPayoutBatchSize(Number(participantCount), startIndex, Number(PAYOUT_BATCH_SIZE)));
@@ -934,8 +923,8 @@ async function main(): Promise<void> {
         if (receipt.status !== "success") throw new Error(`distributePayouts failed for market ${id}: ${hash}`);
         await database.query(`INSERT INTO market_lifecycle_transactions (chain_id, manager_address, market_id, transaction_type, transaction_hash) VALUES (${NETWORK.chainId}, lower($1), $2, $3, lower($4)) ON CONFLICT (chain_id, transaction_hash, market_id) DO NOTHING`, [manager, String(id), "PAYOUT", hash]);
         await database.query(
-          "UPDATE market_lifecycle_payout_progress SET next_index = $2, updated_at = NOW() WHERE market_id = $1",
-          [String(id), startIndex + Number(batchSize)],
+          "UPDATE market_lifecycle_payout_progress SET next_index = $4, updated_at = NOW() WHERE chain_id = $1 AND manager_address = $2 AND market_id = $3",
+          [NETWORK.chainId, manager.toLowerCase(), String(id), startIndex + Number(batchSize)],
         );
         payoutBatchesProcessed++;
         nextPayoutMarketId = nextMarketCursor(id, currentCount);
