@@ -2,6 +2,7 @@ import { Router } from "express";
 import { managerScope } from "../services/currentContract.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { database } from "../config/database.js";
+import { NETWORK } from "../config/network.js";
 import { createPublicClient, getAddress, http, isAddress, parseEventLogs } from "viem";
 import { z } from "zod";
 import { marketProposalSchema, manualMarketProposalSchema } from "../services/marketValidation.js";
