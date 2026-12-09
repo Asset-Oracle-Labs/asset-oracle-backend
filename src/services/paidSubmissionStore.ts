@@ -28,20 +28,16 @@ export type PaidSubmission = {
   publishedMarketId: string | null;
 };
 
-const TOKEN_SET: Record<SubmissionNetwork, readonly SubmissionToken[]> = {
-  MAINNET: ["USDT"],
-  TESTNET: ["USDC"],
-};
-
-/** Resolve the allowed fee token before creating a payment intent. Amounts are atomic units. */
+/** Validate the token against the active chain's explicitly configured fee token. */
 export function validateSubmissionPayment(input: {
   network: SubmissionNetwork;
   token: SubmissionToken;
+  configuredToken: SubmissionToken;
   amountAtomic: string;
   expectedAmountAtomic: string;
 }): void {
-  if (!TOKEN_SET[input.network]?.includes(input.token)) {
-    throw new Error("This stablecoin is not enabled for paid submissions on the selected network.");
+  if (input.token !== input.configuredToken) {
+    throw new Error("This stablecoin is not enabled for paid submissions on the selected chain.");
   }
   if (!/^[1-9][0-9]*$/.test(input.amountAtomic) ||
       !/^[1-9][0-9]*$/.test(input.expectedAmountAtomic) ||
