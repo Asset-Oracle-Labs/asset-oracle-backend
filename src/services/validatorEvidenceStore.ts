@@ -1,5 +1,4 @@
 import { database } from "../config/database.js";
-import { NETWORK } from "../config/network.js";
 
 export type ValidatorSourceLink = {
   marketId: string;
@@ -33,6 +32,7 @@ export async function initializeValidatorEvidenceStore(): Promise<void> {
 }
 
 export async function recordValidatorSourceLink(input: {
+  chainId: number;
   marketId: string;
   managerAddress: string;
   validatorAddress: string;
@@ -47,11 +47,11 @@ export async function recordValidatorSourceLink(input: {
   }>(`
     INSERT INTO validator_source_links
       (chain_id, manager_address, market_id, validator_address, outcome, source_url, transaction_hash, figure)
-    VALUES (${NETWORK.chainId}, lower($1), $2, lower($3), $4, $5, lower($6), $7)
+    VALUES ($1, lower($2), $3, lower($4), $5, $6, lower($7), $8)
     ON CONFLICT (chain_id, manager_address, market_id, validator_address)
     DO NOTHING
     RETURNING market_id, manager_address, validator_address, outcome, source_url, transaction_hash, recorded_at, figure
-  `, [input.managerAddress, input.marketId, input.validatorAddress, input.outcome, input.sourceUrl, input.transactionHash, input.figure ?? null]);
+  `, [input.chainId, input.managerAddress, input.marketId, input.validatorAddress, input.outcome, input.sourceUrl, input.transactionHash, input.figure ?? null]);
   if (!result.rows[0]) {
     const existing = await database.query<{
       market_id: string; manager_address: string; validator_address: string;
@@ -59,9 +59,9 @@ export async function recordValidatorSourceLink(input: {
     }>(`
       SELECT market_id, manager_address, validator_address, outcome, source_url, transaction_hash, recorded_at, figure
       FROM validator_source_links
-      WHERE chain_id = ${NETWORK.chainId} AND manager_address = lower($1)
-        AND market_id = $2 AND validator_address = lower($3)
-    `, [input.managerAddress, input.marketId, input.validatorAddress]);
+      WHERE chain_id = $1 AND manager_address = lower($2)
+        AND market_id = $3 AND validator_address = lower($4)
+    `, [input.chainId, input.managerAddress, input.marketId, input.validatorAddress]);
     const row = existing.rows[0];
     if (!row || row.transaction_hash.toLowerCase() !== input.transactionHash.toLowerCase()
       || row.source_url !== input.sourceUrl || Number(row.outcome) !== input.outcome) {
@@ -88,15 +88,15 @@ function mapRow(row: {
   };
 }
 
-export async function listValidatorSourceLinks(marketId: string, managerAddress: string): Promise<ValidatorSourceLink[]> {
+export async function listValidatorSourceLinks(marketId: string, managerAddress: string, chainId: number): Promise<ValidatorSourceLink[]> {
   const result = await database.query<{
     market_id: string; manager_address: string; validator_address: string;
     outcome: number; source_url: string; transaction_hash: string; recorded_at: Date; figure: string | null;
   }>(`
     SELECT market_id, manager_address, validator_address, outcome, source_url, transaction_hash, recorded_at, figure
     FROM validator_source_links
-    WHERE chain_id = ${NETWORK.chainId} AND manager_address = lower($1) AND market_id = $2
+    WHERE chain_id = $1 AND manager_address = lower($2) AND market_id = $3
     ORDER BY recorded_at ASC
-  `, [managerAddress, marketId]);
+  `, [chainId, managerAddress, marketId]);
   return result.rows.map(mapRow);
 }
