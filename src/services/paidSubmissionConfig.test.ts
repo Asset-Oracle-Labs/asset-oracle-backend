@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ASSET_CHAIN_TESTNET_USDC_ADDRESS, getPaidSubmissionConfig } from "./paidSubmissionConfig.js";
+import { ASSET_ORACLE_TESTNET_TUSDC_ADDRESS, getPaidSubmissionConfig } from "./paidSubmissionConfig.js";
 
 const validEnv: NodeJS.ProcessEnv = {
   ASSET_ORACLE_PAID_SUBMISSIONS_TESTNET_ENABLED: "true",
@@ -14,7 +14,7 @@ test("testnet paid submissions fail closed without explicit enablement and confi
   assert.equal(config.enabled, false);
   assert.equal(config.chainId, 42421);
   assert.equal(config.treasuryAddress, null);
-  assert.equal(config.token.address, ASSET_CHAIN_TESTNET_USDC_ADDRESS);
+  assert.equal(config.token.address, ASSET_ORACLE_TESTNET_TUSDC_ADDRESS);
   assert.ok(config.disabledReasons.length >= 2);
 });
 
@@ -22,7 +22,7 @@ test("testnet config pins the project-approved Enugu USDC address with six decim
   const config = getPaidSubmissionConfig(validEnv);
   assert.equal(config.enabled, true);
   assert.equal(config.chainId, 42421);
-  assert.equal(config.token.address, ASSET_CHAIN_TESTNET_USDC_ADDRESS);
+  assert.equal(config.token.address, ASSET_ORACLE_TESTNET_TUSDC_ADDRESS);
   assert.equal(config.token.decimals, 6);
 });
 
@@ -40,7 +40,7 @@ test("mainnet activation variables cannot enable testnet payments by themselves"
     ASSET_ORACLE_PAID_SUBMISSIONS_MAINNET_ENABLED: "true",
   });
   assert.equal(config.enabled, false);
-  assert.equal(config.token.address, ASSET_CHAIN_TESTNET_USDC_ADDRESS);
+  assert.equal(config.token.address, ASSET_ORACLE_TESTNET_TUSDC_ADDRESS);
 });
 
 test("mainnet config pins USDT and stays disabled until decimals are read on-chain", () => {

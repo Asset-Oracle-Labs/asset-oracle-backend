@@ -58,7 +58,7 @@ export const NETWORK_PROFILES: Readonly<Record<NetworkName, NetworkProfile>> = {
     workerKey: "enugu",
     feeToken: {
       symbol: "USDC",
-      address: "0xc33741fddEBeA854d265db6F9707900Efb0211a2",
+      address: "0x5f7277C83fDbB55D04aa86cef530fF606D8E5dEF",
       decimals: 6,
       stablecoinIndex: 0,
     },
@@ -178,9 +178,10 @@ export function getNetworkProfile(env: NodeJS.ProcessEnv = process.env): Network
  */
 export function applyTestnetToken(profile: NetworkProfile, env: NodeJS.ProcessEnv = process.env): NetworkProfile {
   const raw = env.TESTNET_FEE_TOKEN_ADDRESS?.trim();
-  if (!raw || profile.name !== "testnet" || profile.customChain) return profile;
-  if (!/^0x[0-9a-fA-F]{40}$/.test(raw)) throw new Error("TESTNET_FEE_TOKEN_ADDRESS must be a 0x address.");
-  return { ...profile, feeToken: { ...profile.feeToken, address: raw as `0x${string}`, decimals: 6 } };
+  if (profile.name !== "testnet" || profile.customChain) return profile;
+  const canonical = "0x5f7277C83fDbB55D04aa86cef530fF606D8E5dEF";
+  if (raw && raw.toLowerCase() !== canonical.toLowerCase()) throw new Error(`TESTNET_FEE_TOKEN_ADDRESS must be canonical tUSDC: ${canonical}.`);
+  return { ...profile, feeToken: { ...profile.feeToken, address: canonical, decimals: 6 } };
 }
 
 /** The profile for this process. */
