@@ -126,7 +126,7 @@ async function evidenceOutcome(resolutionRules: string): Promise<"YES" | "NO" | 
   try {
     const proposalId = (JSON.parse(resolutionRules) as { proposalId?: unknown }).proposalId;
     if (typeof proposalId !== "string") return null;
-    return (await getResolutionRecommendation(proposalId))?.proposedOutcome ?? null;
+    return (await getResolutionRecommendation(proposalId, NETWORK.chainId, CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS))?.proposedOutcome ?? null;
   } catch {
     return null;
   }
@@ -136,7 +136,7 @@ async function hasRecommendation(resolutionRules: string): Promise<boolean> {
   try {
     const proposalId = (JSON.parse(resolutionRules) as { proposalId?: unknown }).proposalId;
     if (typeof proposalId !== "string") return true;
-    return (await getResolutionRecommendation(proposalId)) !== null;
+    return (await getResolutionRecommendation(proposalId, NETWORK.chainId, CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS)) !== null;
   } catch {
     // If we cannot tell, a reminder is safer than silence.
     return true;

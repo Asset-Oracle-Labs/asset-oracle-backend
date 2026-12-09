@@ -1,8 +1,9 @@
 import { isValidatorDecidedSource } from "../services/validatorDecided.js";
 import "dotenv/config";
+import { getEnabledEvmChains } from "../config/chainRegistry.js";
 import { NETWORK } from "../config/network.js";
 import { database } from "../config/database.js";
-import { MAX_PUBLISHED_MARKETS, initializeMarketStore, listPublishedMarkets } from "../services/marketStore.js";
+import { MAX_PUBLISHED_MARKETS, initializeMarketStore, listPublishedMarkets, listPublishedMarketsForChain } from "../services/marketStore.js";
 import { getMarketDataProviderCooldown, initializeMarketEvidenceStore, setMarketDataProviderCooldown } from "../services/marketEvidenceStore.js";
 import { ProviderRateLimitError } from "../services/dataProviders.js";
 import { collectMarketEvidence } from "../services/marketEvidenceCollector.js";
@@ -16,10 +17,10 @@ import { buildVoteDigest, voteByMs, type VoteItem } from "../services/botDigests
 import { buildManualCheckDigest, buildUnchangedRefundDigest } from "../services/evidenceAlerts.js";
 import { validatorWindowMs, isResolutionStillUseful, shouldAskForManualCheck } from "./resolutionPolicy.js";
 import { sendDigestOnce } from "../services/botAlerts.js";
-import { proposalsNeedingNoResult } from "../services/marketNoResult.js";
+import { proposalsNeedingNoResult, proposalsNeedingNoResultByChain } from "../services/marketNoResult.js";
 
 // Testnet keeps its historical lock number; mainnet gets its own so the two never block each other on a shared database.
-const LOCK_ID = NETWORK.name === "testnet" ? 4242183 : 4242183 + 100_000;
+const LOCK_ID = 4242183 + 200_000;
 const MAX_MARKETS_PER_RUN = Math.max(1, Math.min(100, Number(process.env.MARKET_RESOLUTION_MAX_PER_RUN) || 30));
 const MAX_EVIDENCE_AGE_MS = Math.max(60_000, Number(process.env.MARKET_RESOLUTION_MAX_EVIDENCE_AGE_MS) || 15 * 60_000);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -63,18 +64,30 @@ async function main(): Promise<void> {
   try {
     const now = Date.now();
     // Every published market, not only the newest 100, so older markets past their deadline are still checked.
-    const allDueMarkets = (await listPublishedMarkets({ limit: MAX_PUBLISHED_MARKETS }))
+    const enabledChains = getEnabledEvmChains().filter((chain) => Boolean(chain.contracts.marketManager) || chain.chainId === NETWORK.chainId);
+    const publishedByChain = NETWORK.name === "testnet"
+      ? [await listPublishedMarkets({ limit: MAX_PUBLISHED_MARKETS })]
+      : await Promise.all(enabledChains.map((chain) => listPublishedMarketsForChain({ chainId: chain.chainId, limit: MAX_PUBLISHED_MARKETS })));
+    const allDueMarkets = publishedByChain.flat()
       .filter((market) => Date.parse(market.resolvesAt) <= now && market.onchainMarketId && market.onchainTxHash)
       // Markets long past their vote deadline are left alone, so they never crowd out current ones.
       .filter((market) => targetIds !== null || isResolutionStillUseful(Date.parse(market.closesAt), now))
       .sort((a, b) => Date.parse(a.resolvesAt) - Date.parse(b.resolvesAt));
     // Markets that closed as refundable (one side or nobody staked) or were cancelled need no result: no vote table,
     // no "research by hand" alert. A targeted run still checks exactly what was asked for.
-    const noResult = targetIds ? new Set<string>() : await proposalsNeedingNoResult(allDueMarkets);
+    const noResult = targetIds ? new Set<string>() : NETWORK.name === "testnet"
+      ? await proposalsNeedingNoResult(allDueMarkets)
+      : await proposalsNeedingNoResultByChain(allDueMarkets);
     if (noResult.size > 0) console.log(`${noResult.size} market(s) need no result (refundable or cancelled); skipped.`);
-    let dueMarkets = allDueMarkets.filter((market) => !noResult.has(market.id));
+    const scopeKey = (market: { id: string; onchainChainId?: number | null; onchainManagerAddress?: string | null }) => String(market.onchainChainId) + ":" + String(market.onchainManagerAddress || "").toLowerCase() + ":" + market.id;
+    let dueMarkets = allDueMarkets.filter((market) => !noResult.has(scopeKey(market)));
     if (targetIds) {
-      const dueById = new Map(allDueMarkets.map((market) => [market.id.toLowerCase(), market]));
+      const dueById = new Map<string, (typeof allDueMarkets)[number]>();
+      for (const market of allDueMarkets) {
+        const id = market.id.toLowerCase();
+        if (dueById.has(id)) throw new Error(`Targeted proposal ${id} is published on multiple chains; target a single-chain worker run instead.`);
+        dueById.set(id, market);
+      }
       const missingIds = [...targetIds].filter((id) => !dueById.has(id));
       if (missingIds.length) {
         throw new Error(`Target market IDs are not published, not due, or missing on-chain metadata: ${missingIds.join(", ")}. No recommendations were changed.`);
@@ -103,9 +116,14 @@ async function main(): Promise<void> {
         continue;
       }
       try {
-        const existingRecommendation = await getResolutionRecommendation(market.id);
+        const chainId = Number(market.onchainChainId);
+        const managerAddress = market.onchainManagerAddress;
+        if (!Number.isSafeInteger(chainId) || chainId <= 0 || !managerAddress) {
+          throw new Error("Published market is missing its chain or manager scope; resolution was skipped.");
+        }
+        const existingRecommendation = await getResolutionRecommendation(market.id, chainId, managerAddress);
         if (existingRecommendation && await isRecommendationAlignedWithObservationTime(
-          market.id, provider, market.resolutionRule.observationTime,
+          market.id, provider, market.resolutionRule.observationTime, chainId, managerAddress,
         )) {
           skipped++;
           continue;
@@ -136,13 +154,16 @@ async function main(): Promise<void> {
         // "Up or down since it opened" markets that did not move at all: neither side won, so the validators refund it.
         const observed = Number(evidence.normalizedValue);
         if ((market.resolutionRule as { refundIfUnchanged?: boolean }).refundIfUnchanged && observed === market.resolutionRule.targetValue) {
-          unchangedRows.push({ key: market.id, question: market.question.replace(/[<>&]/g, ""), value: observed });
+          unchangedRows.push({ key: String(market.onchainChainId) + ":" + String(market.onchainManagerAddress || "").toLowerCase() + ":" + market.id, question: market.question.replace(/[<>&]/g, ""), value: observed });
           skipped++;
           console.log(`Market ${market.onchainMarketId} is unchanged at ${observed}; validators are asked to refund it (INVALID).`);
           continue;
         }
         const recommendation = await saveResolutionRecommendation({
           proposalId: market.id,
+          chainId,
+          managerAddress,
+          marketId: String(market.onchainMarketId),
           evidence,
           comparison: market.resolutionRule.comparison,
           targetValue: market.resolutionRule.targetValue,
@@ -154,7 +175,7 @@ async function main(): Promise<void> {
           "Human validators must independently vote; this worker never submits votes or finalizes markets.",
         );
         voteRows.push({
-          key: market.id,
+          key: String(market.onchainChainId) + ":" + String(market.onchainManagerAddress || "").toLowerCase() + ":" + market.id,
           marketId: market.onchainMarketId ?? "?",
           question: market.question.replace(/[<>&]/g, ""),
           outcome: recommendation.proposedOutcome,
@@ -175,7 +196,7 @@ async function main(): Promise<void> {
         console.error(`Resolution evidence failed for market ${market.onchainMarketId}:`, error instanceof Error ? error.message : "Unknown error");
         // Still no usable provider result some time after the market's time: validators research by hand.
         if (shouldAskForManualCheck(Date.parse(market.resolvesAt))) {
-          manualRows.push({ key: market.id, question: market.question.replace(/[<>&]/g, "") });
+          manualRows.push({ key: String(market.onchainChainId) + ":" + String(market.onchainManagerAddress || "").toLowerCase() + ":" + market.id, question: market.question.replace(/[<>&]/g, "") });
         }
       }
     }
