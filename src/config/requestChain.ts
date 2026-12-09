@@ -54,11 +54,11 @@ export function resolveRequestChain(
     deploymentBlocks: {},
   };
   const allowedChains = NETWORK.name === "testnet" ? [...enabledMainnets, deploymentChain] : enabledMainnets;
-  const defaultChain = NETWORK.name === "testnet" ? deploymentChain : enabledMainnets.find((chain) => chain.default);
+  const defaultChain = enabledMainnets.find((chain) => chain.default);
   const chainId = unique[0] ?? defaultChain?.chainId;
-  if (chainId === undefined) throw new Error("No enabled default chain is configured.");
+  if (chainId === undefined) throw new Error("No enabled default mainnet chain is configured.");
   const chain = allowedChains.find((item) => item.chainId === chainId);
-  if (!chain) throw new Error("Unsupported or disabled chainId " + chainId + " for this deployment.");
+  if (!chain) throw new Error("Unsupported or disabled mainnet chainId " + chainId + ".");
 
   return { chain, chainId, source: unique.length ? "request" : "default" };
 }
