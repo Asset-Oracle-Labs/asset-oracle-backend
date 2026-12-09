@@ -11,6 +11,7 @@ import type { SubmissionQuote } from "./paidSubmissionQuote.js";
 
 const quote: SubmissionQuote = {
   network: "TESTNET",
+  chainId: 42421,
   token: "USDC",
   tokenAddress: "0x2222222222222222222222222222222222222222",
   tokenDecimals: 6,

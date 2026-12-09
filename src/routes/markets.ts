@@ -266,7 +266,6 @@ marketsRouter.post("/admin/proposals/:id/escrow-context/session", async (req, re
       rpcUrl: config.rpcUrl, chainId: config.chainId, escrowAddress: config.escrowAddress,
       usdcAddress: config.token.address, treasuryAddress: config.treasuryAddress, adminAddress,
       tokenSymbol: config.token.symbol, expectedTokenDecimals: config.token.decimals!, reviewerAddress: address,
-      tokenSymbol: config.token.symbol, expectedTokenDecimals: config.token.decimals!,
     });
     return res.status(200).json({
       requiresEscrow: true,
@@ -403,6 +402,7 @@ marketsRouter.post("/paid-submissions/quote", async (req, res, next) => {
     await verifyPaidProposalEscrowConfig({
       rpcUrl: config.rpcUrl, chainId: config.chainId, escrowAddress: config.escrowAddress,
       usdcAddress: config.token.address, treasuryAddress: config.treasuryAddress, adminAddress,
+      tokenSymbol: config.token.symbol, expectedTokenDecimals: config.token.decimals!,
     });
     if (token !== config.token.symbol) {
       return res.status(400).json({ error: `Only ${config.token.symbol} is accepted for proposal fees on ${NETWORK.label}.` });

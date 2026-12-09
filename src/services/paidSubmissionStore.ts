@@ -1,4 +1,5 @@
 import { database } from "../config/database.js";
+import { NETWORK } from "../config/network.js";
 import { awardLeaderboardPoints } from "./pointsStore.js";
 
 export type SubmissionNetwork = "MAINNET" | "TESTNET";

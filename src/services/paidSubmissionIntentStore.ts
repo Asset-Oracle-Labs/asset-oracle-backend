@@ -134,6 +134,7 @@ export async function getPaidSubmissionPaymentContext(input: {
   proposalIdHash: string;
   quote: {
     network: SubmissionNetwork;
+    chainId: number;
     token: FeeTokenSymbol;
     tokenAddress: `0x${string}`;
     tokenDecimals: number;
