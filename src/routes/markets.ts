@@ -14,7 +14,7 @@ import {
   createMarketProposal,
   updateOwnedMarketProposal,
   getMarketProposal,
-  MAX_PUBLISHED_MARKETS, listPublishedMarkets, listMarketsAwaitingResult,
+  MAX_PUBLISHED_MARKETS, listPublishedMarkets, listPublishedMarketsForChain, listMarketsAwaitingResult,
   listMarketProposals,
   listApprovedMarketProposalsForEvidence,
   listMarketProposalsByWallet,
@@ -651,16 +651,32 @@ marketsRouter.get("/onchain/:id/odds-history", async (req, res, next) => {
   }
 });
 
-marketsRouter.get("/public", async (_req, res, next) => {
+marketsRouter.get("/public", async (req, res, next) => {
   try {
+    // Omitted chainId preserves the existing single-network catalogue. Explicit selection is
+    // resolved only through the server registry and uses chain-scoped publication rows.
+    const publicationChain = resolveMarketPublicationChain({
+      requestedChainId: req.query.chainId,
+      network: NETWORK,
+      legacyManager: CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS,
+      legacyRpcUrl: getRpcUrl(),
+      legacyExplorerUrl: process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl,
+      chains: EVM_CHAINS,
+    });
+    if (!publicationChain) {
+      return res.status(400).json({ error: "Unsupported or unconfigured mainnet chainId.", code: "UNSUPPORTED_CHAIN" });
+    }
     // Every published market (up to the store's safety ceiling). On-chain reads stay light: a market
     // in a final state is read once and remembered, and the rest are read 10 at a time.
-    const markets = await listPublishedMarkets({ limit: MAX_PUBLISHED_MARKETS });
-    const rpcUrl = getRpcUrl();
-    const client = createPublicClient({ transport: http(rpcUrl) });
+    const markets = publicationChain.source === "registry"
+      ? await listPublishedMarketsForChain({ chainId: publicationChain.chainId, limit: MAX_PUBLISHED_MARKETS })
+      : await listPublishedMarkets({ limit: MAX_PUBLISHED_MARKETS });
+    const client = publicationChain.source === "registry"
+      ? createEvmPublicClient(publicationChain.chainId)
+      : createPublicClient({ transport: http(publicationChain.rpcUrls[0]) });
     const chainId = await client.getChainId();
-    if (chainId !== NETWORK.chainId) {
-      return res.status(503).json({ error: `Configured RPC does not report ${NETWORK.label}.` });
+    if (chainId !== publicationChain.chainId) {
+      return res.status(503).json({ error: `Configured RPC does not report chainId ${publicationChain.chainId}.` });
     }
 
     const lifecycleNames = ["OPEN", "CLOSED", "DISPUTED", "SETTLED", "REFUNDABLE", "CANCELLED", "ARBITRATION"] as const;
@@ -683,7 +699,7 @@ marketsRouter.get("/public", async (_req, res, next) => {
       // If an individual read fails, return null rather than guessing a status.
       if (!market.onchainMarketId || !market.onchainManagerAddress ||
           !isAddress(market.onchainManagerAddress) ||
-          getAddress(market.onchainManagerAddress) !== getAddress(CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS)) {
+          getAddress(market.onchainManagerAddress) !== getAddress(publicationChain.managerAddress)) {
         return { ...market, onchainLifecycleStatus: null, teamIdentity: acceptedTeamIdentity.get(market.id) ?? null, assetIdentity };
       }
       const finalKey = `${market.onchainManagerAddress.toLowerCase()}:${market.onchainMarketId}`;
@@ -712,6 +728,7 @@ marketsRouter.get("/public", async (_req, res, next) => {
     });
 
     return res.status(200).json({
+      ...(publicationChain.source === "registry" ? { chainId: publicationChain.chainId } : {}),
       markets: marketsWithLifecycle,
       count: marketsWithLifecycle.length,
     });
