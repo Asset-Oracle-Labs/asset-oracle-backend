@@ -2,9 +2,9 @@ import { ethers } from "hardhat";
 import type { Signer } from "ethers";
 
 /**
- * Deploy and hand-over steps for the mainnet set approved on 7 Dec 2026: Asset Oracle Verify, Markets V6, the position
- * exchange (cash out early, limit orders), rolling parlays and the free results reader. Shared by
- * scripts/deploy-mainnet-v6.ts (which checks every wallet first) and the tests (which run these exact steps locally).
+ * Deploy and hand-over steps for the mainnet set approved on 7 Dec 2026.
+ * When resuming a partial deployment, an existing Verify contract can be reused after
+ * its code and exact five-validator roster are verified on-chain.
  */
 export type DeployV6Input = {
   deployer: Signer & { address: string };
@@ -17,6 +17,7 @@ export type DeployV6Input = {
   stablecoinKind: number;
   minimumPerSideWholeTokens: bigint;
   validators: string[];
+  existingVerifyAddress?: string;
 };
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -25,18 +26,42 @@ export async function deployMainnetV6(input: DeployV6Input) {
   const { deployer, owner, treasury, validatorPool, bot, tokenAddress, decimals, stablecoinKind, validators } = input;
   const wait = async (tx: Promise<{ wait: () => Promise<unknown> }>) => (await tx).wait();
 
-  const verify = await (await ethers.getContractFactory("AssetOracleVerify", deployer)).deploy(deployer.address);
-  await verify.waitForDeployment();
-  const verifyAddress = await verify.getAddress();
-  const verifyBlock = (await verify.deploymentTransaction()!.wait())?.blockNumber;
-  await wait(verify.configureValidators(validators as unknown as [string, string, string, string, string]));
+  let verify;
+  let verifyAddress: string;
+  let verifyBlock: number | undefined;
+  if (input.existingVerifyAddress) {
+    verifyAddress = ethers.getAddress(input.existingVerifyAddress);
+    if ((await ethers.provider.getCode(verifyAddress)) === "0x") {
+      throw new Error(`Refusing resume: no contract code at existing Verify address ${verifyAddress}.`);
+    }
+    verify = await ethers.getContractAt("AssetOracleVerify", verifyAddress, deployer);
+    const [onChainValidators, currentOwner, rosterReady] = await Promise.all([
+      verify.getValidators(), verify.owner(), verify.validatorRosterConfigured(),
+    ]);
+    if (!same(currentOwner, deployer.address)) {
+      throw new Error(`Refusing resume: existing Verify owner is ${currentOwner}, not the pinned deployer ${deployer.address}. Resolve ownership before continuing.`);
+    }
+    if (!rosterReady) throw new Error("Refusing resume: existing Verify validator roster is not configured.");
+    if (onChainValidators.length !== validators.length ||
+        validators.some((address, i) => !same(onChainValidators[i], address))) {
+      throw new Error("Refusing resume: existing Verify validator roster does not exactly match VERIFY_VALIDATOR_WALLETS.");
+    }
+    console.log(`RESUME: reusing verified Asset Oracle Verify at ${verifyAddress}; no new Verify contract will be deployed.`);
+  } else {
+    const created = await (await ethers.getContractFactory("AssetOracleVerify", deployer)).deploy(deployer.address);
+    await created.waitForDeployment();
+    verify = created;
+    verifyAddress = await verify.getAddress();
+    verifyBlock = (await verify.deploymentTransaction()!.wait())?.blockNumber;
+    await wait(verify.configureValidators(validators as unknown as [string, string, string, string, string]));
+  }
 
   const manager = await (await ethers.getContractFactory("AssetOracleMarketManagerV6", deployer)).deploy(deployer.address, treasury, validatorPool, verifyAddress);
   await manager.waitForDeployment();
   const managerAddress = await manager.getAddress();
   const managerBlock = (await manager.deploymentTransaction()!.wait())?.blockNumber;
   await wait(manager.configureStablecoin(stablecoinKind, tokenAddress, decimals));
-  await wait(verify.setRequester(managerAddress, true));
+  if (!(await verify.isRequester(managerAddress))) await wait(verify.setRequester(managerAddress, true));
   await wait(manager.setMarketCreator(bot, true));
   await wait(manager.setAutomatedMarketCreator(bot, true));
   const unit = 10n ** BigInt(decimals);
