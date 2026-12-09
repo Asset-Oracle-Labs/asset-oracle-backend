@@ -13,7 +13,7 @@ const identifier = (value: string) => '"' + value.replace(/"/g, '""') + '"';
 
 router.use(async (req, res, next) => {
   try {
-    if (!NETWORK.isTestnet) return res.status(404).json({ error: "Database inspection is available only on the testnet service." });
+    if (NETWORK.name !== "testnet") return res.status(404).json({ error: "Database inspection is available only on the testnet service." });
     const address = String(req.header("x-wallet-address") ?? "").trim();
     if (!isAddress(address) || !await verifyWalletSession(bearerToken(req.header("authorization")), address)) {
       return res.status(401).json({ error: "A valid owner wallet session is required." });
