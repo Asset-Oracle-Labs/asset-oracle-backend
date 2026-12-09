@@ -26,7 +26,7 @@ test("testnet profile keeps the live Enugu values", () => {
   assert.equal(p.workerKey, "enugu");
   assert.equal(p.submissionNetwork, "TESTNET");
   assert.deepEqual(p.feeToken, {
-    symbol: "USDC", address: "0xc33741fddEBeA854d265db6F9707900Efb0211a2", decimals: 6, stablecoinIndex: 0,
+    symbol: "USDC", address: "0x5f7277C83fDbB55D04aa86cef530fF606D8E5dEF", decimals: 6, stablecoinIndex: 0,
   });
   assert.equal(proposalFeeAtomic(6, p), 10_000_000n);
   assert.equal(p.defaultStatsIndexerStartBlock, 4_502_688n);
@@ -101,8 +101,8 @@ const CUSTOM = {
 };
 
 test("no CUSTOM_CHAIN_* variables keeps both Asset Chain profiles exactly as they are", () => {
-  assert.equal(getNetworkProfile({}), NETWORK_PROFILES.testnet);
-  assert.equal(getNetworkProfile({ NETWORK: "mainnet" }), NETWORK_PROFILES.mainnet);
+  assert.deepEqual(getNetworkProfile({}), NETWORK_PROFILES.testnet);
+  assert.deepEqual(getNetworkProfile({ NETWORK: "mainnet" }), NETWORK_PROFILES.mainnet);
   assert.equal(NETWORK_PROFILES.testnet.nativeSymbol, "RWA");
   assert.equal(NETWORK_PROFILES.mainnet.customChain, false);
 });
@@ -139,15 +139,15 @@ test("a custom chain needs its own manager address, on testnet and mainnet alike
   assert.throws(() => assertNetworkReady({ NETWORK: "mainnet", ...CUSTOM, ASSET_CHAIN_ID: "42420", ASSET_ORACLE_MARKET_MANAGER_ADDRESS: "0x3333333333333333333333333333333333333333" }), /does not match/);
 });
 
-test("TESTNET_FEE_TOKEN_ADDRESS switches testnet to Test USDC; mainnet ignores it", async () => {
-  const { getNetworkProfile } = await import("./network.js");
-  const tusdc = "0x1111111111111111111111111111111111111111";
+test("TESTNET_FEE_TOKEN_ADDRESS accepts only canonical tUSDC; mainnet ignores it", () => {
+  const tusdc = "0x5f7277C83fDbB55D04aa86cef530fF606D8E5dEF";
   const testnet = getNetworkProfile({ NETWORK: "testnet", TESTNET_FEE_TOKEN_ADDRESS: tusdc } as NodeJS.ProcessEnv);
   assert.equal(testnet.feeToken.address, tusdc);
   assert.equal(testnet.feeToken.decimals, 6);
   assert.equal(testnet.feeToken.symbol, "USDC");
-  const mainnet = getNetworkProfile({ NETWORK: "mainnet", TESTNET_FEE_TOKEN_ADDRESS: tusdc } as NodeJS.ProcessEnv);
+  const mainnet = getNetworkProfile({ NETWORK: "mainnet", TESTNET_FEE_TOKEN_ADDRESS: "0x1111111111111111111111111111111111111111" } as NodeJS.ProcessEnv);
   assert.equal(mainnet.feeToken.address, "0x26E490d30e73c36800788DC6d6315946C4BbEa24");
-  assert.equal(getNetworkProfile({ NETWORK: "testnet" } as NodeJS.ProcessEnv).feeToken.address, "0xc33741fddEBeA854d265db6F9707900Efb0211a2");
-  assert.throws(() => getNetworkProfile({ NETWORK: "testnet", TESTNET_FEE_TOKEN_ADDRESS: "nope" } as NodeJS.ProcessEnv));
+  assert.equal(getNetworkProfile({ NETWORK: "testnet" } as NodeJS.ProcessEnv).feeToken.address, tusdc);
+  assert.throws(() => getNetworkProfile({ NETWORK: "testnet", TESTNET_FEE_TOKEN_ADDRESS: "0xc33741fddEBeA854d265db6F9707900Efb0211a2" } as NodeJS.ProcessEnv), /canonical tUSDC/);
+  assert.throws(() => getNetworkProfile({ NETWORK: "testnet", TESTNET_FEE_TOKEN_ADDRESS: "nope" } as NodeJS.ProcessEnv), /canonical tUSDC/);
 });
