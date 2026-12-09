@@ -58,3 +58,23 @@ test("resolution comparison semantics remain unchanged", () => {
   assert.equal(evaluateResolutionRule(10, "AT_LEAST", 10), "YES");
   assert.equal(evaluateResolutionRule(9, "BELOW", 10), "YES");
 });
+
+test("market resolution migration uses valid dollar-quote delimiters", async () => {
+  process.env.DATABASE_URL ??= "postgresql://test:test@127.0.0.1:5432/test";
+  const { database } = await import("../config/database.js");
+  const { initializeMarketResolutionVerificationStore } = await import("./marketResolutionVerification.js");
+  const db = database as unknown as { query: (sql: string, values?: unknown[]) => Promise<{ rows: Record<string, unknown>[]; rowCount?: number | null }> };
+  const originalQuery = db.query;
+  const statements: string[] = [];
+  try {
+    db.query = async (sql) => { statements.push(sql); return { rows: [], rowCount: 0 }; };
+    await initializeMarketResolutionVerificationStore();
+  } finally {
+    db.query = originalQuery;
+  }
+  const migration = statements.find((sql) => sql.includes("DO $$"));
+  assert.ok(migration);
+  assert.match(migration, /DO \$\$/);
+  assert.match(migration, /END \$\$;/);
+  assert.ok(statements.every((sql) => !sql.includes("DO $\n")));
+});
