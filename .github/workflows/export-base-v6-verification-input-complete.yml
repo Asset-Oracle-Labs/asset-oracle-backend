@@ -45,7 +45,7 @@ jobs:
               if (keep.has(source) || !input.sources[source]) return;
               keep.add(source);
               const content = input.sources[source].content;
-              for (const match of content.matchAll(/import\\s+(?:[^'"]*from\\s+)?["']([^"']+)["']/g)) {
+              for (const match of content.matchAll(/import\s+(?:[^'"]*from\s+)?["']([^"']+)["']/g)) {
                 let target = match[1];
                 if (target.startsWith('.')) target = path.posix.normalize(path.posix.join(path.posix.dirname(source), target));
                 visit(target);
@@ -94,7 +94,7 @@ jobs:
             );
             console.log(name + ': ' + filename + ' (' + keep.size + ' source files, solc ' + build.solcLongVersion + ')');
           }
-          fs.writeFileSync(path.join(out, 'INSTRUCTIONS.txt'), instructions.join('\\n'));
+          fs.writeFileSync(path.join(out, 'INSTRUCTIONS.txt'), instructions.join('\n'));
           NODE
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
