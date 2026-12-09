@@ -39,20 +39,27 @@ jobs:
           const builds = fs.readdirSync(buildDir)
             .filter((f) => f.endsWith('.json'))
             .map((f) => JSON.parse(fs.readFileSync(path.join(buildDir, f), 'utf8')));
-          const closure = (input, entry) => {
-            const keep = new Set();
+          const closure = (entry) => {
+            const sources = {};
             const visit = (source) => {
-              if (keep.has(source) || !input.sources[source]) return;
-              keep.add(source);
-              const sourceText = input.sources[source].content;
-              for (const match of sourceText.matchAll(/import\\s+(?:[^'"]*from\\s+)?["']([^"']+)["']/g)) {
-                let target = match[1];
-                if (target.startsWith('.')) target = path.posix.normalize(path.posix.join(path.posix.dirname(source), target));
+              if (sources[source]) return;
+              const diskPath = source.startsWith('@')
+                ? path.join('node_modules', source)
+                : path.join('.', source);
+              if (!fs.existsSync(diskPath)) throw new Error('Missing imported source: ' + source + ' (' + diskPath + ')');
+              const content = fs.readFileSync(diskPath, 'utf8');
+              sources[source] = { content };
+              const importPattern = /import\\s+(?:[^'"]*?from\\s+)?["']([^"']+)["']\\s*;/g;
+              for (const match of content.matchAll(importPattern)) {
+                const specifier = match[1];
+                const target = specifier.startsWith('.')
+                  ? path.posix.normalize(path.posix.join(path.posix.dirname(source), specifier))
+                  : specifier;
                 visit(target);
               }
             };
             visit(entry);
-            return keep;
+            return sources;
           };
           const out = 'bnb-verification';
           fs.mkdirSync(out, { recursive: true });
@@ -92,10 +99,10 @@ jobs:
               '  Compiler: ' + build.solcLongVersion,
               '  Optimizer: ' + (settings.optimizer?.enabled ? 'enabled' : 'disabled') + ', runs ' + settings.optimizer?.runs,
               '  viaIR: ' + Boolean(settings.viaIR),
-              '  Included source files: ' + keep.size,
+              '  Included source files: ' + Object.keys(sources).length,
               '',
             );
-            console.log(name + ': ' + filename + ' (' + keep.size + ' source files, solc ' + build.solcLongVersion + ')');
+            console.log(name + ': ' + filename + ' (' + Object.keys(sources).length + ' source files, solc ' + build.solcLongVersion + ')');
           }
           fs.writeFileSync(path.join(out, 'INSTRUCTIONS.txt'), instructions.join('\\n'));
           NODE
