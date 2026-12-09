@@ -37,7 +37,7 @@ export function resolveMarketPublicationChain(input: {
   const raw = input.requestedChainId;
   const chainId = typeof raw === "number"
     ? raw
-    : typeof raw === "string" && /^[1-9]\\d*$/.test(raw.trim()) ? Number(raw) : NaN;
+    : typeof raw === "string" && /^[1-9]\d*$/.test(raw.trim()) ? Number(raw) : NaN;
   if (!Number.isSafeInteger(chainId) || chainId <= 0) return undefined;
 
   const chain = input.chains.find((item) =>
