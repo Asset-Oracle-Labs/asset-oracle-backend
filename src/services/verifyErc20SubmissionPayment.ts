@@ -42,6 +42,7 @@ export async function verifyErc20SubmissionPayment(input: {
   const sender = getAddress(input.authenticatedWallet);
   const treasury = getAddress(input.treasuryAddress);
   const token = getAddress(input.quote.tokenAddress);
+  if (input.quote.chainId !== input.expectedChainId) throw new Error("Stored payment quote is bound to a different chain.");
   const client = clientOverride ?? createPublicClient({ transport: http(input.rpcUrl) });
   if (await client.getChainId() !== input.expectedChainId) throw new Error("Configured RPC is connected to the wrong chain.");
   const onchainDecimals = await client.readContract({ address: token, abi: erc20MetadataAbi, functionName: "decimals" });

@@ -70,8 +70,6 @@ export async function initializePaidSubmissionStore(): Promise<void> {
       published_market_id TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      CHECK (network <> 'TESTNET' OR token = 'USDC'),
-      CHECK (network <> 'MAINNET' OR token = 'USDT')
     )
   `);
   await database.query(`
@@ -80,6 +78,7 @@ export async function initializePaidSubmissionStore(): Promise<void> {
   await database.query(`ALTER TABLE paid_market_submissions ADD COLUMN IF NOT EXISTS chain_id INTEGER`);
   await database.query(`UPDATE paid_market_submissions SET chain_id = ${NETWORK.chainId} WHERE chain_id IS NULL`);
   await database.query(`ALTER TABLE paid_market_submissions ALTER COLUMN chain_id SET NOT NULL`);
+  await database.query(`DO $ DECLARE c RECORD; BEGIN FOR c IN SELECT conname FROM pg_constraint WHERE conrelid = 'paid_market_submissions'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) ~* 'network.*token' LOOP EXECUTE format('ALTER TABLE paid_market_submissions DROP CONSTRAINT %I', c.conname); END LOOP; END $`);
   await database.query(`ALTER TABLE paid_market_submissions DROP CONSTRAINT IF EXISTS paid_market_submissions_payment_tx_hash_key`);
   await database.query(`CREATE UNIQUE INDEX IF NOT EXISTS paid_market_submissions_chain_payment_tx_unique ON paid_market_submissions(chain_id, payment_tx_hash) WHERE payment_tx_hash IS NOT NULL`);
   await database.query(`
