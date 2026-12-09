@@ -1,0 +1,101 @@
+name: Export complete BNB V6 verification compiler inputs
+
+on:
+  push:
+    branches:
+      - ops/bnb-v6-verification-input-complete
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: npm run compile
+      - name: Export complete Standard JSON inputs for all five deployed BNB V6 contracts
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const names = [
+            'AssetOracleVerify',
+            'AssetOracleMarketManagerV6',
+            'AssetOraclePositionExchange',
+            'AssetOracleParlay',
+            'AssetOracleResults',
+          ];
+          const buildDir = path.join('artifacts', 'build-info');
+          const builds = fs.readdirSync(buildDir)
+            .filter((f) => f.endsWith('.json'))
+            .map((f) => JSON.parse(fs.readFileSync(path.join(buildDir, f), 'utf8')));
+          const closure = (input, entry) => {
+            const keep = new Set();
+            const visit = (source) => {
+              if (keep.has(source) || !input.sources[source]) return;
+              keep.add(source);
+              const sourceText = input.sources[source].content;
+              for (const match of sourceText.matchAll(/import\\s+(?:[^'"]*from\\s+)?["']([^"']+)["']/g)) {
+                let target = match[1];
+                if (target.startsWith('.')) target = path.posix.normalize(path.posix.join(path.posix.dirname(source), target));
+                visit(target);
+              }
+            };
+            visit(entry);
+            return keep;
+          };
+          const out = 'bnb-verification';
+          fs.mkdirSync(out, { recursive: true });
+          const instructions = [
+            'Asset Oracle BNB Smart Chain Mainnet (chain ID 56) verification inputs',
+            '',
+            'Use the matching Standard JSON input on BscScan > Verify & Publish.',
+            'Select Solidity (Standard-Json-Input). Do not use Code Reader / AI analysis.',
+            '',
+            'Pinned to exact successful BNB deployment commit 9171379b968d2802679e03fa8f1848e1066c9ce1.',
+            'Use only with the matching BNB deployment addresses.',
+            '',
+          ];
+          for (const name of names) {
+            const build = builds.find((b) =>
+              Object.entries(b.output?.contracts || {}).some(([source, contracts]) =>
+                source.endsWith('/' + name + '.sol') && contracts[name]?.evm?.bytecode?.object));
+            if (!build) throw new Error('No compiler build found for ' + name);
+            const entry = Object.keys(build.input.sources).find((s) => s.endsWith('/' + name + '.sol'));
+            if (!entry) throw new Error('No source entry found for ' + name);
+            const keep = closure(build.input, entry);
+            const input = {
+              ...build.input,
+              sources: Object.fromEntries(Object.entries(build.input.sources).filter(([source]) => keep.has(source))),
+            };
+            const filename = name + '-standard-input.json';
+            fs.writeFileSync(path.join(out, filename), JSON.stringify(input, null, 2));
+            const settings = build.input.settings || {};
+            instructions.push(
+              name,
+              '  JSON: ' + filename,
+              '  Source entry: ' + entry,
+              '  Compiler: ' + build.solcLongVersion,
+              '  Optimizer: ' + (settings.optimizer?.enabled ? 'enabled' : 'disabled') + ', runs ' + settings.optimizer?.runs,
+              '  viaIR: ' + Boolean(settings.viaIR),
+              '  Included source files: ' + keep.size,
+              '',
+            );
+            console.log(name + ': ' + filename + ' (' + keep.size + ' source files, solc ' + build.solcLongVersion + ')');
+          }
+          fs.writeFileSync(path.join(out, 'INSTRUCTIONS.txt'), instructions.join('\\n'));
+          NODE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bnb-v6-standard-json-complete
+          path: contracts/bnb-verification
