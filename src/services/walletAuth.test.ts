@@ -61,6 +61,7 @@ test("concurrent wallet nonces coexist and are consumed independently", async ()
   const secondSignature = await account.signMessage({ message: second.message });
 
   assert.equal(await verifyWalletSignature(account.address, firstSignature, first.message), true);
+  assert.equal(await verifyWalletSignature(account.address, firstSignature, first.message, 1), false);
   assert.equal(records.size, 1);
   assert.equal(await verifyWalletSignature(account.address, secondSignature, second.message), true);
   assert.equal(records.size, 0);
