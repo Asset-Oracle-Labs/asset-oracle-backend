@@ -4,6 +4,7 @@ import { getPaidSubmissionConfig, type PaidSubmissionConfig } from "./paidSubmis
 
 export type SubmissionQuote = {
   network: SubmissionNetwork;
+  chainId: number;
   token: FeeTokenSymbol;
   tokenAddress: `0x${string}`;
   tokenDecimals: number;
@@ -35,6 +36,7 @@ export function createPaidSubmissionQuote(input: {
 
   return {
     network: config.network,
+    chainId: config.chainId,
     token: tokenConfig.symbol,
     tokenAddress: tokenConfig.address,
     tokenDecimals: tokenConfig.decimals,

@@ -1,5 +1,5 @@
 import { createPublicClient, getAddress, http, type PublicClient } from "viem";
-import { NETWORK, proposalFeeAtomic } from "../config/network.js";
+import { proposalFeeAtomic } from "../config/network.js";
 
 const escrowAbi = [
   { type: "function", name: "usdc", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
@@ -19,10 +19,12 @@ export async function verifyPaidProposalEscrowConfig(input: {
   treasuryAddress: string;
   adminAddress: string;
   reviewerAddress?: string;
+  tokenSymbol: string;
+  expectedTokenDecimals: number;
 }, clientOverride?: PublicClient): Promise<void> {
   const client = clientOverride ?? createPublicClient({ transport: http(input.rpcUrl) });
-  if (await client.getChainId() !== input.chainId || input.chainId !== NETWORK.chainId) {
-    throw new Error(`Paid proposal escrow is not connected to ${NETWORK.label}.`);
+  if (!Number.isSafeInteger(input.chainId) || input.chainId <= 0 || await client.getChainId() !== input.chainId) {
+    throw new Error(`Paid proposal escrow RPC is not connected to configured chain ${input.chainId}.`);
   }
   const escrowAddress = getAddress(input.escrowAddress);
   const usdcAddress = getAddress(input.usdcAddress);
@@ -34,7 +36,7 @@ export async function verifyPaidProposalEscrowConfig(input: {
     client.getCode({ address: usdcAddress }),
   ]);
   if (!escrowCode || escrowCode === "0x" || !tokenCode || tokenCode === "0x") {
-    throw new Error(`Configured proposal escrow or approved ${NETWORK.feeToken.symbol} has no deployed contract code.`);
+    throw new Error(`Configured proposal escrow or approved ${input.tokenSymbol} has no deployed contract code.`);
   }
   const [configuredToken, configuredTreasury, fee, decimals, reviewerRole] = await Promise.all([
     client.readContract({ address: escrowAddress, abi: escrowAbi, functionName: "usdc" }),
@@ -43,11 +45,10 @@ export async function verifyPaidProposalEscrowConfig(input: {
     client.readContract({ address: usdcAddress, abi: tokenAbi, functionName: "decimals" }),
     client.readContract({ address: escrowAddress, abi: escrowAbi, functionName: "REVIEWER_ROLE" }),
   ]);
-  if (configuredToken.toLowerCase() !== usdcAddress.toLowerCase()) throw new Error(`Escrow is configured with a different ${NETWORK.feeToken.symbol} token.`);
+  if (configuredToken.toLowerCase() !== usdcAddress.toLowerCase()) throw new Error(`Escrow is configured with a different ${input.tokenSymbol} token.`);
   if (configuredTreasury.toLowerCase() !== treasuryAddress.toLowerCase()) throw new Error("Escrow is configured with a different Treasury address.");
-  const pinnedDecimals = NETWORK.feeToken.decimals;
-  if ((pinnedDecimals !== null && Number(decimals) !== pinnedDecimals) || fee !== proposalFeeAtomic(Number(decimals))) {
-    throw new Error(`Escrow fee or ${NETWORK.feeToken.symbol} decimals do not match the exact 10 ${NETWORK.feeToken.symbol} policy.`);
+  if (Number(decimals) !== input.expectedTokenDecimals || fee !== proposalFeeAtomic(Number(decimals))) {
+    throw new Error(`Escrow fee or ${input.tokenSymbol} decimals do not match the exact 10 ${input.tokenSymbol} policy.`);
   }
   const [adminIsReviewer, callerIsReviewer] = await Promise.all([
     client.readContract({ address: escrowAddress, abi: escrowAbi, functionName: "hasRole", args: [reviewerRole, adminAddress] }),

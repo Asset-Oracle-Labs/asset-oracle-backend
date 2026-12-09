@@ -52,6 +52,7 @@ export async function verifyEscrowSubmissionPayment(input: {
   const sender = getAddress(input.authenticatedWallet);
   const escrow = getAddress(input.escrowAddress);
   const token = getAddress(input.quote.tokenAddress);
+  if (input.quote.chainId !== input.expectedChainId) throw new Error("Stored payment quote is bound to a different chain.");
   const proposalIdHash = input.expectedProposalIdHash.toLowerCase() as `0x${string}`;
   const client = clientOverride ?? createPublicClient({ transport: http(input.rpcUrl) });
   if (await client.getChainId() !== input.expectedChainId) throw new Error("Configured RPC is connected to the wrong chain.");

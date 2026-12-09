@@ -56,6 +56,7 @@ export async function initializePaidSubmissionStore(): Promise<void> {
       proposal_id UUID NOT NULL UNIQUE REFERENCES market_proposals(id),
       wallet_address TEXT NOT NULL,
       network TEXT NOT NULL CHECK (network IN ('MAINNET', 'TESTNET')),
+      chain_id INTEGER NOT NULL CHECK (chain_id > 0),
       token TEXT NOT NULL CHECK (token IN ('USDC', 'USDT')),
       amount_atomic NUMERIC(78, 0) NOT NULL CHECK (amount_atomic > 0),
       status TEXT NOT NULL CHECK (status IN (
@@ -75,6 +76,12 @@ export async function initializePaidSubmissionStore(): Promise<void> {
   await database.query(`
     ALTER TABLE paid_market_submissions ADD COLUMN IF NOT EXISTS quote_id UUID
   `);
+  await database.query(`ALTER TABLE paid_market_submissions ADD COLUMN IF NOT EXISTS chain_id INTEGER`);
+  await database.query(`UPDATE paid_market_submissions s SET chain_id = COALESCE(q.chain_id, ${NETWORK.chainId}) FROM paid_submission_quotes q WHERE s.quote_id = q.id AND s.chain_id IS NULL`);
+  await database.query(`UPDATE paid_market_submissions SET chain_id = ${NETWORK.chainId} WHERE chain_id IS NULL`);
+  await database.query(`ALTER TABLE paid_market_submissions ALTER COLUMN chain_id SET NOT NULL`);
+  await database.query(`ALTER TABLE paid_market_submissions DROP CONSTRAINT IF EXISTS paid_market_submissions_payment_tx_hash_key`);
+  await database.query(`CREATE UNIQUE INDEX IF NOT EXISTS paid_market_submissions_chain_payment_tx_unique ON paid_market_submissions(chain_id, payment_tx_hash) WHERE payment_tx_hash IS NOT NULL`);
   await database.query(`
     CREATE UNIQUE INDEX IF NOT EXISTS paid_market_submissions_quote_id_unique
     ON paid_market_submissions (quote_id) WHERE quote_id IS NOT NULL
@@ -92,6 +99,7 @@ export async function initializePaidSubmissionStore(): Promise<void> {
  */
 export async function recordConfirmedSubmissionPayment(input: {
   id: string;
+  chainId: number;
   paymentTxHash: string;
 }): Promise<void> {
   if (!/^0x[0-9a-fA-F]{64}$/.test(input.paymentTxHash)) {
@@ -100,9 +108,9 @@ export async function recordConfirmedSubmissionPayment(input: {
   const result = await database.query(
     `UPDATE paid_market_submissions
      SET status = 'PAID_PENDING_REVIEW', payment_tx_hash = $2, updated_at = NOW()
-     WHERE id = $1 AND status = 'AWAITING_PAYMENT' AND payment_tx_hash IS NULL
+     WHERE id = $1 AND chain_id = $2 AND status = 'AWAITING_PAYMENT' AND payment_tx_hash IS NULL
      RETURNING id`,
-    [input.id, input.paymentTxHash.toLowerCase()],
+    [input.id, input.chainId, input.paymentTxHash.toLowerCase()],
   );
   if ((result.rowCount ?? result.rows.length) > 0) return;
 

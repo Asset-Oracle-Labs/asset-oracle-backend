@@ -14,6 +14,7 @@ export type PaidSubmissionIntentResult = {
   };
   payment: {
     network: SubmissionNetwork;
+    chainId: number;
     token: FeeTokenSymbol;
     tokenAddress: string;
     tokenDecimals: number;
@@ -45,6 +46,8 @@ export async function createPaidSubmissionIntent(input: {
     const quoteResult = await client.query<{
       id: string;
       wallet_address: string;
+      network: SubmissionNetwork;
+      chain_id: number;
       token: FeeTokenSymbol;
       token_address: string;
       token_decimals: number;
@@ -52,7 +55,7 @@ export async function createPaidSubmissionIntent(input: {
       expires_at_ms: string;
       used_at: string | null;
     }>(
-      `SELECT id, wallet_address, token, token_address, token_decimals, amount_atomic,
+      `SELECT id, wallet_address, network, chain_id, token, token_address, token_decimals, amount_atomic,
               expires_at_ms, used_at
        FROM paid_submission_quotes
        WHERE id = $1 AND wallet_address = $2
@@ -86,9 +89,9 @@ export async function createPaidSubmissionIntent(input: {
     );
     await client.query(
       `INSERT INTO paid_market_submissions
-       (id, proposal_id, wallet_address, network, token, amount_atomic, status, quote_id)
-       VALUES ($1,$2,$3,$4,$5,$6,'AWAITING_PAYMENT',$7)`,
-      [submissionId, proposalId, wallet, NETWORK.submissionNetwork, quote.token, quote.amount_atomic, input.quoteId],
+       (id, proposal_id, wallet_address, network, chain_id, token, amount_atomic, status, quote_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'AWAITING_PAYMENT',$8)`,
+      [submissionId, proposalId, wallet, quote.network, quote.chain_id, quote.token, quote.amount_atomic, input.quoteId],
     );
     await client.query("COMMIT");
     const proposal = proposalResult.rows[0];
@@ -101,7 +104,8 @@ export async function createPaidSubmissionIntent(input: {
         submittedAt: new Date(proposal.submittedAt).toISOString(),
       },
       payment: {
-        network: NETWORK.submissionNetwork,
+        network: quote.network,
+        chainId: quote.chain_id,
         token: quote.token,
         tokenAddress: quote.token_address,
         tokenDecimals: quote.token_decimals,
@@ -143,12 +147,13 @@ export async function getPaidSubmissionPaymentContext(input: {
 } | null> {
   const result = await database.query<{
     id: string; proposal_id: string; wallet_address: string; status: string; payment_tx_hash: string | null;
+    network: SubmissionNetwork; chain_id: number;
     token: FeeTokenSymbol; token_address: string; token_decimals: number;
     amount_atomic: string; usd_value: string; issued_at_ms: string; expires_at_ms: string;
     rate_source: string; ngn_per_usd: string | null;
   }>(
     `SELECT s.id, s.proposal_id, s.wallet_address, s.status, s.payment_tx_hash,
-            q.token, q.token_address, q.token_decimals, q.amount_atomic,
+            q.network, q.chain_id, q.token, q.token_address, q.token_decimals, q.amount_atomic,
             q.usd_value, q.issued_at_ms, q.expires_at_ms, q.rate_source, q.ngn_per_usd
      FROM paid_market_submissions s
      JOIN paid_submission_quotes q ON q.id = s.quote_id
@@ -164,7 +169,8 @@ export async function getPaidSubmissionPaymentContext(input: {
     paymentTxHash: row.payment_tx_hash,
     proposalIdHash: keccak256(stringToHex(row.proposal_id)),
     quote: {
-      network: NETWORK.submissionNetwork,
+      network: row.network,
+      chainId: row.chain_id,
       token: row.token,
       tokenAddress: row.token_address as `0x${string}`,
       tokenDecimals: row.token_decimals,
