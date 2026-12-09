@@ -21,7 +21,7 @@ export function resolveValidatorEvidenceChain(
     // multi-chain registry contains mainnet entries only.
     return resolveRequestChain({ ...input, header: network.chainId }, chains, network);
   }
-  return resolveRequestChain(input, chains);
+  return resolveRequestChain(input, chains, network);
 }
 
 function readChainId(container: unknown): unknown {
