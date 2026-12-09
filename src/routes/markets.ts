@@ -53,7 +53,7 @@ import { evidencePayloadForRecord } from "../services/marketResolutionVerificati
 import { getMarketTrend, parseTrendRequest } from "../services/marketTrends.js";
 import { getMarketOfTheDay } from "../services/marketOfTheDay.js";
 import { oddsHistory } from "../services/crowdOdds.js";
-import { getPublishedMarketByOnchainId } from "../services/marketStore.js";
+import { getPublishedMarketByOnchainId, getPublishedMarketByOnchainIdForChain } from "../services/marketStore.js";
 
 const marketsRouter = Router();
 
@@ -967,30 +967,66 @@ marketsRouter.get("/public/:marketId/verification", async (req, res, next) => {
   try {
     const id = req.params.marketId;
     if (!/^[1-9][0-9]*$/.test(id) || id.length > 78) return res.status(400).json({ error: "Invalid market ID." });
-    // Market numbers restart on each new contract: match the contract the app reads (or the current one), newest first.
-    const scope = managerScope(req.query.manager, CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS, 2);
-    const p = await database.query(`SELECT id, onchain_manager_address, origin, "resolvesAt" FROM market_proposals WHERE onchain_market_id=$1 AND onchain_chain_id=${NETWORK.chainId} AND status='APPROVED' AND visibility='PUBLIC'${scope.sql} ORDER BY "submittedAt" DESC LIMIT 1`, [id, ...scope.values]);
-    if (!p.rows[0]) return res.status(404).json({ error: "Published market not found." });
-    const proposal = p.rows[0];
+    const publicationChain = resolveMarketPublicationChain({
+      requestedChainId: req.query.chainId,
+      network: NETWORK,
+      legacyManager: CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS,
+      legacyRpcUrl: getRpcUrl(),
+      legacyExplorerUrl: process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl,
+      chains: EVM_CHAINS,
+    });
+    if (!publicationChain) return res.status(400).json({ error: "Unsupported or unconfigured mainnet chainId.", code: "UNSUPPORTED_CHAIN" });
+
+    const requestedManager = typeof req.query.manager === "string" ? req.query.manager.trim() : undefined;
+    if (requestedManager && (!isAddress(requestedManager) || requestedManager.toLowerCase() !== publicationChain.managerAddress.toLowerCase())) {
+      return res.status(404).json({ error: "Published market not found." });
+    }
+
+    let proposal: { id: string; onchain_manager_address: string; origin: string; resolvesAt: string | Date | null } | undefined;
+    if (publicationChain.source === "registry") {
+      const market = await getPublishedMarketByOnchainIdForChain({ chainId: publicationChain.chainId, marketId: id });
+      if (market?.onchainManagerAddress?.toLowerCase() === publicationChain.managerAddress.toLowerCase()) {
+        proposal = { id: market.id, onchain_manager_address: market.onchainManagerAddress, origin: market.origin, resolvesAt: market.resolvesAt };
+      }
+    } else {
+      const scope = managerScope(requestedManager, CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS, 2);
+      const p = await database.query(
+        `SELECT id, onchain_manager_address, origin, "resolvesAt" FROM market_proposals
+          WHERE onchain_market_id=$1 AND onchain_chain_id=$2 AND status='APPROVED' AND visibility='PUBLIC'${scope.sql}
+          ORDER BY "submittedAt" DESC LIMIT 1`,
+        [id, publicationChain.chainId, ...scope.values],
+      );
+      if (p.rows[0]) proposal = p.rows[0] as typeof proposal;
+    }
+    if (!proposal) return res.status(404).json({ error: "Published market not found." });
+
     const results = await Promise.all([
       database.query("SELECT provider, source_url, retrieved_at, metric, observed_value, comparison, target_value, proposed_outcome, evidence_hash, content_hash, status, created_at FROM market_resolution_recommendations WHERE proposal_id=$1", [proposal.id]),
-      database.query(`SELECT validator_address, outcome, source_url, transaction_hash, recorded_at FROM validator_source_links WHERE chain_id=${NETWORK.chainId} AND manager_address=lower($1) AND market_id=$2 ORDER BY recorded_at ASC`, [proposal.onchain_manager_address, id]),
-      database.query(`SELECT transaction_type, transaction_hash, recorded_at FROM market_lifecycle_transactions WHERE chain_id=${NETWORK.chainId} AND manager_address=lower($1) AND market_id=$2 ORDER BY recorded_at ASC`, [proposal.onchain_manager_address, id])
+      database.query(
+        `SELECT validator_address, outcome, source_url, transaction_hash, recorded_at FROM validator_source_links
+          WHERE chain_id=$1 AND manager_address=lower($2) AND market_id=$3 ORDER BY recorded_at ASC`,
+        [publicationChain.chainId, proposal.onchain_manager_address, id],
+      ),
+      database.query(
+        `SELECT transaction_type, transaction_hash, recorded_at FROM market_lifecycle_transactions
+          WHERE chain_id=$1 AND manager_address=lower($2) AND market_id=$3 ORDER BY recorded_at ASC`,
+        [publicationChain.chainId, proposal.onchain_manager_address, id],
+      ),
     ]);
     const rec = results[0].rows[0];
-    // No API result yet: say when the bot is due to prepare it, so validators can tell "still waiting" from "missing".
     if (!rec) return res.status(200).json({ verification: null, expectedResultBy: proposal.resolvesAt ? new Date(proposal.resolvesAt).toISOString() : null });
     const votes = results[1].rows;
     const txs = results[2].rows;
-    // Proof link: the bot's recorded finalization, or else the indexed MarketFinalized event.
     const indexedFinal = await database.query<{ tx_hash: string; block_timestamp: Date }>(
-      `SELECT tx_hash, block_timestamp FROM onchain_stats_events WHERE chain_id=$1 AND manager_address=lower($2) AND market_id=$3 AND event_name='MarketFinalized' ORDER BY block_number DESC LIMIT 1`,
-      [NETWORK.chainId, proposal.onchain_manager_address, id],
+      `SELECT tx_hash, block_timestamp FROM onchain_stats_events
+        WHERE chain_id=$1 AND manager_address=lower($2) AND market_id=$3 AND event_name='MarketFinalized'
+        ORDER BY block_number DESC LIMIT 1`,
+      [publicationChain.chainId, proposal.onchain_manager_address, id],
     ).catch(() => ({ rows: [] as Array<{ tx_hash: string; block_timestamp: Date }> }));
     const finalTx = txs.find((x: any) => x.transaction_type === "FINALIZATION")
       || (indexedFinal.rows[0] ? { transaction_hash: indexedFinal.rows[0].tx_hash, recorded_at: indexedFinal.rows[0].block_timestamp } : null);
     const payouts = txs.filter((x: any) => x.transaction_type === "PAYOUT");
-    return res.status(200).json({ verification: { provider: rec.provider, sourceUrl: rec.source_url, retrievedAt: new Date(rec.retrieved_at).toISOString(), metric: rec.metric, observedValue: Number(rec.observed_value), comparison: rec.comparison, targetValue: Number(rec.target_value), proposedOutcome: rec.proposed_outcome, evidenceHash: rec.evidence_hash, contentHash: rec.content_hash, evidencePayload: evidencePayloadForRecord(rec), recommendationStatus: rec.status, preparedAt: new Date(rec.created_at).toISOString(), validatorCount: votes.length, validatorThreshold: proposal.origin === "AUTOMATED" ? 1 : 2, validatorConsensus: { yes: votes.filter((x: any) => Number(x.outcome) === 1).length, no: votes.filter((x: any) => Number(x.outcome) === 2).length, invalid: votes.filter((x: any) => Number(x.outcome) === 3).length }, validators: votes.map((x: any) => ({ validatorAddress: x.validator_address, outcome: Number(x.outcome), sourceUrl: x.source_url, transactionHash: x.transaction_hash, recordedAt: new Date(x.recorded_at).toISOString() })), finalizationTransaction: finalTx ? { hash: finalTx.transaction_hash, recordedAt: new Date(finalTx.recorded_at).toISOString() } : null, payoutTransactions: payouts.map((x: any) => ({ hash: x.transaction_hash, recordedAt: new Date(x.recorded_at).toISOString() })), settlementStatus: finalTx ? (payouts.length ? "PAYOUTS_PROCESSING" : "FINALIZED") : "AWAITING_FINALIZATION", explorerBaseUrl: process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl } });
+    return res.status(200).json({ verification: { provider: rec.provider, sourceUrl: rec.source_url, retrievedAt: new Date(rec.retrieved_at).toISOString(), metric: rec.metric, observedValue: Number(rec.observed_value), comparison: rec.comparison, targetValue: Number(rec.target_value), proposedOutcome: rec.proposed_outcome, evidenceHash: rec.evidence_hash, contentHash: rec.content_hash, evidencePayload: evidencePayloadForRecord(rec), recommendationStatus: rec.status, preparedAt: new Date(rec.created_at).toISOString(), validatorCount: votes.length, validatorThreshold: proposal.origin === "AUTOMATED" ? 1 : 2, validatorConsensus: { yes: votes.filter((x: any) => Number(x.outcome) === 1).length, no: votes.filter((x: any) => Number(x.outcome) === 2).length, invalid: votes.filter((x: any) => Number(x.outcome) === 3).length }, validators: votes.map((x: any) => ({ validatorAddress: x.validator_address, outcome: Number(x.outcome), sourceUrl: x.source_url, transactionHash: x.transaction_hash, recordedAt: new Date(x.recorded_at).toISOString() })), finalizationTransaction: finalTx ? { hash: finalTx.transaction_hash, recordedAt: new Date(finalTx.recorded_at).toISOString() } : null, payoutTransactions: payouts.map((x: any) => ({ hash: x.transaction_hash, recordedAt: new Date(x.recorded_at).toISOString() })), settlementStatus: finalTx ? (payouts.length ? "PAYOUTS_PROCESSING" : "FINALIZED") : "AWAITING_FINALIZATION", explorerBaseUrl: publicationChain.explorerUrl } });
   } catch (error) { return next(error); }
 });
 export default marketsRouter;
