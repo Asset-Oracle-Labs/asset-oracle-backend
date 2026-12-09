@@ -22,11 +22,11 @@ export function verifySigner(env: NodeJS.ProcessEnv = process.env): Signer | nul
 }
 
 /** What partners need to check signatures. */
-export function verifySignerInfo() {
+export function verifySignerInfo(chainId = NETWORK.chainId) {
   const signer = verifySigner();
   return {
     signer: signer?.address ?? null,
-    domain: verifyDomain(NETWORK.chainId),
+    domain: verifyDomain(chainId),
     primaryType: "VerifyResult" as const,
     types: VERIFY_RESULT_TYPES,
   };
@@ -41,11 +41,11 @@ export type VerifyAttestation = {
 };
 
 /** The signed result for a proposed or final request, or null (not decided yet, or no signing key configured). */
-export async function attestVerifyResult(row: Parameters<typeof verifyResultMessage>[0]): Promise<VerifyAttestation | null> {
+export async function attestVerifyResult(row: Parameters<typeof verifyResultMessage>[0] & { chain_id: number }): Promise<VerifyAttestation | null> {
   const signer = verifySigner();
   const message = verifyResultMessage(row);
   if (!signer || !message) return null;
-  const domain = verifyDomain(NETWORK.chainId);
+  const domain = verifyDomain(Number(row.chain_id));
   const signature = await signer.signTypedData({ domain, types: VERIFY_RESULT_TYPES, primaryType: "VerifyResult", message });
   return { signer: signer.address, domain, primaryType: "VerifyResult", message: messageForJson(message), signature };
 }

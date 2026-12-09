@@ -1,5 +1,4 @@
 import { database } from "../config/database.js";
-import { NETWORK } from "../config/network.js";
 import { initializeVerifyCallbacks } from "./verifyCallbackQueue.js";
 import { newVerifyRequestId, OPEN_VERIFY_STATUSES, type VerifyRequestInput, type VerifyRequestRow, type VerifyStatus } from "./verifyRequests.js";
 
@@ -87,7 +86,7 @@ export type CreateVerifyResult =
  * Stores an accepted request. One transaction with a lock on the partner, so the open-request limit holds even when
  * requests arrive together. The same externalId twice for one partner is refused with the existing request's ID.
  */
-export async function createVerifyRequest(input: { wallet: string; keyId: string; maxOpen: number; request: VerifyRequestInput }): Promise<CreateVerifyResult> {
+export async function createVerifyRequest(input: { wallet: string; keyId: string; maxOpen: number; chainId: number; request: VerifyRequestInput }): Promise<CreateVerifyResult> {
   const owner = input.wallet.toLowerCase();
   const client = await database.connect();
   try {
@@ -110,7 +109,7 @@ export async function createVerifyRequest(input: { wallet: string; keyId: string
          resolution_rule, resolve_after, challenge_window_seconds, callback_url, status)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'ACCEPTED')
        RETURNING ${COLUMNS}`,
-      [newVerifyRequestId(), owner, input.keyId, r.externalId, NETWORK.chainId, r.question, r.rules, r.category, r.sport,
+      [newVerifyRequestId(), owner, input.keyId, r.externalId, input.chainId, r.question, r.rules, r.category, r.sport,
         JSON.stringify(r.resolutionRule), r.resolveAfter, r.challengeWindowSeconds, r.callbackUrl],
     );
     await client.query("COMMIT");
