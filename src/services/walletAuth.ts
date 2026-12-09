@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createPublicClient, getAddress, http, isAddress, verifyMessage } from "viem";
 import { database } from "../config/database.js";
-import { NETWORK, getAllowedOrigins, getRpcUrl } from "../config/network.js";
+import { NETWORK, getAllowedOrigins } from "../config/network.js";
+import { createEvmPublicClient, getEvmChain } from "../config/chainRegistry.js";
 
 /** How long a sign-in request stays valid. 30 minutes, so a multi-approval wallet (MPCVault 2-of-3) has time to collect its approvals. Each request is single-use and tied to one wallet. */
 const NONCE_TTL_MS = 30 * 60_000;
@@ -111,8 +112,10 @@ export function buildSignInMessage(input: {
 export async function createWalletNonce(
   address: string,
   requestOrigin?: string,
+  chainId = NETWORK.chainId,
 ): Promise<{ nonce: string; message: string }> {
   if (!isAddress(address)) throw new Error("A valid wallet address is required.");
+  if (!getEvmChain(chainId)) throw new Error(`Unsupported or disabled wallet sign-in chainId ${chainId}.`);
   const normalized = address.toLowerCase();
   const nonce = randomBytes(32).toString("hex");
   const issuedAt = new Date();
@@ -120,7 +123,7 @@ export async function createWalletNonce(
   const message = buildSignInMessage({
     address,
     origin: resolveSignInOrigin(requestOrigin),
-    chainId: NETWORK.chainId,
+    chainId,
     nonce,
     issuedAt,
     expiresAt,
@@ -142,12 +145,15 @@ export async function verifyWalletSignature(
   address: string,
   signature: `0x${string}`,
   message: string,
+  expectedChainId?: number,
 ): Promise<boolean> {
   if (!isAddress(address) || typeof message !== "string" || message.length > 2000) return false;
   const normalized = address.toLowerCase();
 
   const nonce = /\nNonce: ([0-9a-f]{64})\n/.exec(message)?.[1];
-  if (!nonce) return false;
+  const chainId = Number(/\nChain ID: ([0-9]+)\n/.exec(message)?.[1]);
+  if (!nonce || !Number.isSafeInteger(chainId) || chainId <= 0 || !getEvmChain(chainId)) return false;
+  if (expectedChainId !== undefined && expectedChainId !== chainId) return false;
 
   const result = await database.query<{ nonce: string; expiresAt: string | Date; message: string | null }>(
     `SELECT nonce, "expiresAt", message FROM wallet_auth_nonces WHERE address = $1 AND nonce = $2`,
@@ -165,7 +171,7 @@ export async function verifyWalletSignature(
     valid = false;
   }
   // Smart-contract wallets (a Safe, some MPC wallets) sign through their contract (EIP-1271): ask the chain.
-  if (!valid) valid = await verifyContractWalletSignature(getAddress(address), message, signature);
+  if (!valid) valid = await verifyContractWalletSignature(getAddress(address), message, signature, chainId);
   if (!valid) return false;
 
   // Consume the nonce. A concurrent second use of the same signature loses this race.
@@ -177,11 +183,11 @@ export async function verifyWalletSignature(
 }
 
 /** EIP-1271 / EIP-6492 check through the chain, only for an address that is a contract. Never throws. */
-async function verifyContractWalletSignature(address: `0x${string}`, message: string, signature: `0x${string}`): Promise<boolean> {
+async function verifyContractWalletSignature(address: `0x${string}`, message: string, signature: `0x${string}`, chainId: number): Promise<boolean> {
   // WALLET_AUTH_CONTRACT_WALLETS=false turns the on-chain check off (tests; or an RPC outage at sign-in).
   if (process.env.WALLET_AUTH_CONTRACT_WALLETS?.trim().toLowerCase() === "false") return false;
   try {
-    const client = createPublicClient({ transport: http(getRpcUrl(), { timeout: 8_000, retryCount: 1 }) });
+    const client = createEvmPublicClient(chainId);
     const code = await client.getCode({ address });
     if (!code || code === "0x") return false;
     return await client.verifyMessage({ address, message, signature });

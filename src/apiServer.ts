@@ -27,6 +27,7 @@ import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "./config/assetOracl
 import { getDefaultEvmChain, getEvmChain } from "./config/chainRegistry.js";
 import { initializeMarketResolutionVerificationStore } from "./services/marketResolutionVerification.js";
 import { bearerToken, initializeWalletAuth, createWalletNonce, createWalletSession, verifyWalletSession, verifyWalletSignature, revokeWalletSession } from "./services/walletAuth.js";
+import { resolveVerifyChain } from "./services/verifyChain.js";
 import { FREE_PLAN, createApiKey, getApiKeyDetails, getWalletPlan, initializeApiKeyStore, listApiKeys, recordPlanPayment, revokeApiKey, API_TERMS_URL, API_TERMS_VERSION } from "./services/apiKeys.js";
 import { ALLOWED_MONTHS, API_PLANS, LAUNCH_OFFER_PLANS, PAID_PLAN_NAMES, YEARLY_PAID_MONTHS, clampFrom, formatCents, isPaidPlan, launchOffer, planAccess, priceAtomic, priceCents, type ApiPlan, type PlanAccess } from "./services/apiPlans.js";
 import { getPaidSubmissionConfig } from "./services/paidSubmissionConfig.js";
@@ -99,18 +100,19 @@ const addr = z.string().refine(isAddress, "Invalid wallet address");
 
 developerRouter.post("/keys/nonce", keyAuth, async (req, res, next) => {
   try {
-    const r = z.object({ address: addr }).safeParse(req.body);
-    if (!r.success) return res.status(400).json({ error: "A valid wallet address is required" });
-    const { nonce, message } = await createWalletNonce(r.data.address, req.header("origin"));
+    const r = z.object({ address: addr, chainId: z.number().int().positive().optional() }).safeParse(req.body);
+    if (!r.success) return res.status(400).json({ error: "A valid wallet address and optional chain ID are required" });
+    const chain = resolveVerifyChain({ body: req.body, header: req.header("x-chain-id") });
+    const { nonce, message } = await createWalletNonce(r.data.address, req.header("origin"), chain.chainId);
     return res.json({ nonce, message });
   } catch (e) { return next(e); }
 });
 
 developerRouter.post("/keys/session", keyAuth, async (req, res, next) => {
   try {
-    const r = z.object({ address: addr, message: z.string().min(1), signature: z.string().regex(/^0x[0-9a-fA-F]+$/) }).safeParse(req.body);
+    const r = z.object({ address: addr, message: z.string().min(1), signature: z.string().regex(/^0x[0-9a-fA-F]+$/), chainId: z.number().int().positive().optional() }).safeParse(req.body);
     if (!r.success) return res.status(400).json({ error: "Valid wallet authentication is required" });
-    if (!await verifyWalletSignature(r.data.address, r.data.signature as `0x${string}`, r.data.message)) {
+    if (!await verifyWalletSignature(r.data.address, r.data.signature as `0x${string}`, r.data.message, r.data.chainId)) {
       return res.status(401).json({ error: "Wallet verification failed. Request a new nonce and sign again." });
     }
     const session = await createWalletSession(r.data.address);
