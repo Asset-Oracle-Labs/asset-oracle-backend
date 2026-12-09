@@ -3,7 +3,7 @@ import "dotenv/config";
 import { getEnabledEvmChains } from "../config/chainRegistry.js";
 import { NETWORK } from "../config/network.js";
 import { database } from "../config/database.js";
-import { MAX_PUBLISHED_MARKETS, initializeMarketStore, listPublishedMarketsForChain } from "../services/marketStore.js";
+import { MAX_PUBLISHED_MARKETS, initializeMarketStore, listPublishedMarkets, listPublishedMarketsForChain } from "../services/marketStore.js";
 import { getMarketDataProviderCooldown, initializeMarketEvidenceStore, setMarketDataProviderCooldown } from "../services/marketEvidenceStore.js";
 import { ProviderRateLimitError } from "../services/dataProviders.js";
 import { collectMarketEvidence } from "../services/marketEvidenceCollector.js";
