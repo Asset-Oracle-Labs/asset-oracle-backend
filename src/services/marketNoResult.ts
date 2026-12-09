@@ -3,7 +3,7 @@ import { readManyPools } from "./crowdOdds.js";
 /** On-chain statuses that need no result: REFUNDABLE (one side or nobody staked, or timed out) and CANCELLED. */
 export const NO_RESULT_NEEDED_STATUSES: ReadonlySet<number> = new Set([4, 5]);
 
-type OnchainRef = { id: string; onchainMarketId?: string | null; onchainManagerAddress?: string | null };
+type OnchainRef = { id: string; onchainMarketId?: string | null; onchainManagerAddress?: string | null; onchainChainId?: number | null };
 
 /**
  * Pure: proposal ids whose market status says no result is needed.
@@ -32,6 +32,36 @@ export async function proposalsNeedingNoResult(proposals: ReadonlyArray<OnchainR
       for (const id of idsNeedingNoResult(items.map((item) => ({ id: item.id, status: pools.get(item.marketId)?.status })))) out.add(id);
     } catch (error) {
       console.warn("Could not read market statuses; treating all as still needing a result:", error instanceof Error ? error.message : "unknown error");
+    }
+  }
+  return out;
+}
+
+
+/** Chain-scoped variant for EVM workers. A proposal can be published on several chains. */
+export async function proposalsNeedingNoResultByChain(proposals: ReadonlyArray<OnchainRef>): Promise<Set<string>> {
+  const groups = new Map<string, { chainId: number; manager: string; items: Array<{ id: string; marketId: string }> }>();
+  for (const proposal of proposals) {
+    const manager = proposal.onchainManagerAddress?.trim();
+    const marketId = proposal.onchainMarketId?.trim();
+    const chainId = Number(proposal.onchainChainId);
+    if (!manager || !/^0x[0-9a-fA-F]{40}$/.test(manager) || !marketId || !/^[1-9][0-9]*$/.test(marketId) || !Number.isSafeInteger(chainId) || chainId <= 0) continue;
+    const key = chainId + ":" + manager.toLowerCase();
+    const group = groups.get(key) ?? { chainId, manager: manager.toLowerCase(), items: [] };
+    group.items.push({ id: proposal.id, marketId });
+    groups.set(key, group);
+  }
+  const out = new Set<string>();
+  for (const group of groups.values()) {
+    try {
+      const pools = await readManyPools(group.manager as `0x${string}`, group.items.map((item) => item.marketId), 6, group.chainId);
+      for (const item of group.items) {
+        if (NO_RESULT_NEEDED_STATUSES.has(pools.get(item.marketId)?.status ?? -1)) {
+          out.add(group.chainId + ":" + group.manager + ":" + item.id);
+        }
+      }
+    } catch (error) {
+      console.warn("Could not read chain-scoped market statuses; treating all as still needing a result:", error instanceof Error ? error.message : "unknown error");
     }
   }
   return out;
