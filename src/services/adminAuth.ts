@@ -1,5 +1,4 @@
 import { getAddress, isAddress } from "viem";
-import { HUMAN_VALIDATOR_ADDRESSES } from "../config/assetOracle.js";
 import { verifyValidators } from "./verifyValidatorSet.js";
 
 export type ValidatorNumber = 1 | 2 | 3 | 4 | 5;
@@ -57,14 +56,9 @@ export function isRegionalCreatorWallet(address: string): boolean {
   return configuredWallets(process.env.REGIONAL_CREATOR_WALLET_ADDRESSES).includes(getAddress(address));
 }
 
-/**
- * The validators the app recognises. Once VERIFY_VALIDATOR_ADDRESSES holds the five Verify validators (Version 5,
- * where one set of five votes on both Markets and Verify), those five; until then, the three built into the older
- * contracts.
- */
+/** Only the five configured Asset Oracle Verify validators are recognized. Missing or invalid configuration fails closed. */
 export function activeValidatorAddresses(env: NodeJS.ProcessEnv = process.env): readonly string[] {
-  const five = verifyValidators(env);
-  return five.length > 0 ? five : HUMAN_VALIDATOR_ADDRESSES;
+  return verifyValidators(env);
 }
 
 export function getHumanValidatorNumber(address: string, env: NodeJS.ProcessEnv = process.env): ValidatorNumber | null {

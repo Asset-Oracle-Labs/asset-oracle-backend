@@ -1,6 +1,5 @@
 import { getAddress, isAddress } from "viem";
 import { database } from "../config/database.js";
-import { HUMAN_VALIDATOR_ADDRESSES } from "../config/assetOracle.js";
 import { activeValidatorAddresses, isAdminWallet, isMarketCreatorWallet, isRegionalCreatorWallet } from "./adminAuth.js";
 
 /**
@@ -13,7 +12,7 @@ export function referralExclusion(address: string): string | null {
   if (!isAddress(address)) return "A valid wallet address is required.";
   const wallet = getAddress(address).toLowerCase();
   if (isAdminWallet(wallet)) return "The owner wallet doesn't take part in referrals.";
-  if ([...HUMAN_VALIDATOR_ADDRESSES, ...activeValidatorAddresses()].some((validator) => validator.toLowerCase() === wallet) || knownValidators.has(wallet)) return "Validator wallets don't take part in referrals.";
+  if (activeValidatorAddresses().some((validator) => validator.toLowerCase() === wallet) || knownValidators.has(wallet)) return "Validator wallets don't take part in referrals.";
   if (isMarketCreatorWallet(wallet)) return "Market creator wallets don't take part in referrals.";
   if (isRegionalCreatorWallet(wallet)) return "Support admin wallets don't take part in referrals.";
   return null;

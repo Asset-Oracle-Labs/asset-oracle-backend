@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 process.env.DATABASE_URL ??= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
+const fiveValidators = [
+  "0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000a2",
+  "0x00000000000000000000000000000000000000a3", "0x00000000000000000000000000000000000000a4",
+  "0x00000000000000000000000000000000000000a5",
+];
+process.env.VERIFY_VALIDATOR_ADDRESSES = fiveValidators.join(",");
 const { referralExclusion } = await import("./referralEligibility.js");
 
 test("owner, validators and market creators are excluded from referrals; normal wallets are not", () => {
@@ -10,7 +16,7 @@ test("owner, validators and market creators are excluded from referrals; normal 
   process.env.MARKET_CREATOR_WALLET_ADDRESSES = creator;
   assert.match(referralExclusion(owner) ?? "", /owner/);
   assert.match(referralExclusion(creator) ?? "", /Market creator/);
-  assert.match(referralExclusion("0xb23c61d8506d1cfbc27d56834e6d684b8ee24f01") ?? "", /Validator/);
+  assert.match(referralExclusion(fiveValidators[0]) ?? "", /Validator/);
   assert.equal(referralExclusion("0x3333333333333333333333333333333333333333"), null);
 });
 
@@ -22,7 +28,7 @@ test("Support admin wallets are team wallets: no referrals and no points", async
   assert.match(referralExclusion(support) ?? "", /Support admin/);
   assert.equal(isTeamWallet(support), true);
   assert.equal(isTeamWallet("0x1111111111111111111111111111111111111111"), true);
-  assert.equal(isTeamWallet("0xb23c61d8506d1cfbc27d56834e6d684b8ee24f01"), true);
+  assert.equal(isTeamWallet(fiveValidators[0]), true);
   assert.equal(isTeamWallet("0x3333333333333333333333333333333333333333"), false);
   delete process.env.REGIONAL_CREATOR_WALLET_ADDRESSES;
 });
