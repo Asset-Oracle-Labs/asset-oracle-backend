@@ -1001,7 +1001,7 @@ marketsRouter.get("/public/:marketId/verification", async (req, res, next) => {
         proposal = { id: market.id, onchain_manager_address: market.onchainManagerAddress, origin: market.origin, resolvesAt: market.resolvesAt };
       }
     } else {
-      const scope = managerScope(requestedManager, CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS, 2);
+      const scope = managerScope(requestedManager, CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS, 3);
       const p = await database.query(
         `SELECT id, onchain_manager_address, origin, "resolvesAt" FROM market_proposals
           WHERE onchain_market_id=$1 AND onchain_chain_id=$2 AND status='APPROVED' AND visibility='PUBLIC'${scope.sql}
