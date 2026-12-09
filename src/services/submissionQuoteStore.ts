@@ -14,9 +14,9 @@ export async function initializeSubmissionQuoteStore(): Promise<void> {
     CREATE TABLE IF NOT EXISTS paid_submission_quotes (
       id UUID PRIMARY KEY,
       wallet_address TEXT NOT NULL,
-      network TEXT NOT NULL CONSTRAINT paid_submission_quotes_network_allowed CHECK (network IN ('MAINNET', 'TESTNET')),
+      network TEXT NOT NULL,
       chain_id INTEGER NOT NULL CHECK (chain_id > 0),
-      token TEXT NOT NULL CONSTRAINT paid_submission_quotes_token_allowed CHECK (token IN ('USDC', 'USDT')),
+      token TEXT NOT NULL,
       token_address TEXT NOT NULL,
       token_decimals INTEGER NOT NULL CHECK (token_decimals BETWEEN 0 AND 36),
       amount_atomic NUMERIC(78, 0) NOT NULL CHECK (amount_atomic > 0),
@@ -34,7 +34,10 @@ export async function initializeSubmissionQuoteStore(): Promise<void> {
   await database.query(`ALTER TABLE paid_submission_quotes ALTER COLUMN chain_id SET NOT NULL`);
   await database.query(`ALTER TABLE paid_submission_quotes DROP CONSTRAINT IF EXISTS paid_submission_quotes_network_check`);
   await database.query(`ALTER TABLE paid_submission_quotes DROP CONSTRAINT IF EXISTS paid_submission_quotes_token_check`);
-  await database.query(`DO $ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'paid_submission_quotes_network_allowed' AND conrelid = 'paid_submission_quotes'::regclass) THEN ALTER TABLE paid_submission_quotes ADD CONSTRAINT paid_submission_quotes_network_allowed CHECK (network IN ('MAINNET', 'TESTNET')); END IF; IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'paid_submission_quotes_token_allowed' AND conrelid = 'paid_submission_quotes'::regclass) THEN ALTER TABLE paid_submission_quotes ADD CONSTRAINT paid_submission_quotes_token_allowed CHECK (token IN ('USDC', 'USDT')); END IF; END $`);
+  await database.query(`ALTER TABLE paid_submission_quotes DROP CONSTRAINT IF EXISTS paid_submission_quotes_network_allowed`);
+  await database.query(`ALTER TABLE paid_submission_quotes DROP CONSTRAINT IF EXISTS paid_submission_quotes_token_allowed`);
+  await database.query(`ALTER TABLE paid_submission_quotes ADD CONSTRAINT paid_submission_quotes_network_allowed CHECK (network IN ('MAINNET', 'TESTNET'))`);
+  await database.query(`ALTER TABLE paid_submission_quotes ADD CONSTRAINT paid_submission_quotes_token_allowed CHECK (token IN ('USDC', 'USDT'))`);
   await database.query(`CREATE INDEX IF NOT EXISTS paid_submission_quotes_wallet_idx ON paid_submission_quotes(wallet_address, created_at DESC)`);
 }
 

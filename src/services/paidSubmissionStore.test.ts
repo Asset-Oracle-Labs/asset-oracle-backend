@@ -5,6 +5,7 @@ process.env.DATABASE_URL ??= "postgresql://test:test@127.0.0.1:5432/test";
 const { database } = await import("../config/database.js");
 const {
   validateSubmissionPayment,
+  initializePaidSubmissionStore,
   recordConfirmedSubmissionPayment,
   queueSubmissionRefund,
   recordSubmissionRefund,
@@ -20,27 +21,47 @@ const db = database as unknown as { query: Query };
 const originalQuery = db.query;
 afterEach(() => { db.query = originalQuery; });
 
+test("paid submission schema migration is idempotent and scopes transaction hashes by chain", async () => {
+  const statements: string[] = [];
+  db.query = async (sql) => { statements.push(sql); return { rows: [], rowCount: 0 }; };
+  await initializePaidSubmissionStore();
+  const create = statements.find((sql) => sql.includes("CREATE TABLE IF NOT EXISTS paid_market_submissions"));
+  assert.ok(create);
+  assert.doesNotMatch(create, /,\s*\)/);
+  assert.ok(statements.some((sql) => sql.includes("paid_market_submissions_check1")));
+  assert.ok(statements.some((sql) => sql.includes("paid_market_submissions_chain_payment_tx_unique")));
+  assert.ok(statements.some((sql) => sql.includes("paid_market_submissions_chain_refund_tx_unique")));
+  assert.ok(statements.every((sql) => !sql.includes("DO $")));
+});
+
 test("allows only exact 10 USDC testnet proposal payments", () => {
   assert.doesNotThrow(() => validateSubmissionPayment({
-    network: "TESTNET", token: "USDC", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
+    network: "TESTNET", token: "USDC", configuredToken: "USDC", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
   }));
   assert.throws(() => validateSubmissionPayment({
-    network: "TESTNET", token: "USDT", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
+    network: "TESTNET", token: "USDT", configuredToken: "USDC", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
   }), /not enabled/);
   assert.throws(() => validateSubmissionPayment({
-    network: "MAINNET", token: "USDC", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
+    network: "MAINNET", token: "USDC", configuredToken: "USDT", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
   }), /not enabled/);
   assert.throws(() => validateSubmissionPayment({
-    network: "TESTNET", token: "USDC", amountAtomic: "999", expectedAmountAtomic: "10000000",
+    network: "TESTNET", token: "USDC", configuredToken: "USDC", amountAtomic: "999", expectedAmountAtomic: "10000000",
   }), /does not match/);
+});
+
+test("custom mainnet chains accept the explicitly configured USDC token", () => {
+  assert.doesNotThrow(() => validateSubmissionPayment({
+    network: "MAINNET", token: "USDC", configuredToken: "USDC",
+    amountAtomic: "10000000", expectedAmountAtomic: "10000000",
+  }));
 });
 
 test("mainnet accepts only USDT proposal payments", () => {
   assert.doesNotThrow(() => validateSubmissionPayment({
-    network: "MAINNET", token: "USDT", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
+    network: "MAINNET", token: "USDT", configuredToken: "USDT", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
   }));
   assert.throws(() => validateSubmissionPayment({
-    network: "MAINNET", token: "USDC", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
+    network: "MAINNET", token: "USDC", configuredToken: "USDT", amountAtomic: "10000000", expectedAmountAtomic: "10000000",
   }), /not enabled/);
 });
 

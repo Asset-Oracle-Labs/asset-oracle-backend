@@ -28,20 +28,16 @@ export type PaidSubmission = {
   publishedMarketId: string | null;
 };
 
-const TOKEN_SET: Record<SubmissionNetwork, readonly SubmissionToken[]> = {
-  MAINNET: ["USDT"],
-  TESTNET: ["USDC"],
-};
-
-/** Resolve the allowed fee token before creating a payment intent. Amounts are atomic units. */
+/** Validate the token against the active chain's explicitly configured fee token. */
 export function validateSubmissionPayment(input: {
   network: SubmissionNetwork;
   token: SubmissionToken;
+  configuredToken: SubmissionToken;
   amountAtomic: string;
   expectedAmountAtomic: string;
 }): void {
-  if (!TOKEN_SET[input.network]?.includes(input.token)) {
-    throw new Error("This stablecoin is not enabled for paid submissions on the selected network.");
+  if (input.token !== input.configuredToken) {
+    throw new Error("This stablecoin is not enabled for paid submissions on the selected chain.");
   }
   if (!/^[1-9][0-9]*$/.test(input.amountAtomic) ||
       !/^[1-9][0-9]*$/.test(input.expectedAmountAtomic) ||
@@ -69,7 +65,7 @@ export async function initializePaidSubmissionStore(): Promise<void> {
       refund_tx_hash TEXT UNIQUE,
       published_market_id TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
   await database.query(`
@@ -79,7 +75,8 @@ export async function initializePaidSubmissionStore(): Promise<void> {
   await database.query(`UPDATE paid_market_submissions s SET chain_id = q.chain_id FROM paid_submission_quotes q WHERE s.quote_id = q.id AND s.chain_id IS NULL`);
   await database.query(`UPDATE paid_market_submissions SET chain_id = ${NETWORK.chainId} WHERE chain_id IS NULL`);
   await database.query(`ALTER TABLE paid_market_submissions ALTER COLUMN chain_id SET NOT NULL`);
-  await database.query(`DO $ DECLARE c RECORD; BEGIN FOR c IN SELECT conname FROM pg_constraint WHERE conrelid = 'paid_market_submissions'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) ~* 'network.*token' LOOP EXECUTE format('ALTER TABLE paid_market_submissions DROP CONSTRAINT %I', c.conname); END LOOP; END $`);
+  await database.query(`ALTER TABLE paid_market_submissions DROP CONSTRAINT IF EXISTS paid_market_submissions_check`);
+  await database.query(`ALTER TABLE paid_market_submissions DROP CONSTRAINT IF EXISTS paid_market_submissions_check1`);
   await database.query(`ALTER TABLE paid_market_submissions DROP CONSTRAINT IF EXISTS paid_market_submissions_payment_tx_hash_key`);
   await database.query(`CREATE UNIQUE INDEX IF NOT EXISTS paid_market_submissions_chain_payment_tx_unique ON paid_market_submissions(chain_id, payment_tx_hash) WHERE payment_tx_hash IS NOT NULL`);
   await database.query(`ALTER TABLE paid_market_submissions DROP CONSTRAINT IF EXISTS paid_market_submissions_refund_tx_hash_key`);
