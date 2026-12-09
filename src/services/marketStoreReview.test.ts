@@ -134,6 +134,6 @@ test("published market detail lookup is constrained to one public on-chain marke
   assert.match(sql, /onchain_market_id = \$1/);
   assert.match(sql, /visibility = 'PUBLIC'/);
   assert.match(sql, /LIMIT 1/);
-  assert.deepEqual(values, ["1"]);
+  assert.deepEqual(values, ["1", "0x6647685320a72415a0dd101c6e80B28854c445f9"]);
   assert.equal(result?.onchainMarketId, "1");
 });
