@@ -8,12 +8,6 @@ import { BNB_CHAIN_ID, BNB_DEPLOY_CONFIRMATION, BNB_USDT, BNB_USDT_DECIMALS } fr
 import { BASE_CHAIN_ID, BASE_DEPLOY_CONFIRMATION, BASE_USDT, BASE_USDT_DECIMALS } from "./base-config";
 import { deployMainnetV6 } from "./deployV6Lib";
 
-/**
- * Deploys the mainnet set (Verify, Markets V6, position exchange, parlays, results) on Asset Chain mainnet (42420) or
- * BNB Chain (56) or Base Mainnet (8453), with the pinned wallets, USDT, and the five Verify validators from VERIFY_VALIDATOR_WALLETS.
- * Nothing is sent unless MAINNET_DEPLOY_CONFIRM holds that chain's phrase. Ownership is offered to the owner wallet,
- * which accepts on the site (Admin, Accept ownership).
- */
 const ASSET_CHAIN_CONFIRMATION = "deploy-to-asset-chain-mainnet-42420";
 
 async function main() {
@@ -45,13 +39,20 @@ async function main() {
   const reserved = [MAINNET_OWNER, MAINNET_DEPLOYER, MAINNET_AUTOMATION_WALLET, MAINNET_TREASURY, MAINNET_VALIDATOR_POOL].map((a) => a.toLowerCase());
   if (validators.some((v) => reserved.includes(v.toLowerCase()))) throw new Error("Refusing deployment: a validator is also the owner, deployer, bot, treasury or reward pool.");
 
+  const existingVerifyAddress = process.env.EXISTING_VERIFY_ADDRESS?.trim();
+  if (base && !existingVerifyAddress) {
+    throw new Error("Refusing Base deployment: set EXISTING_VERIFY_ADDRESS to the already-deployed Base Verify contract. This resume run must not create a duplicate Verify contract.");
+  }
+  if (existingVerifyAddress && !ethers.isAddress(existingVerifyAddress)) throw new Error("EXISTING_VERIFY_ADDRESS is not a valid address.");
+
   const result = await deployMainnetV6({
     deployer, owner: MAINNET_OWNER, treasury: MAINNET_TREASURY, validatorPool: MAINNET_VALIDATOR_POOL, bot: MAINNET_AUTOMATION_WALLET,
     tokenAddress, decimals, stablecoinKind: STABLECOIN_USDT, minimumPerSideWholeTokens: MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS, validators,
+    ...(existingVerifyAddress ? { existingVerifyAddress } : {}),
   });
   console.log(`Chain: ${bnb ? "BNB Chain (56)" : base ? "Base Mainnet (8453)" : "Asset Chain mainnet (42420)"} · USDT ${tokenAddress} (${decimals} decimals)`);
   if (base) console.log("NOTICE: Base fee token is the bridged USDT representation selected by the owner, not a Tether-issued Base deployment.");
-  console.log(`Verify: ${result.verifyAddress} (block ${result.verifyBlock})`);
+  console.log(`Verify: ${result.verifyAddress} ${result.verifyBlock ? `(block ${result.verifyBlock})` : "(reused existing deployment)"}`);
   console.log(`Markets V6: ${result.managerAddress} (block ${result.managerBlock})`);
   console.log(`Position exchange: ${result.exchangeAddress}`);
   console.log(`Parlays: ${result.parlayAddress}`);
