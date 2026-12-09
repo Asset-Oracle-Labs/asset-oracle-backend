@@ -1,6 +1,7 @@
 import { isValidatorDecidedSource } from "../services/validatorDecided.js";
 import "dotenv/config";
 import { getEnabledEvmChains } from "../config/chainRegistry.js";
+import { NETWORK } from "../config/network.js";
 import { database } from "../config/database.js";
 import { MAX_PUBLISHED_MARKETS, initializeMarketStore, listPublishedMarketsForChain } from "../services/marketStore.js";
 import { getMarketDataProviderCooldown, initializeMarketEvidenceStore, setMarketDataProviderCooldown } from "../services/marketEvidenceStore.js";
@@ -16,7 +17,7 @@ import { buildVoteDigest, voteByMs, type VoteItem } from "../services/botDigests
 import { buildManualCheckDigest, buildUnchangedRefundDigest } from "../services/evidenceAlerts.js";
 import { validatorWindowMs, isResolutionStillUseful, shouldAskForManualCheck } from "./resolutionPolicy.js";
 import { sendDigestOnce } from "../services/botAlerts.js";
-import { proposalsNeedingNoResultByChain } from "../services/marketNoResult.js";
+import { proposalsNeedingNoResult, proposalsNeedingNoResultByChain } from "../services/marketNoResult.js";
 
 // Testnet keeps its historical lock number; mainnet gets its own so the two never block each other on a shared database.
 const LOCK_ID = 4242183 + 200_000;
@@ -63,8 +64,10 @@ async function main(): Promise<void> {
   try {
     const now = Date.now();
     // Every published market, not only the newest 100, so older markets past their deadline are still checked.
-    const enabledChains = getEnabledEvmChains();
-    const publishedByChain = await Promise.all(enabledChains.map((chain) => listPublishedMarketsForChain({ chainId: chain.chainId, limit: MAX_PUBLISHED_MARKETS })));
+    const enabledChains = getEnabledEvmChains().filter((chain) => Boolean(chain.contracts.marketManager) || chain.chainId === NETWORK.chainId);
+    const publishedByChain = NETWORK.name === "testnet"
+      ? [await listPublishedMarkets({ limit: MAX_PUBLISHED_MARKETS })]
+      : await Promise.all(enabledChains.map((chain) => listPublishedMarketsForChain({ chainId: chain.chainId, limit: MAX_PUBLISHED_MARKETS })));
     const allDueMarkets = publishedByChain.flat()
       .filter((market) => Date.parse(market.resolvesAt) <= now && market.onchainMarketId && market.onchainTxHash)
       // Markets long past their vote deadline are left alone, so they never crowd out current ones.
@@ -72,7 +75,9 @@ async function main(): Promise<void> {
       .sort((a, b) => Date.parse(a.resolvesAt) - Date.parse(b.resolvesAt));
     // Markets that closed as refundable (one side or nobody staked) or were cancelled need no result: no vote table,
     // no "research by hand" alert. A targeted run still checks exactly what was asked for.
-    const noResult = targetIds ? new Set<string>() : await proposalsNeedingNoResultByChain(allDueMarkets);
+    const noResult = targetIds ? new Set<string>() : NETWORK.name === "testnet"
+      ? await proposalsNeedingNoResult(allDueMarkets)
+      : await proposalsNeedingNoResultByChain(allDueMarkets);
     if (noResult.size > 0) console.log(`${noResult.size} market(s) need no result (refundable or cancelled); skipped.`);
     const scopeKey = (market: { id: string; onchainChainId?: number | null; onchainManagerAddress?: string | null }) => String(market.onchainChainId) + ":" + String(market.onchainManagerAddress || "").toLowerCase() + ":" + market.id;
     let dueMarkets = allDueMarkets.filter((market) => !noResult.has(scopeKey(market)));
