@@ -10,8 +10,9 @@ import {
 const RPC_URL = process.env.ASSET_ORACLE_TESTNET_RPC_URL || "https://enugu-rpc.assetchain.org";
 // Read-only preflight: never requests signatures or broadcasts transactions.
 const EXPECTED_CHAIN_ID = 42421;
-const APPROVED_TOKEN_ADDRESS = getAddress("0xc33741fddEBeA854d265db6F9707900Efb0211a2");
-const TOKEN_RAW = process.env.ASSET_ORACLE_TESTNET_USDC_ADDRESS || APPROVED_TOKEN_ADDRESS;
+const APPROVED_TOKEN_ADDRESS = getAddress("0x5f7277C83fDbB55D04aa86cef530fF606D8E5dEF");
+const TOKEN_RAW = process.env.TESTNET_FEE_TOKEN_ADDRESS || APPROVED_TOKEN_ADDRESS;
+const MARKET_MANAGER_RAW = process.env.ASSET_ORACLE_MARKET_MANAGER_ADDRESS || "0x6647685320a72415a0dd101c6e80B28854c445f9";
 const TREASURY_RAW = process.env.ASSET_ORACLE_TESTNET_PAID_SUBMISSION_TREASURY_ADDRESS || "";
 const ESCROW_RAW = process.env.ASSET_ORACLE_TESTNET_PAID_SUBMISSION_ESCROW_ADDRESS || "";
 
@@ -47,8 +48,17 @@ async function main() {
     client.readContract({ address: token, abi: erc20Abi, functionName: "symbol" }),
     client.readContract({ address: token, abi: erc20Abi, functionName: "decimals" }),
   ]);
-  requireCheck(symbol.trim().toUpperCase() === "USDC", `Unexpected token symbol: ${symbol}.`);
+  requireCheck(name.trim() === "Asset Oracle Test USDC", `Unexpected token name: ${name}.`);
+  requireCheck(symbol.trim() === "tUSDC", `Unexpected token symbol: ${symbol}; expected tUSDC.`);
   requireCheck(decimals === 6, `Unexpected USDC decimals: expected 6, received ${decimals}.`);
+
+  requireCheck(isAddress(MARKET_MANAGER_RAW), "Market manager address is invalid.");
+  const manager = getAddress(MARKET_MANAGER_RAW);
+  const managerCode = await client.getCode({ address: manager });
+  requireCheck(!!managerCode && managerCode !== "0x", "No contract bytecode exists at the configured market manager.");
+  const managerAbi = parseAbi(["function stablecoins(uint8) view returns (address)"]);
+  const managerUsdc = await client.readContract({ address: manager, abi: managerAbi, functionName: "stablecoins", args: [0] });
+  requireCheck(managerUsdc.toLowerCase() === token.toLowerCase(), `Market manager USDC slot points to ${managerUsdc}, not canonical tUSDC.`);
 
   console.log("READ-ONLY ENUGU TESTNET PREFLIGHT");
   console.log(JSON.stringify({
@@ -58,8 +68,10 @@ async function main() {
     tokenName: name,
     tokenSymbol: symbol,
     tokenDecimals: decimals,
+    marketManagerAddress: manager,
+    marketManagerUsdc: managerUsdc,
     tokenBytecodeBytes: (code.length - 2) / 2,
-    expectedSubmissionAmount: "10 USDC",
+    expectedSubmissionAmount: "10 tUSDC",
     expectedAtomicAmount: "10000000",
   }, null, 2));
 
@@ -79,13 +91,13 @@ async function main() {
       client.readContract({ address: escrow, abi: escrowAbi, functionName: "PROPOSAL_FEE" }),
     ]);
     requireCheck(escrowToken.toLowerCase() === token.toLowerCase(), "Escrow is configured with a different USDC token.");
-    requireCheck(fee === 10_000_000n, "Escrow proposal fee is not exactly 10 USDC.");
+    requireCheck(fee === 10_000_000n, "Escrow proposal fee is not exactly 10 tUSDC.");
     console.log(JSON.stringify({
       escrowAddress: escrow,
       escrowBytecodeBytes: (escrowCode.length - 2) / 2,
       escrowToken,
       escrowTreasury,
-      fixedProposalFee: formatUnits(fee, decimals),
+      fixedProposalFee: `${formatUnits(fee, decimals)} tUSDC`,
       flow: "External payer -> escrow; approved -> Treasury; rejected -> original payer refund",
     }, null, 2));
   } else {
