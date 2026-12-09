@@ -58,10 +58,10 @@ test("payment confirmation is idempotent for the same transaction and rejects a 
     throw new Error("Unexpected query: " + sql);
   };
   const tx = "0x" + "a".repeat(64);
-  await recordConfirmedSubmissionPayment({ id: "submission-1", paymentTxHash: tx });
-  await recordConfirmedSubmissionPayment({ id: "submission-1", paymentTxHash: tx });
+  await recordConfirmedSubmissionPayment({ id: "submission-1", chainId: 42421, paymentTxHash: tx });
+  await recordConfirmedSubmissionPayment({ id: "submission-1", chainId: 42421, paymentTxHash: tx });
   await assert.rejects(recordConfirmedSubmissionPayment({
-    id: "submission-1", paymentTxHash: "0x" + "b".repeat(64),
+    id: "submission-1", chainId: 42421, paymentTxHash: "0x" + "b".repeat(64),
   }), /not awaiting payment|already recorded differently/);
 });
 
