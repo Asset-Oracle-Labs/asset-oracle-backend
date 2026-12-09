@@ -74,11 +74,21 @@ jobs:
             'Do not use these files for BNB Chain, Base, or Enugu Testnet.',
             '',
           ];
+          const expectedRuns = {
+            AssetOracleVerify: 1,
+            AssetOracleMarketManagerV6: 1,
+            AssetOraclePositionExchange: 200,
+            AssetOracleParlay: 200,
+            AssetOracleResults: 200,
+          };
           for (const name of names) {
             const build = builds.find((b) =>
+              b.input?.settings?.optimizer?.enabled === true &&
+              b.input?.settings?.optimizer?.runs === expectedRuns[name] &&
+              b.input?.settings?.viaIR === true &&
               Object.entries(b.output?.contracts || {}).some(([source, contracts]) =>
                 source.endsWith('/' + name + '.sol') && contracts[name]?.evm?.bytecode?.object));
-            if (!build) throw new Error('No compiler build found for ' + name);
+            if (!build) throw new Error('No matching compiler build found for ' + name + ' with optimizer runs ' + expectedRuns[name]);
             const entry = Object.keys(build.input.sources).find((s) => s.endsWith('/' + name + '.sol'));
             if (!entry) throw new Error('No source entry found for ' + name);
             const keep = closure(build.input, entry);
