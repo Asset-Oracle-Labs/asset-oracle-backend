@@ -57,7 +57,7 @@ export async function initializeMarketResolutionVerificationStore(): Promise<voi
   await database.query("ALTER TABLE market_resolution_recommendations ALTER COLUMN chain_id SET NOT NULL");
   await database.query("ALTER TABLE market_resolution_recommendations ALTER COLUMN manager_address SET NOT NULL");
   await database.query(`
-    DO $
+    DO $$
     BEGIN
       IF EXISTS (
         SELECT 1 FROM pg_constraint WHERE conrelid = 'market_resolution_recommendations'::regclass
@@ -71,7 +71,7 @@ export async function initializeMarketResolutionVerificationStore(): Promise<voi
       ) THEN
         ALTER TABLE market_resolution_recommendations ADD CONSTRAINT market_resolution_recommendations_pkey PRIMARY KEY (proposal_id, chain_id, manager_address);
       END IF;
-    END $;
+    END $$;
   `);
   // Keep prior recommendation versions immutable when a demonstrably misaligned,
   // still-unreviewed recommendation is safely revalidated.
