@@ -40,7 +40,7 @@ jobs:
           for (const name of targets) {
             const matches = buildInfos.filter(info =>
               Object.entries(info.output?.contracts || {}).some(([source, contracts]) =>
-                source.endsWith('/' + name + '.sol') && Boolean(contracts[name])
+                source.endsWith(name + '.sol') && Boolean(contracts[name])
               )
             );
             const selected = matches.find(info =>
@@ -50,11 +50,21 @@ jobs:
               String(info.solcVersion || '').startsWith('0.8.28')
             );
             if (!selected) {
+              const diagnostics = matches.map(info => ({
+                solcVersion: info.solcVersion,
+                optimizer: info.input?.settings?.optimizer,
+                viaIR: info.input?.settings?.viaIR,
+                sources: Object.keys(info.input?.sources || {})
+              }));
+              console.error(name + ' matching build-info diagnostics:', JSON.stringify(diagnostics, null, 2));
               throw new Error(name + ': no build-info found with Solidity 0.8.28, optimizer enabled/runs 1, viaIR true');
             }
-            const source = Object.keys(selected.output.contracts).find(s => s.endsWith('/' + name + '.sol'));
+            const source = Object.keys(selected.output.contracts).find(s => s.endsWith(name + '.sol'));
             const input = selected.input;
             if (!input.sources[source]) throw new Error(name + ': target source missing from compiler input');
+            if (input.settings.optimizer.enabled !== true || input.settings.optimizer.runs !== 1 || input.settings.viaIR !== true) {
+              throw new Error(name + ': compiler settings do not match deployed configuration');
+            }
             const sourceCount = Object.keys(input.sources).length;
             fs.writeFileSync(
               path.join('verification-json', name + '-standard-input.json'),
