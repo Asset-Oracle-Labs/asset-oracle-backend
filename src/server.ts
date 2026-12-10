@@ -257,14 +257,14 @@ async function startServer(): Promise<void> {
       console.log("On-chain dashboard statistics indexer is disabled; dashboard volume and event metrics remain unavailable.");
     }
 
-    if (process.env.ASSET_CHAIN_INDEXER_ENABLED === "true") {
+    if (process.env.EVM_CHAIN_INDEXER_ENABLED === "true" || process.env.ASSET_CHAIN_INDEXER_ENABLED === "true") {
       try {
         await initializeAssetChainIndexer();
       } catch (error) {
         console.error("Full Asset Chain indexer could not start:", error instanceof Error ? error.message : "Unknown error");
       }
     } else {
-      console.log("Full Asset Chain indexer is disabled until its RPC and start block are configured.");
+      console.log("Multi-chain EVM indexer is disabled until EVM_CHAIN_INDEXER_ENABLED=true (or the legacy Asset Chain flag) is configured.");
     }
   } catch (error) {
     // Stay up and retry instead of exiting: a restart loop hides the reason, while /api/health shows it.
