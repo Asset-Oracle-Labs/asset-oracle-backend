@@ -123,7 +123,7 @@ async function main(): Promise<void> {
           noOutcome,
           (item) => `evidence-no-outcome:${item.id}`,
           (group) => buildManualCheckDigest(group.map((item) => ({ question: String(item.question).replace(/[<>&]/g, "") }))),
-          "validators",
+          "admin",
         );
       } catch (error) {
         console.error("Could not send the no-outcome alert:", error instanceof Error ? error.message : "Unknown error");
@@ -140,7 +140,7 @@ async function main(): Promise<void> {
         // Both act on it: the owner collects the evidence, the validators research by hand.
         const build = (group: typeof missed) => buildEvidenceMissedDigest(group.map((item) => ({ question: String(item.question).replace(/[<>&]/g, "") })));
         await sendDigestOnce(missed, (item) => `evidence-needs-admin:${item.id}`, build, "admin");
-        await sendDigestOnce(missed, (item) => `evidence-needs-validators:${item.id}`, build, "validators");
+        // Evidence collection failures are owner follow-up, not an active on-chain vote.
       } catch (error) {
         console.error("Could not send the missed-evidence alert:", error instanceof Error ? error.message : "Unknown error");
       }
