@@ -221,22 +221,21 @@ export function getAllowedOrigins(env: NodeJS.ProcessEnv = process.env, profile:
 }
 
 /**
- * Startup guard. Testnet keeps its existing, more permissive start-up behaviour.
- * Mainnet refuses to start without its own contract address and with a mismatched ASSET_CHAIN_ID.
+ * Startup guard. Every deployment must explicitly identify its manager and
+ * mark it verified; no testnet or mainnet manager is silently selected from
+ * a source-code fallback.
  */
 export function assertNetworkReady(env: NodeJS.ProcessEnv = process.env, profile: NetworkProfile = getNetworkProfile(env)): void {
-  if (profile.customChain) {
+  if (profile.customChain || profile.name === "testnet" || profile.name === "mainnet") {
     const manager = env.ASSET_ORACLE_MARKET_MANAGER_ADDRESS?.trim();
     if (!manager || !/^0x[0-9a-fA-F]{40}$/.test(manager)) {
-      throw new Error(`A custom chain (${profile.chainName}) requires ASSET_ORACLE_MARKET_MANAGER_ADDRESS for that chain.`);
+      throw new Error(`NETWORK=${profile.name} requires ASSET_ORACLE_MARKET_MANAGER_ADDRESS for the active market manager.`);
+    }
+    if (env.ASSET_ORACLE_NEW_CONTRACT_VERIFIED !== "true") {
+      throw new Error("ASSET_ORACLE_NEW_CONTRACT_VERIFIED must be true after the configured manager has passed deployment preflight.");
     }
   }
-  if (profile.name !== "mainnet") return;
-  if (env.ASSET_CHAIN_ID?.trim() && Number(env.ASSET_CHAIN_ID) !== profile.chainId) {
+  if (profile.name === "mainnet" && env.ASSET_CHAIN_ID?.trim() && Number(env.ASSET_CHAIN_ID) !== profile.chainId) {
     throw new Error(`ASSET_CHAIN_ID=${env.ASSET_CHAIN_ID} does not match NETWORK=${profile.name} (chain ${profile.chainId}).`);
-  }
-  const manager = env.ASSET_ORACLE_MARKET_MANAGER_ADDRESS?.trim();
-  if (!manager || !/^0x[0-9a-fA-F]{40}$/.test(manager)) {
-    throw new Error("NETWORK=mainnet requires ASSET_ORACLE_MARKET_MANAGER_ADDRESS (the mainnet AssetOracleMarketManager).");
   }
 }
