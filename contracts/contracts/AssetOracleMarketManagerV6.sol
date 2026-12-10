@@ -17,9 +17,8 @@ import {AssetOracleVerify, IVerifyRequester} from "./AssetOracleVerify.sol";
  *         move part or all of a position to another wallet while the market is open, which gives cash out early and
  *         limit orders. Everything else is exactly as version 5.
  *
- *         Version 5 notes, unchanged: Staking, fees, dispute deposits and
- *         payouts work as in version 4; results come from Asset Oracle Verify instead of validators inside this
- *         contract. The live testnet keeps version 3 unchanged.
+ *         Version 5 notes, unchanged: staking, fees, dispute deposits and payouts work as in version 4; results come
+ *         from Asset Oracle Verify instead of validators inside this contract.
  * @dev Do not deploy with real funds before independent review and full test coverage.
  *
  *      Version 5 (November 2026), changes from version 4:

@@ -322,11 +322,9 @@ export function buildVoteDigest(items: VoteItem[]): string {
   ].filter((line, index, all) => line !== "" || index < all.length - 1), "Validators", getMentionGroups().validators);
 }
 
-/** The mainnet contract (version 4) needs 2 matching votes on every market; testnet keeps 1 for automated markets. */
-export function votesRule(network: string = NETWORK.name): string {
-  return network === "mainnet"
-    ? "Every market needs two validator votes that agree."
-    : "Automated markets need one validator vote; manual markets need two that agree.";
+/** Markets V5 and V6 use Asset Oracle Verify: three matching votes from five configured validator seats. */
+export function votesRule(_network: string = NETWORK.name): string {
+  return "Every market needs three matching votes from the five configured Verify validators.";
 }
 
 export type VoteReminderItem = { marketId: string; question: string; voteByMs: number };
@@ -362,7 +360,7 @@ export function buildDisputeDigest(items: DisputeItem[]): string {
     `<b>⚖️ ${items.length} ${plural(items.length, "result was", "results were")} disputed</b>`,
     "",
     tableBlock(columns, rows),
-    "Open the Validators page, check the staker's evidence and vote again. Two validators must agree before the deadline, or every staker is refunded. Times are Lagos time.",
+    "Open the Validators page, check the staker's evidence and vote again. Three matching votes out of five must agree before the deadline, or every staker is refunded. Times are Lagos time.",
   ], "Validators", getMentionGroups().validators);
 }
 

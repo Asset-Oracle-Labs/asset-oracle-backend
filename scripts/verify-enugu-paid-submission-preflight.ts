@@ -12,7 +12,7 @@ const RPC_URL = process.env.ASSET_ORACLE_TESTNET_RPC_URL || "https://enugu-rpc.a
 const EXPECTED_CHAIN_ID = 42421;
 const APPROVED_TOKEN_ADDRESS = getAddress("0x5f7277C83fDbB55D04aa86cef530fF606D8E5dEF");
 const TOKEN_RAW = process.env.TESTNET_FEE_TOKEN_ADDRESS || APPROVED_TOKEN_ADDRESS;
-const MARKET_MANAGER_RAW = process.env.ASSET_ORACLE_MARKET_MANAGER_ADDRESS || "0x6647685320a72415a0dd101c6e80B28854c445f9";
+const MARKET_MANAGER_RAW = process.env.ASSET_ORACLE_MARKET_MANAGER_ADDRESS?.trim() || "";
 const TREASURY_RAW = process.env.ASSET_ORACLE_TESTNET_PAID_SUBMISSION_TREASURY_ADDRESS || "";
 const ESCROW_RAW = process.env.ASSET_ORACLE_TESTNET_PAID_SUBMISSION_ESCROW_ADDRESS || "";
 
@@ -52,7 +52,7 @@ async function main() {
   requireCheck(symbol.trim() === "tUSDC", `Unexpected token symbol: ${symbol}; expected tUSDC.`);
   requireCheck(decimals === 6, `Unexpected USDC decimals: expected 6, received ${decimals}.`);
 
-  requireCheck(isAddress(MARKET_MANAGER_RAW), "Market manager address is invalid.");
+  requireCheck(isAddress(MARKET_MANAGER_RAW), "ASSET_ORACLE_MARKET_MANAGER_ADDRESS is required and must be a valid manager address.");
   const manager = getAddress(MARKET_MANAGER_RAW);
   const managerCode = await client.getCode({ address: manager });
   requireCheck(!!managerCode && managerCode !== "0x", "No contract bytecode exists at the configured market manager.");
