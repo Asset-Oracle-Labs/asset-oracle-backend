@@ -1,14 +1,8 @@
-import { challengePeriodSecondsFor } from "../services/publicationVerification.js";
-
 /** Asset Oracle Verify accepts votes for 48 hours after the question is requested. */
 export const VERIFY_VOTING_WINDOW_MS = 48 * 60 * 60 * 1000;
 export const VALIDATOR_WINDOW_MS = VERIFY_VOTING_WINDOW_MS;
 const LONGEST_VALIDATOR_WINDOW_MS = VERIFY_VOTING_WINDOW_MS;
 
-/** Voting window of a market from this data source; with its close time, the night rule applies. */
-export function validatorWindowMs(sourceId: string | null | undefined, closesAtMs?: number): number {
-  return challengePeriodSecondsFor(sourceId, closesAtMs !== undefined && Number.isFinite(closesAtMs) ? Math.floor(closesAtMs / 1000) : undefined) * 1000;
-}
 /** After the vote deadline the bot stops trying, so old markets never crowd out new ones. */
 export const RESOLUTION_GRACE_AFTER_VOTE_MS = 24 * 60 * 60 * 1000;
 /** If the provider still has no usable result this long after the market's time, validators are told to check by hand. */
