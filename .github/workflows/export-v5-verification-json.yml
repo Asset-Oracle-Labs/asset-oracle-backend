@@ -64,6 +64,24 @@ jobs:
               ', target=' + source);
           }
           NODE
+      - name: Submit both V5 contracts for explorer verification
+        working-directory: contracts
+        continue-on-error: true
+        env:
+          ASSET_CHAIN_EXPLORER_API_KEY: ${{ secrets.ASSET_CHAIN_EXPLORER_API_KEY }}
+        run: |
+          set +e
+          echo "Submitting AssetOracleVerify..."
+          npx hardhat verify --network enugu --contract contracts/AssetOracleVerify.sol:AssetOracleVerify 0xF5a8498Ff636b01AFff8285777BfFE400fFa3321 0xa785ceBA7DB4EC6326d63783A896F15824009B17
+          verify_status=$?
+          echo "Submitting AssetOracleMarketManagerV5..."
+          npx hardhat verify --network enugu --contract contracts/AssetOracleMarketManagerV5.sol:AssetOracleMarketManagerV5 0x6647685320a72415a0dd101c6e80B28854c445f9 0xa785ceBA7DB4EC6326d63783A896F15824009B17 0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77 0xb86e97b85e816ed0fe170a2dc3b5558232792553 0xF5a8498Ff636b01AFff8285777BfFE400fFa3321
+          manager_status=$?
+          echo "Verify status: $verify_status; Markets V5 status: $manager_status"
+          if [ "$verify_status" -ne 0 ] || [ "$manager_status" -ne 0 ]; then
+            echo "::warning::One or more explorer verification submissions did not complete. Inspect logs."
+            exit 1
+          fi
       - name: Upload verification files
         uses: actions/upload-artifact@v4
         with:
