@@ -114,7 +114,9 @@ export function v5ClosedMarketAction(
   now: bigint,
 ): "finalize" | "expire-voting" | "safety-refund" | "wait" {
   if (question && isVerifyResultReady(question, now)) return "finalize";
-  if (question && question.status === VERIFY_STATUS.VOTING && question.askedAt + VERIFY_VOTING_PERIOD_SECONDS <= now) return "expire-voting";
+  // Once the 30-day safety limit is reached, refund a question that is still stuck in VOTING
+  // rather than retrying expireVoting forever. Verify's PROPOSED/DISPUTED results remain finalizable.
   if (closeTime + V5_RESOLUTION_SAFETY_TIMEOUT_SECONDS <= now) return "safety-refund";
+  if (question && question.status === VERIFY_STATUS.VOTING && question.askedAt + VERIFY_VOTING_PERIOD_SECONDS <= now) return "expire-voting";
   return "wait";
 }
