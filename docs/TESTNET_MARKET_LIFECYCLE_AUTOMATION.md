@@ -1,6 +1,6 @@
 # Testnet market lifecycle automation
 
-The lifecycle worker drives markets on the contract set in `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` (with `ASSET_ORACLE_NEW_CONTRACT_VERIFIED=true`); on testnet that is Markets V5 `0x3636eb0cFB9C5D335A8907F31a7b98E78e25e08d`. It runs every 60 seconds on the **bot service** (see [BOT_SERVICE.md](BOT_SERVICE.md)). While the contract is paused it publishes nothing.
+The lifecycle worker drives markets on the exact contract configured in `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` (with `ASSET_ORACLE_NEW_CONTRACT_VERIFIED=true`). There is no source-code address fallback: the web service and bot service must each receive the same verified manager address in their environment. It runs every 60 seconds on the **bot service** (see [BOT_SERVICE.md](BOT_SERVICE.md)). While the contract is paused it publishes nothing.
 
 ## What it automates
 

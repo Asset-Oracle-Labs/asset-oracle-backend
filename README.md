@@ -15,7 +15,7 @@ API, background workers and smart contracts for **Asset Oracle**, a prediction-m
 | Product | Contract (Enugu) | Notes |
 | --- | --- | --- |
 | Asset Oracle Verify | `0x0AA49939B48639A34b78514f330B1CCFb2510290` | Five validator seats, 3 of 5 decide. Holds no funds. |
-| Asset Oracle Markets V5 | `0x3636eb0cFB9C5D335A8907F31a7b98E78e25e08d` | YES/NO markets in USDC; results come from Verify. New markets are paused and the generator is off. |
+| Asset Oracle Markets V5 | Set by `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` on each service | YES/NO markets in USDC; results come from Verify. The configured address is authoritative; do not use a repository fallback. |
 | Quick Rounds v2 (Bitcoin) | `0x8476E5dE5f083b3547A1F7f5D1a84C348B5984b2` | 5-minute BTC up/down, deployed in block 4596267. |
 | Quick Rounds (Ethereum) | `0x053Fcfb3909CdA25eAAbeb3dA515e04a19e0F674` | Same contract, ETH prices. Block 4604563. |
 | Quick Rounds (Gold) | `0x1237f24776AC16BA56B48AD69B7A874a1DE34Ba0` | Same contract, PAX Gold (PAXG) prices. Block 4604567. |
@@ -67,7 +67,7 @@ Tables are created automatically on startup. Key settings:
 | `TESTNET_FEE_TOKEN_ADDRESS` | Testnet only: our Asset Oracle Test USDC (tUSDC). Empty keeps Asset Chain's test USDC. Ignored on mainnet. See [docs/TEST-USDC.md](docs/TEST-USDC.md). |
 | `DATABASE_URL` | Postgres connection string (required). Use a separate database per network. |
 | `FRONTEND_URL`, `PUBLIC_SITE_URL` | Extra CORS origins (comma-separated) and the site address used in alert links. |
-| `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` + `ASSET_ORACLE_NEW_CONTRACT_VERIFIED=true` | The market contract (Markets V5). Ignored unless both are set. |
+| `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` + `ASSET_ORACLE_NEW_CONTRACT_VERIFIED=true` | Required on every deployment; exact active manager address. No source-code fallback. |
 | `ADMIN_WALLET_ADDRESS`, `AUTOMATION_WALLET_ADDRESS` | The owner wallet and the bot's public address. |
 | `VERIFY_VALIDATOR_ADDRESSES` | The five validators (exactly 5, comma-separated). |
 

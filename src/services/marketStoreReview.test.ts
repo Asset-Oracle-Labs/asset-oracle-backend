@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
 process.env.DATABASE_URL ??= "postgresql://test:test@127.0.0.1:5432/test";
+process.env.ASSET_ORACLE_MARKET_MANAGER_ADDRESS ??= "0x6647685320a72415a0dd101c6e80B28854c445f9";
+process.env.ASSET_ORACLE_NEW_CONTRACT_VERIFIED ??= "true";
 const { database } = await import("../config/database.js");
 const {
   closeExpiredChangeRequest,
