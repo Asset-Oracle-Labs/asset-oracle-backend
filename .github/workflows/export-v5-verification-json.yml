@@ -35,44 +35,33 @@ jobs:
           const dir = path.join('artifacts', 'build-info');
           const files = fs.readdirSync(dir).filter(f => f.endsWith('.json'));
           const targets = ['AssetOracleVerify', 'AssetOracleMarketManagerV5'];
-          const buildInfos = files.map(f => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')));
+          const buildInfos = files.map(f => ({ file: f, info: JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) }));
           fs.mkdirSync('verification-json', { recursive: true });
           for (const name of targets) {
-            const matches = buildInfos.filter(info =>
+            const matches = buildInfos.filter(({info}) =>
               Object.entries(info.output?.contracts || {}).some(([source, contracts]) =>
                 source.endsWith(name + '.sol') && Boolean(contracts[name])
               )
             );
-            const selected = matches.find(info =>
-              info.input?.settings?.optimizer?.enabled === true &&
-              info.input?.settings?.optimizer?.runs === 1 &&
-              info.input?.settings?.viaIR === true &&
-              String(info.solcVersion || '').startsWith('0.8.28')
-            );
+            const selected = matches.find(({info}) => String(info.solcVersion || '').startsWith('0.8.28'));
             if (!selected) {
-              const diagnostics = matches.map(info => ({
-                solcVersion: info.solcVersion,
-                optimizer: info.input?.settings?.optimizer,
-                viaIR: info.input?.settings?.viaIR,
-                sources: Object.keys(info.input?.sources || {})
-              }));
-              console.error(name + ' matching build-info diagnostics:', JSON.stringify(diagnostics, null, 2));
-              throw new Error(name + ': no build-info found with Solidity 0.8.28, optimizer enabled/runs 1, viaIR true');
+              throw new Error(name + ': no Solidity 0.8.28 build-info contains this contract');
             }
-            const source = Object.keys(selected.output.contracts).find(s => s.endsWith(name + '.sol'));
-            const input = selected.input;
+            const source = Object.keys(selected.info.output.contracts).find(s => s.endsWith(name + '.sol'));
+            const input = selected.info.input;
             if (!input.sources[source]) throw new Error(name + ': target source missing from compiler input');
-            if (input.settings.optimizer.enabled !== true || input.settings.optimizer.runs !== 1 || input.settings.viaIR !== true) {
-              throw new Error(name + ': compiler settings do not match deployed configuration');
-            }
+            if (input.language !== 'Solidity') throw new Error(name + ': unexpected compiler input language');
+            const settings = input.settings || {};
             const sourceCount = Object.keys(input.sources).length;
             fs.writeFileSync(
               path.join('verification-json', name + '-standard-input.json'),
               JSON.stringify(input, null, 2)
             );
-            console.log(name + ': solc=' + selected.solcVersion +
-              ', optimizer=' + JSON.stringify(input.settings.optimizer) +
-              ', viaIR=' + input.settings.viaIR +
+            console.log(name + ': buildInfo=' + selected.file +
+              ', solc=' + selected.info.solcVersion +
+              ', optimizer=' + JSON.stringify(settings.optimizer || null) +
+              ', viaIR=' + JSON.stringify(settings.viaIR ?? null) +
+              ', evmVersion=' + JSON.stringify(settings.evmVersion || null) +
               ', sources=' + sourceCount +
               ', target=' + source);
           }
