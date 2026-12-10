@@ -937,7 +937,7 @@ async function main(): Promise<void> {
       batchFunction: "closeMarkets" | "finalizeMarkets",
       singleFunction: "closeMarket" | "finalizeMarket",
       doneStatuses: readonly number[],
-      onDone: (item: CouldNotItem & { outcome?: number }, hash: Hex) => Promise<void>,
+      onDone: (item: CouldNotItem & { outcome?: number }, hash: Hex, resultingStatus: number) => Promise<void>,
     ) => {
       for (let start = 0; start < queue.length; start += MAX_BATCH) {
         const group = queue.slice(start, start + MAX_BATCH);
@@ -963,7 +963,7 @@ async function main(): Promise<void> {
           const hash = hashes.get(item.marketId);
           try {
             const after = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "getMarket", args: [BigInt(item.marketId)] });
-            if (hash && doneStatuses.includes(after.status)) await onDone(item, hash);
+            if (hash && doneStatuses.includes(after.status)) await onDone(item, hash, Number(after.status));
             else couldNotThisRun.push({ action: item.action, marketId: item.marketId, question: item.question });
           } catch (readError) {
             console.error(`Could not confirm market ${item.marketId} after ${singleFunction}:`, readError instanceof Error ? readError.message : "Unknown error");
@@ -973,8 +973,14 @@ async function main(): Promise<void> {
     };
     // A market closes as CLOSED (both sides staked: Verify decides) or straight to REFUNDABLE (one side or nobody
     // staked: no result needed, everyone is refunded). Both are a successful close.
-    await applyQueue(closeQueue, "closeMarkets", "closeMarket", [1, 4], async (item, hash) => {
-      console.log(`Closed expired market ${item.marketId}: ${EXPLORER}/tx/${hash}`);
+    await applyQueue(closeQueue, "closeMarkets", "closeMarket", [1, 4], async (item, hash, resultingStatus) => {
+      if (resultingStatus === 4) {
+        console.log(`Voided expired market ${item.marketId}; refunds are available: ${EXPLORER}/tx/${hash}`);
+        refundableThisRun.push({ marketId: item.marketId, question: item.question });
+        personalEvents.push({ marketId: item.marketId, question: item.question, kind: "refundable" });
+        return;
+      }
+      console.log(`Closed expired market ${item.marketId}; Verify resolution started: ${EXPLORER}/tx/${hash}`);
       closedThisRun.push({ marketId: item.marketId, question: item.question });
       personalEvents.push({ marketId: item.marketId, question: item.question, kind: "closed" });
     });
