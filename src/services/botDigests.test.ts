@@ -169,7 +169,7 @@ test("the vote table shows outcome, value against target, source and the vote-by
   // Close 13:00 Lagos + 3 hours - 15 minutes = 15:45.
   assert.match(text, /Sat 22 15:45/);
   assert.match(text, /Sources: fred, api-nba\./);
-  assert.match(text, /Automated markets need one validator vote; manual markets need two that agree/);
+  assert.match(text, /three matching votes from the five configured Verify validators/);
 });
 
 test("the validator vote alert identifies the exact chain and manager deployment", () => {
@@ -190,8 +190,8 @@ test("the validator vote alert identifies the exact chain and manager deployment
 });
 
 test("validators are told the vote rule of their network", () => {
-  assert.equal(votesRule("mainnet"), "Every market needs two validator votes that agree.");
-  assert.match(votesRule("testnet"), /Automated markets need one validator vote/);
+  assert.equal(votesRule("mainnet"), "Every market needs three matching votes from the five configured Verify validators.");
+  assert.equal(votesRule("testnet"), "Every market needs three matching votes from the five configured Verify validators.");
 });
 
 test("the vote reminder lists the markets still waiting", () => {
@@ -232,7 +232,7 @@ test("dispute digest tags validators with the 7-day deadline", async () => {
   const text = buildDisputeDigest([{ marketId: "4", question: "Q?", decideByMs: Date.UTC(2026, 10, 25, 12) }]);
   assert.match(text, /1 result was disputed/);
   assert.match(text, /#4/);
-  assert.match(text, /Two validators must agree/);
+  assert.match(text, /Three matching votes out of five must agree/);
   assert.match(text, /Validators: <a href="tg:\/\/user\?id=1">Val<\/a>/);
   setMentionGroups(undefined);
 });
