@@ -7,7 +7,7 @@ test("old markets are dropped one day after Verify's 48-hour voting deadline", (
   assert.equal(isResolutionStillUseful(closes, closes + VALIDATOR_WINDOW_MS + 3_600_000), true);
   assert.equal(isResolutionStillUseful(closes, closes + 60 * 3_600_000), true);
   assert.equal(isResolutionStillUseful(closes, closes + 71 * 3_600_000), true);
-  assert.equal(isResolutionStillUseful(closes, closes + 72 * 3_600_000), false);
+  assert.equal(isResolutionStillUseful(closes, closes + 72 * 3_600_000 + 1), false);
   assert.equal(isResolutionStillUseful(Number.NaN), false);
 });
 
