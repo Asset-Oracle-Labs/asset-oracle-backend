@@ -1,5 +1,5 @@
 import { getAddress } from "viem";
-import { createEvmPublicClient } from "../config/chainRegistry.js";
+import { createEvmPublicClient, verifyEvmChainRpc } from "../config/chainRegistry.js";
 import { isActionableVerifyVote } from "./resolutionPolicy.js";
 
 const marketManagerAbi = [{
@@ -42,6 +42,8 @@ const verifyAbi = [{
 
 export type ActionableVerifyQuestion = { questionId: bigint; askedAt: bigint };
 
+const verifiedChainIds = new Set<number>();
+
 /** Return a question only while the on-chain manager is CLOSED and Verify is actively accepting votes. */
 export async function readActionableVerifyQuestion(input: {
   chainId: number;
@@ -52,6 +54,10 @@ export async function readActionableVerifyQuestion(input: {
     throw new Error("Invalid chain or manager scope while checking Verify vote eligibility.");
   }
   const manager = getAddress(input.managerAddress);
+  if (!verifiedChainIds.has(input.chainId)) {
+    await verifyEvmChainRpc(input.chainId);
+    verifiedChainIds.add(input.chainId);
+  }
   const client = createEvmPublicClient(input.chainId);
   const marketId = BigInt(input.marketId);
   const [market, verifyAddress, questionId] = await Promise.all([
