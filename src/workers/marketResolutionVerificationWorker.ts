@@ -221,7 +221,7 @@ async function main(): Promise<void> {
         manualRows,
         (item) => `resolution-manual:${item.key}`,
         (group) => buildManualCheckDigest(group.map((item) => ({ question: item.question }))),
-        "validators",
+        "admin",
       ).catch((error) => console.error("Could not send the manual-check alert:", error instanceof Error ? error.message : "Unknown error"));
     }
     console.log(`Resolution verification run: ${proposed} recommendations prepared, ${skipped} already prepared, ${failed} failed.`);

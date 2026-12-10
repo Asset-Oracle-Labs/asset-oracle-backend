@@ -5,7 +5,7 @@ bot token and a chat ID**. Without them nothing is sent and nothing breaks.
 
 | Setting | Group |
 | --- | --- |
-| `TELEGRAM_VALIDATORS_CHAT_ID` | Validators: something to vote on or check |
+| `TELEGRAM_VALIDATORS_CHAT_ID` | Validators: active on-chain votes, vote reminders and disputes only |
 | `TELEGRAM_ADMIN_CHAT_ID` | Admin: something the owner must do |
 | `TELEGRAM_CHAT_ID` | Used for any group above that has no chat ID of its own (a single-group setup) |
 
@@ -16,10 +16,8 @@ bot token and a chat ID**. Without them nothing is sent and nothing breaks.
 | Alert | When |
 | --- | --- |
 | 🗳️ Vote table | The bot's recommendation for closed markets is ready |
-| 🔎 Manual check | No provider result: validators research and vote by hand |
 | ⏰ Votes still missing | Near the validator deadline |
 | ⚖️ Dispute | A participant disputed a result; validators decide |
-| 🛠 Evidence missing | The bot could not collect evidence (also sent to admin) |
 | Asset Oracle Verify | A partner question is ready, needs a manual decision, or still needs votes |
 
 **Admin group**
@@ -32,7 +30,9 @@ bot token and a chat ID**. Without them nothing is sent and nothing breaks.
 | Approved market expired | An approved market closed before it could be published |
 | Result differs from evidence | An on-chain result disagrees with the evidence |
 | Approvals waiting | Generated markets, Regional creator proposals and release dates waiting for the owner |
-| 🛠 Evidence missing | The bot could not collect evidence (also sent to validators) |
+| 🛠 Evidence follow-up | Provider evidence is missing or unusable; owner investigates in Admin |
+
+**Validator chat rule:** a market appears only when there is an actionable on-chain Verify vote, an outstanding vote reminder, or a dispute requiring validator votes. Evidence collection failures and manual provider checks go to admin, not validators.
 
 **Not sent** (nobody has to act): market published, closed, finalized or refundable; evidence approved by the bot; a job
 working again; expired change requests closed; reclaimed fees; a Regional proposal rejected by the bot's check (the
