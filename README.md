@@ -67,7 +67,7 @@ Tables are created automatically on startup. Key settings:
 | `TESTNET_FEE_TOKEN_ADDRESS` | Testnet only: our Asset Oracle Test USDC (tUSDC). Empty keeps Asset Chain's test USDC. Ignored on mainnet. See [docs/TEST-USDC.md](docs/TEST-USDC.md). |
 | `DATABASE_URL` | Postgres connection string (required). Use a separate database per network. |
 | `FRONTEND_URL`, `PUBLIC_SITE_URL` | Extra CORS origins (comma-separated) and the site address used in alert links. |
-| `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` + `ASSET_ORACLE_NEW_CONTRACT_VERIFIED=true` | The market contract (Markets V5). Ignored unless both are set. |
+| `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` + `ASSET_ORACLE_NEW_CONTRACT_VERIFIED=true` | Required on every deployment; exact active manager address. No source-code fallback. |
 | `ADMIN_WALLET_ADDRESS`, `AUTOMATION_WALLET_ADDRESS` | The owner wallet and the bot's public address. |
 | `VERIFY_VALIDATOR_ADDRESSES` | The five validators (exactly 5, comma-separated). |
 
