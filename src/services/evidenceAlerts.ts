@@ -33,14 +33,14 @@ export function buildEvidenceApprovedDigest(items: EvidenceAlertItem[]): string 
   ].join("\n");
 }
 
-/** Sent when the bot's window has ended and no evidence is stored: the owner collects, validators research by hand. */
+/** Sent when the bot's window has ended and no evidence is stored: the owner collects, owner follow-up, not a vote alert. */
 export function buildEvidenceMissedDigest(items: EvidenceAlertItem[]): string {
   return [
     `<b>🛠 The bot could not collect provider evidence for ${items.length} ${noun(items.length, "market", "markets")}</b>`,
     "",
     table(items),
     "Owner: open Admin → Provider evidence → To collect and press “Collect evidence”.",
-    "Validators: please research these by hand and use your findings for the vote.",
+    "This is an evidence follow-up, not a validator vote notification.",
   ].join("\n");
 }
 
@@ -50,7 +50,7 @@ export function buildManualCheckDigest(items: EvidenceAlertItem[]): string {
     `<b>🔎 No provider result yet for ${items.length} ${noun(items.length, "market", "markets")}</b>`,
     "",
     table(items),
-    "Validators: please research these by hand and vote from your own findings. The bot keeps trying and will post the vote table if a result arrives.",
+    "Owner: check the provider/evidence issue in Admin. Validators will be notified separately only when an on-chain vote is actionable.",
   ].join("\n");
 }
 
