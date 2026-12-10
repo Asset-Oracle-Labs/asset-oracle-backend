@@ -8,8 +8,8 @@ independent audit of the exact commit.**
 
 | Contract | File | Testnet (Enugu, 42421) | Mainnet (42420) |
 | --- | --- | --- | --- |
-| Asset Oracle Verify | `AssetOracleVerify.sol` | `0x0AA49939B48639A34b78514f330B1CCFb2510290` | Not deployed |
-| Asset Oracle Markets V5 | `AssetOracleMarketManagerV5.sol` | `0x3636eb0cFB9C5D335A8907F31a7b98E78e25e08d` | Not deployed |
+| Asset Oracle Verify | `AssetOracleVerify.sol` | Verify address is configured/linked to the active manager deployment | Not deployed |
+| Asset Oracle Markets V5 | `AssetOracleMarketManagerV5.sol` | Configured per deployment with `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` | Not deployed |
 | Quick Rounds (v2) | `QuickRounds.sol` | `0x8476E5dE5f083b3547A1F7f5D1a84C348B5984b2` | Not deployed |
 | Proposal fee escrow | `ManualProposalFeeEscrow.sol` (testnet), `ProposalFeeEscrow.sol` (mainnet) | Deployed; paid proposals are off | Not deployed |
 | Test token | `MockStablecoin.sol` | Tests only | — |
