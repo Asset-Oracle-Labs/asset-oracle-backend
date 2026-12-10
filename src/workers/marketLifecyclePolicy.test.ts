@@ -103,6 +103,8 @@ test("version 5: settle on Verify's result when ready, expire voting at 48 h, sa
   // A result ready to be final always wins over the safety refund.
   assert.equal(v5ClosedMarketAction(q({ status: VERIFY_STATUS.PROPOSED, proposedAt: t0 }), t0, t0 + 31n * D), "finalize");
   assert.equal(v5ClosedMarketAction(null, t0, t0 + 30n * D), "safety-refund");
+  assert.equal(v5ClosedMarketAction(q({}), t0, t0 + 30n * D), "safety-refund");
+  assert.equal(v5ClosedMarketAction(q({}), t0, t0 + 29n * D), "expire-voting");
   assert.equal(v5ClosedMarketAction(null, t0, t0 + 29n * D), "wait");
   assert.equal(isVerifyResultReady(q({ status: VERIFY_STATUS.VOTING }), t0 + 100n * D), false);
 });
