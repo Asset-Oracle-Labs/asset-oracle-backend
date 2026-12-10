@@ -16,9 +16,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 20
       - name: Install and compile
@@ -26,7 +26,7 @@ jobs:
         run: |
           npm ci
           npm run compile
-      - name: Export Standard JSON compiler input
+      - name: Export exact per-contract Standard JSON compiler inputs
         working-directory: contracts
         run: |
           node <<'NODE'
@@ -34,38 +34,37 @@ jobs:
           const path = require('path');
           const dir = path.join('artifacts', 'build-info');
           const files = fs.readdirSync(dir).filter(f => f.endsWith('.json'));
-          const targets = ['AssetOracleVerify.sol', 'AssetOracleMarketManagerV5.sol'];
-          let selected;
-          for (const f of files) {
-            const parsed = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
-            const sourceNames = Object.keys(parsed.input?.sources || {});
-            if (targets.every(t => sourceNames.some(s => s.endsWith(t)))) {
-              selected = parsed.input;
-              break;
-            }
-          }
-          if (!selected) throw new Error('Could not locate compiler input containing both V5 contracts.');
-          const closure = (entry) => {
-            const keep = new Set();
-            const visit = (name) => {
-              if (keep.has(name) || !selected.sources[name]) return;
-              keep.add(name);
-              for (const match of selected.sources[name].content.matchAll(/import\\s+(?:[^'"]*from\\s+)?["']([^"']+)["']/g)) {
-                let target = match[1];
-                if (target.startsWith('.')) target = path.posix.normalize(path.posix.join(path.posix.dirname(name), target));
-                visit(target);
-              }
-            };
-            visit(entry);
-            return keep;
-          };
+          const targets = ['AssetOracleVerify', 'AssetOracleMarketManagerV5'];
+          const buildInfos = files.map(f => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')));
           fs.mkdirSync('verification-json', { recursive: true });
-          for (const name of ['AssetOracleVerify', 'AssetOracleMarketManagerV5']) {
-            const entry = Object.keys(selected.sources).find((source) => source.endsWith(`/${name}.sol`));
-            const keep = closure(entry);
-            const input = { ...selected, sources: Object.fromEntries(Object.entries(selected.sources).filter(([source]) => keep.has(source))) };
-            fs.writeFileSync(path.join('verification-json', name + '-standard-input.json'), JSON.stringify(input, null, 2));
-            console.log(`${name}: ${keep.size} source files (${[...keep].join(', ')})`);
+          for (const name of targets) {
+            const matches = buildInfos.filter(info =>
+              Object.entries(info.output?.contracts || {}).some(([source, contracts]) =>
+                source.endsWith('/' + name + '.sol') && Boolean(contracts[name])
+              )
+            );
+            const selected = matches.find(info =>
+              info.input?.settings?.optimizer?.enabled === true &&
+              info.input?.settings?.optimizer?.runs === 1 &&
+              info.input?.settings?.viaIR === true &&
+              String(info.solcVersion || '').startsWith('0.8.28')
+            );
+            if (!selected) {
+              throw new Error(name + ': no build-info found with Solidity 0.8.28, optimizer enabled/runs 1, viaIR true');
+            }
+            const source = Object.keys(selected.output.contracts).find(s => s.endsWith('/' + name + '.sol'));
+            const input = selected.input;
+            if (!input.sources[source]) throw new Error(name + ': target source missing from compiler input');
+            const sourceCount = Object.keys(input.sources).length;
+            fs.writeFileSync(
+              path.join('verification-json', name + '-standard-input.json'),
+              JSON.stringify(input, null, 2)
+            );
+            console.log(name + ': solc=' + selected.solcVersion +
+              ', optimizer=' + JSON.stringify(input.settings.optimizer) +
+              ', viaIR=' + input.settings.viaIR +
+              ', sources=' + sourceCount +
+              ', target=' + source);
           }
           NODE
       - name: Upload verification files
