@@ -77,16 +77,22 @@ test("RPC and confirmations are read per network", () => {
   assert.equal(getPaymentConfirmations({ ASSET_ORACLE_TESTNET_PAYMENT_CONFIRMATIONS: "5" }, NETWORK_PROFILES.mainnet), 2);
 });
 
-test("mainnet start-up guard requires its own manager and matching chain ID; testnet is unchanged", () => {
-  assert.doesNotThrow(() => assertNetworkReady({}));
-  assert.doesNotThrow(() => assertNetworkReady({ ASSET_CHAIN_ID: "42421" }));
+test("testnet and mainnet startup require an explicit verified manager; mainnet also checks chain ID", () => {
+  const manager = "0x1111111111111111111111111111111111111111";
+  assert.throws(() => assertNetworkReady({}), /ASSET_ORACLE_MARKET_MANAGER_ADDRESS/);
+  assert.throws(() => assertNetworkReady({ ASSET_ORACLE_MARKET_MANAGER_ADDRESS: manager }), /VERIFIED/);
+  assert.doesNotThrow(() => assertNetworkReady({
+    NETWORK: "testnet", ASSET_ORACLE_MARKET_MANAGER_ADDRESS: manager,
+    ASSET_ORACLE_NEW_CONTRACT_VERIFIED: "true",
+  }));
   assert.throws(() => assertNetworkReady({ NETWORK: "mainnet" }), /ASSET_ORACLE_MARKET_MANAGER_ADDRESS/);
   assert.throws(() => assertNetworkReady({
-    NETWORK: "mainnet", ASSET_CHAIN_ID: "42421",
-    ASSET_ORACLE_MARKET_MANAGER_ADDRESS: "0x1111111111111111111111111111111111111111",
+    NETWORK: "mainnet", ASSET_CHAIN_ID: "42421", ASSET_ORACLE_MARKET_MANAGER_ADDRESS: manager,
+    ASSET_ORACLE_NEW_CONTRACT_VERIFIED: "true",
   }), /does not match/);
   assert.doesNotThrow(() => assertNetworkReady({
-    NETWORK: "mainnet", ASSET_ORACLE_MARKET_MANAGER_ADDRESS: "0x1111111111111111111111111111111111111111",
+    NETWORK: "mainnet", ASSET_ORACLE_MARKET_MANAGER_ADDRESS: manager,
+    ASSET_ORACLE_NEW_CONTRACT_VERIFIED: "true",
   }));
 });
 
