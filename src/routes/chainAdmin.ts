@@ -32,8 +32,8 @@ async function authorize(req: import("express").Request, res: import("express").
 }
 
 /**
- * Read-only mainnet diagnostics for the backend admin.
- * Chain configuration remains controlled by reviewed server-side EVM_CHAINS_JSON;
+ * Read-only diagnostics for the active Asset Chain deployment and configured EVM mainnets.
+ * Additional chain configuration remains controlled by reviewed server-side EVM_CHAINS_JSON;
  * this endpoint never accepts RPC URLs, contract addresses or secrets from a browser.
  */
 router.post("/diagnostics", async (req, res) => {
@@ -54,10 +54,7 @@ router.post("/diagnostics", async (req, res) => {
     explorerUrl: NETWORK.explorerUrl,
     nativeCurrency: { name: NETWORK.nativeSymbol, symbol: NETWORK.nativeSymbol, decimals: 18 },
     confirmations: 2,
-    contracts: {
-      ...(activeManager ? { marketManager: activeManager } : {}),
-      [NETWORK.feeToken.symbol]: NETWORK.feeToken.address,
-    },
+    contracts: activeManager ? { marketManager: activeManager } : {},
     tokens: { [NETWORK.feeToken.symbol]: { symbol: NETWORK.feeToken.symbol, address: NETWORK.feeToken.address, decimals: NETWORK.feeToken.decimals } },
     deploymentBlocks: {},
     enabled: true,
@@ -67,7 +64,6 @@ router.post("/diagnostics", async (req, res) => {
     activeChain,
     ...getEnabledEvmChains().filter((chain) => chain.chainId !== NETWORK.chainId).map((chain) => ({
       ...publicEvmChain(chain),
-      contracts: { ...chain.contracts, ...chain.contracts },
     })),
   ];
 
