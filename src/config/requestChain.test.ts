@@ -60,6 +60,15 @@ test("a missing mainnet default fails closed", () => {
   assert.throws(() => resolveRequestChain({}, [chain(56, "bnb-smart-chain")]), /No enabled default mainnet/);
 });
 
+test("a testnet deployment keeps its own chain as the default when registry contains mainnets only", () => {
+  if (NETWORK.name !== "testnet") return;
+  const mainnetOnly = registry.filter((item) => item.environment === "mainnet");
+  const result = resolveRequestChain({}, mainnetOnly);
+  assert.equal(result.chainId, NETWORK.chainId);
+  assert.equal(result.chain.environment, "testnet");
+  assert.equal(result.source, "default");
+});
+
 test("the configured deployment testnet is accepted when explicitly requested", () => {
   if (NETWORK.name !== "testnet") return;
   const result = resolveRequestChain({ query: { chainId: String(NETWORK.chainId) } }, registry);
