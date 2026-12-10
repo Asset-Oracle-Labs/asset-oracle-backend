@@ -1,5 +1,6 @@
 import { getAddress } from "viem";
 import { createEvmPublicClient } from "../config/chainRegistry.js";
+import { isActionableVerifyVote } from "./resolutionPolicy.js";
 
 const marketManagerAbi = [{
   type: "function", name: "getMarket", stateMutability: "view",
@@ -58,10 +59,10 @@ export async function readActionableVerifyQuestion(input: {
     client.readContract({ address: manager, abi: marketManagerAbi, functionName: "verify" }),
     client.readContract({ address: manager, abi: marketManagerAbi, functionName: "verifyQuestionId", args: [marketId] }),
   ]);
-  if (market.status !== 1 || questionId === 0n || /^0x0{40}$/i.test(verifyAddress)) return null;
+  if (questionId === 0n || /^0x0{40}$/i.test(verifyAddress)) return null;
   const question = await client.readContract({
     address: getAddress(verifyAddress), abi: verifyAbi, functionName: "getQuestion", args: [questionId],
   });
-  if (question.status !== 1) return null;
+  if (!isActionableVerifyVote(market.status, questionId, question.status)) return null;
   return { questionId, askedAt: question.askedAt };
 }
