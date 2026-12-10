@@ -1,6 +1,7 @@
 import { isValidatorDecidedSource } from "../services/validatorDecided.js";
 import "dotenv/config";
 import { getEnabledEvmChains } from "../config/chainRegistry.js";
+import { readActionableVerifyQuestion } from "./verifyVoteEligibility.js";
 import { NETWORK } from "../config/network.js";
 import { database } from "../config/database.js";
 import { MAX_PUBLISHED_MARKETS, initializeMarketStore, listPublishedMarkets, listPublishedMarketsForChain } from "../services/marketStore.js";
@@ -15,12 +16,12 @@ import {
 } from "../services/marketResolutionVerification.js";
 import { buildVoteDigest, voteByMs, type VoteItem } from "../services/botDigests.js";
 import { buildManualCheckDigest, buildUnchangedRefundDigest } from "../services/evidenceAlerts.js";
-import { validatorWindowMs, isResolutionStillUseful, shouldAskForManualCheck } from "./resolutionPolicy.js";
+import { VERIFY_VOTING_WINDOW_MS, isResolutionStillUseful, shouldAskForManualCheck } from "./resolutionPolicy.js";
 import { sendDigestOnce } from "../services/botAlerts.js";
 import { proposalsNeedingNoResult, proposalsNeedingNoResultByChain } from "../services/marketNoResult.js";
 
-// Testnet keeps its historical lock number; mainnet gets its own so the two never block each other on a shared database.
-const LOCK_ID = 4242183 + 200_000;
+// Keep the historical testnet lock; derive a separate lock for every other chain.
+const LOCK_ID = NETWORK.name === "testnet" ? 4_442_183 : NETWORK.chainId * 1000 + 2_183;
 const MAX_MARKETS_PER_RUN = Math.max(1, Math.min(100, Number(process.env.MARKET_RESOLUTION_MAX_PER_RUN) || 30));
 const MAX_EVIDENCE_AGE_MS = Math.max(60_000, Number(process.env.MARKET_RESOLUTION_MAX_EVIDENCE_AGE_MS) || 15 * 60_000);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -118,8 +119,18 @@ async function main(): Promise<void> {
       try {
         const chainId = Number(market.onchainChainId);
         const managerAddress = market.onchainManagerAddress;
-        if (!Number.isSafeInteger(chainId) || chainId <= 0 || !managerAddress) {
-          throw new Error("Published market is missing its chain or manager scope; resolution was skipped.");
+        if (!Number.isSafeInteger(chainId) || chainId <= 0 || !managerAddress || !market.onchainMarketId) {
+          throw new Error("Published market is missing its chain, manager or on-chain market ID; resolution was skipped.");
+        }
+        // The database can lag or contain a publication whose close transaction never completed.
+        // Never prepare a validator alert unless the manager is CLOSED and its linked Verify question is VOTING now.
+        const activeQuestion = await readActionableVerifyQuestion({
+          chainId, managerAddress, marketId: String(market.onchainMarketId),
+        });
+        if (!activeQuestion) {
+          skipped++;
+          console.log(`Skipping market ${market.onchainMarketId}: no active on-chain Verify vote is available.`);
+          continue;
         }
         const existingRecommendation = await getResolutionRecommendation(market.id, chainId, managerAddress);
         if (existingRecommendation && await isRecommendationAlignedWithObservationTime(
@@ -185,7 +196,7 @@ async function main(): Promise<void> {
           observedValue: recommendation.observedValue,
           targetValue: market.resolutionRule.targetValue,
           comparison: market.resolutionRule.comparison,
-          voteByMs: voteByMs(Date.parse(market.closesAt), validatorWindowMs(market.resolutionRule.sourceId, Date.parse(market.closesAt))),
+          voteByMs: voteByMs(Number(activeQuestion.askedAt) * 1000, VERIFY_VOTING_WINDOW_MS),
         });
       } catch (error) {
         if (error instanceof ProviderRateLimitError) {
