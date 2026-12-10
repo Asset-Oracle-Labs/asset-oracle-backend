@@ -141,7 +141,7 @@ test("a partial or unsafe custom chain refuses to start", () => {
 
 test("a custom chain needs its own manager address, on testnet and mainnet alike", () => {
   assert.throws(() => assertNetworkReady({ ...CUSTOM }), /requires ASSET_ORACLE_MARKET_MANAGER_ADDRESS/);
-  assert.doesNotThrow(() => assertNetworkReady({ ...CUSTOM, ASSET_ORACLE_MARKET_MANAGER_ADDRESS: "0x3333333333333333333333333333333333333333" }));
+  assert.doesNotThrow(() => assertNetworkReady({ ...CUSTOM, ASSET_ORACLE_MARKET_MANAGER_ADDRESS: "0x3333333333333333333333333333333333333333", ASSET_ORACLE_NEW_CONTRACT_VERIFIED: "true" }));
   assert.throws(() => assertNetworkReady({ NETWORK: "mainnet", ...CUSTOM, ASSET_CHAIN_ID: "42420", ASSET_ORACLE_MARKET_MANAGER_ADDRESS: "0x3333333333333333333333333333333333333333" }), /does not match/);
 });
 
