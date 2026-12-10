@@ -1,5 +1,3 @@
-import { NETWORK } from "./network.js";
-
 /**
  * The active manager is deployment configuration, not a source-code constant.
  * Testnet, mainnet and custom-chain services must all use the address supplied
