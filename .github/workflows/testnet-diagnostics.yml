@@ -17,11 +17,12 @@ jobs:
         env:
           API: https://asset-oracle-testnet-backend.onrender.com
           RPC: https://enugu-rpc.assetchain.org
-          MANAGER: "0x6647685320a72415a0dd101c6e80B28854c445f9"
+          MANAGER: "${{ vars.ASSET_ORACLE_MARKET_MANAGER_ADDRESS }}"
           OLD_MANAGER: "0xA418e6b107c7455D87f2C6D59941205692E51638"
           TUSDC: "0x5f7277C83fDbB55D04aa86cef530fF606D8E5dEF"
-          NEW_VERIFY: "0xF5a8498Ff636b01AFff8285777BfFE400fFa3321"
+          NEW_VERIFY: "${{ vars.ASSET_ORACLE_VERIFY_ADDRESS }}"
         run: |
+          if [ -z "$MANAGER" ] || [ -z "$NEW_VERIFY" ]; then echo "Set repository variables ASSET_ORACLE_MARKET_MANAGER_ADDRESS and ASSET_ORACLE_VERIFY_ADDRESS before running diagnostics."; exit 1; fi
           echo "== Status"; curl -s -m 90 "$API/api/health/status" | jq '{server, bot: {ok: .bot.ok, lastActivityAt: .bot.lastActivityAt, jobs: .bot.jobs}, chain}' || true
           echo "== Public markets"
           curl -s -m 90 "$API/api/markets/public" -o markets.json || true
