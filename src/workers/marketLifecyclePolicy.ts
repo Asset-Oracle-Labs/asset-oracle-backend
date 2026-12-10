@@ -44,7 +44,7 @@ export function canProcessPayoutBatch(
 
 /**
  * A refundable (4) or cancelled (5) market whose refunds the bot can send on in batches. Only
- * version 4 contracts have `distributeRefunds`; on older ones participants claim it themselves.
+ * version 4 and later contracts have `distributeRefunds`; on older ones participants claim it themselves.
  */
 export function canProcessRefundBatch(
   status: number,
