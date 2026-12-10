@@ -756,14 +756,14 @@ async function main(): Promise<void> {
       }
     }
 
-    // Settlement automation never chooses an outcome. Validator votes (2 of 3 on mainnet; testnet
-    // keeps 1 for automated markets) and the challenge window remain authoritative.
+    // Settlement automation never chooses an outcome. Asset Oracle Verify requires three matching votes
+    // from five validator seats; its 48-hour voting deadline and challenge/dispute windows remain authoritative.
     marketCount = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "marketCount" });
     const currentCount = Number(marketCount);
     const now = BigInt(Math.floor(Date.now() / 1000));
     let payoutBatchesProcessed = 0;
     let refundBatchesProcessed = 0;
-    // Version 4 contracts can send refunds to participants; older ones cannot.
+    // Version 4 and later contracts support batched participant refunds; older deployments require user claims.
     const contractSendsRefunds = await publicClient
       .readContract({ address: manager, abi: managerAbi, functionName: "heldTradingFeeByMarket", args: [0n] })
       .then(() => true, () => false);
