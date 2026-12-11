@@ -40,6 +40,7 @@ Testnet address: `https://api-testnet.assetoracleapp.xyz/mcp` (the same path als
 | `list_range_markets` | Range sets: one question with a YES or NO market per price level. |
 | `get_order_book` | Mainnet: open orders to buy or sell YES or NO positions in a market. |
 | `get_parlays` | Mainnet: a wallet's parlays, the pick each is on, and what it can collect. |
+| `get_proposal_fee` | What proposing a market costs, how the fee is held, and whether a wallet proposes free. |
 | `prepare_stake` | A YES or NO stake, as a sign link. |
 | `prepare_claim` | Winnings or a refund from a market, as a sign link. |
 | `prepare_quick_round_bet` | An UP or DOWN Quick Rounds bet, as a sign link. |
@@ -50,6 +51,8 @@ Testnet address: `https://api-testnet.assetoracleapp.xyz/mcp` (the same path als
 | `prepare_cancel_order` | Mainnet: cancel the wallet's own open order. |
 | `prepare_parlay` | Mainnet: a rolling parlay of 2 to 5 picks that close one after another. |
 | `prepare_parlay_withdraw` | Mainnet: collect a finished parlay's payout. |
+| `prepare_market_proposal` | A new market question, checked against the rules and filled into the proposal form. A reviewer still decides. |
+| `prepare_proposal_fee_reclaim` | Take a proposal fee back after 14 days without a review, or list a wallet's fees waiting for one. |
 | `prepare_test_funds` | Testnet only: where to claim free test USDC. |
 
 ## Settings
