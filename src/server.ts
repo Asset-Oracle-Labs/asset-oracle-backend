@@ -55,6 +55,7 @@ import { initializePaidSubmissionStore } from "./services/paidSubmissionStore.js
 import { initializeSubmissionQuoteStore } from "./services/submissionQuoteStore.js";
 import { NETWORK, assertNetworkReady, getAllowedOrigins } from "./config/network.js";
 import { loadFeeTokenDecimals } from "./services/feeToken.js";
+import { trustProxySetting } from "./services/clientOrigin.js";
 
 process.on("unhandledRejection", (reason) => {
   console.error("Unhandled promise rejection:", reason);
@@ -82,7 +83,8 @@ let startupReady = false;
 const allowedFrontendOrigins = getAllowedOrigins();
 
 app.disable("x-powered-by");
-app.set("trust proxy", 1);
+// Proxies in front of the app (TRUST_PROXY; default 1, Render). See services/clientOrigin.ts.
+app.set("trust proxy", trustProxySetting());
 app.use(helmet({ crossOriginResourcePolicy: false }));
 // The embeddable widget's read-only feed is open to every website, so it is mounted before the site-only CORS rule.
 app.use("/api/widget", createRateLimiter({ windowMs: 60_000, max: 120 }), widgetRouter);

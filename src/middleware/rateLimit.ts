@@ -1,4 +1,5 @@
 import type { Request, RequestHandler } from "express";
+import { clientIp } from "../services/clientOrigin.js";
 
 type WindowEntry = { count: number; resetAt: number };
 
@@ -12,7 +13,7 @@ export function createRateLimiter(options: {
 
   return (req: Request, res, next) => {
     const now = Date.now();
-    const key = req.ip || req.socket.remoteAddress || "unknown";
+    const key = clientIp(req);
     let entry = entries.get(key);
 
     if (!entry || entry.resetAt <= now) {
