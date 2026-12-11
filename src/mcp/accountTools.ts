@@ -158,7 +158,7 @@ const preparePlayLimit: McpTool = {
         action: "daily_limit", dailyLimit: limit, token: NETWORK.feeToken.symbol,
         whenItApplies: limit === null ? "Removing a limit takes effect 24 hours after it is saved." : "A lower limit applies at once; a higher one 24 hours after it is saved.",
         signLink: link(context.siteUrl, "/portfolio/balance", { limit: limit === null ? "none" : String(limit) }),
-        howToSign: `The link opens Portfolio at Responsible play with the limit filled in. ${SIGN_IN} Then they press ${limit === null ? "Remove limit" : "Save limit"}.`,
+        howToSign: `The link opens Portfolio at Responsible play with the limit filled in. ${SIGN_IN} They press Show my limits, then ${limit === null ? "leave the new limit empty and press Remove limit" : "Save limit"}.`,
       });
     }
     const kind = args.breakKind as "cool-off" | "exclusion" | undefined;
@@ -169,7 +169,7 @@ const preparePlayLimit: McpTool = {
       action: kind === "exclusion" ? "self_exclusion" : "break", days,
       whenItApplies: "At once, and it can't be ended early. Open predictions still settle and pay out as normal.",
       signLink: link(context.siteUrl, "/portfolio/balance", { break: kind, days: String(days) }),
-      howToSign: `The link opens Portfolio at Responsible play. ${SIGN_IN} Then they press the ${days}-day button under ${kind === "exclusion" ? "Self-exclusion" : "Take a break"} and confirm.`,
+      howToSign: `The link opens Portfolio at Responsible play. ${SIGN_IN} They press Show my limits, then the ${days}-day button under ${kind === "exclusion" ? "Self-exclusion" : "Take a break"} and confirm.`,
     });
   },
 };
