@@ -275,6 +275,9 @@ statsRouter.get("/dashboard", async (req, res) => {
   const parsedChainId = explicitChainSelection && typeof requestedChainId === "string"
     ? Number(requestedChainId)
     : EXPECTED_CHAIN_ID;
+  if (explicitChainSelection && typeof requestedChainId !== "string") {
+    return res.status(400).json({ error: "Provide exactly one chainId.", code: "INVALID_CHAIN" });
+  }
   if (!Number.isSafeInteger(parsedChainId) || parsedChainId <= 0) {
     return res.status(400).json({ error: "A valid chainId is required.", code: "INVALID_CHAIN" });
   }
