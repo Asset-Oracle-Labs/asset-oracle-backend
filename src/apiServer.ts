@@ -18,6 +18,7 @@ import { initializeMarketStore, listPublishedMarkets, listPublishedMarketsForCha
 import { managerScope } from "./services/currentContract.js";
 import { currentManager, delayedCrowds, finalResult, oddsHistory, publicCrowd, readMarketPools, type MarketPools } from "./services/crowdOdds.js";
 import { listOutcomeSummaries } from "./services/settledMarketRemoval.js";
+import { poolsFor, publicMarket, type PublishedMarket } from "./services/publicMarkets.js";
 import { loadReleaseCalendar, mergeReleaseCalendars } from "./services/officialReleaseCalendar.js";
 import { listApprovedReleaseEntries } from "./services/releaseCalendarStore.js";
 import { listScheduledReleaseEntries } from "./services/releaseSchedules.js";
@@ -336,35 +337,6 @@ v1.get("/me", async (_req, res, next) => {
     });
   } catch (e) { next(e); }
 });
-
-type PublishedMarket = Awaited<ReturnType<typeof listPublishedMarkets>>[number];
-
-function publicMarket(m: PublishedMarket, pools: MarketPools | null = null) {
-  return {
-    id: m.onchainMarketId, question: m.question, description: m.description, category: m.category,
-    closesAt: m.closesAt, resolvesAt: m.resolvesAt, createdAt: m.submittedAt,
-    contract: { chainId: m.onchainChainId, manager: m.onchainManagerAddress, transaction: m.onchainTxHash },
-    // The crowd's view, read from the market's own pools on Asset Chain (Asset Oracle's own data).
-    crowd: publicCrowd(pools),
-    result: pools ? finalResult(pools) : null,
-  };
-}
-
-/** Each market's pools, read a few at a time (cached for a minute). */
-async function poolsFor(markets: readonly PublishedMarket[]): Promise<Array<MarketPools | null>> {
-  const out: Array<MarketPools | null> = new Array(markets.length).fill(null);
-  let next = 0;
-  async function worker() {
-    while (next < markets.length) {
-      const index = next++;
-      const m = markets[index];
-      const manager = m.onchainManagerAddress && isAddress(m.onchainManagerAddress) ? m.onchainManagerAddress as `0x${string}` : null;
-      out[index] = manager && m.onchainMarketId ? await readMarketPools(manager, m.onchainMarketId, m.onchainChainId ?? getDefaultEvmChain().chainId) : null;
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(6, markets.length) }, worker));
-  return out;
-}
 
 v1.get("/markets", async (req, res, next) => {
   try {

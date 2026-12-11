@@ -33,6 +33,7 @@ import dataSourcesRouter from "./routes/dataSources.js";
 import telegramRouter from "./routes/telegram.js";
 import { developerRouter } from "./apiServer.js";
 import { developerApiHosts, isDeveloperApiHost } from "./services/developerHost.js";
+import { createMcpRouter } from "./routes/mcp.js";
 import { API_PLANS } from "./services/apiPlans.js";
 import { initializeApiKeyStore } from "./services/apiKeys.js";
 import { initializeVerifyStore } from "./services/verifyStore.js";
@@ -111,6 +112,10 @@ app.use((req, res, next) => {
   if (startupReady || req.path === "/" || req.path === "/api/health" || req.path.startsWith("/api/health/")) return next();
   res.status(503).json({ error: "Backend is initializing. Please retry shortly." });
 });
+
+// MCP server for AI agents (Claude, ChatGPT and others) at /mcp, on the site's API address and the developer API's
+// own address alike. It has its own limits per agent conversation (see routes/mcp.ts) and holds no keys.
+app.use("/mcp", createMcpRouter());
 
 // Developer API data routes (/v1) are limited per key by the caller's plan in requireApiKey (up to
 // the Pro plan's minute limit). The per-IP guard in front of them therefore matches the highest
