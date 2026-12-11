@@ -1,5 +1,7 @@
 name: Asset Oracle Backend CI
 
+# The backend's one CI workflow: install from the lockfile, build, run every test file, and gate on high or
+# critical npm advisories. Require "TypeScript Build and Tests" on main so red builds can't merge.
 on:
   pull_request:
     branches: [main]
@@ -7,10 +9,18 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     name: TypeScript Build and Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -22,9 +32,10 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
+          cache: npm
 
       - name: Install dependencies
-        run: npm ci --include=dev
+        run: npm ci --include=dev --no-audit --no-fund
 
       - name: Build backend
         run: npm run build
