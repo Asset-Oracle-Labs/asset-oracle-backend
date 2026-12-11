@@ -13,7 +13,10 @@ type CachedResponse = {
 export function createPublicMarketsCache(options: { ttlMs?: number } = {}): RequestHandler {
   const ttlMs = options.ttlMs ?? 15_000;
   const cache = new Map<string, CachedResponse>();
-  const cacheKey = "public-markets";
+  const cacheKey = (req: import("express").Request) => {
+    const chainId = typeof req.query.chainId === "string" ? req.query.chainId.trim() : "default";
+    return `public-markets:${chainId || "default"}`;
+  };
 
   return (req, res, next) => {
     // Only the market list itself is cached. Sub-paths such as /:marketId/verification
@@ -23,19 +26,20 @@ export function createPublicMarketsCache(options: { ttlMs?: number } = {}): Requ
       return;
     }
     const now = Date.now();
-    const cached = cache.get(cacheKey);
+    const key = cacheKey(req);
+    const cached = cache.get(key);
 
     if (cached && cached.expiresAt > now) {
       res.status(200).json(cached.body);
       return;
     }
 
-    if (cached) cache.delete(cacheKey);
+    if (cached) cache.delete(key);
 
     const sendJson = res.json.bind(res);
     res.json = ((body: unknown) => {
       if (res.statusCode === 200) {
-        cache.set(cacheKey, { body, expiresAt: Date.now() + ttlMs });
+        cache.set(key, { body, expiresAt: Date.now() + ttlMs });
       }
       return sendJson(body);
     }) as typeof res.json;
