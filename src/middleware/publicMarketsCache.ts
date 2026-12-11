@@ -14,8 +14,9 @@ export function createPublicMarketsCache(options: { ttlMs?: number } = {}): Requ
   const ttlMs = options.ttlMs ?? 15_000;
   const cache = new Map<string, CachedResponse>();
   const cacheKey = (req: import("express").Request) => {
-    const chainId = typeof req.query.chainId === "string" ? req.query.chainId.trim() : "default";
-    return `public-markets:${chainId || "default"}`;
+    const raw = typeof req.query.chainId === "string" ? req.query.chainId.trim() : "";
+    if (raw && !/^[1-9]\\d*$/.test(raw)) return null;
+    return `public-markets:${raw || "default"}`;
   };
 
   return (req, res, next) => {
@@ -27,6 +28,7 @@ export function createPublicMarketsCache(options: { ttlMs?: number } = {}): Requ
     }
     const now = Date.now();
     const key = cacheKey(req);
+    if (!key) { next(); return; }
     const cached = cache.get(key);
 
     if (cached && cached.expiresAt > now) {
