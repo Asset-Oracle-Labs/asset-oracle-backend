@@ -49,3 +49,17 @@ test("dashboard blocks on-chain reads when configured chain ID is not Enugu test
     else process.env.ASSET_CHAIN_ID = originalChainId;
   }
 });
+
+test("dashboard rejects unsupported chain IDs instead of falling back to the default chain", async () => {
+  const response = await fetch(`${baseUrl}/api/stats/dashboard?chainId=999999999`);
+  assert.equal(response.status, 400);
+  const body = await response.json() as { code: string };
+  assert.equal(body.code, "UNSUPPORTED_CHAIN");
+});
+
+test("dashboard rejects duplicate chainId parameters", async () => {
+  const response = await fetch(`${baseUrl}/api/stats/dashboard?chainId=1&chainId=56`);
+  assert.equal(response.status, 400);
+  const body = await response.json() as { code: string };
+  assert.equal(body.code, "INVALID_CHAIN");
+});
