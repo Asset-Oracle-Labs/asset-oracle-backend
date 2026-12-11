@@ -322,6 +322,28 @@ export function buildVoteDigest(items: VoteItem[]): string {
   ].filter((line, index, all) => line !== "" || index < all.length - 1), "Validators", getMentionGroups().validators);
 }
 
+export type DecideItem = { marketId: string; question: string; voteByMs: number };
+
+/**
+ * Markets that no data provider reads (human-validation, official-release): they are under Review & vote with no
+ * prepared result, so the validators decide them from the official source named in the market.
+ */
+export function buildDecideDigest(items: DecideItem[]): string {
+  const columns: TableColumn[] = [
+    { header: "ID", width: 4 },
+    { header: "Vote before", width: 12 },
+    { header: "Market", width: 26 },
+  ];
+  const rows = items.map((item) => [`#${item.marketId}`, formatShortLagos(item.voteByMs), item.question]);
+  return withMentions([
+    `<b>🗳️ ${items.length} ${plural(items.length, "market needs", "markets need")} your decision</b>`,
+    "No data provider covers these. Open Review &amp; vote on the Validators page, check the official source named in each market and vote.",
+    "",
+    tableBlock(columns, rows),
+    `${votesRule()} Vote before the deadline, or the market becomes refundable. Times are Lagos time.`,
+  ], "Validators", getMentionGroups().validators);
+}
+
 /** Markets V5 and V6 use Asset Oracle Verify: three matching votes from five configured validator seats. */
 export function votesRule(_network: string = NETWORK.name): string {
   return "Every market needs three matching votes from the five configured Verify validators.";
