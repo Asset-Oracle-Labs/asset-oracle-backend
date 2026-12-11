@@ -23,6 +23,7 @@ import {
 import { MORE_READ_TOOLS } from "./readTools.js";
 import { TRADE_TOOLS } from "./tradeTools.js";
 import { PROPOSAL_TOOLS } from "./proposalTools.js";
+import { ACCOUNT_TOOLS } from "./accountTools.js";
 
 /**
  * The Asset Oracle tools an AI agent can use. Read tools need no wallet. Prepare tools never send anything: they
@@ -396,6 +397,7 @@ export function mcpTools(network: string = NETWORK.name): readonly McpTool[] {
     prepareStake, prepareClaim, prepareQuickRoundBet, prepareQuickRoundClaim,
     ...TRADE_TOOLS,
     ...PROPOSAL_TOOLS,
+    ...ACCOUNT_TOOLS,
     ...(network === "testnet" ? [prepareTestFunds] : []),
   ];
 }
