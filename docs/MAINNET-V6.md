@@ -46,7 +46,19 @@ Two settings on that service turn the extra chains on:
 | Key | Value |
 | --- | --- |
 | `EVM_CHAINS_JSON` | A JSON list with one entry per chain (format in docs/MULTICHAIN-ARCHITECTURE.md). Asset Chain is the one entry with `"default": true`. Each entry carries its chain ID, HTTPS RPC, explorer, native currency, confirmations, the V6 contracts (`marketManager`, `verify`, `positionExchange`, `parlay`, `results`), `tokens.USDT` with its decimals, and `deploymentBlocks.marketManager`. |
-| `EVM_CHAIN_AUTOMATION_KEYS_JSON` | Secret. An object keyed by chain ID: `{"42420": {...}, "56": {...}, "8453": {...}}`, each with `privateKey`, `walletAddress` and `contractVerified: true` for that chain's automation wallet. The owner enters it; it is never committed. |
+| `EVM_CHAIN_AUTOMATION_KEYS_JSON` | An object keyed by chain ID with `contractVerified: true` for each chain once its Markets V6 is checked, for example `{"42420": {"contractVerified": true}, "56": {"contractVerified": true}, "8453": {"contractVerified": true}}`. With no key in it, every chain uses the service's own `AUTOMATION_PRIVATE_KEY` and `AUTOMATION_WALLET_ADDRESS`, so one automation wallet serves all three chains and its key is entered once. A chain that needs a different wallet can add its own `privateKey` and `walletAddress`; then the whole setting is a secret. |
+
+**One automation wallet on every chain.** The same address works on Asset Chain, BNB Chain and Base. Each chain's job
+is its own process with its own RPC connection and lock, and nonces are counted per chain, so the chains never wait on
+or clash with each other. Before a chain is turned on, that wallet needs, on that chain:
+
+- `MARKET_CREATOR_ROLE` and `AUTOMATED_MARKET_CREATOR_ROLE` on its Markets V6. The owner grants them with
+  `setMarketCreator(wallet, true)` and `setAutomatedMarketCreator(wallet, true)`; the bot refuses to run without both.
+- `REVIEWER_ROLE` on the proposal fee escrow (`setReviewer(wallet, true)`), only once an escrow is deployed on that chain.
+- Native gas: RWA on Asset Chain, BNB on BNB Chain, ETH on Base.
+
+Everything else the bot sends (closing, finalising, refunds, payouts, parlay `advance`, exchange `cancelEnded`,
+Verify `expireVoting`) can be called by anyone and needs no role.
 
 Contract and USDT addresses must match the site's `src/config/productionChainRegistry.ts`. USDT has 18 decimals on
 Asset Chain and BNB Chain and 6 on Base.

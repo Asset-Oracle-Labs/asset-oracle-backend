@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { BOT_JOBS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, runTimes } from "./botSchedule.js";
+import { BOT_JOBS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, lifecycleJobs, runTimes } from "./botSchedule.js";
+import { parseEvmChainRegistry } from "../config/chainRegistry.js";
 
 const job = (name: string) => BOT_JOBS.find((item) => item.name === name)!;
 
@@ -60,4 +61,49 @@ test("a chain's job in a shared service always uses its own chain settings", () 
   assert.equal(env.ASSET_ORACLE_MARKET_MANAGER_ADDRESS, "0x00000000000000000000000000000000000000b1");
   assert.equal(env.PARLAY_ADDRESS, undefined);
   assert.equal(env.DATABASE_URL, "x");
+});
+
+test("every chain can share the service's automation wallet, each with its own chain settings", () => {
+  const chain = (key: string, chainId: number, isDefault: boolean, manager: string) => ({
+    key, chainId, name: key, environment: "mainnet", rpcUrls: [`https://${key}.example`], explorerUrl: `https://${key}-scan.example`,
+    nativeCurrency: { name: key, symbol: key.toUpperCase(), decimals: 18 }, enabled: true, default: isDefault,
+    contracts: { marketManager: manager, parlay: manager.replace(/1$/, "2") },
+    tokens: { USDT: { address: "0x00000000000000000000000000000000000000c1", decimals: 18 } },
+  });
+  const chains = parseEvmChainRegistry(JSON.stringify([
+    chain("asset-chain", 42420, true, "0x00000000000000000000000000000000000000a1"),
+    chain("bnb", 56, false, "0x00000000000000000000000000000000000000b1"),
+  ]));
+  const env = {
+    AUTOMATION_PRIVATE_KEY: "0xshared",
+    AUTOMATION_WALLET_ADDRESS: "0x00000000000000000000000000000000000000d1",
+    EVM_CHAIN_AUTOMATION_KEYS_JSON: JSON.stringify({ "42420": { contractVerified: true }, "56": { contractVerified: true } }),
+    PUBLIC_SITE_URL: "https://site.example",
+  };
+  const jobs = lifecycleJobs(chains, env, "mainnet");
+  assert.deepEqual(jobs.map((job) => job.name), ["lifecycle-asset-chain", "lifecycle-bnb"]);
+  const [asset, bnb] = jobs.map((job) => jobEnvironment(job, { ...env, CUSTOM_CHAIN_ID: "99" }));
+  assert.equal(asset.AUTOMATION_PRIVATE_KEY, "0xshared");
+  assert.equal(bnb.AUTOMATION_PRIVATE_KEY, "0xshared");
+  assert.equal(bnb.AUTOMATION_WALLET_ADDRESS, "0x00000000000000000000000000000000000000d1");
+  assert.equal(asset.ASSET_ORACLE_MARKET_MANAGER_ADDRESS, "0x00000000000000000000000000000000000000a1");
+  assert.equal(bnb.ASSET_ORACLE_MARKET_MANAGER_ADDRESS, "0x00000000000000000000000000000000000000b1");
+  assert.equal(bnb.PARLAY_ADDRESS, "0x00000000000000000000000000000000000000b2");
+  assert.equal(bnb.CUSTOM_CHAIN_ID, "56");
+  assert.equal(bnb.CUSTOM_CHAIN_NATIVE_SYMBOL, "BNB");
+  assert.equal(asset.CUSTOM_CHAIN_ID, undefined);
+});
+
+test("a chain without contractVerified=true is refused even with a shared wallet", () => {
+  const chains = parseEvmChainRegistry(JSON.stringify([42420, 56].map((chainId, i) => ({
+    key: `c${chainId}`, chainId, environment: "mainnet", rpcUrls: ["https://rpc.example"], explorerUrl: "https://scan.example",
+    nativeCurrency: { name: "N", symbol: "N", decimals: 18 }, default: i === 0,
+    contracts: { marketManager: "0x00000000000000000000000000000000000000a1" },
+    tokens: { USDT: { address: "0x00000000000000000000000000000000000000c1", decimals: 18 } },
+  }))));
+  assert.throws(() => lifecycleJobs(chains, {
+    AUTOMATION_PRIVATE_KEY: "0xshared",
+    AUTOMATION_WALLET_ADDRESS: "0x00000000000000000000000000000000000000d1",
+    EVM_CHAIN_AUTOMATION_KEYS_JSON: JSON.stringify({ "42420": { contractVerified: true } }),
+  }, "mainnet"), /56 needs/);
 });
