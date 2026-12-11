@@ -42,6 +42,7 @@ async function indexedStakedMarketIds(
   client: { getBlockNumber: () => Promise<bigint> },
   manager: string,
   wallet: string,
+  chainId: number,
 ): Promise<number[] | null> {
   if (process.env.ONCHAIN_STATS_INDEXER_ENABLED !== "true") return null;
   try {
@@ -49,13 +50,13 @@ async function indexedStakedMarketIds(
     const database = (await import("../config/database.js")).database;
     const cursors = await database.query<{ manager_address: string; last_scanned_block: string; updated_at: Date }>(
       "SELECT manager_address, last_scanned_block::text, updated_at FROM onchain_stats_cursors WHERE chain_id = $1 AND manager_address = ANY($2::text[])",
-      [EXPECTED_CHAIN_ID, managers],
+      [chainId, managers],
     );
     if (getWalletIndexerStatus(managers, cursors.rows, await client.getBlockNumber(), Date.now()) !== "VERIFIED_ONCHAIN_EVENT_INDEX") return null;
     const result = await database.query<{ market_id: string }>(
       `SELECT DISTINCT market_id::text AS market_id FROM onchain_stats_events
        WHERE chain_id = $1 AND manager_address = $2 AND wallet_address = $3 AND event_name = 'Staked'`,
-      [EXPECTED_CHAIN_ID, manager.toLowerCase(), wallet],
+      [chainId, manager.toLowerCase(), wallet],
     );
     return result.rows.map((row) => Number(row.market_id)).filter((id) => Number.isSafeInteger(id)).sort((a, b) => a - b);
   } catch {
@@ -105,8 +106,11 @@ statsRouter.get("/wallet/:address", async (req, res) => {
     const settlementFeeBps = await client.readContract({ address: manager, abi: WALLET_ACCOUNT_ABI, functionName: "settlementFeeBps" });
     if (!Number.isSafeInteger(count) || count < 0 || count > 5000) return res.status(503).json({ error: "Market count is outside the supported account-history range." });
 
-    const usesLegacyIndexer = chainId === EXPECTED_CHAIN_ID && manager.toLowerCase() === CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS?.toLowerCase();
-    const indexedManagers = usesLegacyIndexer ? normalizeManagerAddresses(manager, []) : [manager.toLowerCase()];
+    const usesChainIndexer = (selectedChain !== undefined || isLegacyDefaultChain) &&
+      manager.toLowerCase() === (selectedChain?.contracts.marketManager ?? CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS)?.toLowerCase();
+    const indexedManagers = isLegacyDefaultChain && usesChainIndexer
+      ? normalizeManagerAddresses(manager, [])
+      : [manager.toLowerCase()];
     const managerCounts = new Map<string, number>([[manager.toLowerCase(), count]]);
     let positionsComplete = true;
 
@@ -151,7 +155,9 @@ statsRouter.get("/wallet/:address", async (req, res) => {
     const wallet = address.toLowerCase();
     // When the event indexer is on and caught up, read only the markets this wallet staked in
     // (from its Staked events) instead of every market on the manager.
-    const stakedMarketIds = usesLegacyIndexer ? await indexedStakedMarketIds(client, manager, wallet) : null;
+    const stakedMarketIds = usesChainIndexer && process.env.ONCHAIN_STATS_INDEXER_ENABLED === "true"
+      ? await indexedStakedMarketIds(client, manager, wallet, chainId)
+      : null;
     for (const [managerAddress, marketCount] of managerCounts) {
       const marketIds = stakedMarketIds && managerAddress === manager.toLowerCase()
         ? stakedMarketIds.filter((id) => id >= 1 && id <= marketCount)
@@ -216,10 +222,10 @@ statsRouter.get("/wallet/:address", async (req, res) => {
     }
 
     let history: Array<Record<string, unknown>> = [];
-    let historyStatus = usesLegacyIndexer
+    let historyStatus = usesChainIndexer
       ? (process.env.ONCHAIN_STATS_INDEXER_ENABLED === "true" ? "INDEX_UNAVAILABLE" : "INDEXER_DISABLED")
       : "CHAIN_INDEXER_NOT_CONFIGURED";
-    if (usesLegacyIndexer && process.env.ONCHAIN_STATS_INDEXER_ENABLED === "true") {
+    if (usesChainIndexer && process.env.ONCHAIN_STATS_INDEXER_ENABLED === "true") {
       try {
         const indexedManagers = normalizeManagerAddresses(manager, []);
         const database = (await import("../config/database.js")).database;
@@ -361,13 +367,17 @@ statsRouter.get("/dashboard", async (req, res) => {
     }
   }
 
-  // The existing event indexer is bound to the deployment's legacy NETWORK profile.
-  // Never present its aggregates as if they belonged to another selected chain.
-  if (parsedChainId === EXPECTED_CHAIN_ID && managerAddress && isAddress(managerAddress) && managerAddress === CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS &&
-      process.env.ONCHAIN_STATS_INDEXER_ENABLED === "true") {
+  // Read aggregates from the cursor and event partition for the selected manager and chain.
+  // Never reuse the default chain's metrics for another network.
+  const indexerManager = managerAddress && isAddress(managerAddress) ? managerAddress : undefined;
+  const selectedIndexerEnabled = (selectedChain !== undefined || isLegacyDefaultChain) &&
+    indexerManager !== undefined &&
+    (selectedChain ? selectedChain.contracts.marketManager?.toLowerCase() === indexerManager.toLowerCase()
+      : indexerManager.toLowerCase() === CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS?.toLowerCase());
+  if (selectedIndexerEnabled && process.env.ONCHAIN_STATS_INDEXER_ENABLED === "true") {
     try {
       const { readOnchainDashboardMetrics } = await import("../services/onchainStatsIndexer.js");
-      const metrics = await readOnchainDashboardMetrics(managerAddress);
+      const metrics = await readOnchainDashboardMetrics(indexerManager!, parsedChainId);
       indexerStatus = metrics.indexerStatus;
       lastIndexedBlock = metrics.lastIndexedBlock;
       if (indexerStatus === "VERIFIED_ONCHAIN_EVENT_INDEX") {
@@ -379,9 +389,9 @@ statsRouter.get("/dashboard", async (req, res) => {
     } catch {
       indexerStatus = "ONCHAIN_EVENT_INDEX_UNAVAILABLE";
     }
-  } else if (parsedChainId !== EXPECTED_CHAIN_ID) {
+  } else if (!selectedIndexerEnabled && !isLegacyDefaultChain) {
     indexerStatus = "CHAIN_INDEXER_NOT_CONFIGURED";
-  } else if (managerAddress && isAddress(managerAddress) && configuredChainId === parsedChainId) {
+  } else if (selectedIndexerEnabled && managerAddress && isAddress(managerAddress) && configuredChainId === parsedChainId) {
     indexerStatus = "INDEXER_DISABLED";
   }
 
