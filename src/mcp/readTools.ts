@@ -283,7 +283,7 @@ const listRangeMarkets: McpTool = {
           label: text((row.resolutionRule as { query?: RangeQuery } | null | undefined)?.query?.optionLabel) || row.question,
           ...publicMarket(row, p),
           status: p ? STATUS_NAMES[p.status] ?? String(p.status) : null,
-          url: row.onchainMarketId ? marketPageLink(context.siteUrl, row.onchainMarketId) : null,
+          url: row.onchainMarketId ? marketPageLink(context.siteUrl, row.onchainMarketId, chain.chainId) : null,
         })),
       };
     }).sort((a, b) => new Date(a.closesAt).getTime() - new Date(b.closesAt).getTime());
@@ -321,7 +321,7 @@ const getOrderBook: McpTool = {
       chainId: chain.chainId, marketId: String(args.marketId), token: symbol, exchange,
       sellerFeePercent: Number(book.feeBps) / 100,
       sides, note: `Read from the newest ${RECENT_ORDERS} orders on the exchange.`,
-      url: marketPageLink(context.siteUrl, String(args.marketId)),
+      url: marketPageLink(context.siteUrl, String(args.marketId), chain.chainId),
     };
   },
 };
@@ -351,7 +351,7 @@ const getParlays: McpTool = {
       let legs: Array<{ marketId: string; side: "YES" | "NO"; url: string }> = [];
       try {
         const [marketIds, sides] = await client.readContract({ address: parlay, abi: PARLAY_ABI, functionName: "legsOf", args: [id] });
-        legs = marketIds.map((marketId, index) => ({ marketId: marketId.toString(), side: sides[index] ? "YES" as const : "NO" as const, url: marketPageLink(context.siteUrl, marketId.toString()) }));
+        legs = marketIds.map((marketId, index) => ({ marketId: marketId.toString(), side: sides[index] ? "YES" as const : "NO" as const, url: marketPageLink(context.siteUrl, marketId.toString(), chain.chainId) }));
       } catch { /* picks unavailable */ }
       return {
         parlayId: id.toString(), picks: legCount, onPick: done ? null : current + 1, done,

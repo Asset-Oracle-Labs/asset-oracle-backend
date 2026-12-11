@@ -17,8 +17,8 @@ import {
   stakeTransactions, testFundsLink,
 } from "./actions.js";
 import {
-  MARKET_ABI, OUTCOME_NAMES, PAYABLE_STATUSES, QUICK_STATES, STATUS_NAMES, actionChain, amountSchema, chainFor, chainForAgents, chainIdSchema,
-  checkPlaySettings, marketIdSchema, marketOn, marketsOn, money, readMarket, signed, token, walletSchema,
+  MARKET_ABI, OUTCOME_NAMES, PAYABLE_STATUSES, QUICK_STATES, STATUS_NAMES, actionChain, actionChainAllowed, actionChainIdSchema, actionToken, amountSchema, chainFor, chainForAgents, chainIdSchema,
+  checkPlaySettings, marketIdSchema, marketOn, marketsOn, money, readMarket, signed, switchNote, token, tokenDecimalsOn, walletSchema,
 } from "./common.js";
 import { MORE_READ_TOOLS } from "./readTools.js";
 import { TRADE_TOOLS } from "./tradeTools.js";
@@ -62,6 +62,8 @@ const getPlatformInfo: McpTool = {
       settlementToken: { symbol: NETWORK.feeToken.symbol, address: NETWORK.feeToken.address, decimals: fee },
       chains: getEnabledEvmChains().map(chainForAgents),
       actionsChainId: NETWORK.chainId,
+      actionChainIds: getEnabledEvmChains().filter((chain) => actionChainAllowed(chain, NETWORK)).map((chain) => chain.chainId),
+      chainsNote: "Stakes, claims, trades and parlays can be prepared on any chain in actionChainIds: pass its chainId. Leave it out for actionsChainId. Quick Rounds, proposals and account actions use actionsChainId.",
       quickRounds: quickContracts().map((item) => ({ asset: item.asset, name: QUICK_ASSETS[item.asset as QuickAsset].name, contract: item.address })),
       quickRoundLimits: { minimum: QUICK_BET_MIN, maximum: QUICK_BET_MAX, roundSeconds: QUICK_ROUND_SECONDS },
       signing: "Prepare tools never send anything and never need a key. They return a signLink to the normal Asset Oracle page with the fields filled in. The person opens it, the site runs its usual checks, and they confirm in their own wallet. Costs are the same as for anyone: the stake, the contract's own fees and gas, paid from the person's wallet.",
@@ -92,8 +94,8 @@ const listMarkets: McpTool = {
       .map((row, index) => ({ row, pools: pools[index] }))
       .filter(({ row, pools: p }) => !openOnly || (p?.status === 0 && new Date(row.closesAt).getTime() > context.now))
       .slice(0, limit)
-      .map(({ row, pools: p }) => ({ ...publicMarket(row, p), status: p ? STATUS_NAMES[p.status] ?? String(p.status) : null, url: row.onchainMarketId ? marketPageLink(context.siteUrl, row.onchainMarketId) : null }));
-    return { chainId: chain.chainId, token: NETWORK.feeToken.symbol, tokenDecimals: getFeeTokenDecimals(), count: markets.length, markets };
+      .map(({ row, pools: p }) => ({ ...publicMarket(row, p), status: p ? STATUS_NAMES[p.status] ?? String(p.status) : null, url: row.onchainMarketId ? marketPageLink(context.siteUrl, row.onchainMarketId, chain.chainId) : null }));
+    return { chainId: chain.chainId, token: NETWORK.feeToken.symbol, tokenDecimals: tokenDecimalsOn(chain), count: markets.length, markets };
   },
 };
 
@@ -115,8 +117,8 @@ const getMarket: McpTool = {
       status: pools ? STATUS_NAMES[pools.status] ?? String(pools.status) : null,
       resolutionRule: market.resolutionRule ?? null,
       token: NETWORK.feeToken.symbol,
-      tokenDecimals: getFeeTokenDecimals(),
-      url: marketPageLink(context.siteUrl, marketId),
+      tokenDecimals: tokenDecimalsOn(chain),
+      url: marketPageLink(context.siteUrl, marketId, chain.chainId),
     };
   },
 };
@@ -125,12 +127,12 @@ const getWalletPositions: McpTool = {
   name: "get_wallet_positions",
   title: "Wallet positions",
   description: "A wallet's stakes on Asset Oracle markets: YES and NO amounts, the market's status and result, and whether it can claim. Works from the public chain; no signature needed.",
-  input: z.object({ wallet: walletSchema }),
+  input: z.object({ wallet: walletSchema, chainId: actionChainIdSchema }),
   readOnly: true,
   async run(args, context) {
-    const { chain, manager } = actionChain(undefined);
+    const { chain, manager } = actionChain(args.chainId as number | undefined);
     const wallet = getAddress(String(args.wallet));
-    const fee = token();
+    const fee = actionToken(chain);
     // Markets this wallet staked in, from the on-chain event index when it is on; otherwise the newest listed markets.
     let ids: string[] = [];
     try {
@@ -164,7 +166,7 @@ const getWalletPositions: McpTool = {
             marketId: id, question: market.question,
             yes: money(yes, fee.decimals), no: money(no, fee.decimals), claimed,
             status: STATUS_NAMES[status] ?? String(status), result: OUTCOME_NAMES[Number(market.outcome)] ?? String(market.outcome),
-            canClaimOrRefund: payable, url: marketPageLink(context.siteUrl, id),
+            canClaimOrRefund: payable, url: marketPageLink(context.siteUrl, id, chain.chainId),
           };
         } catch {
           return null;
@@ -260,16 +262,17 @@ const prepareStake: McpTool = {
     side: z.enum(["YES", "NO"]),
     amount: amountSchema,
     wallet: walletSchema.optional().describe("The person's wallet, if known. Used to check their own daily limit or break before they open the link."),
+    chainId: actionChainIdSchema,
   }),
   readOnly: false,
   async run(args, context) {
-    const { chain, manager } = actionChain(undefined);
-    const fee = token();
+    const { chain, manager } = actionChain(args.chainId as number | undefined);
+    const fee = actionToken(chain);
     const marketId = String(args.marketId);
     const side = args.side as "YES" | "NO";
     const units = parseTokenAmount(String(args.amount), fee.decimals, STAKE_MIN, STAKE_MAX, fee.symbol);
     const listed = await marketOn(chain, marketId);
-    if (!listed) throw new ToolError(`Market ${marketId} isn't listed. Use list_markets to find one.`);
+    if (!listed) throw new ToolError(`Market ${marketId} isn't listed on ${chain.name}. Use list_markets to find one.`);
     const market = await readMarket(chain.chainId, manager, marketId);
     if (Number(market.status) !== 0 || Number(market.closeTime) * 1000 <= context.now) throw new ToolError(`Market ${marketId} isn't taking stakes any more.`);
     if (Number(market.stablecoin) !== NETWORK.feeToken.stablecoinIndex) throw new ToolError(`Market ${marketId} settles in a different token and can't be prepared here.`);
@@ -281,7 +284,8 @@ const prepareStake: McpTool = {
       closesAt: new Date(Number(market.closeTime) * 1000).toISOString(),
       totalPaid: total,
       costs: `${total} ${fee.symbol} from the person's wallet (the ${amount} stake plus the 1% trading fee), plus gas. The site may ask for a token approval first. Winners get their stake back plus a share of the other side, less the settlement fee on the profit.`,
-      signLink: stakeLink(context.siteUrl, marketId, side, amount),
+      signLink: stakeLink(context.siteUrl, marketId, side, amount, chain.chainId),
+      ...switchNote(chain),
     }, () => stakeTransactions({ chainId: chain.chainId, token: fee.address, manager, marketId, side, units }));
   },
 };
@@ -290,11 +294,11 @@ const prepareClaim: McpTool = {
   name: "prepare_claim",
   title: "Prepare a claim",
   description: "Prepares claiming winnings, or a refund, from a market for the person to confirm in their own wallet. Checks the wallet has an unclaimed position the market can pay now. Sends nothing.",
-  input: z.object({ marketId: marketIdSchema, wallet: walletSchema }),
+  input: z.object({ marketId: marketIdSchema, wallet: walletSchema, chainId: actionChainIdSchema }),
   readOnly: false,
   async run(args, context) {
-    const { chain, manager } = actionChain(undefined);
-    const fee = token();
+    const { chain, manager } = actionChain(args.chainId as number | undefined);
+    const fee = actionToken(chain);
     const marketId = String(args.marketId);
     const wallet = getAddress(String(args.wallet));
     const client = createEvmPublicClient(chain.chainId);
@@ -317,7 +321,8 @@ const prepareClaim: McpTool = {
       position: { yes: money(yes, fee.decimals), no: money(no, fee.decimals), token: fee.symbol },
       result: OUTCOME_NAMES[Number(market.outcome)] ?? String(market.outcome),
       costs: "Gas only. Anything owed goes straight to the person's wallet.",
-      signLink: claimLink(context.siteUrl, marketId),
+      signLink: claimLink(context.siteUrl, marketId, chain.chainId),
+      ...switchNote(chain),
     }, () => payoutTransactions({ chainId: chain.chainId, manager, marketId, finalizeFirst: false, refund }));
   },
 };
