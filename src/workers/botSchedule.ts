@@ -15,6 +15,12 @@ export type BotJob = {
   timeoutSeconds: number;
   /** Settings the worker needs, applied only when the owner has not set them. */
   env: Record<string, string>;
+  /**
+   * Chain-scoped settings for one chain's lifecycle job when several chains share this one service. They always win
+   * over the service's own settings, so a BNB or Base job never falls back to the Asset Chain values set on the
+   * service. A null value removes that setting for the job.
+   */
+  chainEnv?: Record<string, string | null>;
 };
 
 /**
@@ -64,7 +70,7 @@ function lifecycleJobs(): BotJob[] {
     if (!manager || !token || !wallet?.privateKey || !wallet.walletAddress || wallet.contractVerified !== true) {
       throw new Error(`Enabled lifecycle chain ${chain.chainId} needs a marketManager, USDT token, automation privateKey/walletAddress, and contractVerified=true.`);
     }
-    const env: Record<string, string> = {
+    const chainEnv: Record<string, string | null> = {
       NETWORK: "mainnet",
       ASSET_CHAIN_ID: String(chain.chainId),
       ASSET_CHAIN_RPC_URL: chain.rpcUrls[0],
@@ -73,17 +79,28 @@ function lifecycleJobs(): BotJob[] {
       ASSET_ORACLE_NEW_CONTRACT_VERIFIED: "true",
       AUTOMATION_PRIVATE_KEY: wallet.privateKey,
       AUTOMATION_WALLET_ADDRESS: wallet.walletAddress,
+      // Parlay and exchange housekeeping uses this chain's own contracts; off when the chain has none.
+      PARLAY_ADDRESS: chain.contracts.parlay ?? null,
+      POSITION_EXCHANGE_ADDRESS: chain.contracts.positionExchange ?? null,
     };
+    const customKeys = [
+      "CUSTOM_CHAIN_ID", "CUSTOM_CHAIN_NAME", "CUSTOM_CHAIN_RPC_URL", "CUSTOM_CHAIN_EXPLORER_URL",
+      "CUSTOM_CHAIN_FEE_TOKEN_ADDRESS", "CUSTOM_CHAIN_FEE_TOKEN_SYMBOL", "CUSTOM_CHAIN_SITE_URLS", "CUSTOM_CHAIN_NATIVE_SYMBOL",
+    ];
     if (chain.chainId !== NETWORK.chainId) {
-      env.CUSTOM_CHAIN_ID = String(chain.chainId);
-      env.CUSTOM_CHAIN_NAME = chain.name;
-      env.CUSTOM_CHAIN_RPC_URL = chain.rpcUrls[0];
-      env.CUSTOM_CHAIN_EXPLORER_URL = chain.explorerUrl;
-      env.CUSTOM_CHAIN_FEE_TOKEN_ADDRESS = token.address;
-      env.CUSTOM_CHAIN_FEE_TOKEN_SYMBOL = "USDT";
-      env.CUSTOM_CHAIN_SITE_URLS = process.env.PUBLIC_SITE_URL?.trim() || NETWORK.corsOrigins[0];
+      chainEnv.CUSTOM_CHAIN_ID = String(chain.chainId);
+      chainEnv.CUSTOM_CHAIN_NAME = chain.name;
+      chainEnv.CUSTOM_CHAIN_RPC_URL = chain.rpcUrls[0];
+      chainEnv.CUSTOM_CHAIN_EXPLORER_URL = chain.explorerUrl;
+      chainEnv.CUSTOM_CHAIN_FEE_TOKEN_ADDRESS = token.address;
+      chainEnv.CUSTOM_CHAIN_FEE_TOKEN_SYMBOL = "USDT";
+      chainEnv.CUSTOM_CHAIN_NATIVE_SYMBOL = chain.nativeCurrency.symbol;
+      chainEnv.CUSTOM_CHAIN_SITE_URLS = process.env.PUBLIC_SITE_URL?.trim() || NETWORK.corsOrigins[0];
+    } else {
+      // The Asset Chain job must never pick up another chain's override.
+      for (const key of customKeys) chainEnv[key] = null;
     }
-    return { ...base, name: `lifecycle-${chain.key}`, env };
+    return { ...base, name: `lifecycle-${chain.key}`, env: {}, chainEnv };
   });
 }
 
@@ -211,10 +228,15 @@ export function lagosClock(now: Date = new Date()): { day: string; minute: strin
 }
 
 /** The environment a job's process receives: the job's defaults, overridden by anything the owner has set. */
-export function jobEnvironment(job: { env: Record<string, string> }, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function jobEnvironment(job: { env: Record<string, string>; chainEnv?: Record<string, string | null> }, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const merged: NodeJS.ProcessEnv = { ...env };
   for (const [key, value] of Object.entries(job.env)) {
     if (merged[key] === undefined || merged[key] === "") merged[key] = value;
+  }
+  // One chain's job in a shared multi-chain service: its chain settings always replace the service's own.
+  for (const [key, value] of Object.entries(job.chainEnv ?? {})) {
+    if (value === null) delete merged[key];
+    else merged[key] = value;
   }
   merged.DATABASE_SSL_REJECT_UNAUTHORIZED ??= "true";
   return merged;

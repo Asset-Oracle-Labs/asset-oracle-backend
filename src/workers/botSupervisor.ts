@@ -39,7 +39,7 @@ async function report(job: string, outcome: JobOutcome, startedAt: Date, thresho
   try { await sendTelegramMessage(healthMessage(NETWORK.name, job, event), { html: true, audience: "admin" }); } catch { /* alerts must never stop the bot */ }
 }
 
-function runWorker(job: Pick<BotJob, "name" | "script" | "timeoutSeconds" | "env">): Promise<JobOutcome> {
+function runWorker(job: Pick<BotJob, "name" | "script" | "timeoutSeconds" | "env" | "chainEnv">): Promise<JobOutcome> {
   return new Promise((resolve) => {
     let timedOut = false;
     const startedAt = Date.now();

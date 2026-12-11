@@ -40,3 +40,24 @@ test("Lagos clock is one hour ahead of UTC", () => {
   assert.deepEqual(lagosClock(new Date("2026-11-18T05:30:20Z")), { day: "2026-11-18", minute: "06:30" });
   assert.deepEqual(lagosClock(new Date("2026-11-18T23:15:00Z")), { day: "2026-11-19", minute: "00:15" });
 });
+
+test("a chain's job in a shared service always uses its own chain settings", () => {
+  const job = {
+    env: {},
+    chainEnv: {
+      ASSET_CHAIN_ID: "56",
+      ASSET_ORACLE_MARKET_MANAGER_ADDRESS: "0x00000000000000000000000000000000000000b1",
+      PARLAY_ADDRESS: null,
+    },
+  };
+  const env = jobEnvironment(job, {
+    ASSET_CHAIN_ID: "42420",
+    ASSET_ORACLE_MARKET_MANAGER_ADDRESS: "0x00000000000000000000000000000000000000a1",
+    PARLAY_ADDRESS: "0x00000000000000000000000000000000000000a2",
+    DATABASE_URL: "x",
+  });
+  assert.equal(env.ASSET_CHAIN_ID, "56");
+  assert.equal(env.ASSET_ORACLE_MARKET_MANAGER_ADDRESS, "0x00000000000000000000000000000000000000b1");
+  assert.equal(env.PARLAY_ADDRESS, undefined);
+  assert.equal(env.DATABASE_URL, "x");
+});

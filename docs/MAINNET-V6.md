@@ -35,33 +35,46 @@ offers ownership of Markets V6, Verify and the exchange to the owner wallet. The
    `0x0d48…1353`, and each of the five validators.
 3. Confirm the owner wallet (MPCVault `0x6b55…dCCf`) can sign on BNB Chain.
 
-## BNB Chain settings (after the deploy)
+## One backend service for every mainnet chain
 
-Backend and bot (Render, a separate service pair and database for BNB), with `NETWORK=mainnet`:
+Asset Chain, BNB Chain and Base all run on the **same** Render web service and the same database, with
+`NETWORK=mainnet`. That service runs the API and the bot together (`node dist/serverWithBot.js`). There is no
+separate service pair or database per chain.
 
-| Key | Value |
-| --- | --- |
-| `CUSTOM_CHAIN_ID` | `56` |
-| `CUSTOM_CHAIN_NAME` | `BNB Chain` |
-| `CUSTOM_CHAIN_RPC_URL` | `https://bsc-dataseed.bnbchain.org` |
-| `CUSTOM_CHAIN_EXPLORER_URL` | `https://bscscan.com` |
-| `CUSTOM_CHAIN_FEE_TOKEN_ADDRESS` | `0x55d398326f99059fF775485246999027B3197955` (USDT, 18 decimals) |
-| `CUSTOM_CHAIN_FEE_TOKEN_SYMBOL` | `USDT` |
-| `CUSTOM_CHAIN_NATIVE_SYMBOL` | `BNB` |
-| `CUSTOM_CHAIN_SITE_URLS` | the BNB site address |
-| `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` | Markets V6 on BNB (from the deploy) |
-| `ASSET_ORACLE_INDEXER_START_BLOCK` | its block (from the deploy) |
-
-Site build: the same values as `VITE_CUSTOM_CHAIN_*` (see docs/SECOND_CHAIN_READINESS.md), plus the contract addresses.
-
-Bot service only (both chains, mainnet): the bot nudges parlays on and returns buyers' money from ended exchange orders.
+Two settings on that service turn the extra chains on:
 
 | Key | Value |
 | --- | --- |
-| `PARLAY_ADDRESS` | AssetOracleParlay (from the deploy) |
-| `POSITION_EXCHANGE_ADDRESS` | AssetOraclePositionExchange (from the deploy) |
+| `EVM_CHAINS_JSON` | A JSON list with one entry per chain (format in docs/MULTICHAIN-ARCHITECTURE.md). Asset Chain is the one entry with `"default": true`. Each entry carries its chain ID, HTTPS RPC, explorer, native currency, confirmations, the V6 contracts (`marketManager`, `verify`, `positionExchange`, `parlay`, `results`), `tokens.USDT` with its decimals, and `deploymentBlocks.marketManager`. |
+| `EVM_CHAIN_AUTOMATION_KEYS_JSON` | Secret. An object keyed by chain ID: `{"42420": {...}, "56": {...}, "8453": {...}}`, each with `privateKey`, `walletAddress` and `contractVerified: true` for that chain's automation wallet. The owner enters it; it is never committed. |
 
-Site (mainnet build):
+Contract and USDT addresses must match the site's `src/config/productionChainRegistry.ts`. USDT has 18 decimals on
+Asset Chain and BNB Chain and 6 on Base.
+
+`deploymentBlocks.marketManager` is the block in which that chain's Markets V6 was deployed (from the deploy run or
+the explorer). Each chain needs its own: without it the indexer falls back to the single
+`ASSET_ORACLE_INDEXER_START_BLOCK`, which only fits Asset Chain.
+
+With more than one chain enabled, the bot runs one lifecycle job per chain (`lifecycle-asset-chain`,
+`lifecycle-bnb-smart-chain`, `lifecycle-base`). Each job gets its own chain's RPC, Markets V6, USDT, automation wallet,
+parlay and exchange contracts from these two settings, and these always win over the service's own Asset Chain
+values. Each chain has its own lifecycle lock, so a slow chain does not hold up the others. Results, evidence and
+the API stay one shared process across chains.
+
+Check after a deploy: `GET /api/health/chains` lists every enabled chain, and
+`GET /api/health/chains/<chainId>/readiness` must show the RPC, Markets V6, USDT and the indexer cursor healthy before
+the site lets anyone trade on that chain.
+
+The per-chain `CUSTOM_CHAIN_*` settings and `VITE_CUSTOM_CHAIN_*` site builds in docs/SECOND_CHAIN_READINESS.md are
+for a separate single-chain deployment. Do not set them on the shared service: the bot sets them for each chain's own
+job.
+
+While only Asset Chain is enabled (no `EVM_CHAINS_JSON`), set `PARLAY_ADDRESS` and `POSITION_EXCHANGE_ADDRESS` on the
+service so the bot nudges parlays on and returns buyers' money from ended exchange orders.
+
+Site (mainnet build): the three chains' addresses live in the site's `src/config/productionChainRegistry.ts`.
+Trading on BNB Chain and Base from the one site also needs the site's wallet-selected chain change (site PR #646).
+The site's Asset Chain build settings are:
 
 | Key | Value |
 | --- | --- |
@@ -73,7 +86,7 @@ Site (mainnet build):
 Range markets (five weekly levels for the 11 tokens) come from config/market-generation-templates.mainnet-extra.json
 and need no setting.
 
-AfriFlux markets (mainnet Regional, "Stablecoin apps"): set `AFRIFLUX_API_KEY` on both mainnet backend services.
+AfriFlux markets (mainnet Regional, "Stablecoin apps"): set `AFRIFLUX_API_KEY` on the mainnet backend service.
 Without it these markets are simply not made. Each of the 10 products gets "money in tomorrow" and "wallets
 tomorrow"; the line is the product's own 7-day average (templates' targetOffsetPercent moves it up or down).
 
@@ -103,4 +116,4 @@ Base is an additional, isolated mainnet target. Enugu Testnet settings and deplo
 4. Run `npm run preflight:base` from `contracts`; it is read-only and checks the Base chain, token contract, USDT symbol, six decimals, pinned deployer and ETH balance.
 5. Only after those checks and wallet readiness, manually run the GitHub Actions workflow with `chain=base`, the five validator addresses, and confirmation phrase `deploy-to-base-mainnet-8453`.
 
-Use a separate Base backend/bot service pair and database. Configure its chain catalogue with chain ID `8453`, the Base RPC/explorer, the exact USDT contract above, `USDT`, and six decimals. Add the deployed V6 contract addresses only after the deployment succeeds and ownership is accepted.
+Base runs on the same backend service and database as the other chains (see "One backend service for every mainnet chain" above). Add its entry to `EVM_CHAINS_JSON` with chain ID `8453`, the Base RPC/explorer, the exact USDT contract above, `USDT`, and six decimals, and its automation wallet to `EVM_CHAIN_AUTOMATION_KEYS_JSON`. Add the deployed V6 contract addresses only after the deployment succeeds and ownership is accepted.
