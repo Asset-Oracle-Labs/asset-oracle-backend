@@ -5,7 +5,7 @@ import { database } from "../config/database.js";
 import { createEvmPublicClient, getDefaultEvmChain, getEnabledEvmChains, getEvmChain, publicEvmChain } from "../config/chainRegistry.js";
 import { currentManager } from "../services/crowdOdds.js";
 import { getFeeTokenDecimals } from "../services/feeToken.js";
-import { getPublishedMarketByOnchainIdForChain, listPublishedMarketsForChain } from "../services/marketStore.js";
+import { getPublishedMarketByOnchainId, getPublishedMarketByOnchainIdForChain, listPublishedMarkets, listPublishedMarketsForChain } from "../services/marketStore.js";
 import { poolsFor, publicMarket } from "../services/publicMarkets.js";
 import { configuredQuickAssets, QUICK_ASSETS, type QuickAsset } from "../services/quickRoundsPrice.js";
 import { getTrackRecord } from "../services/trackRecord.js";
@@ -76,6 +76,28 @@ function actionChain(chainId: number | undefined) {
   return { chain, manager };
 }
 
+/**
+ * Published markets on a chain. Mainnet keeps one publication list per chain; testnet has one chain and keeps its
+ * markets on the proposals themselves (the per-chain list only accepts mainnet chains).
+ */
+async function marketsOn(chain: { chainId: number; environment: string }, limit: number, category?: string) {
+  if (chain.environment === "mainnet") return listPublishedMarketsForChain({ chainId: chain.chainId, limit, ...(category ? { category } : {}) });
+  if (chain.chainId !== NETWORK.chainId) return [];
+  return listPublishedMarkets({ limit, ...(category ? { category } : {}) });
+}
+
+async function marketOn(chain: { chainId: number; environment: string }, marketId: string) {
+  if (chain.environment === "mainnet") return getPublishedMarketByOnchainIdForChain({ chainId: chain.chainId, marketId });
+  return chain.chainId === NETWORK.chainId ? getPublishedMarketByOnchainId(marketId) : undefined;
+}
+
+/** A chain as agents see it: the contracts that matter, including ones set by the older single-chain settings. */
+function chainForAgents(chain: ReturnType<typeof getEnabledEvmChains>[number]) {
+  const { deploymentBlocks: _blocks, ...rest } = publicEvmChain(chain);
+  const manager = currentManager(chain.chainId);
+  return { ...rest, contracts: { ...rest.contracts, ...(manager && !rest.contracts.marketManager ? { marketManager: manager } : {}) } };
+}
+
 function money(units: bigint, decimals: number): string {
   return formatUnits(units, decimals);
 }
@@ -133,7 +155,7 @@ const getPlatformInfo: McpTool = {
       site: context.siteUrl,
       summary: "Prediction markets with on-chain settlement. People stake on YES or NO; winners split the pool after a verified result. Quick Rounds are five-minute UP or DOWN rounds on an asset's price.",
       settlementToken: { symbol: NETWORK.feeToken.symbol, address: NETWORK.feeToken.address, decimals: fee },
-      chains: getEnabledEvmChains().map(publicEvmChain),
+      chains: getEnabledEvmChains().map(chainForAgents),
       actionsChainId: NETWORK.chainId,
       quickRounds: quickContracts().map((item) => ({ asset: item.asset, name: QUICK_ASSETS[item.asset as QuickAsset].name, contract: item.address })),
       quickRoundLimits: { minimum: QUICK_BET_MIN, maximum: QUICK_BET_MAX, roundSeconds: QUICK_ROUND_SECONDS },
@@ -159,7 +181,7 @@ const listMarkets: McpTool = {
     const limit = (args.limit as number | undefined) ?? 20;
     const openOnly = (args.status ?? "open") === "open";
     const category = typeof args.category === "string" ? args.category.trim().toLowerCase() : "";
-    const rows = await listPublishedMarketsForChain({ chainId: chain.chainId, limit: openOnly ? Math.min(150, limit * 3) : limit, ...(category ? { category } : {}) });
+    const rows = await marketsOn(chain, openOnly ? Math.min(150, limit * 3) : limit, category || undefined);
     const pools = await poolsFor(rows);
     const markets = rows
       .map((row, index) => ({ row, pools: pools[index] }))
@@ -179,7 +201,7 @@ const getMarket: McpTool = {
   async run(args, context) {
     const chain = chainFor(args.chainId as number | undefined);
     const marketId = String(args.marketId);
-    const market = await getPublishedMarketByOnchainIdForChain({ chainId: chain.chainId, marketId });
+    const market = await marketOn(chain, marketId);
     if (!market) throw new ToolError(`Market ${marketId} isn't listed on ${chain.name}. Use list_markets to find one.`);
     const [pools] = await poolsFor([market]);
     return {
@@ -217,7 +239,7 @@ const getWalletPositions: McpTool = {
     } catch { /* index not available */ }
     const fromIndex = ids.length > 0;
     if (!fromIndex) {
-      const listed = await listPublishedMarketsForChain({ chainId: chain.chainId, limit: 60 });
+      const listed = await marketsOn(chain, 60);
       ids = listed.map((row) => row.onchainMarketId).filter((id): id is string => Boolean(id));
     }
     const client = createEvmPublicClient(chain.chainId);
@@ -341,7 +363,7 @@ const prepareStake: McpTool = {
     const marketId = String(args.marketId);
     const side = args.side as "YES" | "NO";
     const units = parseTokenAmount(String(args.amount), fee.decimals, STAKE_MIN, STAKE_MAX, fee.symbol);
-    const listed = await getPublishedMarketByOnchainIdForChain({ chainId: chain.chainId, marketId });
+    const listed = await marketOn(chain, marketId);
     if (!listed) throw new ToolError(`Market ${marketId} isn't listed. Use list_markets to find one.`);
     const market = await readMarket(chain.chainId, manager, marketId);
     if (Number(market.status) !== 0 || Number(market.closeTime) * 1000 <= context.now) throw new ToolError(`Market ${marketId} isn't taking stakes any more.`);

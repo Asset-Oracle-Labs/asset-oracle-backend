@@ -5,6 +5,9 @@ import { after, before, test } from "node:test";
 import express from "express";
 
 process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
+// The market contract set by the older single-chain settings, as on testnet today.
+process.env.ASSET_ORACLE_NEW_CONTRACT_VERIFIED = "true";
+process.env.ASSET_ORACLE_MARKET_MANAGER_ADDRESS = "0x1111111111111111111111111111111111111111";
 const { createMcpRouter, mcpEnabled, mcpSiteUrl } = await import("./mcp.js");
 const { mcpTools } = await import("../mcp/tools.js");
 
@@ -86,4 +89,12 @@ test("test funds are offered on testnet only", () => {
   assert.ok(mcpTools("testnet").some((tool) => tool.name === "prepare_test_funds"));
   assert.equal(mcpTools("mainnet").some((tool) => tool.name === "prepare_test_funds"), false);
   assert.equal(mcpTools("mainnet").length, mcpTools("testnet").length - 1);
+});
+
+test("platform info names the market contract even when the chain list leaves it out", async () => {
+  const response = await post(onUrl, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "get_platform_info", arguments: {} } });
+  const info = (await response.json() as { result: { structuredContent: { chains: Array<{ chainId: number; contracts: Record<string, string>; deploymentBlocks?: unknown }>; actionsChainId: number } } }).result.structuredContent;
+  const chain = info.chains.find((item) => item.chainId === info.actionsChainId);
+  assert.equal(chain?.contracts.marketManager, "0x1111111111111111111111111111111111111111");
+  assert.equal(chain && "deploymentBlocks" in chain, false);
 });
