@@ -11,6 +11,8 @@ import {
   createDynamicCandidateHash,
   findActiveCandidateHashes,
   generateWithinNextCategory,
+  isAssetClawMarketOpen,
+  lastCandidateTimes,
   saveMarketCandidate,
 } from "./marketGenerationStore.js";
 import { selectProvidersForMarket } from "./marketProviderRouter.js";
@@ -513,6 +515,32 @@ function isDynamicTemplate(template: Pick<GenerationTemplate, "targetMode">): bo
 /** AssetClaw pool markets (median price, volume, trades): the pool is pinned when the market is created. */
 function isAssetClawMedianTemplate(template: Pick<GenerationTemplate, "sourceId" | "metric">): boolean {
   return template.sourceId.trim().toLowerCase() === "assetclaw" && (ASSETCLAW_POOL_METRICS as readonly string[]).includes(template.metric.trim());
+}
+
+/** Every AssetClaw template: pool markets, NFT sales markets and discovered tokens. */
+function isAssetClawTemplate(template: Pick<GenerationTemplate, "sourceId">): boolean {
+  return template.sourceId.trim().toLowerCase() === "assetclaw";
+}
+
+/**
+ * Pure (owner, 11 Dec 2026): one AssetClaw market at a time, the next only once it closes. While one is open, every
+ * AssetClaw template waits (`waiting` counts them). Otherwise the AssetClaw templates go last in the run, the one that
+ * waited longest first (never made before anything made; the configured order on a tie), and the run makes only the
+ * first of them that succeeds, so a token skipped by the thin-pool guard hands the turn to the next.
+ */
+export function planAssetClawTurn<T extends { template: Pick<GenerationTemplate, "id" | "sourceId"> }>(
+  due: readonly T[],
+  openNow: boolean,
+  lastMade: ReadonlyMap<string, number>,
+): { run: T[]; waiting: number } {
+  const others = due.filter(({ template }) => !isAssetClawTemplate(template));
+  const assetClaw = due.filter(({ template }) => isAssetClawTemplate(template));
+  if (openNow) return { run: others, waiting: assetClaw.length };
+  const turn = assetClaw
+    .map((item, index) => ({ item, index, last: lastMade.get(item.template.id) ?? -Infinity }))
+    .sort((a, b) => (a.last - b.last) || (a.index - b.index))
+    .map(({ item }) => item);
+  return { run: [...others, ...turn], waiting: 0 };
 }
 
 /** Every AssetClaw template on a token (pool or NFT): the thin-pool guard checks pool templates before each market. */
@@ -1072,7 +1100,7 @@ export async function generateNextMarketCandidate(): Promise<{
       }));
     }
     const activeHashes = await findActiveCandidateHashes([...hashByTemplate.values()], client);
-    const pending = due.filter(({ template }) => {
+    const notActive = due.filter(({ template }) => {
       const hash = hashByTemplate.get(template.id);
       if (hash !== undefined && activeHashes.has(hash)) {
         duplicates++;
@@ -1080,6 +1108,15 @@ export async function generateNextMarketCandidate(): Promise<{
       }
       return true;
     });
+    // One AssetClaw market at a time (owner, 11 Dec 2026): while one is open the rest wait; otherwise they take turns.
+    const assetClawIds = notActive.filter(({ template }) => isAssetClawTemplate(template)).map(({ template }) => template.id);
+    let pending = notActive;
+    if (assetClawIds.length > 0) {
+      const openNow = await isAssetClawMarketOpen(client);
+      const plan = planAssetClawTurn(notActive, openNow, openNow ? new Map() : await lastCandidateTimes(assetClawIds, client));
+      duplicates += plan.waiting;
+      pending = plan.run;
+    }
 
     // Current value per template. One CoinGecko request covers every CoinGecko template; one DeFiLlama
     // price call and at most one DeFiLlama protocol-list call cover every DeFiLlama template; FRED needs
@@ -1320,7 +1357,13 @@ export async function generateNextMarketCandidate(): Promise<{
       return assetClawSnapshots.get(key)!;
     };
 
+    let assetClawMade = false;
     for (const { template, times } of pending) {
+      // Only the first AssetClaw market that succeeds opens this run; the others wait for it to close.
+      if (assetClawMade && isAssetClawTemplate(template)) {
+        duplicates++;
+        continue;
+      }
       let target: ResolvedTarget = { value: template.targetValue ?? 0, question: template.question, description: template.description };
       let proposalTemplate: GenerationTemplate = template;
       if (isDynamicTemplate(template)) {
@@ -1392,6 +1435,7 @@ export async function generateNextMarketCandidate(): Promise<{
         ...(hasTemplateIdentity(template) ? { dynamicKey: dynamicKeyFor(template) } : {}),
       }, client);
       if (saved.inserted) inserted++; else if (saved.limited) limited++; else duplicates++;
+      if (saved.inserted && isAssetClawTemplate(template)) assetClawMade = true;
     }
 
     // Match templates: one market per featured upcoming football match or NBA game. Each UTC start day has

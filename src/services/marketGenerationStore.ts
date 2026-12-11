@@ -364,3 +364,44 @@ export async function releaseOldContractCandidates(executor?: CandidateQueryExec
   );
   return result.rowCount ?? 0;
 }
+
+/**
+ * Owner, 11 Dec 2026: one AssetClaw market at a time. True while an AssetClaw market is still open for stakes, either
+ * as a generated candidate (waiting for review or published) or as a market proposal waiting or approved. The next
+ * AssetClaw market opens only once this is false. Reading both tables covers markets that were published again after
+ * a contract redeploy, whose candidates were released while the market stayed open.
+ */
+export async function isAssetClawMarketOpen(executor?: CandidateQueryExecutor, source = "assetclaw"): Promise<boolean> {
+  const queryExecutor = executor ?? database as unknown as CandidateQueryExecutor;
+  const result = await queryExecutor.query(
+    `SELECT 1 FROM market_generation_candidates
+      WHERE status IN ('PENDING_REVIEW', 'PROMOTED')
+        AND lower(btrim(proposal->'resolutionRule'->>'sourceId')) = $1
+        AND proposal->>'closesAt' IS NOT NULL AND (proposal->>'closesAt')::timestamptz > NOW()
+     UNION ALL
+     SELECT 1 FROM market_proposals
+      WHERE status IN ('PENDING_APPROVAL', 'APPROVED')
+        AND lower(btrim("resolutionRule"->>'sourceId')) = $1
+        AND "closesAt" > NOW()
+     LIMIT 1`,
+    [source],
+  );
+  return (result.rowCount ?? result.rows.length) > 0;
+}
+
+/** When each template last made a candidate (any status), so AssetClaw markets take turns: the longest-waiting goes next. */
+export async function lastCandidateTimes(templateIds: readonly string[], executor?: CandidateQueryExecutor): Promise<Map<string, number>> {
+  if (templateIds.length === 0) return new Map();
+  const queryExecutor = executor ?? database as unknown as CandidateQueryExecutor;
+  const result = await queryExecutor.query(
+    `SELECT template_id, MAX(created_at) AS last_at FROM market_generation_candidates
+      WHERE template_id = ANY($1::text[]) GROUP BY template_id`,
+    [[...templateIds]],
+  );
+  const times = new Map<string, number>();
+  for (const row of result.rows as Array<{ template_id: string; last_at: string | Date }>) {
+    const at = new Date(row.last_at).getTime();
+    if (Number.isFinite(at)) times.set(row.template_id, at);
+  }
+  return times;
+}

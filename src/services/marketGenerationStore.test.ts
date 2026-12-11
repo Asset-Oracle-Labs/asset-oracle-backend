@@ -242,3 +242,20 @@ test("candidate promotion atomically creates a private PENDING_APPROVAL proposal
   assert.ok(statements.includes("BEGIN"));
   assert.ok(statements.includes("COMMIT"));
 });
+
+test("an open AssetClaw market (candidate or proposal) holds back the next one", async () => {
+  const { isAssetClawMarketOpen, lastCandidateTimes } = await import("./marketGenerationStore.js");
+  const seen: Array<{ sql: string; values?: unknown[] }> = [];
+  const open = await isAssetClawMarketOpen({ query: async (sql, values) => { seen.push({ sql, values }); return { rows: [{ "?column?": 1 }], rowCount: 1 }; } });
+  assert.equal(open, true);
+  assert.match(seen[0].sql, /market_generation_candidates/);
+  assert.match(seen[0].sql, /market_proposals/);
+  assert.match(seen[0].sql, /closesAt/);
+  assert.deepEqual(seen[0].values, ["assetclaw"]);
+  assert.equal(await isAssetClawMarketOpen({ query: async () => ({ rows: [], rowCount: 0 }) }), false);
+
+  const times = await lastCandidateTimes(["a", "b"], { query: async () => ({ rows: [{ template_id: "a", last_at: "2026-12-10T06:00:00Z" }] }) });
+  assert.equal(times.get("a"), Date.parse("2026-12-10T06:00:00Z"));
+  assert.equal(times.has("b"), false);
+  assert.equal((await lastCandidateTimes([], { query: async () => { throw new Error("no query for no ids"); } })).size, 0);
+});
