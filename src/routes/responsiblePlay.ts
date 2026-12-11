@@ -4,8 +4,10 @@ import { z } from "zod";
 import { bearerToken, verifyWalletSession } from "../services/walletAuth.js";
 import { getFeeTokenDecimals } from "../services/feeToken.js";
 import {
-  COOL_OFF_DAYS, EXCLUSION_DAYS, blockedCountries, countryBlocked, getPlaySettings, setDailyLimit, stakeAllowed, stakedToday, startBreak,
+  COOL_OFF_DAYS, EXCLUSION_DAYS, blockedCountries, failClosedWithoutHistory, getPlaySettings, setDailyLimit, stakeAllowed, stakedToday,
+  startBreak, visitorBlocked,
 } from "../services/responsiblePlay.js";
+import { visitorCountry } from "../services/clientOrigin.js";
 
 /**
  * Responsible play (each wallet's own limits and breaks) and the visitor's country check. Settings need the wallet's
@@ -71,21 +73,26 @@ router.post("/check", async (req, res, next) => {
   try {
     const parsed = z.object({ address: addressSchema, amount: z.number().min(0).max(1e12) }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "A wallet address and an amount are required." });
+    // A visitor from a country the site isn't offered in can't stake, whatever the site shows.
+    if (visitorBlocked(visitorCountry(req), blockedCountries())) return res.json({ allowed: false });
     const settings = await getPlaySettings(parsed.data.address);
     const restricted = settings.dailyLimit !== null || settings.coolOffUntil !== null || settings.excludedUntil !== null;
     if (!restricted) return res.json({ allowed: true });
     const today = await stakedToday(parsed.data.address, getFeeTokenDecimals());
-    // With a limit but no stake history available, the site cannot count today's stakes; it lets the stake through.
-    if (settings.dailyLimit !== null && today === null && !settings.coolOffUntil && !settings.excludedUntil) return res.json({ allowed: true });
+    // With a limit but no stake history available, today's stakes can't be counted. By default the stake goes through;
+    // with RESPONSIBLE_PLAY_FAIL_CLOSED=true it is refused until the count is available.
+    if (settings.dailyLimit !== null && today === null && !settings.coolOffUntil && !settings.excludedUntil) {
+      return res.json({ allowed: !failClosedWithoutHistory() });
+    }
     return res.json({ allowed: stakeAllowed(settings, today, parsed.data.amount).ok });
   } catch (error) { return next(error); }
 });
 
 /** The visitor's country, from Cloudflare when the request comes through it, and whether the site is offered there. */
 export function geoHandler(req: Request, res: import("express").Response) {
-  const country = req.header("cf-ipcountry")?.trim().toUpperCase() || null;
+  const country = visitorCountry(req);
   res.setHeader("Cache-Control", "no-store");
-  res.json({ country, blocked: countryBlocked(country ?? undefined, blockedCountries()) });
+  res.json({ country, blocked: visitorBlocked(country, blockedCountries()) });
 }
 
 export default router;

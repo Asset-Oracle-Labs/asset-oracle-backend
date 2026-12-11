@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "description": "Asset Oracle smart contracts for Asset Chain",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "compile": "hardhat compile",
     "test": "hardhat test",

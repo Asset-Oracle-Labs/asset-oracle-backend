@@ -7,12 +7,12 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 
 | Topic | Mainnet policy |
 |---|---|
-| Contract | `AssetOracleMarketManagerV4.sol` (fresh deployment). The live testnet runs version 3, `AssetOracleMarketManager.sol`, kept byte-for-byte so its bytecode still verifies |
+| Contract | The mainnet set approved on 7 Dec 2026: `AssetOracleMarketManagerV6`, `AssetOracleVerify`, Position Exchange, Parlay and Results (`docs/MAINNET-V6.md`). Markets V5 and Verify are already on Asset Chain mainnet (addresses in `.github/workflows/export-mainnet-verification.yml`); V4 was the plan before V5. The live testnet runs version 3, `AssetOracleMarketManager.sol`, kept byte-for-byte so its bytecode still verifies |
 | Staking token | USDT only (`contracts/scripts/mainnet-config.ts`). USDC/cNGN stay disabled unless the owner decides otherwise before deployment |
 | Owner | A new MPCVault wallet with 2-of-3 approvals, separate from the validators and the treasury |
-| Deployer | A new, dedicated wallet, used once and then emptied |
+| Deployer | `0x0C00…95aD`, a fresh wallet used only for mainnet (pinned 7 Dec 2026 as `MAINNET_DEPLOYER`). The testnet deployer `0xa785…9b17` is retired for mainnet because its key is also used on testnet; the deploy scripts refuse it. Don't fund or use it for mainnet |
 | Bot wallet | A new, dedicated wallet; the bot is off on mainnet until `BOT_ENABLED=true` |
-| Validators | 3 seats. Every market (automated or manual) resolves on **2 matching** votes; disputes always on **2 matching** votes (mainnet audit: one validator can never decide alone) |
+| Validators | With Verify (V5 and the V6 set), results are decided by **five** validators, **three matching** (`docs/MAINNET-V6.md`). The earlier V4 policy was 3 seats and 2 matching votes. Either way one validator can never decide alone. `MAINNET_VALIDATORS` in `mainnet-config.ts` still lists three wallets; the V6 deploy takes the five as an input |
 | Validator replacement | Announced by the owner, applied after 48 hours; rewards follow the wallet that actually voted |
 | Both sides | A market pays out only if YES and NO each have at least **5 USDT** staked (owner-adjustable for new markets). Otherwise it is refunded in full, trading fee included; a market nobody joined just closes |
 | Fees | 1% trading fee (held until the market closes with both sides), 10% settlement fee charged on the winners' profit only, that is on the losing side's pool (a winner always gets the full stake back plus 90% of the profit; changed in December 2026 from 10% of the whole pool capped at the losing pool), 15% of it to the deciding validators |
@@ -35,7 +35,7 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 
 ## Before deployment (owner)
 
-- [x] Pin the mainnet wallets in `contracts/scripts/mainnet-config.ts`: MPCVault owner `0x6b55…dCCf`, deployer `0xa785…9b17` (reused from testnet), bot `0x0d48…1353`, Quick Rounds operator `0x9713…32c4` (changed 2 Dec 2026), validator reward pool `0x327c…4CDD` (new); treasury, validators and market makers reused from testnet.
+- [x] Pin the mainnet wallets in `contracts/scripts/mainnet-config.ts`: MPCVault owner `0x6b55…dCCf`, deployer `0x0C00…95aD` (fresh; replaced the testnet deployer `0xa785…9b17` on 7 Dec 2026), bot `0x0d48…1353`, Quick Rounds operator `0x9713…32c4` (changed 2 Dec 2026), validator reward pool `0x327c…4CDD` (new); treasury, validators and market makers reused from testnet.
 - [ ] Run `npm run preflight:mainnet` and read the "network gas price" line. If it is above 0, fund the deployer, bot and validators with a little RWA for gas; if it is 0, no RWA is needed. No script requires an RWA balance.
 - [ ] Decide the staking token(s): USDT, USDC or both.
 - [ ] Paid hosting for the backend and bot, a paid database with backups, Sentry, Cloudflare.
@@ -45,8 +45,8 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
   - Before mainnet, confirm the free sports plans (football-data.org, API-Sports free) allow commercial use; if not, mainnet sports wait for API-Sports.
   - After launch, when funds allow (decided 4 Dec 2026): NGX end-of-day share prices (official NGX Market Data API, N125,000/year, annual billing only; All-Share Index is a separate N450,000/year product) and GlobalPetrolPrices fuel price API (USD 450/year, annual only, 2-week free trial; ask for an Africa-only quote and monthly billing). Power-grid data: no API, skipped. Tennis: Live Tennis API Basic ($9.99/month, includes historical results; confirm commercial-use terms); tennis markets are removed from testnet until then and the Tennis tab shows "Not available yet". Every after-launch source keeps its tab or section with a "Not available yet" message until its key is added.
   - Sports, later when funds allow: drop the separate API-Football, API-NBA and API-NFL plans and take the single API-Sports **PRO Plan** ($83/month: all sports, all endpoints, all competitions, 7,500 requests/day, 1 seat). It works with our existing API-Sports code; no rebuild needed. Tennis is not included, so Live Tennis API stays separate. Sports beyond football, basketball/NBA and NFL (baseball, hockey, F1, rugby, volleyball, handball, MMA) each need market templates built before use.
-- [ ] GitHub: branch protection, required checks, approval before deployment workflows. Needs GitHub Team (private repos on the free plan can't use it; checked 5 Dec 2026).
-- [ ] External smart-contract audit of the exact commit to be deployed; fix and re-review findings.
+- [ ] GitHub: branch protection, required checks, approval before deployment workflows. Both repositories are public, so rulesets and required checks are free (the GitHub Team limit applies only to private repositories). A repo admin sets them in Settings → Rules.
+- [ ] External smart-contract audit of the exact commit to be deployed (the V6 set: Markets V6, Verify, Position Exchange, Parlay, Results); fix and re-review findings.
 - [x] Site wallet-library advisories cleared (5 Dec 2026): the pinned `ws` override was the single root; updated to 8.23.1, `npm audit` reports 0, and the site's dependency gate is now blocking. Test wallet connections on testnet after deploy.
 - [x] `contracts/` has a committed lockfile; contract CI uses `npm ci`.
 
