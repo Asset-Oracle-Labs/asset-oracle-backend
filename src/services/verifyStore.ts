@@ -28,7 +28,7 @@ export async function initializeVerifyStore(): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       proposed_at TIMESTAMPTZ,
       finalized_at TIMESTAMPTZ,
-      cancelled_at TIMESTAMPTZ,
+      cancelled_at TIMESTAMPTZ
     )`);
   // Resolution phase columns (added after the first release, so existing tables gain them too).
   await database.query(`ALTER TABLE verify_requests ADD COLUMN IF NOT EXISTS evidence JSONB`);
