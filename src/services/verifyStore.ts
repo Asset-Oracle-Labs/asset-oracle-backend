@@ -29,7 +29,6 @@ export async function initializeVerifyStore(): Promise<void> {
       proposed_at TIMESTAMPTZ,
       finalized_at TIMESTAMPTZ,
       cancelled_at TIMESTAMPTZ,
-      UNIQUE (partner_wallet, external_id)
     )`);
   // Resolution phase columns (added after the first release, so existing tables gain them too).
   await database.query(`ALTER TABLE verify_requests ADD COLUMN IF NOT EXISTS evidence JSONB`);
@@ -38,7 +37,10 @@ export async function initializeVerifyStore(): Promise<void> {
   await database.query(`ALTER TABLE verify_requests ADD COLUMN IF NOT EXISTS last_evidence_error TEXT`);
   await database.query(`ALTER TABLE verify_requests ADD COLUMN IF NOT EXISTS voting_started_at TIMESTAMPTZ`);
   await database.query(`CREATE INDEX IF NOT EXISTS verify_requests_status_idx ON verify_requests (status, resolve_after)`);
-  await database.query(`CREATE INDEX IF NOT EXISTS verify_requests_partner_idx ON verify_requests (partner_wallet, created_at DESC)`);
+  // External IDs are unique per partner AND chain, not globally across all EVM networks.
+  await database.query("ALTER TABLE verify_requests DROP CONSTRAINT IF EXISTS verify_requests_partner_wallet_external_id_key");
+  await database.query("CREATE UNIQUE INDEX IF NOT EXISTS verify_requests_partner_chain_external_unique ON verify_requests (partner_wallet, chain_id, external_id)");
+  await database.query("CREATE INDEX IF NOT EXISTS verify_requests_partner_idx ON verify_requests (partner_wallet, chain_id, created_at DESC)");
   // Validator votes and disputes are written by the resolution phase; the tables exist from the start so the schema is stable.
   await database.query(`
     CREATE TABLE IF NOT EXISTS verify_votes (
@@ -91,14 +93,14 @@ export async function createVerifyRequest(input: { wallet: string; keyId: string
   const client = await database.connect();
   try {
     await client.query("BEGIN");
-    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`verify:${owner}`]);
-    const existing = await client.query(`SELECT id FROM verify_requests WHERE partner_wallet=$1 AND external_id=$2`, [owner, input.request.externalId]);
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`verify:${owner}:${input.chainId}`]);
+    const existing = await client.query(`SELECT id FROM verify_requests WHERE partner_wallet=$1 AND chain_id=$2 AND external_id=$3`, [owner, input.chainId, input.request.externalId]);
     if (existing.rows[0]) {
       await client.query("ROLLBACK");
       return { duplicate: true, id: existing.rows[0].id };
     }
     const open = await client.query(
-      `SELECT COUNT(*)::int AS n FROM verify_requests WHERE partner_wallet=$1 AND status = ANY($2::text[])`, [owner, [...OPEN_VERIFY_STATUSES]]);
+      `SELECT COUNT(*)::int AS n FROM verify_requests WHERE partner_wallet=$1 AND chain_id=$2 AND status = ANY($3::text[])`, [owner, input.chainId, [...OPEN_VERIFY_STATUSES]]);
     if (open.rows[0].n >= input.maxOpen) {
       await client.query("ROLLBACK");
       return { limit: true, max: input.maxOpen };
@@ -123,30 +125,30 @@ export async function createVerifyRequest(input: { wallet: string; keyId: string
 }
 
 /** One of the partner's own requests; another partner's request reads as not found. */
-export async function getVerifyRequest(wallet: string, id: string): Promise<VerifyRequestRow | null> {
-  const r = await database.query(`SELECT ${COLUMNS} FROM verify_requests WHERE id=$1 AND partner_wallet=$2`, [id, wallet.toLowerCase()]);
+export async function getVerifyRequest(wallet: string, id: string, chainId: number): Promise<VerifyRequestRow | null> {
+  const r = await database.query(`SELECT ${COLUMNS} FROM verify_requests WHERE id=$1 AND partner_wallet=$2 AND chain_id=$3`, [id, wallet.toLowerCase(), chainId]);
   return (r.rows[0] as VerifyRequestRow | undefined) ?? null;
 }
 
-export async function listVerifyRequests(wallet: string, options: { status?: VerifyStatus; limit: number }): Promise<VerifyRequestRow[]> {
-  const values: unknown[] = [wallet.toLowerCase(), options.limit];
+export async function listVerifyRequests(wallet: string, options: { status?: VerifyStatus; limit: number; chainId: number }): Promise<VerifyRequestRow[]> {
+  const values: unknown[] = [wallet.toLowerCase(), options.chainId, options.limit];
   let filter = "";
   if (options.status) {
     values.push(options.status);
-    filter = ` AND status=$3`;
+    filter = ` AND status=$4`;
   }
   const r = await database.query(
-    `SELECT ${COLUMNS} FROM verify_requests WHERE partner_wallet=$1${filter} ORDER BY created_at DESC LIMIT $2`, values);
+    `SELECT ${COLUMNS} FROM verify_requests WHERE partner_wallet=$1 AND chain_id=$2${filter} ORDER BY created_at DESC LIMIT $3`, values);
   return r.rows as VerifyRequestRow[];
 }
 
 /** Cancels a request that has not started evidence collection. */
-export async function cancelVerifyRequest(wallet: string, id: string): Promise<VerifyRequestRow | "not_found" | "not_cancellable"> {
+export async function cancelVerifyRequest(wallet: string, id: string, chainId: number): Promise<VerifyRequestRow | "not_found" | "not_cancellable"> {
   const owner = wallet.toLowerCase();
   const r = await database.query(
     `UPDATE verify_requests SET status='CANCELLED', cancelled_at=NOW(), updated_at=NOW(), status_reason='Cancelled by the partner.'
-     WHERE id=$1 AND partner_wallet=$2 AND status='ACCEPTED' RETURNING ${COLUMNS}`, [id, owner]);
+     WHERE id=$1 AND partner_wallet=$2 AND chain_id=$3 AND status='ACCEPTED' RETURNING ${COLUMNS}`, [id, owner, chainId]);
   if (r.rows[0]) return r.rows[0] as VerifyRequestRow;
-  const exists = await database.query(`SELECT 1 FROM verify_requests WHERE id=$1 AND partner_wallet=$2`, [id, owner]);
+  const exists = await database.query(`SELECT 1 FROM verify_requests WHERE id=$1 AND partner_wallet=$2 AND chain_id=$3`, [id, owner, chainId]);
   return exists.rows[0] ? "not_cancellable" : "not_found";
 }
