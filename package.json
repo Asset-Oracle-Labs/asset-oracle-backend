@@ -34,7 +34,7 @@
   "devDependencies": {
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.1",
-    "@types/node": "^22.14.0",
+    "@types/node": "^26.6.11",
     "tsx": "^4.19.3",
     "@types/pg": "^8.15.5",
     "typescript": "^5.8.3"
