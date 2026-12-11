@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chainParam, claimLink, marketPageLink, stakeLink } from "./actions.js";
-import { actionChainAllowed } from "./common.js";
+
+process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
+const { chainParam, claimLink, marketPageLink, stakeLink } = await import("./actions.js");
+const { actionChainAllowed } = await import("./common.js");
 
 const SITE = "https://assetoracleapp.xyz";
 
