@@ -348,7 +348,7 @@ statsRouter.get("/dashboard", async (req, res) => {
     }
   } else if (parsedChainId !== EXPECTED_CHAIN_ID) {
     indexerStatus = "CHAIN_INDEXER_NOT_CONFIGURED";
-  } else {
+  } else if (managerAddress && isAddress(managerAddress) && configuredChainId === parsedChainId) {
     indexerStatus = "INDEXER_DISABLED";
   }
 
