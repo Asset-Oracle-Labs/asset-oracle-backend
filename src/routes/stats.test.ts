@@ -63,3 +63,17 @@ test("dashboard rejects duplicate chainId parameters", async () => {
   const body = await response.json() as { code: string };
   assert.equal(body.code, "INVALID_CHAIN");
 });
+
+test("wallet history rejects unsupported chain IDs instead of falling back to the default chain", async () => {
+  const response = await fetch(`${baseUrl}/api/stats/wallet/0x0000000000000000000000000000000000000001?chainId=999999999`);
+  assert.equal(response.status, 400);
+  const body = await response.json() as { code: string };
+  assert.equal(body.code, "UNSUPPORTED_CHAIN");
+});
+
+test("wallet history rejects duplicate chainId parameters", async () => {
+  const response = await fetch(`${baseUrl}/api/stats/wallet/0x0000000000000000000000000000000000000001?chainId=56&chainId=8453`);
+  assert.equal(response.status, 400);
+  const body = await response.json() as { code: string };
+  assert.equal(body.code, "INVALID_CHAIN");
+});

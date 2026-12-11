@@ -66,23 +66,47 @@ async function indexedStakedMarketIds(
 statsRouter.get("/wallet/:address", async (req, res) => {
   const address = req.params.address;
   if (!isAddress(address)) return res.status(400).json({ error: "A valid wallet address is required." });
-  const manager = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS;
-  const rpcUrl = getRpcUrl();
-  const configuredChainId = Number(process.env.ASSET_CHAIN_ID || EXPECTED_CHAIN_ID);
-  if (!manager || !isAddress(manager) || configuredChainId !== EXPECTED_CHAIN_ID) {
-    return res.status(503).json({ error: "Verified Asset Oracle market manager is not configured." });
+  const requestedChainId = req.query.chainId;
+  const explicitChainSelection = requestedChainId !== undefined;
+  if (explicitChainSelection && typeof requestedChainId !== "string") {
+    return res.status(400).json({ error: "Provide exactly one chainId.", code: "INVALID_CHAIN" });
+  }
+  const chainId = explicitChainSelection ? Number(requestedChainId) : EXPECTED_CHAIN_ID;
+  if (!Number.isSafeInteger(chainId) || chainId <= 0) {
+    return res.status(400).json({ error: "A valid chainId is required.", code: "INVALID_CHAIN" });
+  }
+  const selectedChain = explicitChainSelection
+    ? EVM_CHAINS.find((chain) => chain.enabled && chain.environment === "mainnet" && chain.chainId === chainId)
+    : undefined;
+  const isLegacyDefaultChain = chainId === EXPECTED_CHAIN_ID;
+  if (explicitChainSelection && !selectedChain && !isLegacyDefaultChain) {
+    return res.status(400).json({ error: "Unsupported or unconfigured mainnet chainId.", code: "UNSUPPORTED_CHAIN" });
+  }
+  const manager = selectedChain?.contracts.marketManager
+    ?? (isLegacyDefaultChain ? CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS : undefined);
+  const rpcUrl = selectedChain?.rpcUrls[0] ?? (isLegacyDefaultChain ? getRpcUrl() : undefined);
+  const configuredChainId = selectedChain?.chainId
+    ?? (isLegacyDefaultChain ? Number(process.env.ASSET_CHAIN_ID || EXPECTED_CHAIN_ID) : undefined);
+  if (configuredChainId !== chainId || !rpcUrl) {
+    return res.status(503).json({ error: "Verified chain RPC configuration is not available.", code: "RPC_CHAIN_ID_CONFIGURATION_MISMATCH" });
+  }
+  if (!manager || !isAddress(manager)) {
+    return res.status(503).json({ error: "Verified market manager is not configured for this chain.", code: "VERIFIED_MARKET_MANAGER_NOT_CONFIGURED" });
   }
 
   try {
-    const client = createPublicClient({ transport: http(rpcUrl, { timeout: 15_000 }) });
-    if (await client.getChainId() !== EXPECTED_CHAIN_ID) return res.status(503).json({ error: `Configured RPC is not ${NETWORK.label}.` });
+    const client = explicitChainSelection
+      ? createEvmPublicClient(chainId)
+      : createPublicClient({ transport: http(rpcUrl, { timeout: 15_000 }) });
+    if (await client.getChainId() !== chainId) return res.status(503).json({ error: "Configured RPC chain ID does not match the selected chain.", code: "RPC_CHAIN_ID_MISMATCH" });
     const code = await client.getCode({ address: manager });
     if (!code || code === "0x") return res.status(503).json({ error: "Verified market manager contract was not found." });
     const count = Number(await client.readContract({ address: manager, abi: WALLET_ACCOUNT_ABI, functionName: "marketCount" }));
     const settlementFeeBps = await client.readContract({ address: manager, abi: WALLET_ACCOUNT_ABI, functionName: "settlementFeeBps" });
     if (!Number.isSafeInteger(count) || count < 0 || count > 5000) return res.status(503).json({ error: "Market count is outside the supported account-history range." });
 
-    const indexedManagers = normalizeManagerAddresses(manager, []);
+    const usesLegacyIndexer = chainId === EXPECTED_CHAIN_ID && manager.toLowerCase() === CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS?.toLowerCase();
+    const indexedManagers = usesLegacyIndexer ? normalizeManagerAddresses(manager, []) : [manager.toLowerCase()];
     const managerCounts = new Map<string, number>([[manager.toLowerCase(), count]]);
     let positionsComplete = true;
 
@@ -127,7 +151,7 @@ statsRouter.get("/wallet/:address", async (req, res) => {
     const wallet = address.toLowerCase();
     // When the event indexer is on and caught up, read only the markets this wallet staked in
     // (from its Staked events) instead of every market on the manager.
-    const stakedMarketIds = await indexedStakedMarketIds(client, manager, wallet);
+    const stakedMarketIds = usesLegacyIndexer ? await indexedStakedMarketIds(client, manager, wallet) : null;
     for (const [managerAddress, marketCount] of managerCounts) {
       const marketIds = stakedMarketIds && managerAddress === manager.toLowerCase()
         ? stakedMarketIds.filter((id) => id >= 1 && id <= marketCount)
@@ -192,8 +216,10 @@ statsRouter.get("/wallet/:address", async (req, res) => {
     }
 
     let history: Array<Record<string, unknown>> = [];
-    let historyStatus = "INDEXER_DISABLED";
-    if (process.env.ONCHAIN_STATS_INDEXER_ENABLED === "true") {
+    let historyStatus = usesLegacyIndexer
+      ? (process.env.ONCHAIN_STATS_INDEXER_ENABLED === "true" ? "INDEX_UNAVAILABLE" : "INDEXER_DISABLED")
+      : "CHAIN_INDEXER_NOT_CONFIGURED";
+    if (usesLegacyIndexer && process.env.ONCHAIN_STATS_INDEXER_ENABLED === "true") {
       try {
         const indexedManagers = normalizeManagerAddresses(manager, []);
         const database = (await import("../config/database.js")).database;
@@ -203,7 +229,7 @@ statsRouter.get("/wallet/:address", async (req, res) => {
         }>(`SELECT manager_address, event_name, tx_hash, block_number::text, block_timestamp, market_id::text, gross_amount::text, outcome
             FROM onchain_stats_events
             WHERE chain_id = $1 AND manager_address = ANY($2::text[]) AND wallet_address = $3
-            ORDER BY block_number DESC, log_index DESC LIMIT 250`, [EXPECTED_CHAIN_ID, indexedManagers, wallet]);
+            ORDER BY block_number DESC, log_index DESC LIMIT 250`, [chainId, indexedManagers, wallet]);
         const historyDecimals = new Map<string, Promise<number | null>>();
         const resolveHistoryDecimals = (managerAddress: string, marketId: string): Promise<number | null> => {
           const key = `${managerAddress.toLowerCase()}:${marketId}`;
@@ -247,14 +273,14 @@ statsRouter.get("/wallet/:address", async (req, res) => {
         }));
         const cursorResult = await database.query<{
           manager_address: string; last_scanned_block: string; updated_at: Date;
-        }>("SELECT manager_address, last_scanned_block::text, updated_at FROM onchain_stats_cursors WHERE chain_id = $1 AND manager_address = ANY($2::text[])", [EXPECTED_CHAIN_ID, indexedManagers]);
+        }>("SELECT manager_address, last_scanned_block::text, updated_at FROM onchain_stats_cursors WHERE chain_id = $1 AND manager_address = ANY($2::text[])", [chainId, indexedManagers]);
         const headBlock = await client.getBlockNumber();
         historyStatus = getWalletIndexerStatus(indexedManagers, cursorResult.rows, headBlock, Date.now());
       } catch {
         historyStatus = "INDEX_UNAVAILABLE";
       }
     }
-    return res.json({ address: wallet, chainId: EXPECTED_CHAIN_ID, positions, claimable, positionsStatus: positionsComplete ? "VERIFIED_ONCHAIN_POSITIONS" : "PARTIAL_ONCHAIN_POSITIONS", history, historyStatus });
+    return res.json({ address: wallet, chainId, positions, claimable, positionsStatus: positionsComplete ? "VERIFIED_ONCHAIN_POSITIONS" : "PARTIAL_ONCHAIN_POSITIONS", history, historyStatus });
   } catch {
     return res.status(503).json({ error: "Wallet history could not be retrieved from the verified chain RPC." });
   }
