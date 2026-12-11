@@ -2,14 +2,23 @@ import { getAddress, isAddress, parseUnits } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
 /**
- * Weekly gas: one top-up wallet sends a fixed amount of gas to every operating wallet (the bot, the Quick Rounds
- * operator and the Verify validators) on every chain, every Saturday at 00:00 Lagos time. Decided by the owner on
+ * Weekly gas: one top-up wallet sends a fixed amount of gas to every operating wallet (the bot, the owner wallet,
+ * the Quick Rounds operator and the Verify validators) on every chain, every Saturday at 00:00 Lagos time. Decided by the owner on
  * 11 Dec 2026. It replaces the validators' daily share and the automatic refills; low-gas warnings stay.
  * Pure rules only (no database, no network), so they can be tested. The sending is in weeklyGas.ts.
  */
 
 /** The top-up wallet the owner named. GAS_TOPUP_PRIVATE_KEY must be this wallet's key, or nothing is sent. */
 export const GAS_TOPUP_WALLET = "0xb94185491c78e7331c5d53e9b0df74970b3c9b8a";
+
+/** The owner wallet the owner asked to receive weekly gas too (11 Dec 2026). GAS_OWNER_WALLET_ADDRESS replaces it. */
+export const GAS_OWNER_WALLET = "0x348F4b8CDd0a1167389315bB36bC338310C521c6";
+
+/** The owner wallet that gets weekly gas: GAS_OWNER_WALLET_ADDRESS if it is an address, else the owner's wallet. */
+export function gasOwnerWallet(env: NodeJS.ProcessEnv = process.env): string {
+  const raw = env.GAS_OWNER_WALLET_ADDRESS?.trim();
+  return raw && isAddress(raw) ? raw : GAS_OWNER_WALLET;
+}
 
 /** Per wallet, per week, in the chain's own gas token. */
 export const WEEKLY_GAS_DEFAULTS: Readonly<Record<number, string>> = {
@@ -91,12 +100,12 @@ function quickRoundsOperator(env: NodeJS.ProcessEnv): string | null {
   try { return privateKeyToAccount(key as `0x${string}`).address; } catch { return null; }
 }
 
-export type GasRecipient = { role: "bot" | "quick-rounds" | "validator"; label: string; address: `0x${string}` };
+export type GasRecipient = { role: "bot" | "owner" | "quick-rounds" | "validator"; label: string; address: `0x${string}` };
 
 const ZERO = "0x0000000000000000000000000000000000000000";
 
 /**
- * Pure: every wallet that gets weekly gas on one chain, each once: the bot, the Quick Rounds operator (Asset Chain only,
+ * Pure: every wallet that gets weekly gas on one chain, each once: the bot, the owner wallet, the Quick Rounds operator (Asset Chain only,
  * where Quick Rounds runs), then the validators (VERIFY_VALIDATOR_ADDRESSES and the seats read from that chain's Verify).
  * The top-up wallet itself is never on the list.
  */
@@ -115,6 +124,7 @@ export function weeklyRecipients(input: {
     return true;
   };
   add("bot", "Bot", chainBotWallet(input.chainId, env));
+  add("owner", "Owner", gasOwnerWallet(env));
   if (input.isDefault) add("quick-rounds", "Quick Rounds operator", quickRoundsOperator(env));
   let validator = 0;
   const validators = [
