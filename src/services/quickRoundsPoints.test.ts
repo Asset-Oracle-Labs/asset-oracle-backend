@@ -34,10 +34,10 @@ test("testnet: a configured address wins for its asset; unset or invalid ones ke
   const list = quickContracts(env);
   assert.deepEqual(list.map((item) => item.asset), ["BTC", "ETH", "GOLD", "SOL", "BNB"]);
   assert.equal(list[0]!.address, "0x2222222222222222222222222222222222222222");
-  assert.equal(list[1]!.address, "0x053Fcfb3909CdA25eAAbeb3dA515e04a19e0F674");
+  assert.equal(list[1]!.address, "0x3c69A78e214A06c17a7ef8c29edeF07b711C9b8c");
   assert.equal(list[4]!.address, bnb);
-  // BNB has no public testnet contract yet, so it is read only once its address is set.
-  assert.deepEqual(quickContracts({} as NodeJS.ProcessEnv).map((item) => item.asset), ["BTC", "ETH", "GOLD", "SOL"]);
+  // With nothing set, every asset reads its public testnet contract.
+  assert.deepEqual(quickContracts({} as NodeJS.ProcessEnv).map((item) => item.asset), ["BTC", "ETH", "GOLD", "SOL", "BNB"]);
 });
 
 test("Early Tester: 5 or more settled predictions, shown as a badge", () => {

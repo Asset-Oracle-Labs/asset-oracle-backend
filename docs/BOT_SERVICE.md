@@ -61,11 +61,11 @@ Set them in the hosting provider's environment settings, never in the repository
 
   | Key | Testnet value |
   | --- | --- |
-  | `QUICK_ROUNDS_ADDRESS` (Bitcoin) | `0x8476E5dE5f083b3547A1F7f5D1a84C348B5984b2` |
-  | `QUICK_ROUNDS_ETH_ADDRESS` | `0x053Fcfb3909CdA25eAAbeb3dA515e04a19e0F674` |
-  | `QUICK_ROUNDS_GOLD_ADDRESS` | `0x1237f24776AC16BA56B48AD69B7A874a1DE34Ba0` |
-  | `QUICK_ROUNDS_SOL_ADDRESS` | `0xB6ae6A1ABa92706Df58439a9f6F79a0FEe27630b` |
-  | `QUICK_ROUNDS_BNB_ADDRESS` | Not deployed yet: run **Deploy Asset Oracle Quick Rounds** with asset `BNB`, same operator |
+  | `QUICK_ROUNDS_ADDRESS` (Bitcoin) | `0x5e54d2A7954f6C9bcA4cF6a22aEAb765A75b25Ef` |
+  | `QUICK_ROUNDS_ETH_ADDRESS` | `0x3c69A78e214A06c17a7ef8c29edeF07b711C9b8c` |
+  | `QUICK_ROUNDS_GOLD_ADDRESS` | `0x7d786a9E308012DfFA8500086f8F070170D18B2E` |
+  | `QUICK_ROUNDS_SOL_ADDRESS` | `0x3CdDDDeDddAEBd8099838D7335daE66005A7129A` |
+  | `QUICK_ROUNDS_BNB_ADDRESS` | `0x8E5D1C8b89f1e9f5eD61c788F1Dce2D4903b4b6f` |
 
   Removing `QUICK_ROUNDS_ADDRESS` switches Bitcoin off (this happened once on 5 Dec 2026 and its rounds were refunded).
 - Telegram groups: `TELEGRAM_ADMIN_CHAT_ID`, `TELEGRAM_VALIDATORS_CHAT_ID`, and `TELEGRAM_CHAT_ID` set to the admin

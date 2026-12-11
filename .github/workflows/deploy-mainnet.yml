@@ -1,8 +1,9 @@
-name: Asset Chain Mainnet Contracts
+name: Asset Chain Mainnet proposal fee escrow
 
-# Manual only. "preflight" is read-only (no key, no transactions) and can be run any time.
-# "deploy-manager" and "deploy-escrow" send mainnet transactions: they run only from main, only with the
-# confirmation phrase typed in, and only after the owner approves the "asset-chain-mainnet-deploy" environment.
+# Manual only. Markets, Verify, exchange, parlays and results are deployed by deploy-mainnet-v6.yml; this workflow
+# only deploys the mainnet proposal fee escrow. "preflight" is read-only (no key, no transactions): gas price and
+# wallet balances. "deploy-escrow" sends mainnet transactions: it runs only from main, only with the confirmation
+# phrase typed in, and only after the owner approves the "asset-chain-mainnet-deploy" environment.
 on:
   workflow_dispatch:
     inputs:
@@ -13,18 +14,7 @@ on:
         default: preflight
         options:
           - preflight
-          - deploy-manager
           - deploy-escrow
-      manager_address:
-        description: "Deployed market manager address (optional; preflight then checks the deployed contract)"
-        required: false
-        type: string
-        default: ""
-      escrow_address:
-        description: "Deployed proposal escrow address (optional; preflight then checks it too)"
-        required: false
-        type: string
-        default: ""
       confirm:
         description: "For deploys only: type deploy-to-asset-chain-mainnet-42420"
         required: false
@@ -83,16 +73,10 @@ jobs:
             wei=$(rpc eth_getBalance "[\"$address\",\"latest\"]")
             echo "$name $address: $(node -e "console.log(Number(BigInt('$wei'))/1e18)") RWA"
           done
-      - name: Contract preflight (sends no transactions)
-        env:
-          ASSET_ORACLE_MARKET_MANAGER_ADDRESS: ${{ inputs.manager_address }}
-          ASSET_ORACLE_MAINNET_PAID_SUBMISSION_ESCROW_ADDRESS: ${{ inputs.escrow_address }}
-          SOURCE_COMMIT: ${{ github.sha }}
-        run: npm run preflight:mainnet
 
   deploy:
     name: Mainnet ${{ inputs.action }}
-    if: (inputs.action == 'deploy-manager' || inputs.action == 'deploy-escrow') && github.ref == 'refs/heads/main'
+    if: inputs.action == 'deploy-escrow' && github.ref == 'refs/heads/main'
     environment: asset-chain-mainnet-deploy
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -131,10 +115,5 @@ jobs:
             echo "::error::Missing environment secret MAINNET_DEPLOYER_PRIVATE_KEY. Nothing was sent."
             exit 1
           fi
-          # npm runs the predeploy dependency gate (scripts/audit-gate.mjs) automatically before deploy:mainnet.
-          if [ "${{ inputs.action }}" = "deploy-manager" ]; then
-            npm run deploy:mainnet
-          else
-            node scripts/audit-gate.mjs
-            npm run deploy:proposal-escrow:mainnet
-          fi
+          node scripts/audit-gate.mjs
+          npm run deploy:proposal-escrow:mainnet

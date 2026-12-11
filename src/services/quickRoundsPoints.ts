@@ -23,13 +23,14 @@ const GIVE_UP_AFTER_SECONDS = 300 + 40 * 60;
 /** Contract states from QuickRounds.sol. */
 export const QUICK_STATE = { UP: 4, DOWN: 5, REFUND: 6 } as const;
 
-/** Public testnet contracts, used for any asset this service has no Quick Rounds address set for (the web service).
- *  BNB (11 Dec 2026) has none until its testnet contract is deployed: set QUICK_ROUNDS_BNB_ADDRESS for it. */
+/** Public testnet contracts (Test USDC, deployed 7 Dec 2026; BNB 11 Dec 2026), used for any asset this service has no
+ *  Quick Rounds address set for. */
 const TESTNET_DEFAULTS: Partial<Record<QuickAsset, string>> = {
-  BTC: "0x8476E5dE5f083b3547A1F7f5D1a84C348B5984b2",
-  ETH: "0x053Fcfb3909CdA25eAAbeb3dA515e04a19e0F674",
-  GOLD: "0x1237f24776AC16BA56B48AD69B7A874a1DE34Ba0",
-  SOL: "0xB6ae6A1ABa92706Df58439a9f6F79a0FEe27630b",
+  BTC: "0x5e54d2A7954f6C9bcA4cF6a22aEAb765A75b25Ef",
+  ETH: "0x3c69A78e214A06c17a7ef8c29edeF07b711C9b8c",
+  GOLD: "0x7d786a9E308012DfFA8500086f8F070170D18B2E",
+  SOL: "0x3CdDDDeDddAEBd8099838D7335daE66005A7129A",
+  BNB: "0x8E5D1C8b89f1e9f5eD61c788F1Dce2D4903b4b6f",
 };
 
 /** Pure: points for one settled Quick Round. */

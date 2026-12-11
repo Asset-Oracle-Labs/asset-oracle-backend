@@ -6,21 +6,19 @@ independent audit of the exact commit.**
 
 ## Current contracts
 
-| Contract | File | Testnet (Enugu, 42421) | Mainnet (42420) |
+| Contract | File | Testnet (Enugu, 42421) | Mainnet (Asset Chain 42420, BNB 56, Base 8453) |
 | --- | --- | --- | --- |
-| Asset Oracle Verify | `AssetOracleVerify.sol` | Verify address is configured/linked to the active manager deployment | Not deployed |
-| Asset Oracle Markets V5 | `AssetOracleMarketManagerV5.sol` | Configured per deployment with `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` | Not deployed |
-| Quick Rounds (v2) | `QuickRounds.sol` | `0x8476E5dE5f083b3547A1F7f5D1a84C348B5984b2` | Not deployed |
-| Proposal fee escrow | `ManualProposalFeeEscrow.sol` (testnet), `ProposalFeeEscrow.sol` (mainnet) | Deployed; paid proposals are off | Not deployed |
-| Test token | `MockStablecoin.sol` | Tests only | — |
+| Asset Oracle Verify | `AssetOracleVerify.sol` | Live, linked to Markets V5 | Live, linked to Markets V6 |
+| Asset Oracle Markets V5 | `AssetOracleMarketManagerV5.sol` | Live; address set with `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` | Not used (replaced by V6) |
+| Asset Oracle Markets V6 + exchange, parlays, results | `AssetOracleMarketManagerV6.sol`, `AssetOraclePositionExchange.sol`, `AssetOracleParlay.sol`, `AssetOracleResults.sol` | Not deployed (mainnet only) | Live; see [docs/MAINNET-V6.md](../docs/MAINNET-V6.md) |
+| Quick Rounds | `QuickRounds.sol` | One contract per asset (Bitcoin, Ethereum, Gold, Solana, BNB) | One contract per asset |
+| Proposal fee escrow | `ManualProposalFeeEscrow.sol` (testnet), `ProposalFeeEscrow.sol` (mainnet) | Deployed; paid proposals are off | Deployed |
+| Test USDC | `TestUSDC.sol` | The only testnet token (6 decimals, free daily claim) | Refuses to deploy |
+| Test token | `MockStablecoin.sol` | Tests only | Tests only |
 
-Testnet owner of all three: `0x3d3724d20d9d5db5a40819869057b37465a0c67d`. Treasury
-`0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77`, validator reward pool `0xb86e97b85e816ed0fe170a2dc3b5558232792553`,
-test USDC `0xc33741fddEBeA854d265db6F9707900Efb0211a2` (6 decimals). All three are verified on the explorer.
-
-**Older versions, kept for the record only:** `AssetOracleMarketManager.sol` (V3, the retired testnet contract
-`0x1Cdc…19D3`) and `AssetOracleMarketManagerV4.sol` (deployed on mainnet at
-`0xA7a1d6fd9a3A18Dae2bB88A5f5e6fb4Ff55e74e6` but never opened: no market was ever created on it). New work targets V5.
+The live addresses are listed on the site's [Verified contracts](https://github.com/Asset-Oracle-Labs/asset-oracle/blob/main/docs/verified-contracts.md) page.
+Older market contracts (V3 on testnet, V4 on mainnet) are retired and their source has been removed from this
+repository; their verified source stays readable on the Asset Chain explorer.
 
 ## Asset Oracle Verify
 
@@ -58,10 +56,11 @@ first market is created).
 
 ## Quick Rounds (v2)
 
-5-minute "will Bitcoin go up or down?" rounds, separate from Markets and Verify.
+5-minute "will the price go up or down?" rounds, separate from Markets and Verify. Each asset (Bitcoin, Ethereum,
+Gold, Solana, BNB) has its own copy of the same contract.
 
 - A round is named by its lock time T (a multiple of 300 s). Betting runs from T − 5 min to T; the result compares
-  the BTC/USD price at T with the price at T + 5 min.
+  the asset's USD price at T with the price at T + 5 min.
 - Stakes 1–100 USDC, one side per wallet per round. The operator (bot wallet) cannot bet.
 - Winners get their stake back plus their share of the losing side, less **10% of the profit** (fixed per round when
   its first bet arrives).
@@ -80,7 +79,8 @@ The deployer key is a GitHub Environment secret (`enugu-testnet-deploy`), never 
 
 | Workflow | What it does | Confirmation |
 | --- | --- | --- |
-| Deploy Asset Oracle Verify + Markets V5 | Deploys both, sets the five validators, links them, offers ownership to the owner wallet (which then calls `acceptOwnership` on both from the dashboard). Targets Enugu or mainnet. | `deploy-verify-v5` (Enugu), `deploy-to-asset-chain-mainnet-42420` (mainnet) |
+| Deploy mainnet set (Markets V6, Verify, exchange, parlays, results) | Deploys the mainnet set on Asset Chain, BNB Chain or Base and offers ownership to the owner wallet. | `deploy-to-asset-chain-mainnet-42420`, `deploy-to-bnb-mainnet-56`, `deploy-to-base-mainnet-8453` |
+| Deploy Asset Oracle Verify + Markets V5 | Deploys both, sets the five validators, links them, offers ownership to the owner wallet (which then calls `acceptOwnership` on both from the dashboard). Used for testnet (Enugu); mainnet uses the V6 set above. | `deploy-verify-v5` |
 | Deploy Asset Oracle Quick Rounds | Deploys Quick Rounds owned by the owner wallet from the start; checks fee, stakes, 5% limit and 48-hour delay; prints the start block. | `deploy-quick-rounds` |
 | Remote Read-only Verify V5 Enugu Preflight | Read-only check of Verify + V5 settings, roles and fees. Sends nothing. | — |
 | Export V5 / Quick Rounds verification JSON | Builds the explorer verification files (one contract per file). | — |
@@ -91,14 +91,12 @@ hosting settings (see the backend `README.md` and `docs/BOT_SERVICE.md`).
 
 ## Mainnet
 
-Mainnet will get Verify, Markets V5 and Quick Rounds, deployed fresh, with USDT as the token and an MPCVault owner.
+Mainnet runs Markets V6 with Verify, the position exchange, parlays and results on Asset Chain, BNB Chain and Base,
+with USDT as the token and an MPCVault owner. They are deployed with the "Deploy mainnet set" workflow
+(`deploy-mainnet-v6.yml`, script `scripts/deploy-mainnet-v6.ts`); see [docs/MAINNET-V6.md](../docs/MAINNET-V6.md).
 
-- **Verify + Markets V5:** ready. The same "Deploy Asset Oracle Verify + Markets V5" workflow deploys them to mainnet
-  with the wallets pinned in `scripts/mainnet-config.ts` (owner, treasury, validator pool, deployer, bot wallet, USDT)
-  and the five validators given at deploy time. Confirm every pinned wallet before launch.
-- **Quick Rounds:** a mainnet deploy script (USDT, MPCVault owner, new operator wallet) is still to be written.
-- The older mainnet scripts (`deploy-mainnet.ts`, `preflight-mainnet.ts`) deployed the unused V4 contract and are no
-  longer the plan. The mainnet site will be pointed at the new V5 address once it is deployed.
+- Quick Rounds on mainnet: `scripts/deploy-quick-rounds-mainnet.ts`, through the Quick Rounds workflow.
+- The mainnet proposal fee escrow: the "Asset Chain Mainnet proposal fee escrow" workflow (`deploy-mainnet.yml`).
 - Mainnet deploys run `scripts/audit-gate.mjs` first: any high or critical dependency advisory blocks the deploy
   unless it is listed in `audit-exceptions.json` with a reason and a review date.
 

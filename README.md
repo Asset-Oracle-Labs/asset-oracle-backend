@@ -14,16 +14,17 @@ API, background workers and smart contracts for **Asset Oracle**, a prediction-m
 
 | Product | Contract (Enugu) | Notes |
 | --- | --- | --- |
-| Asset Oracle Verify | `0x0AA49939B48639A34b78514f330B1CCFb2510290` | Five validator seats, 3 of 5 decide. Holds no funds. |
+| Asset Oracle Verify | `0xF5a8498Ff636b01AFff8285777BfFE400fFa3321` | Five validator seats, 3 of 5 decide. Holds no funds. |
 | Asset Oracle Markets V5 | Set by `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` on each service | YES/NO markets in USDC; results come from Verify. The configured address is authoritative; do not use a repository fallback. |
-| Quick Rounds v2 (Bitcoin) | `0x8476E5dE5f083b3547A1F7f5D1a84C348B5984b2` | 5-minute BTC up/down, deployed in block 4596267. |
-| Quick Rounds (Ethereum) | `0x053Fcfb3909CdA25eAAbeb3dA515e04a19e0F674` | Same contract, ETH prices. Block 4604563. |
-| Quick Rounds (Gold) | `0x1237f24776AC16BA56B48AD69B7A874a1DE34Ba0` | Same contract, PAX Gold (PAXG) prices. Block 4604567. |
-| Quick Rounds (Solana) | `0xB6ae6A1ABa92706Df58439a9f6F79a0FEe27630b` | Same contract, SOL prices. Block 4604570. |
-| Quick Rounds (BNB) | Not deployed yet | Same contract, BNB prices. Deploy with asset `BNB`, then set `QUICK_ROUNDS_BNB_ADDRESS`. |
+| Quick Rounds (Bitcoin) | `0x5e54d2A7954f6C9bcA4cF6a22aEAb765A75b25Ef` | 5-minute up/down rounds in Test USDC. Deployed 7 Dec 2026, block 4609430. |
+| Quick Rounds (Ethereum) | `0x3c69A78e214A06c17a7ef8c29edeF07b711C9b8c` | Same contract, ETH prices. Block 4609437. |
+| Quick Rounds (Gold) | `0x7d786a9E308012DfFA8500086f8F070170D18B2E` | Same contract, PAX Gold (PAXG) prices. Block 4609439. |
+| Quick Rounds (Solana) | `0x3CdDDDeDddAEBd8099838D7335daE66005A7129A` | Same contract, SOL prices. Block 4609441. |
+| Quick Rounds (BNB) | `0x8E5D1C8b89f1e9f5eD61c788F1Dce2D4903b4b6f` | Same contract, BNB prices. Deployed 11 Dec 2026, block 4622909. |
 
-Owner of all three: `0x3d3724d20d9d5db5a40819869057b37465a0c67d`. Older contracts (markets V3, the first Quick Rounds
-contract) are retired; their source stays in `contracts/` for the record.
+Owner on testnet: `0x3d3724d20d9d5db5a40819869057b37465a0c67d`. Mainnet runs Markets V6 on Asset Chain, BNB Chain and
+Base: see [docs/MAINNET-V6.md](docs/MAINNET-V6.md). Older contracts (markets V3 and V4, the first Quick Rounds contract)
+are retired and their source has been removed from this repository.
 
 ## How it runs
 
@@ -72,10 +73,10 @@ Tables are created automatically on startup. Key settings:
 | `ADMIN_WALLET_ADDRESS`, `AUTOMATION_WALLET_ADDRESS` | The owner wallet and the bot's public address. |
 | `VERIFY_VALIDATOR_ADDRESSES` | The five validators (exactly 5, comma-separated). |
 
-Validator authorization and settlement use only this five-wallet Verify roster. There is no fallback to the retired three-wallet V3/V4 roster; missing or invalid configuration fails closed. Legacy V3/V4 contract sources and historical data are retained for reference, but their validator voting workflow is retired.
+Validator authorization and settlement use only this five-wallet Verify roster. There is no fallback to an older three-wallet roster; missing or invalid configuration fails closed.
 | `BOT_ENABLED` | `false` on the web service, `true` on the bot service. Unset = on for testnet, off for mainnet. |
 | `AUTOMATION_PRIVATE_KEY`, `QUICK_ROUNDS_OPERATOR_PRIVATE_KEY`, `QUICK_ROUNDS_ADDRESS` (BTC), `QUICK_ROUNDS_ETH_ADDRESS`, `QUICK_ROUNDS_GOLD_ADDRESS`, `QUICK_ROUNDS_SOL_ADDRESS`, `QUICK_ROUNDS_BNB_ADDRESS` | Bot service only. New assets are deployed with **Actions → Deploy Asset Oracle Quick Rounds** (choose the asset); the run prints the settings to add. |
-| `EVM_CHAINS_JSON` | Optional allowlist of mainnet EVM chains for chain-aware market reads/publication. Exactly one enabled chain must be marked `default`. |\n| `CUSTOM_CHAIN_*` | Configures this deployment for one additional EVM chain (for example BNB Smart Chain or Base). See [Custom EVM chain deployment](docs/CUSTOM-EVM-CHAIN-DEPLOYMENT.md). |\n| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_*_CHAT_ID` | Alerts ([docs/TELEGRAM_ALERTS.md](docs/TELEGRAM_ALERTS.md)). |
+| `EVM_CHAINS_JSON` | Optional allowlist of mainnet EVM chains for chain-aware market reads/publication. Exactly one enabled chain must be marked `default`. |\n| `CUSTOM_CHAIN_*` | Runs one deployment against a single other EVM chain. Not used by the shared mainnet service: BNB and Base run through `EVM_CHAINS_JSON` (see [Markets V6 on mainnet](docs/MAINNET-V6.md)). |\n| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_*_CHAT_ID` | Alerts ([docs/TELEGRAM_ALERTS.md](docs/TELEGRAM_ALERTS.md)). |
 | `COINGECKO_API_KEY`, `FRED_API_KEY`, `API_FOOTBALL_API_KEY`, ... | Market data providers ([docs/MARKET_DATA_PROVIDERS.md](docs/MARKET_DATA_PROVIDERS.md)). |
 
 See `.env.example` for the full, commented list.
@@ -89,7 +90,7 @@ The same code runs as two separate deployments, each with its own database and e
 | Chain | Asset Chain Enugu testnet, 42421 | Asset Chain mainnet, 42420 |
 | RPC | `https://enugu-rpc.assetchain.org` | `https://mainnet-rpc.assetchain.org` |
 | Explorer | `https://scan-testnet.assetchain.org` | `https://scan.assetchain.org` |
-| Fee token | USDC `0xc33741fddEBeA854d265db6F9707900Efb0211a2` (6 decimals) | USDT `0x26E490d30e73c36800788DC6d6315946C4BbEa24` (decimals read on-chain at startup) |
+| Fee token | Test USDC `0x5f7277C83fDbB55D04aa86cef530fF606D8E5dEF` (6 decimals) | USDT `0x26E490d30e73c36800788DC6d6315946C4BbEa24` (decimals read on-chain at startup) |
 | Proposal fee | 10 USDC | 10 USDT |
 | CORS | `testnet.assetoracleapp.xyz` only | `assetoracleapp.xyz`, `www.assetoracleapp.xyz` |
 
