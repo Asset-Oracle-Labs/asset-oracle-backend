@@ -69,6 +69,8 @@ const FEE_TOKEN = NETWORK.feeToken.address as Address;
 const STABLECOIN_INDEX = NETWORK.feeToken.stablecoinIndex;
 const EXPLORER = process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl;
 const WORKER_KEY = NETWORK.workerKey;
+// With several mainnet chains on one bot service, each chain runs this worker as its own job (botSchedule.ts).
+const SCOPE = lifecycleChainScope(EVM_CHAINS, NETWORK);
 // How long validators have to vote after close, and the dispute window after a result. New markets use
 // 3 hours; markets published in the short 1-hour trial (3600) are still accepted when a market is recovered.
 // Keep in sync with publicationVerification.ts and the frontend publisher.
@@ -108,6 +110,9 @@ import {
 } from "./marketLifecyclePolicy.js";
 import { botAutomationEnabled, botAutomationStatus } from "./automationSwitch.js";
 import { initializeMarketLifecycleProgressStore } from "./marketLifecycleProgressStore.js";
+import { lifecycleChainScope, proposalsToPublish } from "./lifecycleChainScope.js";
+import { EVM_CHAINS } from "../config/chainRegistry.js";
+import { listChainPublishedProposalIds, recordMarketChainPublication } from "../services/marketChainPublicationStore.js";
 
 const chain = defineChain({
   id: NETWORK.chainId,
@@ -352,7 +357,7 @@ async function main(): Promise<void> {
         publicClient.getGasPrice(),
       ]);
       if (gasPrice > 0n && balance < LOW_GAS_WEI) {
-        await notifyOnce(`low-gas:${Math.floor(Date.now() / 21_600_000)}`, buildLowGasMessage(Number(formatEther(balance)).toFixed(3), "RWA", account.address), "admin");
+        await notifyOnce(SCOPE.key(`low-gas:${Math.floor(Date.now() / 21_600_000)}`), SCOPE.label(buildLowGasMessage(Number(formatEther(balance)).toFixed(3), NETWORK.nativeSymbol, account.address)), "admin");
       }
     } catch (error) {
       console.warn("Could not check the bot wallet balance:", error instanceof Error ? error.message : "Unknown error");
@@ -387,7 +392,8 @@ async function main(): Promise<void> {
     await database.query("CREATE TABLE IF NOT EXISTS bot_periodic_tasks (task_key TEXT PRIMARY KEY, ran_at TIMESTAMPTZ NOT NULL DEFAULT NOW())");
 
     // Once a day: delete old working records (testnet: after 15 days) and settled markets (30 days) so the database stays small.
-    try {
+    // Shared, chain-agnostic housekeeping runs only in the default chain's job (SCOPE.primary).
+    if (SCOPE.primary) try {
       const days = retentionDays(process.env, NETWORK.name);
       const dayKey = `retention:${new Date().toISOString().slice(0, 10)}`;
       const claimed = await database.query("INSERT INTO bot_periodic_tasks (task_key) VALUES ($1) ON CONFLICT (task_key) DO NOTHING", [dayKey]);
@@ -410,7 +416,7 @@ async function main(): Promise<void> {
 
     // Once an hour: every operating wallet's gas (balance history, low-gas warnings, optional top-ups from the gas
     // reserve) and markets that should have settled a day ago but have not. Once a day: the owner's summary.
-    try {
+    if (SCOPE.primary) try {
       const opsKey = `ops:${new Date().toISOString().slice(0, 13)}`;
       const claimedOps = await database.query("INSERT INTO bot_periodic_tasks (task_key) VALUES ($1) ON CONFLICT (task_key) DO NOTHING", [opsKey]);
       if (claimedOps.rowCount === 1) {
@@ -433,10 +439,10 @@ async function main(): Promise<void> {
       console.log("Ops check skipped:", error instanceof Error ? error.message : "Unknown error");
     }
     // Milestone 5: social posts, competition winners, watchlist alerts and the Mini App button (never throws).
-    await runEngagementJobs();
+    if (SCOPE.primary) await runEngagementJobs();
 
     // Once an hour (mainnet): record the crowd's odds on every open market, for the developer API's odds history.
-    if (oddsHistoryEnabled()) {
+    if (SCOPE.primary && oddsHistoryEnabled()) {
       try {
         const hourKey = `odds:${new Date().toISOString().slice(0, 13)}`;
         const claimed = await database.query("INSERT INTO bot_periodic_tasks (task_key) VALUES ($1) ON CONFLICT (task_key) DO NOTHING", [hourKey]);
@@ -471,7 +477,7 @@ async function main(): Promise<void> {
     let nextPayoutMarketId = Number(workerState.rows[0]?.next_payout_market_id ?? 1);
     // Regional creator proposals: the bot pre-checks them here (rejecting any that fail, with the reason). Those that
     // pass wait for the owner wallet's approval; the bot never approves them. A failure here never stops settlement.
-    if (regionalAutoApprovalEnabled()) {
+    if (SCOPE.primary && regionalAutoApprovalEnabled()) {
       try {
         const regional = await runRegionalCreatorReview({
           listPending: () => listBotReviewProposals(50),
@@ -500,8 +506,8 @@ async function main(): Promise<void> {
 
     // Tell the market creators about new markets in one table, and remind them an hour before each
     // approve-by time. Only recent, still-open items are included, so old backlog never floods Telegram.
-    // A failed alert must never affect publication or settlement.
-    try {
+    // A failed alert must never affect publication or settlement. Approval is chain-agnostic: default chain only.
+    if (SCOPE.primary) try {
       const candidateItems = await listCandidateApprovalItems().catch(() => []);
       await sendApprovalAlerts([...approvalItemsFromProposals(automatedProposals), ...candidateItems]);
     } catch (error) {
@@ -557,7 +563,20 @@ async function main(): Promise<void> {
     const contractPaused = await publicClient
       .readContract({ address: manager, abi: managerAbi, functionName: "paused" })
       .catch(() => false);
-    const waitingToPublish = proposals.filter((item) => item.status === "APPROVED" && !item.onchainTxHash && !item.onchainMarketId);
+    // Several chains: every chain publishes every approved market (each with its own pool), recorded per chain in
+    // market_chain_publications. A proposal's legacy onchain_* columns only describe the default chain's market.
+    const publishedOnThisChain = SCOPE.multiChain ? await listChainPublishedProposalIds(actualChainId, manager) : null;
+    const waitingToPublish = proposalsToPublish(proposals, SCOPE, publishedOnThisChain);
+    const recordPublication = async (input: { id: string; marketId: string; txHash: string }): Promise<unknown> => {
+      if (!SCOPE.multiChain) {
+        return recordOnchainPublication({ ...input, managerAddress: manager, chainId: actualChainId });
+      }
+      const chainRecord = { proposalId: input.id, chainId: actualChainId, managerAddress: manager, marketId: input.marketId, transactionHash: input.txHash };
+      if (!SCOPE.primary) return recordMarketChainPublication(chainRecord);
+      const stored = await recordOnchainPublication({ ...input, managerAddress: manager, chainId: actualChainId });
+      if (stored) await recordMarketChainPublication(chainRecord);
+      return stored;
+    };
     if (contractPaused && waitingToPublish.length > 0) {
       console.log(`New markets are paused on the contract; ${waitingToPublish.length} approved proposal(s) wait to be published.`);
     }
@@ -599,12 +618,10 @@ async function main(): Promise<void> {
           if (!created?.transactionHash) {
             throw new Error(`Market ${recoveredMarketId} exists for proposal ${proposal.id}, but its creation log could not be recovered. Manual reconciliation required.`);
           }
-          const stored = await recordOnchainPublication({
+          const stored = await recordPublication({
             id: proposal.id,
             marketId: String(recoveredMarketId),
             txHash: created.transactionHash,
-            managerAddress: manager,
-            chainId: actualChainId,
           });
           if (!stored) throw new Error(`Recovered market ${recoveredMarketId} could not be saved to the database.`);
           await updateMarketPublicationAttempt({
@@ -614,7 +631,7 @@ async function main(): Promise<void> {
             marketId: String(recoveredMarketId),
           });
           console.log(`Recovered publication for proposal ${proposal.id}: market ${recoveredMarketId}`);
-          await clearFirstSeen(`publish-failing:${proposal.id}`);
+          await clearFirstSeen(SCOPE.key(`publish-failing:${proposal.id}`));
           continue;
         }
 
@@ -725,7 +742,7 @@ async function main(): Promise<void> {
       if (publishedMarket.challengePeriod !== challengePeriod) {
         throw new Error(`Published market ${created.args.marketId} has challenge period ${publishedMarket.challengePeriod}; expected exactly ${challengePeriod}. Manual reconciliation required.`);
       }
-      const stored = await recordOnchainPublication({ id: proposal.id, marketId: created.args.marketId.toString(), txHash: hash, managerAddress: manager, chainId: actualChainId });
+      const stored = await recordPublication({ id: proposal.id, marketId: created.args.marketId.toString(), txHash: hash });
       if (!stored) throw new Error(`On-chain market ${created.args.marketId} exists but could not be saved to the database. Reconciliation is required.`);
       await updateMarketPublicationAttempt({
         id: publicationAttempt.id,
@@ -741,7 +758,7 @@ async function main(): Promise<void> {
           console.warn(`Creator fee recipient not set for market ${created.args.marketId}:`, error instanceof Error ? error.message : "unknown error");
         });
       }
-      await clearFirstSeen(`publish-failing:${proposal.id}`);
+      await clearFirstSeen(SCOPE.key(`publish-failing:${proposal.id}`));
       publishedThisRun.push({
         marketId: created.args.marketId.toString(),
         question: proposal.question.replace(/[<>&]/g, ""),
@@ -752,7 +769,7 @@ async function main(): Promise<void> {
         // Most failures clear by themselves on the next run (a transaction still pending, a busy network), and the
         // bot then publishes the market. Only a market that has kept failing for 30 minutes is reported to the
         // admin group, so the owner is never asked to act on something the bot has already done.
-        const failingSince = await firstSeenMs(`publish-failing:${proposal.id}`);
+        const failingSince = await firstSeenMs(SCOPE.key(`publish-failing:${proposal.id}`));
         if (Date.now() - failingSince < PUBLISH_ALERT_AFTER_MS) {
           console.warn(`Publication for proposal ${proposal.id} will be retried automatically:`, reason);
         } else {
@@ -1002,7 +1019,7 @@ async function main(): Promise<void> {
     // hour and only above a small minimum so gas is not wasted. Older contracts have no withdrawFor;
     // then this quietly does nothing.
     try {
-      const hourKey = `fee-sweep:${Math.floor(Date.now() / 3_600_000)}`;
+      const hourKey = SCOPE.key(`fee-sweep:${Math.floor(Date.now() / 3_600_000)}`);
       const claimed = await database.query("INSERT INTO bot_periodic_tasks (task_key) VALUES ($1) ON CONFLICT (task_key) DO NOTHING", [hourKey]);
       if (claimed.rowCount === 1) {
         const [treasury, pool] = await Promise.all([
@@ -1023,7 +1040,7 @@ async function main(): Promise<void> {
             console.warn(`Could not send credited fees to ${recipient}:`, error instanceof Error ? error.message : "Unknown error");
           }
         }
-        await database.query("DELETE FROM bot_periodic_tasks WHERE task_key LIKE 'fee-sweep:%' AND task_key <> $1", [hourKey]);
+        await database.query("DELETE FROM bot_periodic_tasks WHERE task_key LIKE $2 AND task_key <> $1", [hourKey, `${SCOPE.key("fee-sweep:")}%`]);
       }
     } catch (error) {
       console.log("Fee sending skipped:", error instanceof Error ? error.message : "Unknown error");
@@ -1046,23 +1063,23 @@ async function main(): Promise<void> {
       // Like publishing: a market the bot could not close or finalise is reported only after 30 minutes of retries.
       const stuck: typeof couldNotThisRun = [];
       for (const item of couldNotThisRun) {
-        if (Date.now() - await firstSeenMs(`could-not-${item.action}:${item.marketId}`) >= PUBLISH_ALERT_AFTER_MS) stuck.push(item);
+        if (Date.now() - await firstSeenMs(SCOPE.key(`could-not-${item.action}:${item.marketId}`)) >= PUBLISH_ALERT_AFTER_MS) stuck.push(item);
       }
-      await sendDigestOnce(stuck.filter((item) => item.action === "close"), (item) => `could-not-close:${item.marketId}`, buildCouldNotDigest, "admin");
-      await sendDigestOnce(stuck.filter((item) => item.action === "finalize"), (item) => `could-not-finalize:${item.marketId}`, buildCouldNotDigest, "admin");
-      await sendDigestOnce(expiredThisRun, (item) => `expired-unpublished:${item.id}`, buildExpiredDigest, "admin");
+      await sendDigestOnce(stuck.filter((item) => item.action === "close"), (item) => SCOPE.key(`could-not-close:${item.marketId}`), (group) => SCOPE.label(buildCouldNotDigest(group)), "admin");
+      await sendDigestOnce(stuck.filter((item) => item.action === "finalize"), (item) => SCOPE.key(`could-not-finalize:${item.marketId}`), (group) => SCOPE.label(buildCouldNotDigest(group)), "admin");
+      await sendDigestOnce(expiredThisRun, (item) => SCOPE.key(`expired-unpublished:${item.id}`), (group) => SCOPE.label(buildExpiredDigest(group)), "admin");
       // Keyed by outcome too, so a result changed after a dispute is checked again.
-      await sendDigestOnce(mismatchRows, (item) => `result-mismatch:${item.marketId}:${item.onchainOutcome}`, buildResultMismatchDigest, "admin");
+      await sendDigestOnce(mismatchRows, (item) => SCOPE.key(`result-mismatch:${item.marketId}:${item.onchainOutcome}`), (group) => SCOPE.label(buildResultMismatchDigest(group)), "admin");
       // Validators group: votes still missing near the deadline, and disputes to decide.
-      await sendDigestOnce(reminderRows, (item) => `reminder:${item.marketId}`, buildVoteReminder, "validators");
-      await sendDigestOnce(disputeRows, (item) => `dispute:${item.marketId}`, buildDisputeDigest, "validators");
+      await sendDigestOnce(reminderRows, (item) => SCOPE.key(`reminder:${item.marketId}`), (group) => SCOPE.label(buildVoteReminder(group)), "validators");
+      await sendDigestOnce(disputeRows, (item) => SCOPE.key(`dispute:${item.marketId}`), (group) => SCOPE.label(buildDisputeDigest(group)), "validators");
     } catch (error) {
       console.error("Could not send lifecycle digests:", error instanceof Error ? error.message : "Unknown error");
     }
 
     // Close proposals whose change request was not answered in time, refunding any escrowed fee.
-    // This must never stop settlement, so every failure is contained here.
-    try {
+    // This must never stop settlement, so every failure is contained here. The fee escrow is the default chain's.
+    if (SCOPE.primary) try {
       const expiry = await processExpiredChangeRequests({ publicClient, walletClient, account: account.address });
       if (expiry.closedFree + expiry.refunded + expiry.skipped + expiry.failed > 0) {
         console.log(`Expired change requests: ${expiry.closedFree} closed, ${expiry.refunded} refunded, ${expiry.skipped} left for a reviewer, ${expiry.failed} failed.`);
@@ -1079,7 +1096,7 @@ async function main(): Promise<void> {
     }
 
     // Personal alerts never affect settlement: every failure is contained inside notifyStakers.
-    const personalSent = await notifyStakers(publicClient, manager, personalEvents, process.env.PUBLIC_SITE_URL?.trim() || NETWORK.corsOrigins[0] || "");
+    const personalSent = await notifyStakers(publicClient, manager, personalEvents, process.env.PUBLIC_SITE_URL?.trim() || NETWORK.corsOrigins[0] || "", SCOPE.primary ? "" : `chain-${actualChainId}:`);
     if (personalSent > 0) console.log(`Sent ${personalSent} personal Telegram alert(s).`);
 
     // Mainnet (Markets V6): roll parlays on and return buyers' money from ended exchange orders. Never blocks settlement.
@@ -1090,8 +1107,8 @@ async function main(): Promise<void> {
       console.error("Parlay and exchange housekeeping failed:", error instanceof Error ? error.message : "Unknown error");
     }
 
-    // Close proposals whose fee the payer took back after 14 days without a review.
-    try {
+    // Close proposals whose fee the payer took back after 14 days without a review (default chain's escrow).
+    if (SCOPE.primary) try {
       const reclaimed = await syncReclaimedProposalFees({ publicClient });
       if (reclaimed > 0) {
         // Already done automatically: logged, not announced.
@@ -1106,7 +1123,7 @@ async function main(): Promise<void> {
     if (publicationFailures > 0) {
       console.error(`${publicationFailures} approved proposal(s) could not be published and need manual review. Settlement of other markets still ran.`);
       // At most one alert per hour, however often the worker runs.
-      await notifyOnce(`publication-failure:${Math.floor(Date.now() / 3_600_000)}`, buildPublicationFailureMessage(publicationFailures, [...publicationReasons].sort((a, b) => b[1] - a[1])), "admin");
+      await notifyOnce(SCOPE.key(`publication-failure:${Math.floor(Date.now() / 3_600_000)}`), SCOPE.label(buildPublicationFailureMessage(publicationFailures, [...publicationReasons].sort((a, b) => b[1] - a[1]))), "admin");
       process.exitCode = 1;
     }
   } finally {

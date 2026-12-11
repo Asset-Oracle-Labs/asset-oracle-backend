@@ -20,7 +20,7 @@ const abi = [
 
 // The clients come from the lifecycle worker; typed loosely because viem's client generics are very specific.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-export async function notifyStakers(publicClient: any, manager: Address, events: MarketEvent[], siteUrl: string): Promise<number> {
+export async function notifyStakers(publicClient: any, manager: Address, events: MarketEvent[], siteUrl: string, keyPrefix = ""): Promise<number> {
 /* eslint-enable @typescript-eslint/no-explicit-any */
   if (!telegramAlertsAvailable() || events.length === 0) return 0;
   let sent = 0;
@@ -36,7 +36,7 @@ export async function notifyStakers(publicClient: any, manager: Address, events:
       for (const [wallet, chatId] of chats) {
         const position = await publicClient.readContract({ address: manager, abi, functionName: "positions", args: [BigInt(event.marketId), wallet as Address] }) as readonly [bigint, bigint, boolean];
         const text = personalAlertText(event, { yes: position[0], no: position[1] }, siteUrl);
-        if (text && await sendPersonalAlertOnce(`${event.kind}:${manager.toLowerCase()}:${event.marketId}:${wallet}`, chatId, text)) sent++;
+        if (text && await sendPersonalAlertOnce(`${keyPrefix}${event.kind}:${manager.toLowerCase()}:${event.marketId}:${wallet}`, chatId, text)) sent++;
       }
     } catch (error) {
       console.warn(`Personal alerts for market ${event.marketId} were skipped:`, error instanceof Error ? error.message.slice(0, 120) : "unknown error");

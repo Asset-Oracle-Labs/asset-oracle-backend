@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
-const { predictionPoints, lagosDay, streakLength, streakPoints, capped, DAILY_CAP } = await import("./pointsEngine.js");
+const { predictionPoints, lagosDay, streakLength, streakPoints, capped, DAILY_CAP, pointsTargets } = await import("./pointsEngine.js");
+const { parseEvmChainRegistry } = await import("../config/chainRegistry.js");
 const { tierFor, seasonOf } = await import("./pointsStore.js");
 const { boosterDecision, boosterSettings } = await import("./holderBooster.js");
 
@@ -47,4 +48,23 @@ test("booster: either holding is enough; a failed check alone decides nothing", 
   assert.equal(boosterDecision({ holds: false }, null), null);
   assert.equal(boosterSettings({}).shalomMin, 100_000);
   assert.equal(boosterSettings({ POINTS_BOOSTER_ENABLED: "false" }).on, false);
+});
+
+const REGISTRY = parseEvmChainRegistry(JSON.stringify([
+  { key: "asset-chain", chainId: 42420, name: "Asset Chain", environment: "mainnet", rpcUrls: ["https://mainnet-rpc.assetchain.org"], explorerUrl: "https://scan.assetchain.org", nativeCurrency: { name: "RWA", symbol: "RWA" }, default: true, contracts: { marketManager: "0xeEAdC533d97cC4A04c94863cad52b2b098D74c37" }, tokens: { USDT: { address: "0x26E490d30e73c36800788DC6d6315946C4BbEa24", decimals: 18 } } },
+  { key: "bnb-smart-chain", chainId: 56, name: "BNB Smart Chain", environment: "mainnet", rpcUrls: ["https://bsc-dataseed.binance.org"], explorerUrl: "https://bscscan.com", nativeCurrency: { name: "BNB", symbol: "BNB" }, contracts: { marketManager: "0xeEAdC533d97cC4A04c94863cad52b2b098D74c37" }, tokens: { USDT: { address: "0x55d398326f99059fF775485246999027B3197955", decimals: 18 } } },
+  { key: "base", chainId: 8453, name: "Base", environment: "mainnet", rpcUrls: ["https://mainnet.base.org"], explorerUrl: "https://basescan.org", nativeCurrency: { name: "Ether", symbol: "ETH" }, contracts: { marketManager: "0xA356e98F1fbCad37Cd02889a4107cD8657036D0F" }, tokens: { USDT: { address: "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2", decimals: 6 } } },
+]));
+
+test("points: one chain keeps the service's manager and existing keys", () => {
+  const targets = pointsTargets(REGISTRY.slice(0, 1), { name: "mainnet", chainId: 42420 }, "0xABC0000000000000000000000000000000000001", 18);
+  assert.deepEqual(targets, [{ chainId: 42420, manager: "0xabc0000000000000000000000000000000000001", decimals: 18, refPrefix: "" }]);
+  assert.deepEqual(pointsTargets(REGISTRY, { name: "testnet", chainId: 42421 }, undefined, 6), []);
+});
+
+test("points: every enabled chain counts, and only the default chain keeps unprefixed keys", () => {
+  const targets = pointsTargets(REGISTRY, { name: "mainnet", chainId: 42420 }, undefined, 18);
+  assert.deepEqual(targets.map((t) => [t.chainId, t.decimals, t.refPrefix]), [[42420, 18, ""], [56, 18, "56:"], [8453, 6, "8453:"]]);
+  // Same manager address on Asset Chain and BNB Chain, yet the processed-market keys never collide.
+  assert.notEqual(`${targets[0].refPrefix}${targets[0].manager}:5`, `${targets[1].refPrefix}${targets[1].manager}:5`);
 });
