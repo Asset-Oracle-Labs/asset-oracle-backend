@@ -7,7 +7,6 @@ import { getPublicStatus } from "../services/publicStatus.js";
 
 const healthRouter = Router();
 
-// Always 200 while the process runs (so the host does not restart it); "starting" names what is still failing.
 healthRouter.get("/", (_req, res) => {
   const startup = startupState();
   res.status(200).json({
@@ -20,22 +19,12 @@ healthRouter.get("/", (_req, res) => {
   });
 });
 
-/**
- * Public, read-only network catalogue for the single-site multi-chain frontend.
- * RPC URLs are intentionally omitted: server-side providers may contain credentials.
- * This endpoint advertises configured chains; it does not imply that every product
- * feature has completed its chain-specific migration or that contracts are deployed.
- */
 healthRouter.get("/chains", (_req, res) => {
   const chains = getEnabledEvmChains();
   res.set("Cache-Control", "public, max-age=60");
-  res.status(200).json({
-    defaultChainId: getDefaultEvmChain().chainId,
-    chains: chains.map(publicEvmChain),
-  });
+  res.status(200).json({ defaultChainId: getDefaultEvmChain().chainId, chains: chains.map(publicEvmChain) });
 });
 
-/** Check one allowlisted chain independently; a secondary RPC outage does not take down the API. */
 healthRouter.get("/chains/:chainId/rpc", async (req, res) => {
   const chainId = Number(req.params.chainId);
   if (!Number.isSafeInteger(chainId) || chainId <= 0 || !getEnabledEvmChains().some((chain) => chain.chainId === chainId)) {
@@ -50,9 +39,9 @@ healthRouter.get("/chains/:chainId/rpc", async (req, res) => {
 });
 
 /**
- * Read-only readiness check for a configured mainnet. Unlike /rpc, this verifies
- * the configured market manager and USDT bytecode and reports event-indexer cursor
- * availability without starting workers or changing database state.
+ * Read-only mainnet readiness. This checks the RPC, configured market manager,
+ * USDT token bytecode, and the market-event indexer cursor for this exact manager.
+ * It does not start workers, mutate the database, or submit transactions.
  */
 healthRouter.get("/chains/:chainId/readiness", async (req, res) => {
   const chainId = Number(req.params.chainId);
@@ -61,17 +50,19 @@ healthRouter.get("/chains/:chainId/readiness", async (req, res) => {
     return res.status(404).json({ status: "unknown", error: "Mainnet chain is not configured or enabled." });
   }
 
-  const checks: Record<string, { status: "healthy" | "missing" | "unavailable"; address?: string }> = {};
+  const checks: Record<string, { status: "healthy" | "missing" | "unavailable"; address?: string; lastIndexedBlock?: string }> = {};
+  let client: ReturnType<typeof createEvmPublicClient> | undefined;
   try {
     await verifyEvmChainRpc(chainId);
+    client = createEvmPublicClient(chainId);
     checks.rpc = { status: "healthy" };
   } catch {
     checks.rpc = { status: "unavailable" };
   }
 
-  const client = createEvmPublicClient(chainId);
   const manager = chain.contracts.marketManager;
   if (!manager) checks.marketManager = { status: "missing" };
+  else if (!client) checks.marketManager = { status: "unavailable", address: manager };
   else {
     try {
       const code = await client.getCode({ address: manager });
@@ -85,6 +76,7 @@ healthRouter.get("/chains/:chainId/readiness", async (req, res) => {
 
   const usdt = chain.tokens.USDT;
   if (!usdt) checks.usdt = { status: "missing" };
+  else if (!client) checks.usdt = { status: "unavailable", address: usdt.address };
   else {
     try {
       const code = await client.getCode({ address: usdt.address });
@@ -96,16 +88,19 @@ healthRouter.get("/chains/:chainId/readiness", async (req, res) => {
     }
   }
 
-  try {
-    const cursor = await database.query<{ last_indexed_block: string; updated_at: Date }>(
-      "SELECT last_indexed_block::text, updated_at FROM asset_chain_indexer_cursors WHERE chain_id = $1",
-      [chainId],
-    );
-    checks.eventIndexer = cursor.rows[0]
-      ? { status: "healthy" }
-      : { status: "missing" };
-  } catch {
-    checks.eventIndexer = { status: "unavailable" };
+  if (!manager) checks.marketEventIndexer = { status: "missing" };
+  else {
+    try {
+      const cursor = await database.query<{ last_scanned_block: string; updated_at: Date }>(
+        "SELECT last_scanned_block::text, updated_at FROM onchain_stats_cursors WHERE chain_id = $1 AND lower(manager_address) = lower($2)",
+        [chainId, manager],
+      );
+      checks.marketEventIndexer = cursor.rows[0]
+        ? { status: "healthy", lastIndexedBlock: cursor.rows[0].last_scanned_block }
+        : { status: "missing" };
+    } catch {
+      checks.marketEventIndexer = { status: "unavailable" };
+    }
   }
 
   const ready = Object.values(checks).every((check) => check.status === "healthy");
@@ -119,7 +114,6 @@ healthRouter.get("/chains/:chainId/readiness", async (req, res) => {
   });
 });
 
-// Milestone 4 public status page: server, bot jobs, last settlement and last validator vote (safe facts only).
 healthRouter.get("/status", async (_req, res) => {
   try {
     res.set("Cache-Control", "public, max-age=30");
@@ -132,18 +126,9 @@ healthRouter.get("/status", async (_req, res) => {
 healthRouter.get("/database", async (_req, res) => {
   try {
     await checkDatabaseConnection();
-
-    res.status(200).json({
-      status: "healthy",
-      database: "connected",
-      timestamp: new Date().toISOString(),
-    });
+    res.status(200).json({ status: "healthy", database: "connected", timestamp: new Date().toISOString() });
   } catch {
-    res.status(503).json({
-      status: "unhealthy",
-      database: "disconnected",
-      timestamp: new Date().toISOString(),
-    });
+    res.status(503).json({ status: "unhealthy", database: "disconnected", timestamp: new Date().toISOString() });
   }
 });
 
