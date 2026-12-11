@@ -297,10 +297,14 @@ statsRouter.get("/dashboard", async (req, res) => {
   const configuredChainId = selectedChain?.chainId
     ?? (isLegacyDefaultChain ? Number(process.env.ASSET_CHAIN_ID || EXPECTED_CHAIN_ID) : undefined);
 
-  if (!managerAddress || !isAddress(managerAddress)) {
-    totalMarketsStatus = "VERIFIED_MARKET_MANAGER_NOT_CONFIGURED";
-  } else if (!rpcUrl || configuredChainId !== parsedChainId) {
+  // Validate the selected chain configuration before manager presence. This preserves
+  // the legacy mismatch signal and prevents an absent manager from masking a bad chain ID.
+  if (configuredChainId !== undefined && configuredChainId !== parsedChainId) {
     totalMarketsStatus = "RPC_CHAIN_ID_CONFIGURATION_MISMATCH";
+  } else if (!rpcUrl || configuredChainId === undefined) {
+    totalMarketsStatus = "RPC_CHAIN_ID_CONFIGURATION_MISMATCH";
+  } else if (!managerAddress || !isAddress(managerAddress)) {
+    totalMarketsStatus = "VERIFIED_MARKET_MANAGER_NOT_CONFIGURED";
   } else {
     try {
       const client = explicitChainSelection
