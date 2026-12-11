@@ -161,3 +161,22 @@ export function countryBlocked(country: string | undefined, blocked: Set<string>
   const code = (country ?? "").trim().toUpperCase();
   return /^[A-Z]{2}$/.test(code) && blocked.has(code);
 }
+
+/**
+ * Pure: whether a visitor is turned away. A listed country always is. A visitor whose country is unknown (no header,
+ * Cloudflare's XX, or T1 for Tor) is turned away only when GEO_BLOCK_UNKNOWN_COUNTRY=true; the default lets them in.
+ */
+export function visitorBlocked(country: string | null | undefined, blocked: Set<string>, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (countryBlocked(country ?? undefined, blocked)) return true;
+  const code = (country ?? "").trim().toUpperCase();
+  const unknown = !/^[A-Z]{2}$/.test(code) || code === "XX" || code === "T1";
+  return unknown && env.GEO_BLOCK_UNKNOWN_COUNTRY?.trim().toLowerCase() === "true";
+}
+
+/**
+ * Pure: what to answer when a wallet has a daily limit but today's stakes can't be counted (stake history unavailable).
+ * The default lets the stake through; RESPONSIBLE_PLAY_FAIL_CLOSED=true refuses it until the count is available.
+ */
+export function failClosedWithoutHistory(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.RESPONSIBLE_PLAY_FAIL_CLOSED?.trim().toLowerCase() === "true";
+}

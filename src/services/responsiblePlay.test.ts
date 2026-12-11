@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
-const { blockedCountries, countryBlocked, effectiveSettings, lagosDayStart, planLimitChange, stakeAllowed } = await import("./responsiblePlay.js");
+const { blockedCountries, countryBlocked, effectiveSettings, failClosedWithoutHistory, lagosDayStart, planLimitChange, stakeAllowed, visitorBlocked } = await import("./responsiblePlay.js");
 
 const NOW = Date.UTC(2026, 11, 3, 12);
 const none = { daily_limit: null, pending_limit: null, pending_limit_set: false, pending_from: null, cool_off_until: null, excluded_until: null };
@@ -52,4 +52,23 @@ test("country blocking reads ISO codes and never blocks an unknown country", () 
   assert.equal(countryBlocked(undefined, blocked), false);
   assert.equal(countryBlocked("T1", blocked), false);
   assert.equal(blockedCountries({}).size, 0);
+});
+
+test("unknown countries are let in unless GEO_BLOCK_UNKNOWN_COUNTRY is true", () => {
+  const blocked = blockedCountries({ BLOCKED_COUNTRIES: "US" });
+  assert.equal(visitorBlocked("US", blocked, {}), true);
+  assert.equal(visitorBlocked("NG", blocked, {}), false);
+  assert.equal(visitorBlocked(null, blocked, {}), false);
+  assert.equal(visitorBlocked("XX", blocked, {}), false);
+  const strict = { GEO_BLOCK_UNKNOWN_COUNTRY: "true" };
+  assert.equal(visitorBlocked(null, blocked, strict), true);
+  assert.equal(visitorBlocked("XX", blocked, strict), true);
+  assert.equal(visitorBlocked("T1", blocked, strict), true);
+  assert.equal(visitorBlocked("NG", blocked, strict), false);
+});
+
+test("a daily limit without stake history lets the stake through unless RESPONSIBLE_PLAY_FAIL_CLOSED is true", () => {
+  assert.equal(failClosedWithoutHistory({}), false);
+  assert.equal(failClosedWithoutHistory({ RESPONSIBLE_PLAY_FAIL_CLOSED: "true" }), true);
+  assert.equal(failClosedWithoutHistory({ RESPONSIBLE_PLAY_FAIL_CLOSED: "no" }), false);
 });
