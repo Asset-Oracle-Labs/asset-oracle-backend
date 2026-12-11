@@ -36,7 +36,7 @@ export const MAINNET_VALIDATORS = [
 
 /** USDT on Asset Chain mainnet (docs.assetchain.org contract addresses). Decimals are read on-chain. */
 export const MAINNET_USDT = "0x26E490d30e73c36800788DC6d6315946C4BbEa24";
-/** AssetOracleMarketManager.Stablecoin enum: USDC = 0, USDT = 1, CNGN = 2. */
+/** Markets Stablecoin enum: USDC = 0, USDT = 1, CNGN = 2. */
 export const STABLECOIN_USDC = 0;
 export const STABLECOIN_USDT = 1;
 export const STABLECOIN_CNGN = 2;
@@ -91,7 +91,7 @@ export function required(name: string): string {
 export function assertMainnetDeployConfirmed(): void {
   if (process.env.MAINNET_DEPLOY_CONFIRM?.trim() !== MAINNET_DEPLOY_CONFIRMATION) {
     throw new Error(
-      `Refusing to send mainnet transactions. Run preflight-mainnet first, then set MAINNET_DEPLOY_CONFIRM=${MAINNET_DEPLOY_CONFIRMATION} for this run only.`,
+      `Refusing to send mainnet transactions. Set MAINNET_DEPLOY_CONFIRM=${MAINNET_DEPLOY_CONFIRMATION} for this run only.`,
     );
   }
 }

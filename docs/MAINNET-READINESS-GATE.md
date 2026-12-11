@@ -28,7 +28,7 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 - [x] Evidence data fingerprint (AO-05).
 - [x] High/critical dependency gate with reviewed exceptions (AO-06).
 - [x] Preflight compares the deployed bytecode with the compiled source and prints the source commit.
-- [x] Tests for every rule above (`contracts/test/AssetOracleMarketManagerV4.test.ts`).
+- [x] Tests for every rule above (`contracts/test/AssetOracleMarketManagerV6.test.ts`, `AssetOracleMainnetExtras.test.ts`).
 - [x] Mainnet audit: 2 matching votes on every market, settlement fee capped at the losing pool, 5 USDT per side.
 - [x] Settlement fee charged on profit only (10% of the losing pool), Markets V5 (December 2026). Needs a V5 redeploy and the external audit.
 - [x] Mainnet audit: staking closes before the observation time; the bot alerts when an on-chain result differs from the evidence.
@@ -36,7 +36,7 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 ## Before deployment (owner)
 
 - [x] Pin the mainnet wallets in `contracts/scripts/mainnet-config.ts`: MPCVault owner `0x6b55…dCCf`, deployer `0x0C00…95aD` (fresh; replaced the testnet deployer `0xa785…9b17` on 7 Dec 2026), bot `0x0d48…1353`, Quick Rounds operator `0x9713…32c4` (changed 2 Dec 2026), validator reward pool `0x327c…4CDD` (new); treasury, validators and market makers reused from testnet.
-- [ ] Run `npm run preflight:mainnet` and read the "network gas price" line. If it is above 0, fund the deployer, bot and validators with a little RWA for gas; if it is 0, no RWA is needed. No script requires an RWA balance.
+- [ ] Run the "preflight" choice of the mainnet proposal fee escrow workflow (`deploy-mainnet.yml`) and read the "network gas price" line. If it is above 0, fund the deployer, bot and validators with a little RWA for gas; if it is 0, no RWA is needed. No script requires an RWA balance.
 - [ ] Decide the staking token(s): USDT, USDC or both.
 - [ ] Paid hosting for the backend and bot, a paid database with backups, Sentry, Cloudflare.
 - [ ] A separate Telegram bot and production data-provider keys for mainnet.
@@ -88,7 +88,7 @@ See docs/POST-QUANTUM-READINESS.md for the full inventory and the migration runb
 
 ## Deployment and launch
 
-- [ ] Run `npm run preflight:mainnet` (read-only), then `npm run deploy:mainnet` with the confirmation phrase.
+- [x] Deploy the mainnet set (Markets V6, Verify, exchange, parlays, results) with `deploy-mainnet-v6.yml` and the confirmation phrase (done 9 Dec 2026).
 - [ ] Approve `acceptOwnership()` from MPCVault; re-run the preflight against the deployed address.
 - [ ] Set the mainnet backend/bot settings; keep `BOT_ENABLED` unset until the checks pass, then set it to `true`.
 - [ ] One small end-to-end market (stake both sides, vote, finalise, payout) and one one-sided market (refund).

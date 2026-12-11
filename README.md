@@ -22,8 +22,9 @@ API, background workers and smart contracts for **Asset Oracle**, a prediction-m
 | Quick Rounds (Solana) | `0xB6ae6A1ABa92706Df58439a9f6F79a0FEe27630b` | Same contract, SOL prices. Block 4604570. |
 | Quick Rounds (BNB) | Not deployed yet | Same contract, BNB prices. Deploy with asset `BNB`, then set `QUICK_ROUNDS_BNB_ADDRESS`. |
 
-Owner of all three: `0x3d3724d20d9d5db5a40819869057b37465a0c67d`. Older contracts (markets V3, the first Quick Rounds
-contract) are retired; their source stays in `contracts/` for the record.
+Owner on testnet: `0x3d3724d20d9d5db5a40819869057b37465a0c67d`. Mainnet runs Markets V6 on Asset Chain, BNB Chain and
+Base: see [docs/MAINNET-V6.md](docs/MAINNET-V6.md). Older contracts (markets V3 and V4, the first Quick Rounds contract)
+are retired and their source has been removed from this repository.
 
 ## How it runs
 
@@ -72,10 +73,10 @@ Tables are created automatically on startup. Key settings:
 | `ADMIN_WALLET_ADDRESS`, `AUTOMATION_WALLET_ADDRESS` | The owner wallet and the bot's public address. |
 | `VERIFY_VALIDATOR_ADDRESSES` | The five validators (exactly 5, comma-separated). |
 
-Validator authorization and settlement use only this five-wallet Verify roster. There is no fallback to the retired three-wallet V3/V4 roster; missing or invalid configuration fails closed. Legacy V3/V4 contract sources and historical data are retained for reference, but their validator voting workflow is retired.
+Validator authorization and settlement use only this five-wallet Verify roster. There is no fallback to an older three-wallet roster; missing or invalid configuration fails closed.
 | `BOT_ENABLED` | `false` on the web service, `true` on the bot service. Unset = on for testnet, off for mainnet. |
 | `AUTOMATION_PRIVATE_KEY`, `QUICK_ROUNDS_OPERATOR_PRIVATE_KEY`, `QUICK_ROUNDS_ADDRESS` (BTC), `QUICK_ROUNDS_ETH_ADDRESS`, `QUICK_ROUNDS_GOLD_ADDRESS`, `QUICK_ROUNDS_SOL_ADDRESS`, `QUICK_ROUNDS_BNB_ADDRESS` | Bot service only. New assets are deployed with **Actions → Deploy Asset Oracle Quick Rounds** (choose the asset); the run prints the settings to add. |
-| `EVM_CHAINS_JSON` | Optional allowlist of mainnet EVM chains for chain-aware market reads/publication. Exactly one enabled chain must be marked `default`. |\n| `CUSTOM_CHAIN_*` | Configures this deployment for one additional EVM chain (for example BNB Smart Chain or Base). See [Custom EVM chain deployment](docs/CUSTOM-EVM-CHAIN-DEPLOYMENT.md). |\n| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_*_CHAT_ID` | Alerts ([docs/TELEGRAM_ALERTS.md](docs/TELEGRAM_ALERTS.md)). |
+| `EVM_CHAINS_JSON` | Optional allowlist of mainnet EVM chains for chain-aware market reads/publication. Exactly one enabled chain must be marked `default`. |\n| `CUSTOM_CHAIN_*` | Runs one deployment against a single other EVM chain. Not used by the shared mainnet service: BNB and Base run through `EVM_CHAINS_JSON` (see [Markets V6 on mainnet](docs/MAINNET-V6.md)). |\n| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_*_CHAT_ID` | Alerts ([docs/TELEGRAM_ALERTS.md](docs/TELEGRAM_ALERTS.md)). |
 | `COINGECKO_API_KEY`, `FRED_API_KEY`, `API_FOOTBALL_API_KEY`, ... | Market data providers ([docs/MARKET_DATA_PROVIDERS.md](docs/MARKET_DATA_PROVIDERS.md)). |
 
 See `.env.example` for the full, commented list.

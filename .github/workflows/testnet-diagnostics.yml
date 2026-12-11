@@ -18,7 +18,6 @@ jobs:
           API: https://asset-oracle-testnet-backend.onrender.com
           RPC: https://enugu-rpc.assetchain.org
           MANAGER: "${{ vars.ASSET_ORACLE_MARKET_MANAGER_ADDRESS }}"
-          OLD_MANAGER: "0xA418e6b107c7455D87f2C6D59941205692E51638"
           TUSDC: "0x5f7277C83fDbB55D04aa86cef530fF606D8E5dEF"
           NEW_VERIFY: "${{ vars.ASSET_ORACLE_VERIFY_ADDRESS }}"
         run: |
@@ -78,8 +77,6 @@ jobs:
               printf '%s | %s | %s | %s | %s bytes | %s\n' "${ua:0:40}" "$f" "$(echo "$h" | head -1 | tr -d '\r')" "$(echo "$h" | grep -i '^content-type' | tr -d '\r')" "$(stat -c %s /tmp/logo.bin)" "$(echo "$h" | grep -iE '^(cf-cache-status|age|cf-mitigated)' | tr -d '\r' | tr '\n' ' ')"
             done
           done
-          echo "== Old markets contract: marketCount"
-          r=$(call $OLD_MANAGER 0xec979082); python3 -c "print('old marketCount', int('$r' or '0x0',16))"
           echo "== Public markets on the NEW contract (API)"
           jq -r --arg m "$(echo $MANAGER | tr A-Z a-z)" 'if type=="array" then . else (.markets // .data // []) end | map(select((.onchainManagerAddress // "" | ascii_downcase) == $m)) | "new-contract markets: \(length), open by lifecycle: \(map(select(.onchainLifecycleStatus=="OPEN")) | length), lifecycle values: \(map(.onchainLifecycleStatus) | unique)"' markets.json || true
           echo "== Market of the day"; curl -s -m 60 "$API/api/markets/market-of-the-day" | head -c 400; echo

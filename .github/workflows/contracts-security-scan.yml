@@ -43,7 +43,7 @@ jobs:
           mkdir -p ../security-reports
           ~/.local/bin/slither . \
             --hardhat-ignore-compile \
-            --filter-paths "node_modules|AssetOracleMarketManager\.sol|AssetOracleMarketManagerV4\.sol|ProposalFeeEscrow\.sol|ManualProposalFeeEscrow\.sol|MockStablecoin\.sol" \
+            --filter-paths "node_modules|ProposalFeeEscrow\.sol|ManualProposalFeeEscrow\.sol|MockStablecoin\.sol" \
             --exclude-informational \
             --checklist --markdown-root "https://github.com/${{ github.repository }}/blob/${{ github.sha }}/" \
             --fail-none > ../security-reports/slither.md 2> ../security-reports/slither.log || true
@@ -58,7 +58,7 @@ jobs:
         run: |
           ~/.local/bin/slither . \
             --hardhat-ignore-compile \
-            --filter-paths "node_modules|AssetOracleMarketManager\.sol|AssetOracleMarketManagerV4\.sol|ProposalFeeEscrow\.sol|ManualProposalFeeEscrow\.sol|MockStablecoin\.sol" \
+            --filter-paths "node_modules|ProposalFeeEscrow\.sol|ManualProposalFeeEscrow\.sol|MockStablecoin\.sol" \
             --exclude-informational --exclude-low --exclude-medium \
             --fail-high
 

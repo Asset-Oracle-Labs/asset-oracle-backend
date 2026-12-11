@@ -759,47 +759,6 @@ function mapPublicationAttempt(row: MarketPublicationAttemptRow): MarketPublicat
   };
 }
 
-/** One-time compatibility migration: legacy approved proposals may have been broadcast before attempts were tracked. */
-export async function seedLegacyMarketPublicationAttempts(input: {
-  chainId: number;
-  managerAddress: string;
-}): Promise<number> {
-  if (input.chainId !== 42421) throw new Error("Legacy publication reconciliation is restricted to Enugu testnet (42421).");
-  const client = await database.connect();
-  const migrationKey = `legacy_market_publication_attempts_${input.chainId}_${input.managerAddress.toLowerCase()}`;
-  try {
-    await client.query("BEGIN");
-    const migration = await client.query(
-      "INSERT INTO market_store_migrations (migration_key) VALUES ($1) ON CONFLICT DO NOTHING RETURNING migration_key",
-      [migrationKey],
-    );
-    if (migration.rows.length === 0) {
-      await client.query("COMMIT");
-      return 0;
-    }
-    const seeded = await client.query(
-      `INSERT INTO market_publish_attempts
-        (proposal_id, chain_id, manager_address, attempt_number, status, failure_reason)
-       SELECT id, $1, lower($2), 1, 'RECONCILIATION_REQUIRED',
-              'Legacy proposal: verify prior on-chain publication before retrying.'
-         FROM market_proposals
-        WHERE status = 'APPROVED'
-          AND onchain_tx_hash IS NULL
-          AND onchain_market_id IS NULL
-       ON CONFLICT (proposal_id, chain_id, manager_address, attempt_number) DO NOTHING
-       RETURNING id`,
-      [input.chainId, input.managerAddress],
-    );
-    await client.query("COMMIT");
-    return seeded.rows.length;
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => undefined);
-    throw error;
-  } finally {
-    client.release();
-  }
-}
-
 /** The retired testnet V3 manager: the only contract that had markets broadcast before attempts were tracked. */
 export const LEGACY_V3_MANAGER_ADDRESS = "0x1cdc838bff36b3af7b4af0243bc01f3c3ae319d3";
 export const LEGACY_SEED_REASON = "Legacy proposal: verify prior on-chain publication before retrying.";

@@ -89,8 +89,7 @@ Check after a deploy: `GET /api/health/chains` lists every enabled chain, and
 `GET /api/health/chains/<chainId>/readiness` must show the RPC, Markets V6, USDT and the indexer cursor healthy before
 the site lets anyone trade on that chain.
 
-The per-chain `CUSTOM_CHAIN_*` settings and `VITE_CUSTOM_CHAIN_*` site builds in docs/SECOND_CHAIN_READINESS.md are
-for a separate single-chain deployment. Do not set them on the shared service: the bot sets them for each chain's own
+The `CUSTOM_CHAIN_*` settings and `VITE_CUSTOM_CHAIN_*` site builds are for a separate single-chain deployment. Do not set them on the shared service: the bot sets them for each chain's own
 job.
 
 While only Asset Chain is enabled (no `EVM_CHAINS_JSON`), set `PARLAY_ADDRESS` and `POSITION_EXCHANGE_ADDRESS` on the
