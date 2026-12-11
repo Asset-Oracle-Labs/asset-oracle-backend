@@ -73,7 +73,7 @@ verifyRouter.get("/requests", async (req, res, next) => {
       return res.status(400).json({ error: "Unknown status filter.", code: "INVALID_REQUEST" });
     }
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
-    const rows = await listVerifyRequests(res.locals.partnerWallet, { status, limit });
+    const rows = await listVerifyRequests(res.locals.partnerWallet, { status, limit, chainId: res.locals.verifyChain.chainId });
     return res.json({ count: rows.length, requests: rows.map((row) => publicVerifyRequest(row)) });
   } catch (error) {
     return next(error);
@@ -84,7 +84,7 @@ verifyRouter.get("/requests/:id", async (req, res, next) => {
   try {
     const id = String(req.params.id);
     if (!isVerifyRequestId(id)) return res.status(400).json({ error: "Invalid request ID.", code: "INVALID_REQUEST" });
-    const row = await getVerifyRequest(res.locals.partnerWallet, id);
+    const row = await getVerifyRequest(res.locals.partnerWallet, id, res.locals.verifyChain.chainId);
     if (!row) return res.status(404).json({ error: "Request not found.", code: "NOT_FOUND" });
     const [votes, dispute] = await Promise.all([listVotes([row.id]), getDispute(row.id)]);
     return res.json({ ...publicVerifyRequest(row, { votes: votes.get(row.id) ?? [], dispute }), attestation: await attestVerifyResult(row) });
@@ -97,7 +97,7 @@ verifyRouter.post("/requests/:id/cancel", async (req, res, next) => {
   try {
     const id = String(req.params.id);
     if (!isVerifyRequestId(id)) return res.status(400).json({ error: "Invalid request ID.", code: "INVALID_REQUEST" });
-    const result = await cancelVerifyRequest(res.locals.partnerWallet, id);
+    const result = await cancelVerifyRequest(res.locals.partnerWallet, id, res.locals.verifyChain.chainId);
     if (result === "not_found") return res.status(404).json({ error: "Request not found.", code: "NOT_FOUND" });
     if (result === "not_cancellable") {
       return res.status(409).json({ error: "Only a request that has not started evidence collection can be cancelled.", code: "NOT_CANCELLABLE" });
@@ -115,7 +115,7 @@ verifyRouter.post("/requests/:id/dispute", async (req, res, next) => {
     if (!isVerifyRequestId(id)) return res.status(400).json({ error: "Invalid request ID.", code: "INVALID_REQUEST" });
     const parsed = parseDisputeRequest(req.body);
     if (!parsed.ok) return res.status(400).json({ error: "The dispute is not valid.", code: "INVALID_REQUEST", issues: parsed.issues });
-    const result = await fileDispute({ wallet: res.locals.partnerWallet, requestId: id, reason: parsed.reason, evidenceUrl: parsed.evidenceUrl });
+    const result = await fileDispute({ wallet: res.locals.partnerWallet, requestId: id, chainId: res.locals.verifyChain.chainId, reason: parsed.reason, evidenceUrl: parsed.evidenceUrl });
     if (!result.ok) return res.status(result.status).json({ error: result.error, code: result.code });
     const dispute = await getDispute(id);
     return res.status(201).json(publicVerifyRequest(result.row, { dispute }));
