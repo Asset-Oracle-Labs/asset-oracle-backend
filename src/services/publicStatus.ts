@@ -1,5 +1,6 @@
 import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
+import { EVM_CHAINS } from "../config/chainRegistry.js";
 
 /**
  * Milestone 4 public status page: is the server up, is the bot working, when did the last market settle and the
@@ -46,18 +47,40 @@ const PUBLIC_JOBS: Record<string, { name: string; lateAfterMs: number }> = {
   generator: { name: "Creating new markets (each morning)", lateAfterMs: 26 * 3_600_000 },
 };
 
+/**
+ * Pure: which recorded jobs the status page shows, and under which public name. With more than one mainnet chain the
+ * bot closes and settles markets once per chain ("lifecycle-asset-chain", "lifecycle-base", ...), so each of those
+ * is shown with its chain's name. The single "lifecycle" row left from before chain switching then stops updating,
+ * so it is hidden whenever per-chain rows exist (otherwise it would show the bot as late for ever).
+ */
+export function publicJobRows(jobIds: readonly string[], chainNames: Readonly<Record<string, string>> = {}): Array<{ job: string; info: { name: string; lateAfterMs: number } }> {
+  const perChain = jobIds.some((id) => id.startsWith("lifecycle-"));
+  return jobIds.flatMap((id) => {
+    if (id.startsWith("lifecycle-")) {
+      const key = id.slice("lifecycle-".length);
+      return [{ job: id, info: { ...PUBLIC_JOBS.lifecycle, name: `${PUBLIC_JOBS.lifecycle.name} (${chainNames[key] ?? key})` } }];
+    }
+    if (id === "lifecycle" && perChain) return [];
+    return PUBLIC_JOBS[id] ? [{ job: id, info: PUBLIC_JOBS[id] }] : [];
+  });
+}
+
 export async function getPublicStatus(now = Date.now()): Promise<PublicStatus> {
   const ping = await rows<{ ok: number }>("SELECT 1 AS ok");
   const jobs = (await rows<{ job: string; last_ok: boolean; last_success_at: Date | null; last_finished_at: Date }>(
     "SELECT job, last_ok, last_success_at, last_finished_at FROM bot_job_runs WHERE network = $1 ORDER BY job",
     [NETWORK.name],
   )) ?? [];
-  const shown = jobs.filter((job) => PUBLIC_JOBS[job.job]).map((job) => ({
-    job: PUBLIC_JOBS[job.job].name,
-    ok: job.last_ok,
-    lastSuccessAt: job.last_success_at ? new Date(job.last_success_at).toISOString() : null,
-    late: jobLate(job.last_success_at ? new Date(job.last_success_at) : null, now, PUBLIC_JOBS[job.job].lateAfterMs),
-  }));
+  const chainNames = Object.fromEntries(EVM_CHAINS.map((chain) => [chain.key, chain.name]));
+  const shown = publicJobRows(jobs.map((job) => job.job), chainNames).map(({ job: id, info }) => {
+    const job = jobs.find((row) => row.job === id)!;
+    return {
+      job: info.name,
+      ok: job.last_ok,
+      lastSuccessAt: job.last_success_at ? new Date(job.last_success_at).toISOString() : null,
+      late: jobLate(job.last_success_at ? new Date(job.last_success_at) : null, now, info.lateAfterMs),
+    };
+  });
   const lastActivity = jobs.reduce<Date | null>((latest, job) => (!latest || job.last_finished_at > latest ? job.last_finished_at : latest), null);
   const latest = async (eventName: string) => (await rows<{ block_timestamp: Date; tx_hash: string }>(
     "SELECT block_timestamp, tx_hash FROM onchain_stats_events WHERE chain_id = $1 AND event_name = $2 ORDER BY block_number DESC, log_index DESC LIMIT 1",
