@@ -280,21 +280,19 @@ statsRouter.get("/dashboard", async (req, res) => {
   }
 
   const selectedChain = explicitChainSelection
-    ? EVM_CHAINS.find((chain) => chain.enabled && chain.chainId === parsedChainId)
+    ? EVM_CHAINS.find((chain) => chain.enabled && chain.environment === "mainnet" && chain.chainId === parsedChainId)
     : undefined;
-  if (explicitChainSelection && !selectedChain) {
+  const isLegacyDefaultChain = parsedChainId === EXPECTED_CHAIN_ID;
+  if (explicitChainSelection && !selectedChain && !isLegacyDefaultChain) {
     return res.status(400).json({ error: "Unsupported or unconfigured mainnet chainId.", code: "UNSUPPORTED_CHAIN" });
   }
 
-  const managerAddress = explicitChainSelection
-    ? selectedChain?.contracts.marketManager
-    : CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS;
-  const rpcUrl = explicitChainSelection
-    ? selectedChain?.rpcUrls[0]
-    : getRpcUrl();
-  const configuredChainId = explicitChainSelection
-    ? selectedChain?.chainId
-    : Number(process.env.ASSET_CHAIN_ID || EXPECTED_CHAIN_ID);
+  const managerAddress = selectedChain?.contracts.marketManager
+    ?? (isLegacyDefaultChain ? CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS : undefined);
+  const rpcUrl = selectedChain?.rpcUrls[0]
+    ?? (isLegacyDefaultChain ? getRpcUrl() : undefined);
+  const configuredChainId = selectedChain?.chainId
+    ?? (isLegacyDefaultChain ? Number(process.env.ASSET_CHAIN_ID || EXPECTED_CHAIN_ID) : undefined);
 
   if (!managerAddress || !isAddress(managerAddress)) {
     totalMarketsStatus = "VERIFIED_MARKET_MANAGER_NOT_CONFIGURED";
