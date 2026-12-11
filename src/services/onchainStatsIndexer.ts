@@ -8,7 +8,6 @@ import { runPointsEngine } from "./pointsEngine.js";
 
 const DEFAULT_BATCH_SIZE = 1_000n;
 const DEFAULT_POLL_INTERVAL_MS = 15_000;
-const CONFIRMATION_DEPTH = 3n;
 
 const stakedEvent = parseAbiItem(
   "event Staked(uint256 indexed marketId, address indexed user, bool yesSide, uint256 grossAmount, uint256 fee, uint256 netAmount)",
@@ -110,7 +109,6 @@ async function initializeManagerIndexer(managerAddress: string, chain?: EvmChain
   const chainLabel = chain?.name ?? NETWORK.label;
   const rpcUrl = chain?.rpcUrls[0] ?? getRpcUrl();
   const confirmations = BigInt(chain?.confirmations ?? Number(process.env.ASSET_ORACLE_INDEXER_CONFIRMATIONS ?? 3));
-  const feeTokenDecimals = chain?.tokens.USDT?.decimals ?? (chainId === NETWORK.chainId ? getFeeTokenDecimals() : null);
 
   await database.query(`
     CREATE TABLE IF NOT EXISTS onchain_stats_events (
