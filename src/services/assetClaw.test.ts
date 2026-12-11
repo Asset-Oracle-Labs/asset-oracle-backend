@@ -78,7 +78,7 @@ test("the card chart works for thin tokens: hourly prices in dollars, carried th
   assert.equal(inverted?.trend.at(-1), 2);
 });
 
-test("no trades at all gives a flat line at the current price; no price gives nothing", () => {
-  assert.deepEqual(hourlyUsdTrend([], T, true, 0.123456789), { trend: [0.123457, 0.123457], change24h: 0 });
+test("no trades at all gives no chart (never a made-up flat line); no price gives nothing", () => {
+  assert.equal(hourlyUsdTrend([], T, true, 0.123456789), null);
   assert.equal(hourlyUsdTrend([{ t: T - H, c: 1 }], T, true, null), null);
 });

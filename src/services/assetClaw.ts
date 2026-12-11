@@ -502,7 +502,8 @@ export function listingSnapshotFromCandles(
 /**
  * Pure: the card chart for a token, in US dollars: one price per hour over the last day, carrying the last traded
  * price through quiet hours (and from before the day when nothing traded in it). Needs no median, so thinly traded
- * tokens still get a chart. When the pool has no trade at all in the candles, a flat line at the current price.
+ * tokens still get a chart. When the pool has no trade at all in the candles there is no chart (null): the card
+ * never draws a line that no trade made.
  */
 export function hourlyUsdTrend(
   candles: readonly Candle[],
@@ -512,10 +513,7 @@ export function hourlyUsdTrend(
 ): { trend: number[]; change24h: number | null } | null {
   if (priceUsd === null || !(priceUsd > 0)) return null;
   const inWindow = candles.filter((candle) => candle.t < nowMs);
-  if (inWindow.length === 0) {
-    const flat = Number(priceUsd.toPrecision(6));
-    return { trend: [flat, flat], change24h: 0 };
-  }
+  if (inWindow.length === 0) return null;
   const toToken = (c: number) => (tokenIsToken0 ? c : 1 / c);
   const latest = toToken(inWindow[inWindow.length - 1].c);
   if (!(latest > 0)) return null;
@@ -527,10 +525,7 @@ export function hourlyUsdTrend(
     while (index < inWindow.length && inWindow[index].t < hourEnd) { last = inWindow[index].c; index++; }
     if (last !== null) trend.push(Number((toToken(last) * usdPerUnit).toPrecision(6)));
   }
-  if (trend.length < 2) {
-    const flat = Number(priceUsd.toPrecision(6));
-    return { trend: [flat, flat], change24h: 0 };
-  }
+  if (trend.length < 2) return null;
   const change = trend[0] > 0 ? ((trend[trend.length - 1] - trend[0]) / trend[0]) * 100 : null;
   return { trend, change24h: change === null ? null : Number(change.toFixed(2)) };
 }

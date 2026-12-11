@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { coingeckoSeries, parseTrendRequest, thin, trendFromCoinGecko } from "./marketTrends.js";
+import { coingeckoSeries, coingeckoVsCurrency, parseTrendRequest, thin, trendFromCoinGecko } from "./marketTrends.js";
 
 test("each market draws its own series", () => {
   assert.equal(coingeckoSeries("market_data.current_price.usd"), "prices");
@@ -28,4 +28,13 @@ test("only well-formed requests are accepted", () => {
   assert.deepEqual(parseTrendRequest({ source: "assetclaw", token: "0xEc6943BB984AED25eC96986898721a7f8aB6212E" }), { source: "assetclaw", token: "0xec6943bb984aed25ec96986898721a7f8ab6212e" });
   assert.equal(parseTrendRequest({ source: "coingecko", coinId: "../x" }), null);
   assert.equal(parseTrendRequest({ source: "other" }), null);
+});
+
+test("a market priced in BTC, ETH or gold gets the chart in that unit; anything else in US dollars", () => {
+  assert.equal(coingeckoVsCurrency("market_data.current_price.usd"), "usd");
+  assert.equal(coingeckoVsCurrency("market_data.current_price.btc"), "btc");
+  assert.equal(coingeckoVsCurrency("market_data.current_price.eth"), "eth");
+  assert.equal(coingeckoVsCurrency("market_data.current_price.xau"), "xau");
+  assert.equal(coingeckoVsCurrency("market_data.average_price_24h.usd"), "usd");
+  assert.equal(coingeckoVsCurrency("market_data.current_price.abc"), "usd");
 });
