@@ -57,3 +57,30 @@ test("discovered markets count as current templates; others do not", () => {
   assert.equal(isCurrentTemplateId(`shalom-volume-up:0x${"b".repeat(40)}`, keys), false);
   assert.equal(isCurrentTemplateId("shalom-volume-up", keys), true);
 });
+
+test("one AssetClaw market at a time: all wait while one is open", () => {
+  const due = [
+    { template: { id: "btc-up", sourceId: "coingecko" } },
+    { template: { id: "shalom-median-price-up-5", sourceId: "assetclaw" } },
+    { template: { id: "shalom-volume-up", sourceId: " AssetClaw " } },
+  ];
+  const plan = generator.planAssetClawTurn(due, true, new Map());
+  assert.deepEqual(plan.run.map((item) => item.template.id), ["btc-up"]);
+  assert.equal(plan.waiting, 2);
+});
+
+test("one AssetClaw market at a time: when none is open they take turns, longest-waiting first", () => {
+  const due = [
+    { template: { id: "shalom-median-price-up-5", sourceId: "assetclaw" } },
+    { template: { id: "btc-up", sourceId: "coingecko" } },
+    { template: { id: "shalom-volume-up", sourceId: "assetclaw" } },
+    { template: { id: "wnt-trades-up", sourceId: "assetclaw" } },
+    { template: { id: "assetclaw-genesis-sales-any-7d", sourceId: "assetclaw" } },
+  ];
+  const lastMade = new Map([["shalom-median-price-up-5", 3_000], ["shalom-volume-up", 1_000], ["wnt-trades-up", 2_000]]);
+  const plan = generator.planAssetClawTurn(due, false, lastMade);
+  // Other markets first; then never-made, then the oldest; the run opens only the first that succeeds.
+  assert.deepEqual(plan.run.map((item) => item.template.id),
+    ["btc-up", "assetclaw-genesis-sales-any-7d", "shalom-volume-up", "wnt-trades-up", "shalom-median-price-up-5"]);
+  assert.equal(plan.waiting, 0);
+});

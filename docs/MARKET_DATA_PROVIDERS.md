@@ -147,8 +147,13 @@ The SubQuery starter template `asset-chain-testnet-starter` is a separate local-
 `ASSETCLAW_API_KEY` (header `x-api-key`; free plan: 20 requests a minute, 2,000 a day). Asset Chain tokens from
 Asset Chain Swap. Source id `assetclaw`.
 
-- **Markets:** SHALOM and WNT, two a day each (`*-median-price-up-5`, `*-median-price-down-5`), always generated and
-  outside the daily group quota. Metric `median_price_change_24h_pct`: the median of the token's 24 hourly closes in its
+- **One AssetClaw market at a time (owner, 11 Dec 2026):** every `assetclaw` template (SHALOM and WNT price, volume
+  and trades, the Genesis 625 sales markets and discovered tokens) shares one slot. While an AssetClaw market is still
+  open for stakes (a waiting or published candidate, or a waiting or approved proposal, with `closesAt` in the future),
+  no other AssetClaw market is generated. When it closes, the template that has waited longest opens next; a token the
+  thin-pool guard skips hands the turn to the next template.
+- **Markets:** SHALOM and WNT (`*-median-price-up-5`, `*-median-price-down-5`), outside the daily group quota and
+  taking their turn in the AssetClaw slot above. Metric `median_price_change_24h_pct`: the median of the token's 24 hourly closes in its
   main pool (pinned when the market opens) over the last 24 hours, against the 24 hours before. Read from hourly candles,
   which AssetClaw keeps for the life of the pool, so evidence can be collected and checked at any time after close.
 - **Data feeds:** price, 24-hour volume, pool liquidity and holders for each token, read hourly (one request per token).
