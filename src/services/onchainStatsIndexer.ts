@@ -2,13 +2,12 @@ import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOrac
 import { createPublicClient, http, parseAbiItem, type Log } from "viem";
 import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
+import { EVM_CHAINS, type EvmChainConfig } from "../config/chainRegistry.js";
 import { getFeeTokenDecimals } from "./feeToken.js";
 import { runPointsEngine } from "./pointsEngine.js";
 
-const EXPECTED_CHAIN_ID = NETWORK.chainId;
 const DEFAULT_BATCH_SIZE = 1_000n;
 const DEFAULT_POLL_INTERVAL_MS = 15_000;
-const CONFIRMATION_DEPTH = 3n;
 
 const stakedEvent = parseAbiItem(
   "event Staked(uint256 indexed marketId, address indexed user, bool yesSide, uint256 grossAmount, uint256 fee, uint256 netAmount)",
@@ -80,32 +79,36 @@ function decimalAmount(raw: string, decimals: number | null = getFeeTokenDecimal
 export { decimalAmount };
 
 export async function initializeOnchainStatsIndexer(): Promise<void> {
-  const current = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS;
-  const managers = current ? [current.toLowerCase()] : [];
-  if (!managers.length || managers.some((value) => !/^0x[0-9a-f]{40}$/.test(value))) {
-    throw new Error("On-chain stats indexer requires the newly deployed market manager address.");
-  }
-  // Only the newly deployed canonical manager is indexed for this release.
-  for (const managerAddress of managers) {
+  const configuredChains = EVM_CHAINS.filter((chain) => chain.enabled && chain.environment === "mainnet");
+  const targets = configuredChains.length
+    ? configuredChains.map((chain) => ({ chain, manager: chain.contracts.marketManager }))
+    : CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS
+      ? [{ chain: undefined, manager: CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS }]
+      : [];
+  if (!targets.length) throw new Error("On-chain stats indexer has no configured market managers.");
+  const failures: string[] = [];
+  for (const target of targets) {
+    if (!target.manager || !/^0x[0-9a-fA-F]{40}$/.test(target.manager)) {
+      failures.push(`chain ${target.chain?.chainId ?? NETWORK.chainId}: market manager is not configured`);
+      continue;
+    }
     try {
-      await initializeManagerIndexer(managerAddress);
+      await initializeManagerIndexer(target.manager.toLowerCase(), target.chain);
     } catch (error) {
-      console.error(
-        `On-chain stats indexer could not initialize manager ${managerAddress}:`,
-        error instanceof Error ? error.message : "Unknown error",
-      );
-      if (managerAddress === current.toLowerCase()) {
-        throw error;
-      }
+      const message = error instanceof Error ? error.message : "Unknown error";
+      failures.push(`chain ${target.chain?.chainId ?? NETWORK.chainId}: ${message}`);
+      console.error(`On-chain stats indexer could not initialize manager ${target.manager}:`, message);
     }
   }
+  if (failures.length === targets.length) throw new Error(failures.join("; "));
+  if (failures.length) console.warn("Some chain stats indexers did not start:", failures.join("; "));
 }
 
-async function initializeManagerIndexer(managerAddress: string): Promise<void> {
-  const configuredChainId = Number(process.env.ASSET_CHAIN_ID || EXPECTED_CHAIN_ID);
-  if (configuredChainId !== EXPECTED_CHAIN_ID) {
-    throw new Error(`On-chain stats indexer is configured for ${NETWORK.label} (${EXPECTED_CHAIN_ID}).`);
-  }
+async function initializeManagerIndexer(managerAddress: string, chain?: EvmChainConfig): Promise<void> {
+  const chainId = chain?.chainId ?? NETWORK.chainId;
+  const chainLabel = chain?.name ?? NETWORK.label;
+  const rpcUrl = chain?.rpcUrls[0] ?? getRpcUrl();
+  const confirmations = BigInt(chain?.confirmations ?? Number(process.env.ASSET_ORACLE_INDEXER_CONFIRMATIONS ?? 3));
 
   await database.query(`
     CREATE TABLE IF NOT EXISTS onchain_stats_events (
@@ -146,18 +149,20 @@ async function initializeManagerIndexer(managerAddress: string): Promise<void> {
     )
   `);
 
-  const configuredStart = process.env.ASSET_ORACLE_INDEXER_START_BLOCK?.trim();
-  if (!configuredStart && NETWORK.defaultStatsIndexerStartBlock === null) {
+  const configuredStart = chain?.deploymentBlocks.marketManager !== undefined
+    ? String(chain.deploymentBlocks.marketManager)
+    : process.env.ASSET_ORACLE_INDEXER_START_BLOCK?.trim();
+  if (!configuredStart && !chain && NETWORK.defaultStatsIndexerStartBlock === null) {
     throw new Error(`ASSET_ORACLE_INDEXER_START_BLOCK is required on ${NETWORK.label}.`);
   }
+  if (!configuredStart && chain) throw new Error(`Market manager deployment block is required for ${chain.name}.`);
   const startBlock = BigInt(configuredStart || String(NETWORK.defaultStatsIndexerStartBlock));
   if (startBlock < 0n) throw new Error("Indexer start block must not be negative.");
 
-  const rpcUrl = getRpcUrl();
   const client = createPublicClient({ transport: http(rpcUrl, { timeout: 15_000 }) });
   const actualChainId = await client.getChainId();
-  if (actualChainId !== EXPECTED_CHAIN_ID) {
-    throw new Error(`Indexer RPC chain ID does not match ${NETWORK.label}.`);
+  if (actualChainId !== chainId) {
+    throw new Error(`Indexer RPC chain ID does not match ${chainLabel}.`);
   }
   const code = await client.getCode({ address: managerAddress as `0x${string}` });
   if (!code || code === "0x") throw new Error("Indexer manager address has no contract bytecode.");
@@ -166,7 +171,7 @@ async function initializeManagerIndexer(managerAddress: string): Promise<void> {
     `INSERT INTO onchain_stats_cursors (chain_id, manager_address, last_scanned_block)
      VALUES ($1, $2, $3)
      ON CONFLICT (chain_id, manager_address) DO NOTHING`,
-    [EXPECTED_CHAIN_ID, managerAddress.toLowerCase(), (startBlock - 1n).toString()],
+    [chainId, managerAddress.toLowerCase(), (startBlock - 1n).toString()],
   );
 
   await database.query(`
@@ -178,7 +183,7 @@ async function initializeManagerIndexer(managerAddress: string): Promise<void> {
   const backfill = await database.query(
     `INSERT INTO onchain_stats_migrations (migration_key)
      VALUES ($1) ON CONFLICT (migration_key) DO NOTHING RETURNING migration_key`,
-    [`wallet-claim-events-backfill-${EXPECTED_CHAIN_ID}-${managerAddress.toLowerCase()}`],
+    [`wallet-claim-events-backfill-${chainId}-${managerAddress.toLowerCase()}`],
   );
   // The event index previously tracked only stakes and settlements. Rewind once
   // so historical Claimed/Refunded events are indexed as well; primary keys make
@@ -187,7 +192,7 @@ async function initializeManagerIndexer(managerAddress: string): Promise<void> {
     await database.query(
       `UPDATE onchain_stats_cursors SET last_scanned_block = $3, updated_at = NOW()
        WHERE chain_id = $1 AND manager_address = $2`,
-      [EXPECTED_CHAIN_ID, managerAddress.toLowerCase(), (startBlock - 1n).toString()],
+      [chainId, managerAddress.toLowerCase(), (startBlock - 1n).toString()],
     );
   }
 
@@ -199,31 +204,32 @@ async function initializeManagerIndexer(managerAddress: string): Promise<void> {
       const cursorResult = await database.query<{ last_scanned_block: string }>(
         `SELECT last_scanned_block FROM onchain_stats_cursors
          WHERE chain_id = $1 AND manager_address = $2`,
-        [EXPECTED_CHAIN_ID, managerAddress.toLowerCase()],
+        [chainId, managerAddress.toLowerCase()],
       );
       if (!cursorResult.rows[0]) throw new Error("Indexer cursor is missing.");
       const lastScanned = BigInt(cursorResult.rows[0].last_scanned_block);
       const head = await client.getBlockNumber();
-      if (head <= CONFIRMATION_DEPTH || lastScanned >= head - CONFIRMATION_DEPTH) {
+      if (head <= confirmations || lastScanned >= head - confirmations) {
         await database.query(
           `UPDATE onchain_stats_cursors SET updated_at = NOW()
            WHERE chain_id = $1 AND manager_address = $2`,
-          [EXPECTED_CHAIN_ID, managerAddress.toLowerCase()],
+          [chainId, managerAddress.toLowerCase()],
         );
         return;
       }
       const batchSize = BigInt(safeIntegerEnv("ASSET_ORACLE_INDEXER_BATCH_SIZE", Number(DEFAULT_BATCH_SIZE), 100, 2_000));
       const fromBlock = lastScanned + 1n;
-      const toBlock = fromBlock + batchSize - 1n < head - CONFIRMATION_DEPTH
+      const toBlock = fromBlock + batchSize - 1n < head - confirmations
         ? fromBlock + batchSize - 1n
-        : head - CONFIRMATION_DEPTH;
+        : head - confirmations;
 
-      if (!verifyByManager.has(managerAddress.toLowerCase())) {
+      const verifyCacheKey = `${chainId}:${managerAddress.toLowerCase()}`;
+      if (!verifyByManager.has(verifyCacheKey)) {
         const verify = await client.readContract({ address: managerAddress as `0x${string}`, abi: [verifyGetter], functionName: "verify" })
           .catch(() => null);
-        verifyByManager.set(managerAddress.toLowerCase(), verify && !/^0x0{40}$/i.test(verify) ? verify : null);
+        verifyByManager.set(verifyCacheKey, verify && !/^0x0{40}$/i.test(verify) ? verify : null);
       }
-      const verifyAddress = verifyByManager.get(managerAddress.toLowerCase()) ?? null;
+      const verifyAddress = verifyByManager.get(verifyCacheKey) ?? null;
       const [stakeLogs, finalizedLogs, claimedLogs, refundedLogs, voteLogs, resultLogs] = await Promise.all([
         client.getLogs({ address: managerAddress as `0x${string}`, event: stakedEvent, fromBlock, toBlock }),
         client.getLogs({ address: managerAddress as `0x${string}`, event: finalizedEvent, fromBlock, toBlock }),
@@ -258,7 +264,7 @@ async function initializeManagerIndexer(managerAddress: string): Promise<void> {
         const args = decoded.args;
         if (eventName === "Staked") {
           return {
-            chainId: EXPECTED_CHAIN_ID, txHash: hash, logIndex: log.logIndex!, eventName,
+            chainId: chainId, txHash: hash, logIndex: log.logIndex!, eventName,
             blockNumber: log.blockNumber!, blockTimestamp: timestamps.get(log.blockNumber!.toString())!,
             marketId: String(args.marketId), walletAddress: String(args.user).toLowerCase(),
             grossAmount: String(args.grossAmount), outcome: null, yesSide: args.yesSide === true,
@@ -266,7 +272,7 @@ async function initializeManagerIndexer(managerAddress: string): Promise<void> {
         }
         if (eventName === "VoteSubmitted") {
           return {
-            chainId: EXPECTED_CHAIN_ID, txHash: hash, logIndex: log.logIndex!, eventName,
+            chainId: chainId, txHash: hash, logIndex: log.logIndex!, eventName,
             blockNumber: log.blockNumber!, blockTimestamp: timestamps.get(log.blockNumber!.toString())!,
             marketId: String(args.questionId), walletAddress: String(args.validator).toLowerCase(),
             grossAmount: null, outcome: Number(args.outcome),
@@ -274,21 +280,21 @@ async function initializeManagerIndexer(managerAddress: string): Promise<void> {
         }
         if (eventName === "ResultFinalized") {
           return {
-            chainId: EXPECTED_CHAIN_ID, txHash: hash, logIndex: log.logIndex!, eventName,
+            chainId: chainId, txHash: hash, logIndex: log.logIndex!, eventName,
             blockNumber: log.blockNumber!, blockTimestamp: timestamps.get(log.blockNumber!.toString())!,
             marketId: String(args.questionId), walletAddress: null, grossAmount: null, outcome: Number(args.outcome),
           };
         }
         if (eventName === "Claimed" || eventName === "Refunded") {
           return {
-            chainId: EXPECTED_CHAIN_ID, txHash: hash, logIndex: log.logIndex!, eventName,
+            chainId: chainId, txHash: hash, logIndex: log.logIndex!, eventName,
             blockNumber: log.blockNumber!, blockTimestamp: timestamps.get(log.blockNumber!.toString())!,
             marketId: String(args.marketId), walletAddress: String(args.user).toLowerCase(),
             grossAmount: String(args.amount), outcome: null,
           };
         }
         return {
-          chainId: EXPECTED_CHAIN_ID, txHash: hash, logIndex: log.logIndex!, eventName,
+          chainId: chainId, txHash: hash, logIndex: log.logIndex!, eventName,
           blockNumber: log.blockNumber!, blockTimestamp: timestamps.get(log.blockNumber!.toString())!,
           marketId: String(args.marketId), walletAddress: null, grossAmount: null,
           outcome: Number(args.outcome),
@@ -316,11 +322,11 @@ async function initializeManagerIndexer(managerAddress: string): Promise<void> {
         await dbClient.query(
           `UPDATE onchain_stats_cursors SET last_scanned_block = $3, updated_at = NOW()
            WHERE chain_id = $1 AND manager_address = $2 AND last_scanned_block = $4`,
-          [EXPECTED_CHAIN_ID, managerAddress.toLowerCase(), toBlock.toString(), lastScanned.toString()],
+          [chainId, managerAddress.toLowerCase(), toBlock.toString(), lastScanned.toString()],
         );
         await dbClient.query("COMMIT");
         // Points v2: settle points for markets, votes and the booster (at most once a minute, never throws).
-        void runPointsEngine();
+        if (chainId === NETWORK.chainId) void runPointsEngine();
       } catch (error) {
         await dbClient.query("ROLLBACK");
         throw error;
@@ -338,10 +344,10 @@ async function initializeManagerIndexer(managerAddress: string): Promise<void> {
   void pollOnce();
   const timer = setInterval(() => void pollOnce(), intervalMs);
   timer.unref();
-  console.log(`Persistent ${NETWORK.label} on-chain stats indexer enabled.`);
+  console.log(`Persistent ${chainLabel} on-chain stats indexer enabled.`);
 }
 
-export async function readOnchainDashboardMetrics(managerAddress: string): Promise<{
+export async function readOnchainDashboardMetrics(managerAddress: string, chainId = NETWORK.chainId): Promise<{
   totalUsers: number | null;
   tradingVolume24h: string | null;
   totalSettled: number | null;
@@ -355,7 +361,7 @@ export async function readOnchainDashboardMetrics(managerAddress: string): Promi
     `SELECT last_scanned_block, updated_at FROM onchain_stats_cursors
      WHERE chain_id = $1 AND manager_address = ANY($2::text[])
      ORDER BY last_scanned_block ASC`,
-    [EXPECTED_CHAIN_ID, managers],
+    [chainId, managers],
   );
   if (!cursor.rows[0]) {
     return { totalUsers: null, tradingVolume24h: null, totalSettled: null, totalTradingVolume: null, lastIndexedBlock: null, indexerStatus: "INDEXER_NOT_INITIALIZED" };
@@ -375,14 +381,14 @@ export async function readOnchainDashboardMetrics(managerAddress: string): Promi
        COALESCE(SUM(gross_amount) FILTER (WHERE event_name = 'Staked'), 0)::text AS total_trading_volume
      FROM onchain_stats_events
      WHERE chain_id = $1 AND manager_address = ANY($2::text[])`,
-    [EXPECTED_CHAIN_ID, managers],
+    [chainId, managers],
   );
   const row = aggregate.rows[0];
   return {
     totalUsers: Number(row.total_users),
-    tradingVolume24h: decimalAmount(row.trading_volume_24h),
+    tradingVolume24h: decimalAmount(row.trading_volume_24h, EVM_CHAINS.find((item) => item.chainId === chainId)?.tokens.USDT?.decimals ?? (chainId === NETWORK.chainId ? getFeeTokenDecimals() : null)),
     totalSettled: Number(row.total_settled),
-    totalTradingVolume: decimalAmount(row.total_trading_volume),
+    totalTradingVolume: decimalAmount(row.total_trading_volume, EVM_CHAINS.find((item) => item.chainId === chainId)?.tokens.USDT?.decimals ?? (chainId === NETWORK.chainId ? getFeeTokenDecimals() : null)),
     lastIndexedBlock,
     indexerStatus: isStale ? "INDEXER_STALE" : "VERIFIED_ONCHAIN_EVENT_INDEX",
   };
