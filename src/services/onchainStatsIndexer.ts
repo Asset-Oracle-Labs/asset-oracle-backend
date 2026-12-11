@@ -223,12 +223,13 @@ async function initializeManagerIndexer(managerAddress: string, chain?: EvmChain
         ? fromBlock + batchSize - 1n
         : head - confirmations;
 
-      if (!verifyByManager.has(managerAddress.toLowerCase())) {
+      const verifyCacheKey = `${chainId}:${managerAddress.toLowerCase()}`;
+      if (!verifyByManager.has(verifyCacheKey)) {
         const verify = await client.readContract({ address: managerAddress as `0x${string}`, abi: [verifyGetter], functionName: "verify" })
           .catch(() => null);
-        verifyByManager.set(managerAddress.toLowerCase(), verify && !/^0x0{40}$/i.test(verify) ? verify : null);
+        verifyByManager.set(verifyCacheKey, verify && !/^0x0{40}$/i.test(verify) ? verify : null);
       }
-      const verifyAddress = verifyByManager.get(managerAddress.toLowerCase()) ?? null;
+      const verifyAddress = verifyByManager.get(verifyCacheKey) ?? null;
       const [stakeLogs, finalizedLogs, claimedLogs, refundedLogs, voteLogs, resultLogs] = await Promise.all([
         client.getLogs({ address: managerAddress as `0x${string}`, event: stakedEvent, fromBlock, toBlock }),
         client.getLogs({ address: managerAddress as `0x${string}`, event: finalizedEvent, fromBlock, toBlock }),
