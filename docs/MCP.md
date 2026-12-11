@@ -51,8 +51,14 @@ Testnet address: `https://api-testnet.assetoracleapp.xyz/mcp` (the same path als
 - **ChatGPT:** Developer mode > create a connector with the URL above, authentication "No authentication".
 - **Other clients:** any MCP client that supports Streamable HTTP.
 
+## Mainnet
+
+Mainnet needs `MCP_ENABLED=true` on the mainnet web service (a redeploy follows). Agents then connect at
+`https://api.assetoracleapp.xyz/mcp`. Reads cover every enabled chain (pass `chainId`); prepared actions are on Asset
+Chain only until the site's links carry a chain for BNB Chain and Base markets. `prepare_test_funds` is not offered.
+
 ## Later
 
 - Wallet sign-in (OAuth with a wallet signature) so an agent can read "my" positions without being told the address.
 - Paid access for heavy agent use, reusing the developer API plans, if wanted.
-- Mainnet, once testnet use looks right; links will need the chain for BNB Chain and Base markets.
+- Prepared actions on BNB Chain and Base markets (the site's links need to carry the chain).

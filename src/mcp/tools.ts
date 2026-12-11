@@ -38,8 +38,12 @@ const MARKET_ABI = [
     outputs: [{ name: "yes", type: "uint256" }, { name: "no", type: "uint256" }, { name: "claimed", type: "bool" }] },
 ] as const;
 
-/** Contract status numbers (AssetOracleMarketManager). 2 is a proposed result inside its challenge window. */
-const STATUS_NAMES = ["OPEN", "CLOSED", "RESULT_PROPOSED", "SETTLED", "REFUNDABLE", "CANCELLED", "ARBITRATION"] as const;
+/**
+ * Contract status numbers (Markets V5 and V6 share them). V5 and V6 never use DISPUTED or ARBITRATION: a market stays
+ * CLOSED while Asset Oracle Verify decides its result, then becomes SETTLED (or REFUNDABLE / CANCELLED).
+ */
+const STATUS_NAMES = ["OPEN", "CLOSED", "DISPUTED", "SETTLED", "REFUNDABLE", "CANCELLED", "ARBITRATION"] as const;
+const PAYABLE_STATUSES = [3, 4, 5];
 const OUTCOME_NAMES = ["UNRESOLVED", "YES", "NO", "INVALID"] as const;
 const QUICK_STATES = ["NONE", "BETTING", "LIVE", "WAITING_FOR_PRICE", "UP_WON", "DOWN_WON", "REFUND"] as const;
 
@@ -217,7 +221,6 @@ const getWalletPositions: McpTool = {
       ids = listed.map((row) => row.onchainMarketId).filter((id): id is string => Boolean(id));
     }
     const client = createEvmPublicClient(chain.chainId);
-    const now = BigInt(Math.floor(context.now / 1000));
     const positions: Array<Record<string, unknown>> = [];
     for (let start = 0; start < ids.length; start += 6) {
       const batch = await Promise.all(ids.slice(start, start + 6).map(async (id) => {
@@ -229,8 +232,7 @@ const getWalletPositions: McpTool = {
           const [yes, no, claimed] = position;
           if (yes === 0n && no === 0n) return null;
           const status = Number(market.status);
-          const challengeOver = status === 2 && market.resolvedAt > 0n && now >= market.resolvedAt + market.challengePeriod;
-          const payable = !claimed && ([3, 4, 5].includes(status) || challengeOver);
+          const payable = !claimed && PAYABLE_STATUSES.includes(status);
           return {
             marketId: id, question: market.question,
             yes: money(yes, fee.decimals), no: money(no, fee.decimals), claimed,
@@ -377,10 +379,10 @@ const prepareClaim: McpTool = {
     if (yes === 0n && no === 0n) throw new ToolError(`This wallet has no stake on market ${marketId}.`);
     if (claimed) throw new ToolError(`This wallet has already claimed from market ${marketId}.`);
     const status = Number(market.status);
-    const now = BigInt(Math.floor(context.now / 1000));
-    const finalizeFirst = status === 2 && market.resolvedAt > 0n && now >= market.resolvedAt + market.challengePeriod;
-    if (![3, 4, 5].includes(status) && !finalizeFirst) {
-      throw new ToolError(status === 2 ? "The result's challenge period is still running, so nothing can be claimed yet." : `Market ${marketId} can't pay out yet (status ${STATUS_NAMES[status] ?? status}).`);
+    if (!PAYABLE_STATUSES.includes(status)) {
+      throw new ToolError(status === 0 || status === 1
+        ? `Market ${marketId} has no final result yet, so nothing can be claimed. Its result is settled once it is verified.`
+        : `Market ${marketId} can't pay out yet (status ${STATUS_NAMES[status] ?? status}).`);
     }
     const refund = status === 4 || status === 5;
     return signed(context, {
@@ -389,7 +391,7 @@ const prepareClaim: McpTool = {
       result: OUTCOME_NAMES[Number(market.outcome)] ?? String(market.outcome),
       costs: "Gas only. Anything owed goes straight to the person's wallet.",
       signLink: claimLink(context.siteUrl, marketId),
-    }, () => payoutTransactions({ chainId: chain.chainId, manager, marketId, finalizeFirst, refund }));
+    }, () => payoutTransactions({ chainId: chain.chainId, manager, marketId, finalizeFirst: false, refund }));
   },
 };
 
@@ -460,7 +462,13 @@ const prepareTestFunds: McpTool = {
   },
 };
 
-export const MCP_TOOLS: readonly McpTool[] = [
-  getPlatformInfo, listMarkets, getMarket, getWalletPositions, getQuickRounds, getTrackRecordTool, getReleaseCalendar,
-  prepareStake, prepareClaim, prepareQuickRoundBet, prepareQuickRoundClaim, prepareTestFunds,
-];
+/** The tools offered on a network. Test funds exist on testnet only, so mainnet doesn't list that tool. */
+export function mcpTools(network: string = NETWORK.name): readonly McpTool[] {
+  return [
+    getPlatformInfo, listMarkets, getMarket, getWalletPositions, getQuickRounds, getTrackRecordTool, getReleaseCalendar,
+    prepareStake, prepareClaim, prepareQuickRoundBet, prepareQuickRoundClaim,
+    ...(network === "testnet" ? [prepareTestFunds] : []),
+  ];
+}
+
+export const MCP_TOOLS: readonly McpTool[] = mcpTools();

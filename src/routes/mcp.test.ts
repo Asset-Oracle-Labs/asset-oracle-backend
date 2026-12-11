@@ -6,6 +6,7 @@ import express from "express";
 
 process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
 const { createMcpRouter, mcpEnabled, mcpSiteUrl } = await import("./mcp.js");
+const { mcpTools } = await import("../mcp/tools.js");
 
 function serve(env: NodeJS.ProcessEnv) {
   const app = express();
@@ -79,4 +80,10 @@ test("batches, GET and DELETE are refused; a switched-off server is not found", 
   assert.equal((await fetch(onUrl)).status, 405);
   assert.equal((await fetch(onUrl, { method: "DELETE" })).status, 405);
   assert.equal((await post(offUrl, { jsonrpc: "2.0", id: 1, method: "ping" })).status, 404);
+});
+
+test("test funds are offered on testnet only", () => {
+  assert.ok(mcpTools("testnet").some((tool) => tool.name === "prepare_test_funds"));
+  assert.equal(mcpTools("mainnet").some((tool) => tool.name === "prepare_test_funds"), false);
+  assert.equal(mcpTools("mainnet").length, mcpTools("testnet").length - 1);
 });
