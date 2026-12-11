@@ -7,7 +7,7 @@ What to do if the server, the database or a key is lost. Keep this file current;
 | Part | Protection |
 | --- | --- |
 | Smart contracts and every stake, result and payout | On Asset Chain. Nothing we host can lose them. |
-| Database (markets, proposals, validator notes, API keys, referrals) | Render's daily point-in-time recovery on paid Postgres (3 days on the Hobby workspace), plus our weekly encrypted backup in GitHub Actions (kept 90 days). |
+| Database (markets, proposals, validator notes, API keys, referrals) | Render's daily point-in-time recovery on paid Postgres (3 days on the Hobby workspace), plus our weekly encrypted backup, stored as release files in a separate private GitHub repository (newest 13 kept). |
 | Backend and bot code | GitHub (`Asset-Oracle-Labs/asset-oracle-backend`). Render rebuilds from it. |
 | Website | GitHub (`Asset-Oracle-Labs/asset-oracle`); Cloudflare (mainnet) and Render (testnet) rebuild from it. |
 | Settings and keys | Render → Environment, GitHub environment secrets, and your password manager. Never in chat or in the code. |
@@ -29,7 +29,8 @@ What to do if the server, the database or a key is lost. Keep this file current;
 
 1. First choice: Render → the database → **Recovery** → restore to a moment before the problem (point-in-time recovery).
 2. If that is not possible, use the latest weekly backup:
-   1. GitHub → Actions → Database backup → the latest green run → download `database-backup-<network>`.
+   1. GitHub → the private backup repository (the `BACKUP_PRIVATE_REPO` variable) → **Releases** → the newest
+      `backup-<network>-…` release → download its `.dump.gpg` file.
    2. Decrypt it with the passphrase from your password manager:
       `gpg --decrypt asset-oracle-<network>-<date>.dump.gpg > backup.dump`
    3. Create a new empty Postgres database on Render and copy its connection string.
