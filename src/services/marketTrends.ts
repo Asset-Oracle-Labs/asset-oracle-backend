@@ -2,7 +2,7 @@ import { fetchAssetClawMainPools, fetchAssetClawTrend } from "./assetClaw.js";
 import { loadCurrentTemplateKeys } from "./currentTemplates.js";
 
 /**
- * The last day of a market's data, for the card's chart when the market was saved without one: CoinGecko (price,
+ * The last day of a market's real data, for the card's chart: CoinGecko (price,
  * volume, market cap or supply, with our own key) and AssetClaw (Asset Chain tokens, in US dollars). Cached for
  * 3 hours per series (the chart shows a day's shape) so the free CoinGecko plan is not used up by people browsing.
  * Display only; never used to resolve.
@@ -20,6 +20,17 @@ export function coingeckoSeries(metric: string): "prices" | "total_volumes" | "m
   if (/circulating_supply|total_supply/.test(metric)) return "supply";
   if (/market_cap/.test(metric)) return "market_caps";
   return "prices";
+}
+
+const VS_CURRENCIES = new Set(["usd", "btc", "eth", "xau"]);
+
+/**
+ * Pure: the currency a CoinGecko market metric is priced in ("market_data.current_price.btc" is in bitcoin), so the
+ * chart is drawn in the same unit as the market: ETH priced in BTC gets the ETH/BTC chart, not ETH/USD.
+ */
+export function coingeckoVsCurrency(metric: string): string {
+  const unit = /\.([a-z]{3})$/.exec(metric.trim().toLowerCase())?.[1] ?? "usd";
+  return VS_CURRENCIES.has(unit) ? unit : "usd";
 }
 
 /** Pure: about MAX_POINTS evenly spaced values, always ending on the latest one. */
@@ -55,7 +66,8 @@ async function coingeckoTrend(coinId: string, metric: string): Promise<Trend | n
   const key = process.env.COINGECKO_API_KEY?.trim();
   const plan = (process.env.COINGECKO_API_PLAN || "demo").trim().toLowerCase();
   const base = plan === "pro" ? "https://pro-api.coingecko.com/api/v3" : "https://api.coingecko.com/api/v3";
-  const response = await fetch(`${base}/coins/${encodeURIComponent(coinId)}/market_chart?vs_currency=usd&days=1`, {
+  const vs = coingeckoVsCurrency(metric);
+  const response = await fetch(`${base}/coins/${encodeURIComponent(coinId)}/market_chart?vs_currency=${vs}&days=1`, {
     headers: key ? { [plan === "pro" ? "x-cg-pro-api-key" : "x-cg-demo-api-key"]: key } : {},
     signal: AbortSignal.timeout(15_000),
   });
@@ -63,17 +75,36 @@ async function coingeckoTrend(coinId: string, metric: string): Promise<Trend | n
   return trendFromCoinGecko(await response.json(), metric);
 }
 
-let assetClawTokens: { at: number; tokens: Set<string> } | null = null;
+let assetClawTokens: { at: number; tokens: Promise<Set<string>> } | null = null;
+const ALLOWED_TOKENS_MS = 10 * 60_000;
 
-/** Only tokens our own AssetClaw markets use may be read, so the endpoint cannot spend our key on anything else. */
-function allowedAssetClawTokens(): Set<string> {
-  if (assetClawTokens && Date.now() - assetClawTokens.at < CACHE_MS) return assetClawTokens.tokens;
-  const tokens = new Set<string>();
-  for (const template of loadCurrentTemplateKeys() ?? []) {
-    if (template.sourceId.trim().toLowerCase() !== "assetclaw") continue;
-    const address = template.query.tokenAddress;
-    if (typeof address === "string" && /^0x[0-9a-fA-F]{40}$/.test(address)) tokens.add(address.toLowerCase());
-  }
+/**
+ * Only tokens our own AssetClaw markets use may be read, so the endpoint cannot spend our key on anything else: the
+ * tokens in the current templates, and the tokens of approved AssetClaw markets (the bot also lists Asset Chain
+ * tokens it discovers, which are in no template). Refreshed every 10 minutes.
+ */
+function allowedAssetClawTokens(): Promise<Set<string>> {
+  if (assetClawTokens && Date.now() - assetClawTokens.at < ALLOWED_TOKENS_MS) return assetClawTokens.tokens;
+  const tokens = (async () => {
+    const allowed = new Set<string>();
+    for (const template of loadCurrentTemplateKeys() ?? []) {
+      if (template.sourceId.trim().toLowerCase() !== "assetclaw") continue;
+      const address = template.query.tokenAddress;
+      if (typeof address === "string" && /^0x[0-9a-fA-F]{40}$/.test(address)) allowed.add(address.toLowerCase());
+    }
+    try {
+      // Loaded here, so the pure helpers in this file can be tested without a database.
+      const { database } = await import("../config/database.js");
+      const listed = await database.query<{ token: string | null }>(
+        `SELECT DISTINCT lower("resolutionRule"->'query'->>'tokenAddress') AS token FROM market_proposals
+         WHERE status = 'APPROVED' AND lower("resolutionRule"->>'sourceId') = 'assetclaw'`,
+      );
+      for (const row of listed.rows) if (row.token && /^0x[0-9a-f]{40}$/.test(row.token)) allowed.add(row.token);
+    } catch (error) {
+      console.warn("Card chart: could not read the tokens of listed AssetClaw markets:", error instanceof Error ? error.message : "Unknown error");
+    }
+    return allowed;
+  })();
   assetClawTokens = { at: Date.now(), tokens };
   return tokens;
 }
@@ -107,12 +138,12 @@ export function parseTrendRequest(query: Record<string, unknown>): TrendRequest 
 }
 
 export async function getMarketTrend(request: TrendRequest): Promise<Trend | null> {
-  if (request.source === "assetclaw" && !allowedAssetClawTokens().has(request.token)) {
+  if (request.source === "assetclaw" && !(await allowedAssetClawTokens()).has(request.token)) {
     console.warn(`Card chart: AssetClaw token ${request.token} is not in the current market templates.`);
     return null;
   }
   const key = request.source === "coingecko"
-    ? `cg:${request.coinId}:${coingeckoSeries(request.metric)}`
+    ? `cg:${request.coinId}:${coingeckoSeries(request.metric)}:${coingeckoVsCurrency(request.metric)}`
     : `ac:${request.token}`;
   const now = Date.now();
   const known = cache.get(key);
