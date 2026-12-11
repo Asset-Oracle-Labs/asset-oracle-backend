@@ -44,6 +44,12 @@ Testnet address: `https://api-testnet.assetoracleapp.xyz/mcp` (the same path als
 | `prepare_claim` | Winnings or a refund from a market, as a sign link. |
 | `prepare_quick_round_bet` | An UP or DOWN Quick Rounds bet, as a sign link. |
 | `prepare_quick_round_claim` | Collecting finished Quick Rounds, as a sign link. |
+| `prepare_cash_out` | Mainnet: sell a position to the best offer before the market closes, with the quote after the fee. |
+| `prepare_buy_position` | Mainnet: buy YES or NO from the cheapest offer for sale, with the cost. |
+| `prepare_position_order` | Mainnet: an order to sell or buy YES or NO at a chosen price. |
+| `prepare_cancel_order` | Mainnet: cancel the wallet's own open order. |
+| `prepare_parlay` | Mainnet: a rolling parlay of 2 to 5 picks that close one after another. |
+| `prepare_parlay_withdraw` | Mainnet: collect a finished parlay's payout. |
 | `prepare_test_funds` | Testnet only: where to claim free test USDC. |
 
 ## Settings

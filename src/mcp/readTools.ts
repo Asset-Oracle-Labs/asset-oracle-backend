@@ -20,7 +20,7 @@ import { STATUS_NAMES, chainFor, chainIdSchema, marketIdSchema, marketsOn, walle
  * information, the same the site shows without signing in. None of them sends anything or needs a key.
  */
 
-const EXCHANGE_ABI = [
+export const EXCHANGE_ABI = [
   { type: "function", name: "orderCount", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "uint256" }] },
   { type: "function", name: "feeBps", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "uint256" }] },
   { type: "function", name: "unit", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "uint256" }] },
@@ -30,7 +30,7 @@ const EXCHANGE_ABI = [
   ] },
 ] as const;
 
-const PARLAY_ABI = [
+export const PARLAY_ABI = [
   { type: "function", name: "parlayCount", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "uint256" }] },
   { type: "function", name: "parlays", stateMutability: "view", inputs: [{ name: "", type: "uint256" }], outputs: [
     { name: "owner", type: "address" }, { name: "legCount", type: "uint8" }, { name: "current", type: "uint8" },
@@ -46,10 +46,10 @@ export const RECENT_ORDERS = 300;
 export const RECENT_PARLAYS = 500;
 const ZERO = "0x0000000000000000000000000000000000000000";
 
-type Chain = ReturnType<typeof chainFor>;
+export type Chain = ReturnType<typeof chainFor>;
 
 /** The settlement token on a chain (USDT has 18 decimals on Asset Chain and BNB Chain, 6 on Base). */
-function tokenOn(chain: Chain) {
+export function tokenOn(chain: Chain) {
   const symbol = NETWORK.feeToken.symbol;
   const listed = chain.tokens[symbol.toUpperCase()];
   const decimals = listed?.decimals ?? (chain.chainId === NETWORK.chainId ? getFeeTokenDecimals() : null);
@@ -58,7 +58,7 @@ function tokenOn(chain: Chain) {
 }
 
 /** The exchange and parlay contracts on a chain; the older single-chain settings cover the default chain. */
-function v6Contract(chain: Chain, kind: "exchange" | "parlay"): Address {
+export function v6Contract(chain: Chain, kind: "exchange" | "parlay"): Address {
   const fromChain = kind === "exchange" ? chain.contracts.positionExchange : chain.contracts.parlay;
   const fromEnv = chain.chainId === NETWORK.chainId ? keeperAddresses()[kind] : null;
   const found = fromChain ?? fromEnv;
@@ -102,7 +102,7 @@ export function bookFor(orders: readonly ExchangeOrder[], marketId: bigint, yesS
 /** The exchange's settings and newest orders, kept for 15 seconds per chain so several markets read cheaply. */
 const orderCache = new Map<number, { at: number; feeBps: bigint; unit: bigint; orders: ExchangeOrder[] }>();
 
-async function exchangeOrders(chain: Chain, exchange: Address, now: number) {
+export async function exchangeOrders(chain: Chain, exchange: Address, now: number) {
   const cached = orderCache.get(chain.chainId);
   if (cached && now - cached.at < 15_000) return cached;
   const client = createEvmPublicClient(chain.chainId);
