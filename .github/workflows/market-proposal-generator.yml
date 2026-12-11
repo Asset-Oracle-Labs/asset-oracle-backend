@@ -17,6 +17,9 @@ jobs:
     # Only run from main, so a manually dispatched run on another branch can never read these secrets.
     if: ${{ vars.MARKET_PROPOSAL_GENERATOR_ENABLED == 'true' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
+    # Same environment as the other bot workers, so its secrets can live in the environment (limited to main) instead
+    # of at repository level, where a workflow file pushed on any branch could read them.
+    environment: asset-oracle-testnet
     timeout-minutes: 5
     steps:
       - name: Checkout repository
