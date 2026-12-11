@@ -28,11 +28,31 @@ free plan can be kept awake with an outside pinger.
 | generator | 06:00–08:30 Lagos, every 30 min | Creates the day's market proposals. On unless `MARKET_PROPOSAL_GENERATOR_ENABLED=false`. Milestone 3: at most `MARKET_GENERATION_DAILY_PER_CATEGORY` (default 7) new **daily** markets per category (Crypto, RWA, Economics, Regional), one question per asset, SHALOM and WNT first. Sports, weekly, monthly, yearly and release markets are outside the limit. Paid-later sources stay off until listed in `MARKET_GENERATION_ENABLE_SOURCES` (tennis: `livetennisapi`). | `BOT_GENERATOR_TIMES` |
 
 The lifecycle job also runs the **launch-ready checks** once an hour: every operating wallet's gas (bot, Quick Rounds
-operator, validators; low-gas warnings and, when `GAS_TOPUP_PRIVATE_KEY` is set, top-ups from the gas reserve within
-`GAS_TOPUP_DAILY_CAP_RWA`; each validator also receives a daily share once per Lagos day from the same reserve,
-outside that cap: 0.2 RWA on testnet, 0.02 RWA on mainnet, set per network by `GAS_VALIDATOR_DAILY_RWA`), and markets
-still unsettled 24 hours after their result was due. It sends the owner's daily
-summary at `OWNER_SUMMARY_HOUR_LAGOS` (21:00). The supervisor announces each start (mainnet) and warns when a job has
+operator, validators; balance history and low-gas warnings) and markets still unsettled 24 hours after their result
+was due.
+
+**Weekly gas (decided 11 Dec 2026).** Every Saturday from 00:00 Lagos time, the top-up wallet
+`0xb94185491c78e7331c5d53e9b0df74970b3c9b8a` sends a fixed amount to every operating wallet on every chain the service
+runs: the bot, the Quick Rounds operator (Asset Chain only) and the Verify validators (`VERIFY_VALIDATOR_ADDRESSES`
+plus the seats read from each chain's Verify). The service needs that wallet's key as `GAS_TOPUP_PRIVATE_KEY`; a key
+for any other wallet sends nothing (`GAS_TOPUP_WALLET_ADDRESS` names a different top-up wallet). Each wallet gets one
+send per chain per Saturday; a missed one goes out in a later hour the same Saturday. The admin group gets a card per
+chain listing who got gas, and a warning when the top-up wallet runs short on a chain.
+
+| Chain | Each wallet, each week |
+| --- | --- |
+| Asset Chain testnet (42421) | 0.1 RWA |
+| Asset Chain mainnet (42420) | 0.01 RWA |
+| BNB Chain (56) | 0.0001 BNB |
+| Base (8453) | 0.00001 ETH |
+
+`GAS_WEEKLY_AMOUNTS_JSON` changes an amount (for example `{"56": "0.0002"}`; `"0"` turns a chain off; at most 100
+times the amount above). `GAS_WEEKLY_ENABLED=false` turns weekly gas off and brings back the earlier behaviour: the
+validators' daily share (`GAS_VALIDATOR_DAILY_RWA`) and refills of low wallets within `GAS_TOPUP_DAILY_CAP_RWA`, on
+Asset Chain only. Fund the top-up wallet on each chain separately: RWA on Asset Chain testnet and mainnet, BNB on BNB
+Chain, ETH on Base.
+
+The lifecycle job sends the owner's daily summary at `OWNER_SUMMARY_HOUR_LAGOS` (21:00). The supervisor announces each start (mainnet) and warns when a job has
 stopped running. Recovery steps: [RECOVERY_PLAN.md](RECOVERY_PLAN.md).
 
 Do not make the resolution job faster: every run uses the free data-provider plans.

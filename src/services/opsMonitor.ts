@@ -5,6 +5,7 @@ import { NETWORK, getRpcUrl } from "../config/network.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { notifyOnce } from "./telegramNotifier.js";
 import { adminCard, shortAddress } from "./adminMessages.js";
+import { weeklyGasOn } from "./weeklyGasRules.js";
 
 /**
  * Milestone 1, "launch-ready": the gas of every operating wallet (bot, Quick Rounds operator, validators), how many
@@ -147,7 +148,7 @@ export function topUpAmount(balanceWei: bigint, low: bigint, target: bigint, cap
 }
 
 let tablesReady: Promise<void> | null = null;
-function ensureTables(): Promise<void> {
+export function ensureTables(): Promise<void> {
   tablesReady ??= (async () => {
     await database.query(`
       CREATE TABLE IF NOT EXISTS wallet_gas_snapshots (
@@ -169,6 +170,8 @@ function ensureTables(): Promise<void> {
       )`);
     // "topup" = refill of a low wallet (counts toward the daily cap); "validator-daily" = the validators' daily share.
     await database.query("ALTER TABLE gas_topups ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'topup'");
+    // The chain a send went out on ("weekly" sends cover Asset Chain, BNB Chain and Base). Older rows have none.
+    await database.query("ALTER TABLE gas_topups ADD COLUMN IF NOT EXISTS chain_id INTEGER");
   })().catch((error) => { tablesReady = null; throw error; });
   return tablesReady;
 }
@@ -222,7 +225,7 @@ export async function readWalletGas(): Promise<WalletGas[]> {
 }
 
 /** The gas reserve wallet, when GAS_TOPUP_PRIVATE_KEY is set. */
-function reserveAccount(env: NodeJS.ProcessEnv = process.env) {
+export function reserveAccount(env: NodeJS.ProcessEnv = process.env) {
   const key = env.GAS_TOPUP_PRIVATE_KEY?.trim();
   if (!key || !HEX_KEY.test(key)) return null;
   try { return privateKeyToAccount(key as Hex); } catch { return null; }
@@ -262,10 +265,13 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
     if (gasPrice === 0n) return summary;
 
     const reserve = reserveAccount();
+    // The weekly send (weeklyGas.ts) replaces the validators' daily share and the automatic refills; low-gas warnings stay.
+    const weekly = weeklyGasOn();
+    const refillFrom = weekly ? null : reserve;
     const target = rwaWei(process.env.GAS_TOPUP_TO_RWA, "2");
     const cap = rwaWei(process.env.GAS_TOPUP_DAILY_CAP_RWA, "5");
     let capLeft = 0n;
-    if (reserve) {
+    if (refillFrom) {
       const sent = await database.query<{ total: string }>(
         "SELECT COALESCE(SUM(amount_wei), 0)::text AS total FROM gas_topups WHERE network = $1 AND kind = 'topup' AND sent_at >= date_trunc('day', NOW())",
         [NETWORK.name],
@@ -275,7 +281,7 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
     const bucket = Math.floor(now / 21_600_000); // one warning per wallet every 6 hours
 
     // Daily share: every validator gets a fixed amount once per Lagos day from the gas reserve.
-    const share = validatorDailyWei();
+    const share = weekly ? 0n : validatorDailyWei();
     const validators = wallets.filter((wallet) => wallet.role === "validator");
     console.log(`Gas check: ${validators.length} validator(s) found, gas reserve ${reserve ? reserve.address : "not set (GAS_TOPUP_PRIVATE_KEY)"}.`);
     if (!reserve && share > 0n && validators.length > 0) {
@@ -341,9 +347,9 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
     for (const [index, wallet] of wallets.entries()) {
       const balance = balances[index];
       if (balance === null || balance >= low) continue;
-      const amount = reserve ? topUpAmount(balance, low, target, capLeft) : 0n;
-      if (reserve && amount > 0n) {
-        const reserveBalance = await client.getBalance({ address: reserve.address }).catch(() => 0n);
+      const amount = refillFrom ? topUpAmount(balance, low, target, capLeft) : 0n;
+      if (refillFrom && amount > 0n) {
+        const reserveBalance = await client.getBalance({ address: refillFrom.address }).catch(() => 0n);
         if (reserveBalance > amount + parseEther("0.01")) {
           try {
             const chain = defineChain({
@@ -351,7 +357,7 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
               nativeCurrency: { name: NETWORK.nativeSymbol, symbol: NETWORK.nativeSymbol, decimals: 18 },
               rpcUrls: { default: { http: [getRpcUrl()] } },
             });
-            const wallet_ = createWalletClient({ account: reserve, chain, transport: http(getRpcUrl()) });
+            const wallet_ = createWalletClient({ account: refillFrom, chain, transport: http(getRpcUrl()) });
             const hash = await wallet_.sendTransaction({ to: wallet.address, value: amount });
             const receipt = await client.waitForTransactionReceipt({ hash, confirmations: 1, timeout: 60_000 });
             if (receipt.status === "success") {
@@ -377,7 +383,7 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
         } else {
           await notifyOnce(`gas-reserve-low:${bucket}`, adminCard({
             icon: "⛽", title: `Gas reserve too low to top up ${wallet.label}`,
-            facts: [["Reserve", reserve.address], ["Left", `${Number(formatEther(reserveBalance)).toFixed(3)} ${NETWORK.nativeSymbol}`]],
+            facts: [["Reserve", refillFrom.address], ["Left", `${Number(formatEther(reserveBalance)).toFixed(3)} ${NETWORK.nativeSymbol}`]],
             action: `Send ${NETWORK.nativeSymbol} to the gas reserve from the Treasury.`,
           }), "admin");
         }
@@ -387,7 +393,7 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
       await notifyOnce(`low-gas:${wallet.address.toLowerCase()}:${bucket}`, adminCard({
         icon: "⛽", title: `${wallet.label} is low on gas`,
         facts: [["Wallet", wallet.address], ["Left", `${Number(formatEther(balance)).toFixed(3)} ${NETWORK.nativeSymbol}`]],
-        lines: [reserve ? (capLeft <= 0n ? "Today's automatic top-up cap is used up." : "The automatic top-up did not go through.") : null],
+        lines: [refillFrom ? (capLeft <= 0n ? "Today's automatic top-up cap is used up." : "The automatic top-up did not go through.") : null],
         action: `Send ${NETWORK.nativeSymbol} to it.`,
       }), "admin");
       summary.alerted += 1;
