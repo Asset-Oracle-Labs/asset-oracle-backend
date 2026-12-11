@@ -1,4 +1,6 @@
 import express from "express";
+import { createMcpRouter, sendIcon } from "./routes/mcp.js";
+import { MCP_ICON_PNG_48 } from "./mcp/icon.js";
 import { isThinMarketFeed, type DataFeed } from "./services/dataFeedCatalog.js";
 import { apiDataFeeds, findApiDataFeed } from "./services/dataApiAccess.js";
 import { DATA_FORMAT, feedQuality, parseHistoryRange } from "./services/dataFeeds.js";
@@ -623,6 +625,10 @@ v1.get("/data/sports/:sport/results/:matchId", async (req, res, next) => {
 
 developerRouter.use("/v1", v1);
 
+// The MCP connector for AI agents, so it also answers when the developer API's address points at this standalone
+// service rather than the main backend. Same switch (MCP_ENABLED) and limits as on the main backend.
+app.use("/mcp", createMcpRouter());
+app.get("/favicon.ico", (_req, res) => sendIcon(res, MCP_ICON_PNG_48));
 app.use(developerRouter);
 app.use((_req, res) => res.status(404).json({ error: "Endpoint not found", code: "NOT_FOUND", docs: API_DOCS_URL }));
 app.use(errorHandler);

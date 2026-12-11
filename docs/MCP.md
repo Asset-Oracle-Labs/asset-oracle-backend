@@ -63,6 +63,11 @@ Mainnet needs `MCP_ENABLED=true` on the mainnet web service (a redeploy follows)
 `https://api.assetoracleapp.xyz/mcp`. Reads cover every enabled chain (pass `chainId`); prepared actions are on Asset
 Chain only until the site's links carry a chain for BNB Chain and Base markets. `prepare_test_funds` is not offered.
 
+The standalone developer API (`node dist/apiServer.js`) serves `/mcp` too, with the same switch, so the connector
+answers whichever service `api.assetoracleapp.xyz` points at. Set `MCP_ENABLED=true` on that service as well.
+Quick check: `/mcp/icon.png` shows the logo when the connector is on, and `/mcp` in a browser says "Use POST for MCP
+requests."
+
 ## Later
 
 - Wallet sign-in (OAuth with a wallet signature) so an agent can read "my" positions without being told the address.
