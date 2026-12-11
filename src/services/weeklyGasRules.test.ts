@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { parseEther, parseUnits } from "viem";
 import {
-  GAS_TOPUP_WALLET, chainBotWallet, expectedTopUpWallet, lagosSaturday, weeklyAmount, weeklyGasOn, weeklyRecipients,
+  GAS_OWNER_WALLET, GAS_TOPUP_WALLET, chainBotWallet, gasOwnerWallet, expectedTopUpWallet, lagosSaturday, weeklyAmount, weeklyGasOn, weeklyRecipients,
 } from "./weeklyGasRules.js";
 
 const KEY = `0x${"0".repeat(63)}1`; // the well-known test key 1, never funded
@@ -65,10 +65,17 @@ test("recipients: bot, Quick Rounds operator on Asset Chain only, validators onc
   ];
   const asset = weeklyRecipients({ chainId: 42420, isDefault: true, onchainValidators: onchain, topUpWallet: GAS_TOPUP_WALLET, env });
   assert.deepEqual(asset.map((w) => [w.role, w.label]), [
-    ["bot", "Bot"], ["quick-rounds", "Quick Rounds operator"], ["validator", "Validator 1"], ["validator", "Validator 2"],
+    ["bot", "Bot"], ["owner", "Owner"], ["quick-rounds", "Quick Rounds operator"], ["validator", "Validator 1"], ["validator", "Validator 2"],
   ]);
-  assert.equal(asset[1].address, KEY_ADDRESS);
+  assert.equal(asset[1].address, GAS_OWNER_WALLET);
+  assert.equal(asset[2].address, KEY_ADDRESS);
   const bnb = weeklyRecipients({ chainId: 56, isDefault: false, onchainValidators: onchain, topUpWallet: GAS_TOPUP_WALLET, env });
-  assert.deepEqual(bnb.map((w) => w.label), ["Bot", "Validator 1", "Validator 2"]);
-  assert.deepEqual(weeklyRecipients({ chainId: 56, isDefault: false, onchainValidators: [], env: {} }), []);
+  assert.deepEqual(bnb.map((w) => w.label), ["Bot", "Owner", "Validator 1", "Validator 2"]);
+  assert.deepEqual(weeklyRecipients({ chainId: 56, isDefault: false, onchainValidators: [], env: {} }).map((w) => [w.role, w.address]), [["owner", GAS_OWNER_WALLET]]);
+  // Every chain, testnet included, sends the owner wallet its gas.
+  assert.deepEqual(weeklyRecipients({ chainId: 42421, isDefault: true, onchainValidators: [], env: {} }).map((w) => w.role), ["owner"]);
+  // The owner wallet is never sent gas twice, and the setting can name another wallet.
+  assert.equal(weeklyRecipients({ chainId: 8453, isDefault: false, onchainValidators: [GAS_OWNER_WALLET], env: {} }).length, 1);
+  assert.equal(gasOwnerWallet({ GAS_OWNER_WALLET_ADDRESS: KEY_ADDRESS }), KEY_ADDRESS);
+  assert.equal(gasOwnerWallet({ GAS_OWNER_WALLET_ADDRESS: "nope" }), GAS_OWNER_WALLET);
 });
