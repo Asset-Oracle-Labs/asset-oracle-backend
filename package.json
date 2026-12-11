@@ -4,12 +4,15 @@
   "private": true,
   "description": "Backend API for Asset Oracle",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/**/*.test.ts",
+    "test": "tsx --test \"src/**/*.test.ts\"",
     "verify:enugu-preflight": "tsx scripts/verify-enugu-paid-submission-preflight.ts",
     "automate:market-lifecycle": "node dist/workers/automateMarketLifecycle.js",
     "automate:market-evidence": "node dist/workers/marketEvidenceWorker.js",

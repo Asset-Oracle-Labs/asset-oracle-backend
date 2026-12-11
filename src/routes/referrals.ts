@@ -11,6 +11,7 @@ import { adjustPoints, DAILY_CAP } from "../services/pointsEngine.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { isStakeAfterReferralAttribution } from "../services/referralQualification.js";
+import { clientIp } from "../services/clientOrigin.js";
 
 const referralsRouter = Router();
 const rpcUrl = getRpcUrl();
@@ -109,7 +110,7 @@ referralsRouter.post("/attribute", async (req, res, next) => {
     if (referralExclusion(referrer)) return res.status(400).json({ error: "This referral link is not active." });
     if (referralExclusion(invited)) return res.status(400).json({ error: "Team wallets can't be counted as referrals." });
 
-    const ipHash = fingerprintIp(req.ip);
+    const ipHash = fingerprintIp(clientIp(req));
     const sharedIp = ipHash ? await database.query(
       "SELECT 1 FROM referral_attributions WHERE ip_fingerprint = $1 AND invited_wallet <> $2 LIMIT 1",
       [ipHash, invited],

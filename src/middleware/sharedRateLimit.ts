@@ -1,4 +1,5 @@
 import type { Request, RequestHandler } from "express";
+import { clientIp } from "../services/clientOrigin.js";
 
 type Queryable = {
   query: (sql: string, values?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>;
@@ -38,7 +39,7 @@ export function createSharedRateLimiter(options: {
   };
 
   return async (req: Request, res, next) => {
-    const ip = req.ip || req.socket.remoteAddress || "unknown";
+    const ip = clientIp(req);
     const bucket = `${options.name}:${ip}`;
     try {
       await ensureTable();
