@@ -5,7 +5,7 @@ import { database } from "../config/database.js";
 import { createEvmPublicClient, getDefaultEvmChain, getEnabledEvmChains, getEvmChain, publicEvmChain } from "../config/chainRegistry.js";
 import { currentManager } from "../services/crowdOdds.js";
 import { getFeeTokenDecimals } from "../services/feeToken.js";
-import { getPublishedMarketByOnchainIdForChain, listPublishedMarketsForChain } from "../services/marketStore.js";
+import { getPublishedMarketByOnchainId, getPublishedMarketByOnchainIdForChain, listPublishedMarkets, listPublishedMarketsForChain } from "../services/marketStore.js";
 import { poolsFor, publicMarket } from "../services/publicMarkets.js";
 import { configuredQuickAssets, QUICK_ASSETS, type QuickAsset } from "../services/quickRoundsPrice.js";
 import { getTrackRecord } from "../services/trackRecord.js";
@@ -38,8 +38,12 @@ const MARKET_ABI = [
     outputs: [{ name: "yes", type: "uint256" }, { name: "no", type: "uint256" }, { name: "claimed", type: "bool" }] },
 ] as const;
 
-/** Contract status numbers (AssetOracleMarketManager). 2 is a proposed result inside its challenge window. */
-const STATUS_NAMES = ["OPEN", "CLOSED", "RESULT_PROPOSED", "SETTLED", "REFUNDABLE", "CANCELLED", "ARBITRATION"] as const;
+/**
+ * Contract status numbers (Markets V5 and V6 share them). V5 and V6 never use DISPUTED or ARBITRATION: a market stays
+ * CLOSED while Asset Oracle Verify decides its result, then becomes SETTLED (or REFUNDABLE / CANCELLED).
+ */
+const STATUS_NAMES = ["OPEN", "CLOSED", "DISPUTED", "SETTLED", "REFUNDABLE", "CANCELLED", "ARBITRATION"] as const;
+const PAYABLE_STATUSES = [3, 4, 5];
 const OUTCOME_NAMES = ["UNRESOLVED", "YES", "NO", "INVALID"] as const;
 const QUICK_STATES = ["NONE", "BETTING", "LIVE", "WAITING_FOR_PRICE", "UP_WON", "DOWN_WON", "REFUND"] as const;
 
@@ -70,6 +74,28 @@ function actionChain(chainId: number | undefined) {
   const manager = currentManager(chain.chainId);
   if (!manager) throw new ToolError("The market contract isn't configured on this server.");
   return { chain, manager };
+}
+
+/**
+ * Published markets on a chain. Mainnet keeps one publication list per chain; testnet has one chain and keeps its
+ * markets on the proposals themselves (the per-chain list only accepts mainnet chains).
+ */
+async function marketsOn(chain: { chainId: number; environment: string }, limit: number, category?: string) {
+  if (chain.environment === "mainnet") return listPublishedMarketsForChain({ chainId: chain.chainId, limit, ...(category ? { category } : {}) });
+  if (chain.chainId !== NETWORK.chainId) return [];
+  return listPublishedMarkets({ limit, ...(category ? { category } : {}) });
+}
+
+async function marketOn(chain: { chainId: number; environment: string }, marketId: string) {
+  if (chain.environment === "mainnet") return getPublishedMarketByOnchainIdForChain({ chainId: chain.chainId, marketId });
+  return chain.chainId === NETWORK.chainId ? getPublishedMarketByOnchainId(marketId) : undefined;
+}
+
+/** A chain as agents see it: the contracts that matter, including ones set by the older single-chain settings. */
+function chainForAgents(chain: ReturnType<typeof getEnabledEvmChains>[number]) {
+  const { deploymentBlocks: _blocks, ...rest } = publicEvmChain(chain);
+  const manager = currentManager(chain.chainId);
+  return { ...rest, contracts: { ...rest.contracts, ...(manager && !rest.contracts.marketManager ? { marketManager: manager } : {}) } };
 }
 
 function money(units: bigint, decimals: number): string {
@@ -129,7 +155,7 @@ const getPlatformInfo: McpTool = {
       site: context.siteUrl,
       summary: "Prediction markets with on-chain settlement. People stake on YES or NO; winners split the pool after a verified result. Quick Rounds are five-minute UP or DOWN rounds on an asset's price.",
       settlementToken: { symbol: NETWORK.feeToken.symbol, address: NETWORK.feeToken.address, decimals: fee },
-      chains: getEnabledEvmChains().map(publicEvmChain),
+      chains: getEnabledEvmChains().map(chainForAgents),
       actionsChainId: NETWORK.chainId,
       quickRounds: quickContracts().map((item) => ({ asset: item.asset, name: QUICK_ASSETS[item.asset as QuickAsset].name, contract: item.address })),
       quickRoundLimits: { minimum: QUICK_BET_MIN, maximum: QUICK_BET_MAX, roundSeconds: QUICK_ROUND_SECONDS },
@@ -155,7 +181,7 @@ const listMarkets: McpTool = {
     const limit = (args.limit as number | undefined) ?? 20;
     const openOnly = (args.status ?? "open") === "open";
     const category = typeof args.category === "string" ? args.category.trim().toLowerCase() : "";
-    const rows = await listPublishedMarketsForChain({ chainId: chain.chainId, limit: openOnly ? Math.min(150, limit * 3) : limit, ...(category ? { category } : {}) });
+    const rows = await marketsOn(chain, openOnly ? Math.min(150, limit * 3) : limit, category || undefined);
     const pools = await poolsFor(rows);
     const markets = rows
       .map((row, index) => ({ row, pools: pools[index] }))
@@ -175,7 +201,7 @@ const getMarket: McpTool = {
   async run(args, context) {
     const chain = chainFor(args.chainId as number | undefined);
     const marketId = String(args.marketId);
-    const market = await getPublishedMarketByOnchainIdForChain({ chainId: chain.chainId, marketId });
+    const market = await marketOn(chain, marketId);
     if (!market) throw new ToolError(`Market ${marketId} isn't listed on ${chain.name}. Use list_markets to find one.`);
     const [pools] = await poolsFor([market]);
     return {
@@ -213,11 +239,10 @@ const getWalletPositions: McpTool = {
     } catch { /* index not available */ }
     const fromIndex = ids.length > 0;
     if (!fromIndex) {
-      const listed = await listPublishedMarketsForChain({ chainId: chain.chainId, limit: 60 });
+      const listed = await marketsOn(chain, 60);
       ids = listed.map((row) => row.onchainMarketId).filter((id): id is string => Boolean(id));
     }
     const client = createEvmPublicClient(chain.chainId);
-    const now = BigInt(Math.floor(context.now / 1000));
     const positions: Array<Record<string, unknown>> = [];
     for (let start = 0; start < ids.length; start += 6) {
       const batch = await Promise.all(ids.slice(start, start + 6).map(async (id) => {
@@ -229,8 +254,7 @@ const getWalletPositions: McpTool = {
           const [yes, no, claimed] = position;
           if (yes === 0n && no === 0n) return null;
           const status = Number(market.status);
-          const challengeOver = status === 2 && market.resolvedAt > 0n && now >= market.resolvedAt + market.challengePeriod;
-          const payable = !claimed && ([3, 4, 5].includes(status) || challengeOver);
+          const payable = !claimed && PAYABLE_STATUSES.includes(status);
           return {
             marketId: id, question: market.question,
             yes: money(yes, fee.decimals), no: money(no, fee.decimals), claimed,
@@ -339,7 +363,7 @@ const prepareStake: McpTool = {
     const marketId = String(args.marketId);
     const side = args.side as "YES" | "NO";
     const units = parseTokenAmount(String(args.amount), fee.decimals, STAKE_MIN, STAKE_MAX, fee.symbol);
-    const listed = await getPublishedMarketByOnchainIdForChain({ chainId: chain.chainId, marketId });
+    const listed = await marketOn(chain, marketId);
     if (!listed) throw new ToolError(`Market ${marketId} isn't listed. Use list_markets to find one.`);
     const market = await readMarket(chain.chainId, manager, marketId);
     if (Number(market.status) !== 0 || Number(market.closeTime) * 1000 <= context.now) throw new ToolError(`Market ${marketId} isn't taking stakes any more.`);
@@ -377,10 +401,10 @@ const prepareClaim: McpTool = {
     if (yes === 0n && no === 0n) throw new ToolError(`This wallet has no stake on market ${marketId}.`);
     if (claimed) throw new ToolError(`This wallet has already claimed from market ${marketId}.`);
     const status = Number(market.status);
-    const now = BigInt(Math.floor(context.now / 1000));
-    const finalizeFirst = status === 2 && market.resolvedAt > 0n && now >= market.resolvedAt + market.challengePeriod;
-    if (![3, 4, 5].includes(status) && !finalizeFirst) {
-      throw new ToolError(status === 2 ? "The result's challenge period is still running, so nothing can be claimed yet." : `Market ${marketId} can't pay out yet (status ${STATUS_NAMES[status] ?? status}).`);
+    if (!PAYABLE_STATUSES.includes(status)) {
+      throw new ToolError(status === 0 || status === 1
+        ? `Market ${marketId} has no final result yet, so nothing can be claimed. Its result is settled once it is verified.`
+        : `Market ${marketId} can't pay out yet (status ${STATUS_NAMES[status] ?? status}).`);
     }
     const refund = status === 4 || status === 5;
     return signed(context, {
@@ -389,7 +413,7 @@ const prepareClaim: McpTool = {
       result: OUTCOME_NAMES[Number(market.outcome)] ?? String(market.outcome),
       costs: "Gas only. Anything owed goes straight to the person's wallet.",
       signLink: claimLink(context.siteUrl, marketId),
-    }, () => payoutTransactions({ chainId: chain.chainId, manager, marketId, finalizeFirst, refund }));
+    }, () => payoutTransactions({ chainId: chain.chainId, manager, marketId, finalizeFirst: false, refund }));
   },
 };
 
@@ -460,7 +484,13 @@ const prepareTestFunds: McpTool = {
   },
 };
 
-export const MCP_TOOLS: readonly McpTool[] = [
-  getPlatformInfo, listMarkets, getMarket, getWalletPositions, getQuickRounds, getTrackRecordTool, getReleaseCalendar,
-  prepareStake, prepareClaim, prepareQuickRoundBet, prepareQuickRoundClaim, prepareTestFunds,
-];
+/** The tools offered on a network. Test funds exist on testnet only, so mainnet doesn't list that tool. */
+export function mcpTools(network: string = NETWORK.name): readonly McpTool[] {
+  return [
+    getPlatformInfo, listMarkets, getMarket, getWalletPositions, getQuickRounds, getTrackRecordTool, getReleaseCalendar,
+    prepareStake, prepareClaim, prepareQuickRoundBet, prepareQuickRoundClaim,
+    ...(network === "testnet" ? [prepareTestFunds] : []),
+  ];
+}
+
+export const MCP_TOOLS: readonly McpTool[] = mcpTools();

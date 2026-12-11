@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import express, { type Request } from "express";
+import express, { type Request, type Response } from "express";
 import { NETWORK } from "../config/network.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
 import { clientIp } from "../services/clientOrigin.js";
-import { handleMcpMessage, RPC_ERROR, type ServerInfo, type ToolContext } from "../mcp/protocol.js";
+import { handleMcpMessage, RPC_ERROR, type ServerIcon, type ServerInfo, type ToolContext } from "../mcp/protocol.js";
+import { MCP_ICON_PNG_256, MCP_ICON_PNG_48 } from "../mcp/icon.js";
 import { MCP_TOOLS } from "../mcp/tools.js";
 
 /**
@@ -41,6 +42,27 @@ export const MCP_SERVER_INFO: ServerInfo = {
   ].join(" "),
 };
 
+/** Absolute links to the logo on the address the agent connected to, so the AI app can show it. */
+const HOST = /^[a-z0-9.-]+(:\d{1,5})?$/i;
+export function mcpIcons(host: string | undefined): ServerIcon[] {
+  if (!host || !HOST.test(host)) return [];
+  const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+  const base = `${local ? "http" : "https"}://${host.toLowerCase()}/mcp`;
+  return [
+    { src: `${base}/icon.png`, mimeType: "image/png", sizes: ["256x256"] },
+    { src: `${base}/icon-48.png`, mimeType: "image/png", sizes: ["48x48"] },
+  ];
+}
+
+/** Sends the logo with headers that let other sites (an AI app's page) show it. */
+export function sendIcon(res: Response, png: Buffer) {
+  res.setHeader("Content-Type", "image/png");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  return res.status(200).send(png);
+}
+
 /** A session id lets the limiter count each agent conversation apart, since many share an AI provider's address. */
 const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
 function sessionKey(req: Request): string {
@@ -57,6 +79,13 @@ export function createMcpRouter(env: NodeJS.ProcessEnv = process.env) {
 
   router.use((_req, res, next) => {
     if (!enabled) return res.status(404).json({ error: "Endpoint not found" });
+    return next();
+  });
+
+  router.get("/icon.png", (_req, res) => sendIcon(res, MCP_ICON_PNG_256));
+  router.get("/icon-48.png", (_req, res) => sendIcon(res, MCP_ICON_PNG_48));
+
+  router.use((_req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
     return next();
   });
@@ -71,7 +100,7 @@ export function createMcpRouter(env: NodeJS.ProcessEnv = process.env) {
       if (Array.isArray(body)) {
         return res.status(400).json({ jsonrpc: "2.0", id: null, error: { code: RPC_ERROR.INVALID_REQUEST, message: "Send one JSON-RPC message per request." } });
       }
-      const response = await handleMcpMessage(body, MCP_TOOLS, MCP_SERVER_INFO, context());
+      const response = await handleMcpMessage(body, MCP_TOOLS, { ...MCP_SERVER_INFO, icons: mcpIcons(req.get("host")) }, context());
       if (response === null) return res.status(202).end();
       const isInitialize = typeof body === "object" && body !== null && (body as { method?: unknown }).method === "initialize";
       if (isInitialize && "result" in response) res.setHeader("Mcp-Session-Id", randomUUID());

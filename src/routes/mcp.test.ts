@@ -5,7 +5,11 @@ import { after, before, test } from "node:test";
 import express from "express";
 
 process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
-const { createMcpRouter, mcpEnabled, mcpSiteUrl } = await import("./mcp.js");
+// The market contract set by the older single-chain settings, as on testnet today.
+process.env.ASSET_ORACLE_NEW_CONTRACT_VERIFIED = "true";
+process.env.ASSET_ORACLE_MARKET_MANAGER_ADDRESS = "0x1111111111111111111111111111111111111111";
+const { createMcpRouter, mcpEnabled, mcpIcons, mcpSiteUrl } = await import("./mcp.js");
+const { mcpTools } = await import("../mcp/tools.js");
 
 function serve(env: NodeJS.ProcessEnv) {
   const app = express();
@@ -79,4 +83,38 @@ test("batches, GET and DELETE are refused; a switched-off server is not found", 
   assert.equal((await fetch(onUrl)).status, 405);
   assert.equal((await fetch(onUrl, { method: "DELETE" })).status, 405);
   assert.equal((await post(offUrl, { jsonrpc: "2.0", id: 1, method: "ping" })).status, 404);
+});
+
+test("test funds are offered on testnet only", () => {
+  assert.ok(mcpTools("testnet").some((tool) => tool.name === "prepare_test_funds"));
+  assert.equal(mcpTools("mainnet").some((tool) => tool.name === "prepare_test_funds"), false);
+  assert.equal(mcpTools("mainnet").length, mcpTools("testnet").length - 1);
+});
+
+test("platform info names the market contract even when the chain list leaves it out", async () => {
+  const response = await post(onUrl, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "get_platform_info", arguments: {} } });
+  const info = (await response.json() as { result: { structuredContent: { chains: Array<{ chainId: number; contracts: Record<string, string>; deploymentBlocks?: unknown }>; actionsChainId: number } } }).result.structuredContent;
+  const chain = info.chains.find((item) => item.chainId === info.actionsChainId);
+  assert.equal(chain?.contracts.marketManager, "0x1111111111111111111111111111111111111111");
+  assert.equal(chain && "deploymentBlocks" in chain, false);
+});
+
+test("the connector names its logo, and the logo is served for other sites to show", async () => {
+  const init = await post(onUrl, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } } });
+  const info = (await init.json() as { result: { serverInfo: { icons: Array<{ src: string; mimeType: string }> } } }).result.serverInfo;
+  assert.equal(info.icons[0]?.mimeType, "image/png");
+  const icon = await fetch(info.icons[0]?.src ?? "");
+  assert.equal(icon.status, 200);
+  assert.equal(icon.headers.get("content-type"), "image/png");
+  assert.equal(icon.headers.get("cross-origin-resource-policy"), "cross-origin");
+  const bytes = Buffer.from(await icon.arrayBuffer());
+  assert.deepEqual([...bytes.subarray(1, 4)], [0x50, 0x4e, 0x47]); // "PNG"
+  assert.equal((await fetch(`${onUrl}/icon-48.png`)).status, 200);
+  assert.equal((await fetch(`${offUrl}/icon.png`)).status, 404);
+});
+
+test("logo links use https on a real address and refuse odd host headers", () => {
+  assert.equal(mcpIcons("api.assetoracleapp.xyz")[0]?.src, "https://api.assetoracleapp.xyz/mcp/icon.png");
+  assert.deepEqual(mcpIcons("evil.example/x?"), []);
+  assert.deepEqual(mcpIcons(undefined), []);
 });
