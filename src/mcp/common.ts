@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { formatUnits } from "viem";
+import { formatUnits, getAddress, isAddress } from "viem";
 import { NETWORK } from "../config/network.js";
 import { createEvmPublicClient, getDefaultEvmChain, getEnabledEvmChains, getEvmChain, publicEvmChain } from "../config/chainRegistry.js";
 import { currentManager } from "../services/crowdOdds.js";
@@ -51,13 +51,47 @@ export function chainFor(chainId: number | undefined) {
   return chain;
 }
 
-/** Actions are prepared on the network's own chain only, for now (the site's links don't carry a chain yet). */
+/** The chain an action is prepared on, for tools that take one. */
+export const actionChainIdSchema = z.number().int().positive().optional()
+  .describe("The chain to act on. Mainnet: 42420 Asset Chain (the default), 56 BNB Smart Chain or 8453 Base. Leave out for the default chain. Markets and positions on one chain are separate from the others.");
+
+/**
+ * The chain an action is prepared on. Mainnet runs Asset Chain, BNB Smart Chain and Base, each with its own contracts
+ * and USDT; the sign link names the chain so the site asks the wallet to switch to it. Testnet has its one chain.
+ */
 export function actionChain(chainId: number | undefined) {
   const chain = chainFor(chainId);
-  if (chain.chainId !== NETWORK.chainId) throw new ToolError(`Actions can be prepared on ${NETWORK.chainName} (${NETWORK.chainId}) only for now.`);
+  if (!actionChainAllowed(chain, NETWORK)) throw new ToolError(`Actions can be prepared on ${NETWORK.chainName} (${NETWORK.chainId}) only here.`);
   const manager = currentManager(chain.chainId);
-  if (!manager) throw new ToolError("The market contract isn't configured on this server.");
+  if (!manager) throw new ToolError(`The market contract isn't configured on ${chain.name}.`);
   return { chain, manager };
+}
+
+/** Pure: mainnet acts on any of its enabled mainnet chains; testnet and custom networks only on their own chain. */
+export function actionChainAllowed(chain: { chainId: number; environment: string }, network: { name: string; chainId: number }): boolean {
+  if (chain.chainId === network.chainId) return true;
+  return network.name === "mainnet" && chain.environment === "mainnet";
+}
+
+/** The settlement token on an action's chain: the verified token on the default chain, the chain's own USDT elsewhere. */
+export function actionToken(chain: { chainId: number; name: string; tokens: Readonly<Record<string, { address: string; decimals: number | null }>> }) {
+  if (chain.chainId === NETWORK.chainId) return token();
+  const symbol = NETWORK.feeToken.symbol;
+  const listed = chain.tokens[symbol.toUpperCase()];
+  if (!listed || listed.decimals === null || !isAddress(listed.address)) throw new ToolError(`${symbol} isn't set up on ${chain.name} yet, so amounts can't be prepared there.`);
+  return { symbol, address: getAddress(listed.address), decimals: listed.decimals };
+}
+
+/** Decimals of the settlement token on a chain, for reads that report amounts in its smallest unit. */
+export function tokenDecimalsOn(chain: { chainId: number; tokens: Readonly<Record<string, { decimals: number | null }>> }): number | null {
+  if (chain.chainId === NETWORK.chainId) return getFeeTokenDecimals();
+  return chain.tokens[NETWORK.feeToken.symbol.toUpperCase()]?.decimals ?? null;
+}
+
+/** Tells the agent, when an action is on another chain than the default, that the person's wallet will be asked to switch. */
+export function switchNote(chain: { chainId: number; name: string; nativeCurrency: { symbol: string } }): { chainNote?: string } {
+  if (chain.chainId === NETWORK.chainId) return {};
+  return { chainNote: `This is on ${chain.name}. The link asks the person to switch their wallet to ${chain.name} before they confirm. Gas there is paid in ${chain.nativeCurrency.symbol}.` };
 }
 
 /**

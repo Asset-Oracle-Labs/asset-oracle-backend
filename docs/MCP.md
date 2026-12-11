@@ -61,6 +61,10 @@ Testnet address: `https://api-testnet.assetoracleapp.xyz/mcp` (the same path als
 | `prepare_telegram_alerts` | Mainnet: connect Telegram for personal alerts. |
 | `prepare_test_funds` | Testnet only: where to claim free test USDC. |
 
+### Chains
+
+On mainnet, `get_wallet_positions`, `prepare_stake`, `prepare_claim`, the position exchange tools and the parlay tools take an optional `chainId`: 42420 Asset Chain (the default), 56 BNB Smart Chain or 8453 Base. Each chain has its own markets, contracts and USDT (6 decimals on Base). A sign link for another chain carries `chain=56` or `chain=8453`, and the site asks the person to switch their wallet to that chain before they confirm. Quick Rounds, proposals and account actions stay on the default chain. Testnet acts on its one chain.
+
 ## Settings
 
 | Variable | Default | Meaning |

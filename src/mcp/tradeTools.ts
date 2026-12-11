@@ -2,8 +2,8 @@ import { z } from "zod";
 import { encodeFunctionData, formatUnits, getAddress, parseUnits, type Address } from "viem";
 import { createEvmPublicClient } from "../config/chainRegistry.js";
 import { ToolError, type McpTool } from "./protocol.js";
-import { STAKE_MAX, STAKE_MIN, link, parseTokenAmount, stakeTotalWithFee } from "./actions.js";
-import { MARKET_ABI, actionChain, checkPlaySettings, marketIdSchema, marketOn, readMarket, signed, walletSchema } from "./common.js";
+import { STAKE_MAX, STAKE_MIN, chainParam, link, parseTokenAmount, stakeTotalWithFee } from "./actions.js";
+import { MARKET_ABI, actionChain, actionChainIdSchema, checkPlaySettings, marketIdSchema, marketOn, readMarket, signed, switchNote, walletSchema } from "./common.js";
 import { EXCHANGE_ABI, PARLAY_ABI, bookFor, exchangeOrders, tokenOn, v6Contract, type ExchangeOrder } from "./readTools.js";
 
 /**
@@ -75,9 +75,9 @@ export function parlayProblem(picks: ReadonlyArray<{ marketId: string; closesAt:
   return null;
 }
 
-/** The trading chain for now: the network's own chain (the site's links follow the wallet's chain). */
-function tradingChain(kind: "exchange" | "parlay") {
-  const { chain, manager } = actionChain(undefined);
+/** The chain to trade on (the default chain unless the agent names another mainnet chain) and its contracts. */
+function tradingChain(kind: "exchange" | "parlay", chainId: unknown) {
+  const { chain, manager } = actionChain(chainId as number | undefined);
   const contract = v6Contract(chain, kind);
   return { chain, manager, contract, token: tokenOn(chain) };
 }
@@ -124,10 +124,11 @@ const prepareCashOut: McpTool = {
     side: sideSchema,
     wallet: walletSchema.describe("The wallet that holds the position."),
     amount: positionAmountSchema.optional().describe("How much of the position to sell. Leave out to sell as much as the best offer takes."),
+    chainId: actionChainIdSchema,
   }),
   readOnly: false,
   async run(args, context) {
-    const { chain, manager, token, contract: exchange } = tradingChain("exchange");
+    const { chain, manager, token, contract: exchange } = tradingChain("exchange", args.chainId);
     const marketId = String(args.marketId);
     const side = args.side as "YES" | "NO";
     const wallet = getAddress(String(args.wallet));
@@ -148,7 +149,8 @@ const prepareCashOut: McpTool = {
       fee: formatUnits(quote.fee, token.decimals),
       ...(quote.take < wanted ? { note: `The best offer takes ${amount} of the ${formatUnits(wanted, token.decimals)} asked; the rest stays in the wallet.` } : {}),
       costs: `Gas only. The wallet gets ${formatUnits(quote.net, token.decimals)} ${token.symbol} after the ${Number(book.feeBps) / 100}% seller's fee.${allowed ? "" : " The first time, the site asks the wallet to let the exchange move its positions (one extra confirmation)."} If someone takes the offer first, the site shows the next best one.`,
-      signLink: link(context.siteUrl, `/markets/${marketId}`, { trade: "cashout", side: side.toLowerCase(), amount }),
+      signLink: link(context.siteUrl, `/markets/${marketId}`, { trade: "cashout", side: side.toLowerCase(), amount, chain: chainParam(chain.chainId) }),
+      ...switchNote(chain),
     }, () => [
       ...(allowed ? [] : [tx("allow_exchange", chain.chainId, manager, encodeFunctionData({ abi: OPERATOR_ABI, functionName: "setPositionOperator", args: [exchange, true] }))]),
       tx("fill_buy_order", chain.chainId, exchange, encodeFunctionData({ abi: WRITE_ABI, functionName: "fillBuy", args: [best.id, quote.take] })),
@@ -165,10 +167,11 @@ const prepareBuyPosition: McpTool = {
     side: sideSchema,
     amount: positionAmountSchema.optional().describe("How much stake to buy. Leave out to take the whole cheapest offer."),
     wallet: walletSchema.optional().describe("The buyer's wallet, if known: its own offers are skipped and its daily limit or break is checked."),
+    chainId: actionChainIdSchema,
   }),
   readOnly: false,
   async run(args, context) {
-    const { chain, manager, token, contract: exchange } = tradingChain("exchange");
+    const { chain, manager, token, contract: exchange } = tradingChain("exchange", args.chainId);
     const marketId = String(args.marketId);
     const side = args.side as "YES" | "NO";
     const wallet = typeof args.wallet === "string" ? getAddress(args.wallet) : null;
@@ -187,7 +190,8 @@ const prepareBuyPosition: McpTool = {
       buying: amount, price: formatUnits(best.price, token.decimals), cost: formatUnits(cost, token.decimals),
       ...(take < wanted ? { note: `The cheapest offer has only ${amount} for sale.` } : {}),
       costs: `${formatUnits(cost, token.decimals)} ${token.symbol} from the person's wallet, plus gas; the seller pays the exchange fee. The site may ask for a token approval first. If someone buys the offer first, the site shows the next cheapest.`,
-      signLink: link(context.siteUrl, `/markets/${marketId}`, { trade: "buynow", side: side.toLowerCase(), amount }),
+      signLink: link(context.siteUrl, `/markets/${marketId}`, { trade: "buynow", side: side.toLowerCase(), amount, chain: chainParam(chain.chainId) }),
+      ...switchNote(chain),
     }, () => [
       approveTx(chain.chainId, tokenAddress, exchange, cost),
       tx("fill_sell_order", chain.chainId, exchange, encodeFunctionData({ abi: WRITE_ABI, functionName: "fillSell", args: [best.id, take] })),
@@ -206,10 +210,11 @@ const preparePositionOrder: McpTool = {
     amount: positionAmountSchema,
     price: priceSchema,
     wallet: walletSchema.optional().describe("The person's wallet. Needed to sell (to check the position); for a buy, its daily limit or break is checked."),
+    chainId: actionChainIdSchema,
   }),
   readOnly: false,
   async run(args, context) {
-    const { chain, manager, token, contract: exchange } = tradingChain("exchange");
+    const { chain, manager, token, contract: exchange } = tradingChain("exchange", args.chainId);
     const marketId = String(args.marketId);
     const side = args.side as "YES" | "NO";
     const action = args.action as "sell" | "buy";
@@ -238,7 +243,8 @@ const preparePositionOrder: McpTool = {
       costs: action === "sell"
         ? `Gas only. If filled, the wallet gets ${formatUnits(money - fee, token.decimals)} ${token.symbol} after the ${Number(book.feeBps) / 100}% seller's fee.${allowed ? "" : " The first time, the site asks the wallet to let the exchange move its positions."} It can be cancelled any time before it fills.`
         : `${formatUnits(money, token.decimals)} ${token.symbol} waits in the exchange until the order fills or is cancelled, plus gas. The site may ask for a token approval first.`,
-      signLink: link(context.siteUrl, `/markets/${marketId}`, { trade: action, side: side.toLowerCase(), amount, price: priceText }),
+      signLink: link(context.siteUrl, `/markets/${marketId}`, { trade: action, side: side.toLowerCase(), amount, price: priceText, chain: chainParam(chain.chainId) }),
+      ...switchNote(chain),
     }, () => action === "sell"
       ? [
         ...(allowed ? [] : [tx("allow_exchange", chain.chainId, manager, encodeFunctionData({ abi: OPERATOR_ABI, functionName: "setPositionOperator", args: [exchange, true] }))]),
@@ -255,10 +261,10 @@ const prepareCancelOrder: McpTool = {
   name: "prepare_cancel_order",
   title: "Prepare cancelling an order",
   description: "Mainnet: prepares cancelling a wallet's open order on the position exchange. A buy order's money, or a sell order's position, goes back to the wallet. Sends nothing.",
-  input: z.object({ orderId: orderIdSchema, wallet: walletSchema.describe("The wallet that placed the order.") }),
+  input: z.object({ orderId: orderIdSchema, wallet: walletSchema.describe("The wallet that placed the order."), chainId: actionChainIdSchema }),
   readOnly: false,
   async run(args, context) {
-    const { chain, token, contract: exchange } = tradingChain("exchange");
+    const { chain, token, contract: exchange } = tradingChain("exchange", args.chainId);
     const wallet = getAddress(String(args.wallet));
     const orderId = BigInt(String(args.orderId));
     let order: readonly [string, bigint, boolean, boolean, bigint, bigint, bigint];
@@ -274,7 +280,8 @@ const prepareCancelOrder: McpTool = {
       action: "cancel_order", chainId: chain.chainId, orderId: orderId.toString(), marketId: marketId.toString(),
       order: `${isSell ? "Sell" : "Buy"} ${yesSide ? "YES" : "NO"}, ${formatUnits(amount, token.decimals)} at ${formatUnits(price, token.decimals)}`,
       costs: "Gas only.",
-      signLink: link(context.siteUrl, `/markets/${marketId}`, {}),
+      signLink: link(context.siteUrl, `/markets/${marketId}`, { chain: chainParam(chain.chainId) }),
+      ...switchNote(chain),
       howToSign: "The link opens the market. Under Trade this position, Your open orders, the person presses Cancel on this order.",
     }, () => [tx("cancel_order", chain.chainId, exchange, encodeFunctionData({ abi: WRITE_ABI, functionName: "cancel", args: [orderId] }))]);
   },
@@ -288,10 +295,11 @@ const prepareParlay: McpTool = {
     picks: z.array(z.object({ marketId: marketIdSchema, side: sideSchema })).min(2).max(5).describe("2 to 5 picks, each a market and YES or NO."),
     amount: z.string().max(24).describe("Stake in the settlement token, such as \"10\"."),
     wallet: walletSchema.optional().describe("The person's wallet, if known. Used to check their own daily limit or break."),
+    chainId: actionChainIdSchema,
   }),
   readOnly: false,
   async run(args, context) {
-    const { chain, manager, token, contract: parlay } = tradingChain("parlay");
+    const { chain, manager, token, contract: parlay } = tradingChain("parlay", args.chainId);
     const picks = args.picks as Array<{ marketId: string; side: "YES" | "NO" }>;
     const stakeText = String(args.amount).trim();
     if (/\.\d{7,}$/.test(stakeText)) throw new ToolError("Use at most 6 decimal places for the stake.");
@@ -312,7 +320,8 @@ const prepareParlay: McpTool = {
       action: "parlay", chainId: chain.chainId, token: token.symbol, stake: amount, totalPaid: formatUnits(due, token.decimals),
       picks: ordered.map((pick, index) => ({ order: index + 1, marketId: pick.marketId, side: pick.side, question: pick.question, closesAt: new Date(pick.closesAt).toISOString() })),
       costs: `${formatUnits(due, token.decimals)} ${token.symbol} from the person's wallet (the ${amount} stake plus the first pick's 1% fee), plus gas. Each later pick's stake also pays the 1% fee from the rolled payout. The site may ask for a token approval first.`,
-      signLink: link(context.siteUrl, "/markets", { parlay: ordered.map((pick) => `${pick.marketId}${pick.side === "YES" ? "y" : "n"}`).join(","), amount }),
+      signLink: link(context.siteUrl, "/markets", { parlay: ordered.map((pick) => `${pick.marketId}${pick.side === "YES" ? "y" : "n"}`).join(","), amount, chain: chainParam(chain.chainId) }),
+      ...switchNote(chain),
     }, () => [
       approveTx(chain.chainId, tokenAddress, parlay, due),
       tx("create_parlay", chain.chainId, parlay, encodeFunctionData({ abi: WRITE_ABI, functionName: "create", args: [ordered.map((pick) => BigInt(pick.marketId)), ordered.map((pick) => pick.side === "YES"), stakeUnits] })),
@@ -324,10 +333,10 @@ const prepareParlayWithdraw: McpTool = {
   name: "prepare_parlay_withdraw",
   title: "Prepare collecting a parlay",
   description: "Mainnet: prepares collecting a finished parlay's payout. Checks the parlay is the wallet's, is done and has something to collect. Sends nothing.",
-  input: z.object({ parlayId: parlayIdSchema, wallet: walletSchema }),
+  input: z.object({ parlayId: parlayIdSchema, wallet: walletSchema, chainId: actionChainIdSchema }),
   readOnly: false,
   async run(args, context) {
-    const { chain, token, contract: parlay } = tradingChain("parlay");
+    const { chain, token, contract: parlay } = tradingChain("parlay", args.chainId);
     const wallet = getAddress(String(args.wallet));
     const parlayId = BigInt(String(args.parlayId));
     let state: readonly [string, number, number, boolean, bigint, bigint];
@@ -343,7 +352,8 @@ const prepareParlayWithdraw: McpTool = {
     return signed(context, {
       action: "parlay_withdraw", chainId: chain.chainId, parlayId: parlayId.toString(), token: token.symbol, toCollect: formatUnits(payout, token.decimals),
       costs: "Gas only. The payout goes straight to the person's wallet.",
-      signLink: link(context.siteUrl, "/portfolio", {}),
+      signLink: link(context.siteUrl, "/portfolio", { chain: chainParam(chain.chainId) }),
+      ...switchNote(chain),
       howToSign: "The link opens Portfolio. Under My parlays, the person presses Withdraw on this parlay.",
     }, () => [tx("withdraw_parlay", chain.chainId, parlay, encodeFunctionData({ abi: WRITE_ABI, functionName: "withdraw", args: [parlayId] }))]);
   },
