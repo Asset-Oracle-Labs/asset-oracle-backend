@@ -3,6 +3,7 @@ import { createPublicClient, getAddress, http, isAddress, verifyMessage } from "
 import { database } from "../config/database.js";
 import { NETWORK, getAllowedOrigins } from "../config/network.js";
 import { createEvmPublicClient, getEvmChain } from "../config/chainRegistry.js";
+import { assertPasskeyNotNeeded } from "./adminPasskeyPolicy.js";
 
 /** How long a sign-in request stays valid. 30 minutes, so a multi-approval wallet (MPCVault 2-of-3) has time to collect its approvals. Each request is single-use and tied to one wallet. */
 const NONCE_TTL_MS = 30 * 60_000;
@@ -13,7 +14,7 @@ const SESSION_MAX_AGE_DAYS = 30;
 /** Owner, validator and creator sessions (admin powers in the app) last at most 12 hours, then sign in again. */
 export const PRIVILEGED_SESSION_HOURS = 12;
 
-function hashSessionToken(token: string): string {
+export function hashSessionToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
@@ -34,6 +35,8 @@ export async function initializeWalletAuth(): Promise<void> {
   // Set for privileged sessions: their idle and maximum life in hours (normal sessions: NULL, days below).
   await database.query("ALTER TABLE wallet_sessions ADD COLUMN IF NOT EXISTS max_hours INTEGER");
   await database.query("ALTER TABLE wallet_sessions ADD COLUMN IF NOT EXISTS chain_id INTEGER");
+  // When this session passed a passkey (fingerprint or face) check. Admin wallets with a passkey need it.
+  await database.query("ALTER TABLE wallet_sessions ADD COLUMN IF NOT EXISTS passkey_verified_at TIMESTAMPTZ");
 
   await database.query(`
     CREATE TABLE IF NOT EXISTS wallet_auth_nonces (
@@ -221,22 +224,56 @@ export async function createWalletSession(address: string, options: { privileged
 }
 
 /**
- * Verify a session against both its token and the wallet it was issued to. Each use extends the
- * idle expiry, but never past the session's maximum age.
+ * Read a session by its token and the wallet it was issued to, and extend its idle expiry (never past its maximum
+ * age). Returns null when it is missing, expired or for another wallet or chain. This checks the wallet only: routes
+ * use verifyWalletSession, which also enforces the passkey check. Only the passkey routes call this directly.
  */
-export async function verifyWalletSession(token: string, address: string, expectedChainId?: number): Promise<boolean> {
-  if (!token || !address || !isAddress(address)) return false;
-  const result = await database.query(
+export async function readWalletSession(token: string, address: string, expectedChainId?: number): Promise<{ passkeyVerified: boolean } | null> {
+  if (!token || !address || !isAddress(address)) return null;
+  const result = await database.query<{ passkey_verified: boolean | null }>(
     `UPDATE wallet_sessions
      SET expires_at = CASE WHEN max_hours IS NULL
        THEN LEAST(NOW() + ($3 * INTERVAL '1 day'), created_at + ($4 * INTERVAL '1 day'))
        ELSE created_at + (max_hours * INTERVAL '1 hour') END
      WHERE token_hash = $1 AND address = $2 AND ($5::integer IS NULL OR chain_id IS NULL OR chain_id = $5) AND expires_at > NOW()
        AND created_at > NOW() - CASE WHEN max_hours IS NULL THEN ($4 * INTERVAL '1 day') ELSE (max_hours * INTERVAL '1 hour') END
-     RETURNING 1`,
+     RETURNING (passkey_verified_at IS NOT NULL) AS passkey_verified`,
     [hashSessionToken(token), address.toLowerCase(), SESSION_IDLE_DAYS, SESSION_MAX_AGE_DAYS, expectedChainId ?? null],
   );
+  if ((result.rowCount ?? 0) !== 1) return null;
+  return { passkeyVerified: result.rows[0]?.passkey_verified === true };
+}
+
+/**
+ * Verify a session against both its token and the wallet it was issued to. Each use extends the
+ * idle expiry, but never past the session's maximum age.
+ *
+ * An admin wallet that has registered a passkey also needs this session to have passed a passkey check: otherwise
+ * this throws PasskeyRequiredError (403, code PASSKEY_REQUIRED), which the error handler passes to the site.
+ */
+export async function verifyWalletSession(token: string, address: string, expectedChainId?: number): Promise<boolean> {
+  const session = await readWalletSession(token, address, expectedChainId);
+  if (!session) return false;
+  if (!session.passkeyVerified) await assertPasskeyNotNeeded(address);
+  return true;
+}
+
+/** Record that this session passed a passkey check. Returns whether the session was found. */
+export async function markWalletSessionPasskeyVerified(token: string, address: string): Promise<boolean> {
+  if (!token || !address) return false;
+  const result = await database.query(
+    "UPDATE wallet_sessions SET passkey_verified_at = NOW() WHERE token_hash = $1 AND address = $2 AND expires_at > NOW() RETURNING 1",
+    [hashSessionToken(token), address.toLowerCase()],
+  );
   return (result.rowCount ?? 0) === 1;
+}
+
+/** After a passkey is removed, every other session of that wallet must pass a passkey check again. */
+export async function clearOtherWalletSessionPasskeyChecks(address: string, keepToken: string): Promise<void> {
+  await database.query(
+    "UPDATE wallet_sessions SET passkey_verified_at = NULL WHERE address = $1 AND token_hash <> $2 AND passkey_verified_at IS NOT NULL",
+    [address.toLowerCase(), hashSessionToken(keepToken)],
+  );
 }
 
 /**
