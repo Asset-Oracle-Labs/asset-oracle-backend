@@ -189,12 +189,12 @@ export async function recordValidatorVote(input: { requestId: string; validator:
 export type DisputeResult = { ok: true; row: VerifyRequestRow } | { ok: false; status: number; code: string; error: string };
 
 /** The partner disputes a proposed result: once, inside the challenge window. Validators then vote again. */
-export async function fileDispute(input: { wallet: string; requestId: string; reason: string; evidenceUrl: string | null }): Promise<DisputeResult> {
+export async function fileDispute(input: { wallet: string; requestId: string; chainId: number; reason: string; evidenceUrl: string | null }): Promise<DisputeResult> {
   const client = await database.connect();
   try {
     await client.query("BEGIN");
     const locked = await client.query(
-      `SELECT ${VERIFY_COLUMNS} FROM verify_requests WHERE id=$1 AND partner_wallet=$2 FOR UPDATE`, [input.requestId, input.wallet.toLowerCase()]);
+      `SELECT ${VERIFY_COLUMNS} FROM verify_requests WHERE id=$1 AND partner_wallet=$2 AND chain_id=$3 FOR UPDATE`, [input.requestId, input.wallet.toLowerCase(), input.chainId]);
     const row = locked.rows[0] as VerifyRequestRow | undefined;
     if (!row) {
       await client.query("ROLLBACK");
