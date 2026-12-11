@@ -209,7 +209,7 @@ async function initializeManagerIndexer(managerAddress: string, chain?: EvmChain
       if (!cursorResult.rows[0]) throw new Error("Indexer cursor is missing.");
       const lastScanned = BigInt(cursorResult.rows[0].last_scanned_block);
       const head = await client.getBlockNumber();
-      if (head <= CONFIRMATION_DEPTH || lastScanned >= head - confirmations) {
+      if (head <= confirmations || lastScanned >= head - confirmations) {
         await database.query(
           `UPDATE onchain_stats_cursors SET updated_at = NOW()
            WHERE chain_id = $1 AND manager_address = $2`,
