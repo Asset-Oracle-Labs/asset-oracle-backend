@@ -5,6 +5,7 @@ import { publicProblem, startupAttempted, startupFailed, startupState, startupSu
 test("the health page never shows a database URL or a key", () => {
   assert.equal(publicProblem(new Error("connect to postgresql://u:secret@dpg-1-a/db failed")), "connect to [database URL] failed");
   assert.equal(publicProblem(new Error(`bad key 0x${"a".repeat(64)}`)), "bad key [hidden]");
+  assert.equal(publicProblem(new Error("fetch https://rpc.example.com/v2/abc123 failed")), "fetch [url] failed");
 });
 
 test("start-up records failures and recovers", () => {

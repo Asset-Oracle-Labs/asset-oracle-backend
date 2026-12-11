@@ -7,6 +7,7 @@ import { NETWORK, getRpcUrl } from "../config/network.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { isAdminWallet } from "../services/adminAuth.js";
 import { bearerToken, verifyWalletSession } from "../services/walletAuth.js";
+import { publicProblem } from "../services/startupState.js";
 
 const router = Router();
 router.use(createRateLimiter({
@@ -102,7 +103,7 @@ router.post("/diagnostics", async (req, res) => {
     } catch (error) {
       rpc = {
         status: "unavailable",
-        error: error instanceof Error ? error.message.slice(0, 240) : "RPC validation failed.",
+        error: error instanceof Error ? publicProblem(error) : "RPC validation failed.",
       };
     }
     const managerConfigured = Boolean(chain.contracts.marketManager);
