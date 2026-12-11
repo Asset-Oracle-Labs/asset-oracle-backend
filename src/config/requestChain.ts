@@ -41,7 +41,8 @@ export function resolveRequestChain(
 
   const enabledMainnets = chains.filter((chain) => chain.enabled && chain.environment === "mainnet");
   // Permit only the network this backend deployment is configured to serve.
-  // This keeps testnet available even when EVM_CHAINS_JSON lists mainnets only.
+  // Keep the deployment identity tied to the supplied network context (not a
+  // separately imported global chain ID), which also makes this resolver testable.
   const deploymentChain: EvmChainConfig = {
     key: NETWORK.customChain ? "deployment-" + network.chainId : network.name === "testnet" ? "asset-chain-testnet" : "asset-chain",
     chainId: network.chainId,
@@ -56,9 +57,8 @@ export function resolveRequestChain(
   };
   const allowedChains = network.name === "testnet" ? [...enabledMainnets, deploymentChain] : enabledMainnets;
   const defaultChain = enabledMainnets.find((chain) => chain.default);
-  // A testnet deployment must remain usable when the registry contains mainnets only.
-  // In that case, requests without an explicit chain stay on the deployment testnet;
-  // an explicit mainnet chainId can still select an enabled registry entry.
+  // A testnet deployment remains usable when the registry contains mainnets only.
+  // Explicit allowlisted mainnet chain IDs can still select a registry entry.
   const deploymentDefault = network.name === "testnet" ? deploymentChain : undefined;
   const chainId = unique[0] ?? defaultChain?.chainId ?? deploymentDefault?.chainId;
   if (chainId === undefined) throw new Error("No enabled default mainnet chain is configured.");
