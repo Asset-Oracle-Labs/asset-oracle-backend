@@ -60,7 +60,7 @@ export function resolveRequestChain(
   // A testnet deployment remains usable when the registry contains mainnets only.
   // Explicit allowlisted mainnet chain IDs can still select a registry entry.
   const deploymentDefault = network.name === "testnet" ? deploymentChain : undefined;
-  const chainId = unique[0] ?? defaultChain?.chainId ?? deploymentDefault?.chainId;
+  const chainId = unique[0] ?? deploymentDefault?.chainId ?? defaultChain?.chainId;
   if (chainId === undefined) throw new Error("No enabled default mainnet chain is configured.");
   const chain = allowedChains.find((item) => item.chainId === chainId);
   if (!chain) throw new Error("Unsupported or disabled mainnet chainId " + chainId + ".");
