@@ -13,12 +13,14 @@ export const SETTLE_DELAY_SECONDS = 90;
 export const PRICE_DEADLINE_SECONDS = 30 * 60;
 export const LAST_TRY_SECONDS = PRICE_DEADLINE_SECONDS - 60;
 
-export type QuickAsset = "BTC" | "ETH" | "GOLD" | "SOL";
+export type QuickAsset = "BTC" | "ETH" | "GOLD" | "SOL" | "BNB";
 export const QUICK_ASSETS: Record<QuickAsset, { name: string; coinbase: string; binance: string; kraken: string; envAddress: string }> = {
   BTC: { name: "Bitcoin", coinbase: "BTC-USD", binance: "BTCUSDT", kraken: "XBTUSD", envAddress: "QUICK_ROUNDS_ADDRESS" },
   ETH: { name: "Ethereum", coinbase: "ETH-USD", binance: "ETHUSDT", kraken: "ETHUSD", envAddress: "QUICK_ROUNDS_ETH_ADDRESS" },
   GOLD: { name: "Gold (PAXG)", coinbase: "PAXG-USD", binance: "PAXGUSDT", kraken: "PAXGUSD", envAddress: "QUICK_ROUNDS_GOLD_ADDRESS" },
   SOL: { name: "Solana", coinbase: "SOL-USD", binance: "SOLUSDT", kraken: "SOLUSD", envAddress: "QUICK_ROUNDS_SOL_ADDRESS" },
+  // Owner's go-ahead (11 Dec 2026). Check before the mainnet deploy that all three exchanges return BNB candles.
+  BNB: { name: "BNB", coinbase: "BNB-USD", binance: "BNBUSDT", kraken: "BNBUSD", envAddress: "QUICK_ROUNDS_BNB_ADDRESS" },
 };
 
 /** Pure: the assets switched on (an address set for them), in a fixed order. */
@@ -37,7 +39,7 @@ export const TWO_SOURCE_MAX_GAP_BPS = 50n;
 
 /**
  * The largest move the bot accepts between two neighbouring 5-minute boundaries: 5%. Bitcoin almost never moves
- * that much in 5 minutes (nor do Ethereum, gold or Solana in normal trading), so a bigger jump is treated as a bad reading (an exchange glitch or a broken response).
+ * that much in 5 minutes (nor do Ethereum, gold, Solana or BNB in normal trading), so a bigger jump is treated as a bad reading (an exchange glitch or a broken response).
  * That price is not recorded, and if no believable price arrives within 30 minutes the rounds that need it are
  * refunded by the contract, instead of being settled on a wrong number.
  */

@@ -14,7 +14,7 @@ about 1 testnet RWA in it (faucet.assetchain.org). The Test USDC run prints its 
    (README → Operations), `test_usdc` = the tUSDC address, confirm `deploy-verify-v5`. Note both addresses and the
    Markets block.
 3. On the site, **Admin → Accept ownership**: paste the new Markets V5 address, accept; then the new Verify, accept.
-4. **Deploy Asset Oracle Quick Rounds**, network `enugu`, once for each asset (BTC, ETH, GOLD, SOL), operator = the
+4. **Deploy Asset Oracle Quick Rounds**, network `enugu`, once for each asset (BTC, ETH, GOLD, SOL, BNB), operator = the
    Quick Rounds bot `0x70431659dac1d538ccf8f7402c43e272bd2c458b`, `test_usdc` = the tUSDC address, confirm
    `deploy-quick-rounds`. Note each address and block.
 5. **Deploy proposal fee escrow (testnet)**, `test_usdc` = the tUSDC address, confirm `deploy-proposal-escrow`. Note
@@ -24,12 +24,12 @@ about 1 testnet RWA in it (faucet.assetchain.org). The Test USDC run prints its 
    - `ASSET_ORACLE_TESTNET_PAID_SUBMISSION_ESCROW_ADDRESS` = new escrow
    - `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` = new Markets V5
    - `ASSET_ORACLE_INDEXER_START_BLOCK` = the Markets V5 block
-   - `QUICK_ROUNDS_ADDRESS` (BTC), `QUICK_ROUNDS_ETH_ADDRESS`, `QUICK_ROUNDS_GOLD_ADDRESS`, `QUICK_ROUNDS_SOL_ADDRESS`
+   - `QUICK_ROUNDS_ADDRESS` (BTC), `QUICK_ROUNDS_ETH_ADDRESS`, `QUICK_ROUNDS_GOLD_ADDRESS`, `QUICK_ROUNDS_SOL_ADDRESS`, `QUICK_ROUNDS_BNB_ADDRESS`
 7. Site settings (testnet build):
    - `VITE_TESTNET_FEE_TOKEN_ADDRESS` = tUSDC address
    - `VITE_TESTNET_PROPOSAL_ESCROW_ADDRESS` = new escrow
    - `VITE_TESTNET_MARKET_MANAGER_ADDRESS` = new Markets V5
-   - `VITE_TESTNET_QUICK_ROUNDS_ADDRESS` / `_START_BLOCK`, and the `ETH_`, `GOLD_`, `SOL_` versions
+   - `VITE_TESTNET_QUICK_ROUNDS_ADDRESS` / `_START_BLOCK`, and the `ETH_`, `GOLD_`, `SOL_`, `BNB_` versions
 8. Check with **Testnet diagnostics (read-only)**, then post the announcement.
 
 ## What stays

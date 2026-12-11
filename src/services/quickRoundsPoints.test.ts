@@ -28,9 +28,16 @@ test("Quick Rounds points count toward the daily cap, can be boosted and are a s
   assert.ok((ALL_POINT_EVENT_TYPES as readonly string[]).includes("QUICK_ROUND"));
 });
 
-test("configured Quick Rounds addresses win; invalid ones are ignored", () => {
-  const env = { QUICK_ROUNDS_ADDRESS: "0x8476E5dE5f083b3547A1F7f5D1a84C348B5984b2", QUICK_ROUNDS_ETH_ADDRESS: "nope" } as NodeJS.ProcessEnv;
-  assert.deepEqual(quickContracts(env).map((item) => item.asset), ["BTC"]);
+test("testnet: a configured address wins for its asset; unset or invalid ones keep the public testnet contract", () => {
+  const bnb = "0x1111111111111111111111111111111111111111";
+  const env = { QUICK_ROUNDS_ADDRESS: "0x2222222222222222222222222222222222222222", QUICK_ROUNDS_ETH_ADDRESS: "nope", QUICK_ROUNDS_BNB_ADDRESS: bnb } as NodeJS.ProcessEnv;
+  const list = quickContracts(env);
+  assert.deepEqual(list.map((item) => item.asset), ["BTC", "ETH", "GOLD", "SOL", "BNB"]);
+  assert.equal(list[0]!.address, "0x2222222222222222222222222222222222222222");
+  assert.equal(list[1]!.address, "0x053Fcfb3909CdA25eAAbeb3dA515e04a19e0F674");
+  assert.equal(list[4]!.address, bnb);
+  // BNB has no public testnet contract yet, so it is read only once its address is set.
+  assert.deepEqual(quickContracts({} as NodeJS.ProcessEnv).map((item) => item.asset), ["BTC", "ETH", "GOLD", "SOL"]);
 });
 
 test("Early Tester: 5 or more settled predictions, shown as a badge", () => {

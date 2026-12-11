@@ -1,7 +1,7 @@
 import { createPublicClient, getAddress, http, parseAbi, parseAbiItem } from "viem";
 import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
-import { configuredQuickAssets, type QuickAsset } from "./quickRoundsPrice.js";
+import { configuredQuickAssets, QUICK_ASSETS, type QuickAsset } from "./quickRoundsPrice.js";
 
 /**
  * Quick Rounds points (testnet incentives, approved 7 Dec 2026). Every Quick Rounds contract's Bet events are read
@@ -23,8 +23,9 @@ const GIVE_UP_AFTER_SECONDS = 300 + 40 * 60;
 /** Contract states from QuickRounds.sol. */
 export const QUICK_STATE = { UP: 4, DOWN: 5, REFUND: 6 } as const;
 
-/** Public testnet contracts, used when this service has no Quick Rounds addresses set (the web service). */
-const TESTNET_DEFAULTS: Record<QuickAsset, string> = {
+/** Public testnet contracts, used for any asset this service has no Quick Rounds address set for (the web service).
+ *  BNB (11 Dec 2026) has none until its testnet contract is deployed: set QUICK_ROUNDS_BNB_ADDRESS for it. */
+const TESTNET_DEFAULTS: Partial<Record<QuickAsset, string>> = {
   BTC: "0x8476E5dE5f083b3547A1F7f5D1a84C348B5984b2",
   ETH: "0x053Fcfb3909CdA25eAAbeb3dA515e04a19e0F674",
   GOLD: "0x1237f24776AC16BA56B48AD69B7A874a1DE34Ba0",
@@ -41,12 +42,16 @@ export function quickCapped(points: number, quickToday: number, roomUnderDailyCa
   return Math.max(0, Math.min(points, QUICK_DAILY_CAP - Math.max(0, quickToday), roomUnderDailyCap));
 }
 
-/** The Quick Rounds contracts to read: the configured ones, or the public testnet ones. */
+/** The Quick Rounds contracts to read: each configured one, and on the Asset Chain testnet the public testnet contract
+ *  for any asset left unset (so setting only QUICK_ROUNDS_BNB_ADDRESS keeps the other four). Mainnet: configured only. */
 export function quickContracts(env: NodeJS.ProcessEnv = process.env): Array<{ asset: QuickAsset; address: string }> {
   const configured = configuredQuickAssets(env).filter((item) => /^0x[0-9a-fA-F]{40}$/.test(item.address));
-  if (configured.length > 0) return configured;
-  if (NETWORK.name !== "testnet" || NETWORK.customChain) return [];
-  return (Object.keys(TESTNET_DEFAULTS) as QuickAsset[]).map((asset) => ({ asset, address: TESTNET_DEFAULTS[asset] }));
+  if (NETWORK.name !== "testnet" || NETWORK.customChain) return configured;
+  const byAsset = new Map(configured.map((item) => [item.asset, item.address]));
+  return (Object.keys(QUICK_ASSETS) as QuickAsset[]).flatMap((asset) => {
+    const address = byAsset.get(asset) ?? TESTNET_DEFAULTS[asset];
+    return address ? [{ asset, address }] : [];
+  });
 }
 
 const betEvent = parseAbiItem("event Bet(uint64 indexed round, address indexed account, bool up, uint256 amount)");

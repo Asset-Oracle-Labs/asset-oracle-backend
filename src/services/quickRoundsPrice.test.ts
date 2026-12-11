@@ -53,6 +53,8 @@ test("each Quick Rounds asset reads its own Coinbase and Binance market", async 
   assert.match(coinbaseUrl(t, "ETH"), /products\/ETH-USD\/candles/);
   assert.match(coinbaseUrl(t, "GOLD"), /products\/PAXG-USD\/candles/);
   assert.match(binanceUrl(t, "SOL"), /symbol=SOLUSDT/);
+  assert.match(binanceUrl(t, "BNB"), /symbol=BNBUSDT/);
+  assert.match(coinbaseUrl(t, "BNB"), /products\/BNB-USD\/candles/);
   assert.match(binanceUrl(t, "GOLD"), /symbol=PAXGUSDT/);
 });
 
@@ -75,4 +77,5 @@ test("mainnet price: the middle of three exchanges; two must agree within 0.5%",
   assert.equal(krakenCloseAt(body, t), 9_010_025_000_000n);
   assert.throws(() => krakenCloseAt({ error: ["EGeneral:Too many requests"] }, t), /unexpected/);
   assert.match(krakenUrl(t, "SOL"), /pair=SOLUSD&interval=1/);
+  assert.match(krakenUrl(t, "BNB"), /pair=BNBUSD&interval=1/);
 });

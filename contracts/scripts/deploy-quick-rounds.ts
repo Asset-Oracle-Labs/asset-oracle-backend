@@ -2,7 +2,7 @@ import { ethers } from "hardhat";
 import { assertTestnetToken } from "./testUsdc";
 
 /**
- * Deploys Asset Oracle Quick Rounds (5-minute up/down on one asset: BTC, ETH, GOLD or SOL) on the Enugu testnet.
+ * Deploys Asset Oracle Quick Rounds (5-minute up/down on one asset: BTC, ETH, GOLD, SOL or BNB) on the Enugu testnet.
  * The owner wallet owns it from the start (no acceptOwnership step). The operator is a dedicated bot wallet that
  * only records prices, separate from the Markets bot so their transactions never clash.
  *
@@ -16,10 +16,10 @@ const ENUGU = {
 };
 
 
-/** Which asset this deployment is for (QUICK_ROUNDS_ASSET: BTC, ETH, GOLD or SOL; default BTC). Same contract for all. */
+/** Which asset this deployment is for (QUICK_ROUNDS_ASSET: BTC, ETH, GOLD, SOL or BNB; default BTC). Same contract for all. */
 function assetNames(prefix: "VITE_TESTNET_" | "VITE_") {
   const asset = String(process.env.QUICK_ROUNDS_ASSET ?? "BTC").trim().toUpperCase();
-  if (!["BTC", "ETH", "GOLD", "SOL"].includes(asset)) throw new Error(`QUICK_ROUNDS_ASSET must be BTC, ETH, GOLD or SOL (got ${asset}).`);
+  if (!["BTC", "ETH", "GOLD", "SOL", "BNB"].includes(asset)) throw new Error(`QUICK_ROUNDS_ASSET must be BTC, ETH, GOLD, SOL or BNB (got ${asset}).`);
   const part = asset === "BTC" ? "" : `${asset}_`;
   return { asset, backend: `QUICK_ROUNDS_${part}ADDRESS`, site: `${prefix}QUICK_ROUNDS_${part}ADDRESS`, block: `${prefix}QUICK_ROUNDS_${part}START_BLOCK` };
 }
