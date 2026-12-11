@@ -714,7 +714,7 @@ marketsRouter.get("/public", async (req, res, next) => {
           getAddress(market.onchainManagerAddress) !== getAddress(publicationChain.managerAddress)) {
         return { ...market, onchainLifecycleStatus: null, teamIdentity: acceptedTeamIdentity.get(market.id) ?? null, assetIdentity };
       }
-      const finalKey = `${market.onchainManagerAddress.toLowerCase()}:${market.onchainMarketId}`;
+      const finalKey = `${publicationChain.chainId}:${market.onchainManagerAddress.toLowerCase()}:${market.onchainMarketId}`;
       const knownFinal = FINAL_LIFECYCLE_CACHE.get(finalKey);
       if (knownFinal) {
         return { ...market, onchainLifecycleStatus: knownFinal, teamIdentity: acceptedTeamIdentity.get(market.id) ?? null, assetIdentity };
