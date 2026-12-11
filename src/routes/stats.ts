@@ -330,7 +330,7 @@ statsRouter.get("/dashboard", async (req, res) => {
 
   // The existing event indexer is bound to the deployment's legacy NETWORK profile.
   // Never present its aggregates as if they belonged to another selected chain.
-  if (parsedChainId === EXPECTED_CHAIN_ID && managerAddress === CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS &&
+  if (parsedChainId === EXPECTED_CHAIN_ID && managerAddress && isAddress(managerAddress) && managerAddress === CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS &&
       process.env.ONCHAIN_STATS_INDEXER_ENABLED === "true") {
     try {
       const { readOnchainDashboardMetrics } = await import("../services/onchainStatsIndexer.js");
