@@ -50,7 +50,7 @@ async function indexedStakedMarketIds(
     const database = (await import("../config/database.js")).database;
     const cursors = await database.query<{ manager_address: string; last_scanned_block: string; updated_at: Date }>(
       "SELECT manager_address, last_scanned_block::text, updated_at FROM onchain_stats_cursors WHERE chain_id = $1 AND manager_address = ANY($2::text[])",
-      [EXPECTED_CHAIN_ID, managers],
+      [chainId, managers],
     );
     if (getWalletIndexerStatus(managers, cursors.rows, await client.getBlockNumber(), Date.now()) !== "VERIFIED_ONCHAIN_EVENT_INDEX") return null;
     const result = await database.query<{ market_id: string }>(
