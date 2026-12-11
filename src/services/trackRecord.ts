@@ -113,6 +113,17 @@ export function summarize(rows: ReadonlyArray<Pick<TrackRecordRow, "category" | 
   };
 }
 
+/**
+ * The settled-market history lives in onchain_stats_events, which the on-chain stats indexer creates when it
+ * first starts (ONCHAIN_STATS_INDEXER_ENABLED=true). Until then the track record is empty, not an error.
+ */
+export async function statsIndexExists(): Promise<boolean> {
+  const result = await database.query<{ ok: boolean }>("SELECT to_regclass('public.onchain_stats_events') IS NOT NULL AS ok");
+  return result.rows[0]?.ok === true;
+}
+
+let missingIndexLogged = false;
+
 let tableReady: Promise<void> | null = null;
 function ensureTable(): Promise<void> {
   tableReady ??= database.query(`
@@ -163,6 +174,7 @@ export function refreshTrackRecordQuestions(now = Date.now()): Promise<void> {
   refreshing = (async () => {
     try {
       await ensureTable();
+      if (!await statsIndexExists()) return;
       const pending = await database.query<{ manager_address: string; market_id: string }>(
         `SELECT f.manager_address, f.market_id::text
            FROM onchain_stats_events f
@@ -215,10 +227,26 @@ function seatOf(wallet: string): number | null {
   return index < 0 ? null : index + 1;
 }
 
-/** Every settled normal market (newest first, up to 300 in the list) and the headline numbers over all of them. */
-export async function getTrackRecord(filter: { category?: string; month?: string; disputedOnly?: boolean } = {}): Promise<{ summary: TrackRecordSummary; markets: TrackRecordRow[] }> {
-  await ensureTable();
-  void refreshTrackRecordQuestions();
+export type TrackRecordIndex = "READY" | "NOT_STARTED";
+
+/**
+ * Every settled normal market (newest first, up to 300 in the list) and the headline numbers over all of them.
+ * index says whether the on-chain event index exists yet: NOT_STARTED means an empty record, never an error.
+ */
+export async function getTrackRecord(filter: { category?: string; month?: string; disputedOnly?: boolean } = {}): Promise<{ summary: TrackRecordSummary; markets: TrackRecordRow[]; index: TrackRecordIndex }> {
+  // The question cache only adds "decided by" and dispute details; without it the list still shows.
+  const questionsReady = await ensureTable().then(() => true, (error: unknown) => {
+    console.error("Track record: question cache table unavailable:", error instanceof Error ? error.message : "Unknown error");
+    return false;
+  });
+  if (!await statsIndexExists()) {
+    if (!missingIndexLogged) {
+      missingIndexLogged = true;
+      console.warn("Track record: onchain_stats_events does not exist yet, so the track record is empty. It is created when the on-chain stats indexer starts (ONCHAIN_STATS_INDEXER_ENABLED=true).");
+    }
+    return { summary: summarize([]), markets: [], index: "NOT_STARTED" };
+  }
+  if (questionsReady) void refreshTrackRecordQuestions();
   const raw = await database.query<RawRow>(
     `WITH finalized AS (
        SELECT DISTINCT ON (manager_address, market_id) manager_address, market_id, outcome, block_timestamp, tx_hash
@@ -237,10 +265,12 @@ export async function getTrackRecord(filter: { category?: string; month?: string
      SELECT f.manager_address, f.market_id::text, f.outcome, f.block_timestamp AS settled_at, f.tx_hash,
             p.question, p.category, p."closesAt" AS closes_at,
             s.yes_total, s.no_total, s.wallets,
-            q.question_id::text, q.decided_by, q.disputed, q.challenged_outcome
+            ${questionsReady
+              ? "q.question_id::text, q.decided_by, q.disputed, q.challenged_outcome"
+              : "NULL::text AS question_id, NULL::smallint AS decided_by, NULL::boolean AS disputed, NULL::smallint AS challenged_outcome"}
        FROM finalized f
        LEFT JOIN stakes s ON s.manager_address = f.manager_address AND s.market_id = f.market_id
-       LEFT JOIN track_record_questions q ON q.chain_id = $1 AND q.manager_address = f.manager_address AND q.market_id = f.market_id
+       ${questionsReady ? "LEFT JOIN track_record_questions q ON q.chain_id = $1 AND q.manager_address = f.manager_address AND q.market_id = f.market_id" : ""}
        LEFT JOIN LATERAL (
          SELECT question, category, "closesAt" FROM market_proposals
           WHERE onchain_chain_id = $1 AND lower(onchain_manager_address) = f.manager_address AND onchain_market_id = f.market_id::text
@@ -289,6 +319,7 @@ export async function getTrackRecord(filter: { category?: string; month?: string
   const wanted = new Set(listed.map((row) => `${row.managerAddress}:${row.marketId}`));
   const pairs = keyed.filter((row) => wanted.has(`${row.manager_address}:${row.market_id}`));
   if (pairs.length) {
+    // Votes are extra detail: if they can't be read, the list still shows (as "Votes not recorded").
     const votes = await database.query<{ manager_address: string; question_id: string; wallet_address: string; outcome: number; tx_hash: string }>(
       `SELECT DISTINCT ON (manager_address, market_id, wallet_address) manager_address, market_id::text AS question_id, wallet_address, outcome, tx_hash
          FROM onchain_stats_events
@@ -296,7 +327,10 @@ export async function getTrackRecord(filter: { category?: string; month?: string
           AND (manager_address, market_id::text) IN (SELECT * FROM unnest($2::text[], $3::text[]))
         ORDER BY manager_address, market_id, wallet_address, block_number DESC, log_index DESC`,
       [NETWORK.chainId, pairs.map((row) => row.manager_address), pairs.map((row) => row.question_id!)],
-    );
+    ).catch((error: unknown) => {
+      console.error("Track record: could not read validator votes:", error instanceof Error ? error.message : "Unknown error");
+      return { rows: [] as Array<{ manager_address: string; question_id: string; wallet_address: string; outcome: number; tx_hash: string }> };
+    });
     const questionOf = new Map(pairs.map((row) => [`${row.manager_address}:${row.market_id}`, row.question_id!]));
     for (const row of listed) {
       const questionId = questionOf.get(`${row.managerAddress}:${row.marketId}`);
@@ -308,5 +342,5 @@ export async function getTrackRecord(filter: { category?: string; month?: string
     }
   }
 
-  return { summary, markets: listed };
+  return { summary, markets: listed, index: "READY" };
 }
