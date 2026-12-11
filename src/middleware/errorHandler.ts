@@ -7,6 +7,19 @@ export const errorHandler: ErrorRequestHandler = (
   res,
   _next,
 ) => {
+  // Errors written for the user (PublicError: passkey checks and the like) keep their message and code.
+  const exposed = typeof error === "object" && error !== null && (error as { expose?: unknown }).expose === true
+    && typeof (error as { status?: unknown }).status === "number" && (error as { status: number }).status >= 400 && (error as { status: number }).status < 500;
+  if (exposed) {
+    if (res.headersSent) return;
+    const code = (error as { code?: unknown }).code;
+    res.status((error as { status: number }).status).json({
+      error: error instanceof Error ? error.message : "Request could not be completed",
+      ...(typeof code === "string" ? { code } : {}),
+    });
+    return;
+  }
+
   console.error("API request failed:", error);
 
   if (res.headersSent) {
