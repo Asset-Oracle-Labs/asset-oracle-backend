@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { decodeFunctionData, parseAbi } from "viem";
 import {
   QUICK_ROUNDS_ABI, bettingRound, claimLink, marketPageLink, parseTokenAmount, payoutTransactions, quickBetTransactions,
-  quickClaimTransactions, quickRoundsLink, stakeLink, stakeTransactions, testFundsLink,
+  quickClaimTransactions, quickRoundsLink, stakeLink, stakeTotalWithFee, stakeTransactions, testFundsLink,
 } from "./actions.js";
 import { ToolError } from "./protocol.js";
 
@@ -38,11 +38,16 @@ test("sign links open the normal site pages, marked as prepared by an assistant"
   assert.equal(new URL(stakeLink(SITE, "//evil.example", "NO", "1")).host, "testnet.assetoracleapp.xyz");
 });
 
-test("raw stake transactions approve then stake the exact amount", () => {
+test("the 1% trading fee is added on top and rounded up, as the contract charges it", () => {
+  assert.equal(stakeTotalWithFee(10_000_000n), 10_100_000n);
+  assert.equal(stakeTotalWithFee(2_000_001n), 2_020_002n);
+});
+
+test("raw stake transactions approve the stake plus fee, then stake the exact amount", () => {
   const [approve, stake] = stakeTransactions({ chainId: 42421, token: TOKEN, manager: MANAGER, marketId: "42", side: "NO", units: 10_000_000n });
   assert.equal(approve.to, TOKEN);
   const approval = decodeFunctionData({ abi: parseAbi(["function approve(address,uint256)"]), data: approve.data });
-  assert.deepEqual(approval.args, [MANAGER, 10_000_000n]);
+  assert.deepEqual(approval.args, [MANAGER, 10_100_000n]);
   assert.equal(stake.to, MANAGER);
   const call = decodeFunctionData({ abi: parseAbi(["function stake(uint256,bool,uint256)"]), data: stake.data });
   assert.deepEqual(call.args, [42n, false, 10_000_000n]);

@@ -15,7 +15,7 @@ import { listScheduledReleaseEntries } from "../services/releaseSchedules.js";
 import { getPlaySettings, stakeAllowed, stakedToday } from "../services/responsiblePlay.js";
 import { ToolError, type McpTool, type ToolContext } from "./protocol.js";
 import {
-  QUICK_BET_MAX, QUICK_BET_MIN, QUICK_ROUND_SECONDS, QUICK_ROUNDS_ABI, STAKE_MAX, bettingRound, claimLink, marketPageLink,
+  QUICK_BET_MAX, QUICK_BET_MIN, QUICK_ROUND_SECONDS, QUICK_ROUNDS_ABI, STAKE_MAX, STAKE_MIN, bettingRound, stakeTotalWithFee, claimLink, marketPageLink,
   parseTokenAmount, payoutTransactions, quickBetTransactions, quickClaimTransactions, quickRoundsLink, stakeLink,
   stakeTransactions, testFundsLink,
 } from "./actions.js";
@@ -325,7 +325,7 @@ const getReleaseCalendar: McpTool = {
 const prepareStake: McpTool = {
   name: "prepare_stake",
   title: "Prepare a stake",
-  description: "Prepares a YES or NO stake on a market for the person to confirm in their own wallet. Checks the market is open and the amount is allowed, then returns a signLink. Sends nothing.",
+  description: `Prepares a YES or NO stake on a market for the person to confirm in their own wallet. Minimum ${STAKE_MIN}; a 1% trading fee is added on top. Checks the market is open and the amount is allowed, then returns a signLink. Sends nothing.`,
   input: z.object({
     marketId: marketIdSchema,
     side: z.enum(["YES", "NO"]),
@@ -338,7 +338,7 @@ const prepareStake: McpTool = {
     const fee = token();
     const marketId = String(args.marketId);
     const side = args.side as "YES" | "NO";
-    const units = parseTokenAmount(String(args.amount), fee.decimals, 1, STAKE_MAX, fee.symbol);
+    const units = parseTokenAmount(String(args.amount), fee.decimals, STAKE_MIN, STAKE_MAX, fee.symbol);
     const listed = await getPublishedMarketByOnchainIdForChain({ chainId: chain.chainId, marketId });
     if (!listed) throw new ToolError(`Market ${marketId} isn't listed. Use list_markets to find one.`);
     const market = await readMarket(chain.chainId, manager, marketId);
@@ -346,10 +346,12 @@ const prepareStake: McpTool = {
     if (Number(market.stablecoin) !== NETWORK.feeToken.stablecoinIndex) throw new ToolError(`Market ${marketId} settles in a different token and can't be prepared here.`);
     if (typeof args.wallet === "string") await checkPlaySettings(args.wallet, Number(formatUnits(units, fee.decimals)), fee.decimals);
     const amount = formatUnits(units, fee.decimals);
+    const total = formatUnits(stakeTotalWithFee(units), fee.decimals);
     return signed(context, {
       action: "stake", chainId: chain.chainId, marketId, question: market.question, side, amount, token: fee.symbol,
       closesAt: new Date(Number(market.closeTime) * 1000).toISOString(),
-      costs: `${amount} ${fee.symbol} from the person's wallet, plus gas. The first stake may need a one-time approval of the token. Winners share the pool after the contract's settlement fee.`,
+      totalPaid: total,
+      costs: `${total} ${fee.symbol} from the person's wallet (the ${amount} stake plus the 1% trading fee), plus gas. The site may ask for a token approval first. Winners get their stake back plus a share of the other side, less the settlement fee on the profit.`,
       signLink: stakeLink(context.siteUrl, marketId, side, amount),
     }, () => stakeTransactions({ chainId: chain.chainId, token: fee.address, manager, marketId, side, units }));
   },

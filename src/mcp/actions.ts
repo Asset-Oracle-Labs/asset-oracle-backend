@@ -45,6 +45,15 @@ export const QUICK_BET_MIN = 1;
 export const QUICK_BET_MAX = 100;
 /** The site's own cap for one stake on a market, kept here so an agent can't prepare more than a person could type. */
 export const STAKE_MAX = 1_000_000;
+/** The site's minimum stake on a market. */
+export const STAKE_MIN = 2;
+/** The market contract's trading fee (1%), charged on top of the stake and rounded up, as the contract does. */
+export const TRADING_FEE_BPS = 100n;
+
+/** Pure: stake plus the 1% trading fee, the amount the token approval must cover. */
+export function stakeTotalWithFee(units: bigint): bigint {
+  return units + (units * TRADING_FEE_BPS + 9_999n) / 10_000n;
+}
 
 /** Lock time (unix seconds) of the round taking bets at `nowMs`. */
 export function bettingRound(nowMs: number): number {
@@ -98,7 +107,7 @@ export function stakeTransactions(input: { chainId: number; token: `0x${string}`
     {
       step: "Allow the market contract to take the stake (skip if the allowance already covers it)",
       chainId: input.chainId, to: input.token, value: "0",
-      data: encodeFunctionData({ abi: ERC20_APPROVE_ABI, functionName: "approve", args: [input.manager, input.units] }),
+      data: encodeFunctionData({ abi: ERC20_APPROVE_ABI, functionName: "approve", args: [input.manager, stakeTotalWithFee(input.units)] }),
     },
     {
       step: `Stake on ${input.side}`,
