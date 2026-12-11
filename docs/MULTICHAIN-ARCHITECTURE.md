@@ -24,6 +24,10 @@ Adding an EVM chain must not require a new Render service, frontend build, or da
 
 ## Important rollout boundary
 
+> **Deployment shape:** mainnet runs every chain on one backend web service and one database. The settings for
+> that service are in docs/MAINNET-V6.md ("One backend service for every mainnet chain"). The stages below describe
+> the code migration; check each chain's `/api/health/chains/<chainId>/readiness` before opening it to real users.
+
 **This branch is the registry and discovery foundation, not the completed multi-chain migration.** Existing business routes, market stores, wallet transaction flows, indexers and bot workers still contain single-process `NETWORK` assumptions. The frontend also still builds its contract hooks around the existing `NETWORK`. Do not enable a second chain for real users just by setting `EVM_CHAINS_JSON`; that would publish the chain in the catalogue but would not make all market operations chain-aware.
 
 The next implementation stages must migrate all chain-dependent operations before enabling more than one chain:
