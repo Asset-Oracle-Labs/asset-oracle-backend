@@ -10,8 +10,7 @@ import { getTrackRecord } from "../services/trackRecord.js";
 import { loadReleaseCalendar, mergeReleaseCalendars } from "../services/officialReleaseCalendar.js";
 import { listApprovedReleaseEntries } from "../services/releaseCalendarStore.js";
 import { listScheduledReleaseEntries } from "../services/releaseSchedules.js";
-import { getPlaySettings, stakeAllowed, stakedToday } from "../services/responsiblePlay.js";
-import { ToolError, type McpTool, type ToolContext } from "./protocol.js";
+import { ToolError, type McpTool } from "./protocol.js";
 import {
   QUICK_BET_MAX, QUICK_BET_MIN, QUICK_ROUND_SECONDS, QUICK_ROUNDS_ABI, STAKE_MAX, STAKE_MIN, bettingRound, stakeTotalWithFee, claimLink, marketPageLink,
   parseTokenAmount, payoutTransactions, quickBetTransactions, quickClaimTransactions, quickRoundsLink, stakeLink,
@@ -19,23 +18,16 @@ import {
 } from "./actions.js";
 import {
   MARKET_ABI, OUTCOME_NAMES, PAYABLE_STATUSES, QUICK_STATES, STATUS_NAMES, actionChain, amountSchema, chainFor, chainForAgents, chainIdSchema,
-  marketIdSchema, marketOn, marketsOn, money, readMarket, token, walletSchema,
+  checkPlaySettings, marketIdSchema, marketOn, marketsOn, money, readMarket, signed, token, walletSchema,
 } from "./common.js";
 import { MORE_READ_TOOLS } from "./readTools.js";
+import { TRADE_TOOLS } from "./tradeTools.js";
 
 /**
  * The Asset Oracle tools an AI agent can use. Read tools need no wallet. Prepare tools never send anything: they
  * check the request and return a link to the normal Asset Oracle page with the fields filled in, which the person
  * opens and confirms in their own wallet. Owner, admin, market-maker and validator actions are deliberately absent.
  */
-
-/** Stops a stake a wallet's own daily limit or break forbids, without saying which (as the site does). */
-async function checkPlaySettings(wallet: string, amount: number, decimals: number) {
-  const settings = await getPlaySettings(wallet);
-  if (settings.dailyLimit === null && settings.coolOffUntil === null && settings.excludedUntil === null) return;
-  const check = stakeAllowed(settings, await stakedToday(wallet, decimals), amount);
-  if (!check.ok) throw new ToolError("This wallet has a daily limit or a break in place, so this can't be prepared now. The wallet's owner can see the details under Portfolio, Responsible play.");
-}
 
 function quickContracts() {
   return configuredQuickAssets().filter((item) => isAddress(item.address)).map((item) => ({ ...item, address: getAddress(item.address) }));
@@ -49,14 +41,6 @@ function quickContract(asset: string) {
     throw new ToolError(`Quick Rounds aren't running for ${asset} here. Assets running: ${live}.`);
   }
   return found;
-}
-
-function signed(context: ToolContext, value: Record<string, unknown>, transactions: () => unknown) {
-  return {
-    ...value,
-    ...(context.rawTransactions ? { transactions: transactions() } : {}),
-    nextStep: "Give the person the signLink. It opens Asset Oracle with everything filled in, and they confirm in their own wallet. Nothing has been sent.",
-  };
 }
 
 const getPlatformInfo: McpTool = {
@@ -409,6 +393,7 @@ export function mcpTools(network: string = NETWORK.name): readonly McpTool[] {
     getPlatformInfo, listMarkets, getMarket, getWalletPositions, getQuickRounds, getTrackRecordTool, getReleaseCalendar,
     ...MORE_READ_TOOLS,
     prepareStake, prepareClaim, prepareQuickRoundBet, prepareQuickRoundClaim,
+    ...TRADE_TOOLS,
     ...(network === "testnet" ? [prepareTestFunds] : []),
   ];
 }

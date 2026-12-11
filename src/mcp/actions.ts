@@ -74,7 +74,7 @@ export function parseTokenAmount(raw: string, decimals: number, min: number, max
   return parseUnits(text, decimals);
 }
 
-function link(siteUrl: string, path: string, params: Record<string, string | undefined>): string {
+export function link(siteUrl: string, path: string, params: Record<string, string | undefined>): string {
   const url = new URL(path, `${siteUrl}/`);
   for (const [key, value] of Object.entries(params)) if (value !== undefined) url.searchParams.set(key, value);
   // Tells the site the fields came from an AI assistant, so it says so above them.

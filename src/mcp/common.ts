@@ -5,7 +5,8 @@ import { createEvmPublicClient, getDefaultEvmChain, getEnabledEvmChains, getEvmC
 import { currentManager } from "../services/crowdOdds.js";
 import { getFeeTokenDecimals } from "../services/feeToken.js";
 import { getPublishedMarketByOnchainId, getPublishedMarketByOnchainIdForChain, listPublishedMarkets, listPublishedMarketsForChain } from "../services/marketStore.js";
-import { ToolError } from "./protocol.js";
+import { getPlaySettings, stakeAllowed, stakedToday } from "../services/responsiblePlay.js";
+import { ToolError, type ToolContext } from "./protocol.js";
 
 /** Helpers and input schemas shared by the MCP tool files. */
 
@@ -91,4 +92,20 @@ export async function readMarket(chainId: number, manager: `0x${string}`, market
   } catch {
     throw new ToolError(`Market ${marketId} couldn't be read on-chain. Check the number with list_markets.`);
   }
+}
+
+/** Stops a stake a wallet's own daily limit or break forbids, without saying which (as the site does). */
+export async function checkPlaySettings(wallet: string, amount: number, decimals: number) {
+  const settings = await getPlaySettings(wallet);
+  if (settings.dailyLimit === null && settings.coolOffUntil === null && settings.excludedUntil === null) return;
+  const check = stakeAllowed(settings, await stakedToday(wallet, decimals), amount);
+  if (!check.ok) throw new ToolError("This wallet has a daily limit or a break in place, so this can't be prepared now. The wallet's owner can see the details under Portfolio, Responsible play.");
+}
+
+export function signed(context: ToolContext, value: Record<string, unknown>, transactions: () => unknown) {
+  return {
+    ...value,
+    ...(context.rawTransactions ? { transactions: transactions() } : {}),
+    nextStep: "Give the person the signLink. It opens Asset Oracle with everything filled in, and they confirm in their own wallet. Nothing has been sent.",
+  };
 }
