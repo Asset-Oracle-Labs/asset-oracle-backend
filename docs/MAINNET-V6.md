@@ -73,6 +73,18 @@ parlay and exchange contracts from these two settings, and these always win over
 values. Each chain has its own lifecycle lock, so a slow chain does not hold up the others. Results, evidence and
 the API stay one shared process across chains.
 
+**Same markets on every chain, separate pools.** With more than one chain enabled, every chain's lifecycle job
+publishes every approved market on its own Markets V6, so a person on BNB Chain or Base sees the same questions as on
+Asset Chain, with that chain's own money. Each chain's publication is recorded in `market_chain_publications`; a
+proposal's own `onchain_*` columns keep describing only the default chain's market. Each chain's Verify decides its
+own copy, so validators vote on every chain where the market runs; their Telegram reminders name the chain.
+
+Only the default chain's job runs the shared housekeeping (clean-up, ops checks, owner summary, engagement posts,
+Regional review, approval alerts, proposal-fee escrow jobs). Alert keys on the other chains carry the chain ID.
+
+**One leaderboard.** Settled markets and validator votes on every enabled chain earn points into the same
+leaderboard. Quick Rounds stay on Asset Chain only.
+
 Check after a deploy: `GET /api/health/chains` lists every enabled chain, and
 `GET /api/health/chains/<chainId>/readiness` must show the RPC, Markets V6, USDT and the indexer cursor healthy before
 the site lets anyone trade on that chain.

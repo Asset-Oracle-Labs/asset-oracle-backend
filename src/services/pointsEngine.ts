@@ -7,6 +7,34 @@ import { isTeamWallet, referralExclusion, refreshKnownValidators } from "./refer
 import { checkBooster, type BoosterCheck } from "./holderBooster.js";
 import { QUICK_DAILY_CAP, runQuickRoundsPoints } from "./quickRoundsPoints.js";
 import { refreshEarlyTesters } from "./earlyTesters.js";
+import { EVM_CHAINS, type EvmChainConfig } from "../config/chainRegistry.js";
+
+export type PointsTarget = { chainId: number; manager: string; decimals: number | null; refPrefix: string };
+
+/**
+ * Which market managers earn points. One chain: the service's own manager, as before. Several mainnet chains on one
+ * service: every enabled chain with a Markets contract, one combined leaderboard. The default chain keeps its
+ * existing points keys; other chains' keys start with their chain ID, because market IDs repeat across chains and
+ * the V6 contracts share addresses on Asset Chain and BNB Chain.
+ */
+export function pointsTargets(
+  chains: readonly EvmChainConfig[],
+  network: { name: string; chainId: number },
+  defaultManager: string | undefined,
+  defaultDecimals: number | null,
+): PointsTarget[] {
+  const enabled = chains.filter((chain) => chain.enabled);
+  if (network.name !== "mainnet" || enabled.length <= 1) {
+    const manager = defaultManager?.trim().toLowerCase();
+    return manager ? [{ chainId: network.chainId, manager, decimals: defaultDecimals, refPrefix: "" }] : [];
+  }
+  return enabled.flatMap((chain) => {
+    const manager = (chain.contracts.marketManager ?? (chain.default ? defaultManager : undefined))?.trim().toLowerCase();
+    if (!manager) return [];
+    const decimals = chain.tokens.USDT?.decimals ?? (chain.default ? defaultDecimals : null);
+    return [{ chainId: chain.chainId, manager, decimals, refPrefix: chain.default ? "" : `${chain.chainId}:` }];
+  });
+}
 
 /**
  * Points v2. Points come only from activity that is real and finished:
@@ -127,17 +155,18 @@ async function markProcessed(kind: string, ref: string): Promise<void> {
   await database.query("INSERT INTO points_processed (kind, ref) VALUES ($1, $2) ON CONFLICT DO NOTHING", [kind, ref]);
 }
 
-async function settleMarkets(manager: string, since: Date, decimals: number): Promise<number> {
+async function settleMarkets(target: PointsTarget, since: Date, decimals: number): Promise<number> {
+  const { chainId, manager, refPrefix } = target;
   const finalized = await database.query<{ market_id: string; outcome: number }>(
     `SELECT e.market_id::text, e.outcome FROM onchain_stats_events e
       WHERE e.chain_id = $1 AND e.manager_address = $2 AND e.event_name = 'MarketFinalized' AND e.block_timestamp >= $3
-        AND NOT EXISTS (SELECT 1 FROM points_processed p WHERE p.kind = 'market' AND p.ref = $2 || ':' || e.market_id::text)
+        AND NOT EXISTS (SELECT 1 FROM points_processed p WHERE p.kind = 'market' AND p.ref = $4 || e.market_id::text)
       ORDER BY e.block_number, e.log_index LIMIT 25`,
-    [NETWORK.chainId, manager, since],
+    [chainId, manager, since, `${refPrefix}${manager}:`],
   );
   let count = 0;
   for (const market of finalized.rows) {
-    const ref = `${manager}:${market.market_id}`;
+    const ref = `${refPrefix}${manager}:${market.market_id}`;
     if (market.outcome !== YES && market.outcome !== NO) { await markProcessed("market", ref); continue; }
     const stakes = await database.query<{ wallet: string; total: string; yes: string; no: string; first: Date }>(
       `SELECT wallet_address AS wallet, SUM(gross_amount)::text AS total,
@@ -147,7 +176,7 @@ async function settleMarkets(manager: string, since: Date, decimals: number): Pr
          FROM onchain_stats_events
         WHERE chain_id = $1 AND manager_address = $2 AND event_name = 'Staked' AND market_id = $3 AND wallet_address IS NOT NULL
         GROUP BY wallet_address`,
-      [NETWORK.chainId, manager, market.market_id],
+      [chainId, manager, market.market_id],
     );
     for (const stake of stakes.rows) {
       const units = Number(formatUnits(BigInt(stake.total.split(".")[0] ?? "0"), decimals));
@@ -156,16 +185,16 @@ async function settleMarkets(manager: string, since: Date, decimals: number): Pr
       const points = predictionPoints(units, right);
       if (points === 0) continue;
       await credit(stake.wallet, "MARKET_SETTLED", `settled:${ref}:${stake.wallet}`, points, {
-        manager, marketId: market.market_id, outcome: market.outcome === YES ? "YES" : "NO", stakeUnits: units, right,
+        chainId, manager, marketId: market.market_id, outcome: market.outcome === YES ? "YES" : "NO", stakeUnits: units, right,
       });
       // Streak for the day of this prediction (Lagos time), once per day.
       const day = lagosDay(stake.first);
       const days = await database.query<{ day: string }>(
         `SELECT DISTINCT to_char((block_timestamp AT TIME ZONE 'Africa/Lagos')::date, 'YYYY-MM-DD') AS day
            FROM onchain_stats_events
-          WHERE chain_id = $1 AND event_name = 'Staked' AND wallet_address = $2
+          WHERE chain_id = ANY($1::int[]) AND event_name = 'Staked' AND wallet_address = $2
             AND block_timestamp BETWEEN $3::timestamptz - INTERVAL '8 days' AND $3::timestamptz + INTERVAL '1 day'`,
-        [NETWORK.chainId, stake.wallet, stake.first],
+        [streakChainIds, stake.wallet, stake.first],
       );
       const length = streakLength(new Set(days.rows.map((row) => row.day)), day);
       await credit(stake.wallet, "STREAK", `streak:${stake.wallet}:${day}`, streakPoints(length), { day, daysInARow: length });
@@ -188,22 +217,23 @@ async function settleMarkets(manager: string, since: Date, decimals: number): Pr
   return count;
 }
 
-async function creditValidatorVotes(manager: string, since: Date): Promise<number> {
+async function creditValidatorVotes(target: PointsTarget, since: Date): Promise<number> {
+  const { chainId, manager, refPrefix } = target;
   const results = await database.query<{ question: string; outcome: number }>(
     `SELECT e.market_id::text AS question, e.outcome FROM onchain_stats_events e
       WHERE e.chain_id = $1 AND e.manager_address = $2 AND e.event_name = 'ResultFinalized' AND e.block_timestamp >= $3
-        AND NOT EXISTS (SELECT 1 FROM points_processed p WHERE p.kind = 'question' AND p.ref = $2 || ':' || e.market_id::text)
+        AND NOT EXISTS (SELECT 1 FROM points_processed p WHERE p.kind = 'question' AND p.ref = $4 || e.market_id::text)
       ORDER BY e.block_number, e.log_index LIMIT 50`,
-    [NETWORK.chainId, manager, since],
+    [chainId, manager, since, `${refPrefix}${manager}:`],
   );
   let count = 0;
   for (const result of results.rows) {
-    const ref = `${manager}:${result.question}`;
+    const ref = `${refPrefix}${manager}:${result.question}`;
     if (result.outcome === YES || result.outcome === NO) {
       const voters = await database.query<{ wallet: string }>(
         `SELECT DISTINCT wallet_address AS wallet FROM onchain_stats_events
           WHERE chain_id = $1 AND manager_address = $2 AND event_name = 'VoteSubmitted' AND market_id = $3 AND outcome = $4`,
-        [NETWORK.chainId, manager, result.question, result.outcome],
+        [chainId, manager, result.question, result.outcome],
       );
       for (const voter of voters.rows) {
         await credit(voter.wallet, "VALIDATOR_VOTE", `vote:${ref}:${voter.wallet}`, 15, { questionId: result.question, outcome: result.outcome === YES ? "YES" : "NO" });
@@ -245,6 +275,8 @@ async function applyBooster(since: Date): Promise<number> {
 }
 
 let running = false;
+/** Chains whose stakes count toward a daily streak (all chains that earn points). */
+let streakChainIds: number[] = [NETWORK.chainId];
 let lastRun = 0;
 
 /**
@@ -263,11 +295,20 @@ export async function runPointsEngine(now = Date.now()): Promise<{ markets: numb
     if (!got.rows[0]?.ok) return null;
     try {
       const since = await ensureTables();
-      const manager = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS?.trim().toLowerCase();
-      const decimals = getFeeTokenDecimals();
-      if (!manager || decimals === null) return null;
-      const markets = await settleMarkets(manager, since, decimals);
-      const votes = await creditValidatorVotes(manager, since);
+      const targets = pointsTargets(EVM_CHAINS, NETWORK, CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS, getFeeTokenDecimals());
+      if (targets.length === 0) return null;
+      streakChainIds = [...new Set(targets.map((target) => target.chainId))];
+      let markets = 0;
+      let votes = 0;
+      for (const target of targets) {
+        // One chain failing (or without known USDT decimals) never stops points on the others.
+        try {
+          if (target.decimals !== null) markets += await settleMarkets(target, since, target.decimals);
+          votes += await creditValidatorVotes(target, since);
+        } catch (error) {
+          console.warn(`Points for chain ${target.chainId} skipped:`, error instanceof Error ? error.message : "unknown error");
+        }
+      }
       const quick = await runQuickRoundsPoints((wallet, key, points, metadata) => credit(wallet, "QUICK_ROUND", key, points, metadata))
         .catch((error) => { console.warn("Quick Rounds points skipped:", error instanceof Error ? error.message : "unknown error"); return 0; });
       const boosts = await applyBooster(since);

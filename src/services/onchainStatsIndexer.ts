@@ -326,7 +326,8 @@ async function initializeManagerIndexer(managerAddress: string, chain?: EvmChain
         );
         await dbClient.query("COMMIT");
         // Points v2: settle points for markets, votes and the booster (at most once a minute, never throws).
-        if (chainId === NETWORK.chainId) void runPointsEngine();
+        // Every chain earns points (one combined leaderboard); the engine runs at most once a minute.
+        void runPointsEngine();
       } catch (error) {
         await dbClient.query("ROLLBACK");
         throw error;

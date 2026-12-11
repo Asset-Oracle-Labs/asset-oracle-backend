@@ -1,6 +1,6 @@
 import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
-import { getEvmChain } from "../config/chainRegistry.js";
+import { getDefaultEvmChain, getEvmChain } from "../config/chainRegistry.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 
 export type ChainMarketPublication = {
@@ -104,8 +104,9 @@ export async function recordMarketChainPublication(input: {
       [input.proposalId, input.chainId, manager, input.marketId, input.transactionHash.toLowerCase()],
     );
 
-    // Maintain the legacy single-chain columns for existing Asset Chain consumers only.
-    if (input.chainId === NETWORK.chainId) {
+    // Maintain the legacy single-chain columns for the default chain's consumers only. A BNB or Base lifecycle job
+    // runs with NETWORK set to its own chain, so compare with the registry's default chain, never with NETWORK.
+    if (input.chainId === getDefaultEvmChain().chainId) {
       await client.query(
         `UPDATE market_proposals
             SET onchain_market_id = COALESCE(onchain_market_id, $2),
@@ -177,4 +178,13 @@ export async function getMarketChainPublication(input: {
     [input.chainId, manager, input.marketId],
   );
   return result.rows[0] as Record<string, unknown> | undefined;
+}
+
+/** Proposal IDs already published on one chain's market manager (the lifecycle worker's per-chain queue). */
+export async function listChainPublishedProposalIds(chainId: number, managerAddress: string): Promise<Set<string>> {
+  const result = await database.query<{ proposal_id: string }>(
+    "SELECT proposal_id::text AS proposal_id FROM market_chain_publications WHERE chain_id = $1 AND lower(manager_address) = lower($2)",
+    [chainId, managerAddress],
+  );
+  return new Set(result.rows.map((row) => row.proposal_id));
 }
