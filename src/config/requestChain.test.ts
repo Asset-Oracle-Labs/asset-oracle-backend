@@ -20,7 +20,7 @@ const registry = [
 ] as const;
 
 test("missing chainId resolves to the configured mainnet default", () => {
-  const result = resolveRequestChain({}, registry);
+  const result = resolveRequestChain({}, registry, { name: "mainnet", chainId: 1 });
   assert.equal(result.chainId, 42420);
   assert.equal(result.source, "default");
 });
