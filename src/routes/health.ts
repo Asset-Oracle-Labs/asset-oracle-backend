@@ -1,7 +1,7 @@
 import { Router } from "express";
-import { checkDatabaseConnection } from "../config/database.js";
+import { checkDatabaseConnection, database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
-import { getDefaultEvmChain, getEnabledEvmChains, publicEvmChain, verifyEvmChainRpc } from "../config/chainRegistry.js";
+import { createEvmPublicClient, getDefaultEvmChain, getEnabledEvmChains, getEvmChain, publicEvmChain, verifyEvmChainRpc } from "../config/chainRegistry.js";
 import { startupState } from "../services/startupState.js";
 import { getPublicStatus } from "../services/publicStatus.js";
 
@@ -47,6 +47,76 @@ healthRouter.get("/chains/:chainId/rpc", async (req, res) => {
   } catch {
     return res.status(503).json({ status: "unavailable", chainId, checkedAt: new Date().toISOString() });
   }
+});
+
+/**
+ * Read-only readiness check for a configured mainnet. Unlike /rpc, this verifies
+ * the configured market manager and USDT bytecode and reports event-indexer cursor
+ * availability without starting workers or changing database state.
+ */
+healthRouter.get("/chains/:chainId/readiness", async (req, res) => {
+  const chainId = Number(req.params.chainId);
+  const chain = getEvmChain(chainId);
+  if (!Number.isSafeInteger(chainId) || chainId <= 0 || !chain || chain.environment !== "mainnet") {
+    return res.status(404).json({ status: "unknown", error: "Mainnet chain is not configured or enabled." });
+  }
+
+  const checks: Record<string, { status: "healthy" | "missing" | "unavailable"; address?: string }> = {};
+  try {
+    await verifyEvmChainRpc(chainId);
+    checks.rpc = { status: "healthy" };
+  } catch {
+    checks.rpc = { status: "unavailable" };
+  }
+
+  const client = createEvmPublicClient(chainId);
+  const manager = chain.contracts.marketManager;
+  if (!manager) checks.marketManager = { status: "missing" };
+  else {
+    try {
+      const code = await client.getCode({ address: manager });
+      checks.marketManager = code && code !== "0x"
+        ? { status: "healthy", address: manager }
+        : { status: "missing", address: manager };
+    } catch {
+      checks.marketManager = { status: "unavailable", address: manager };
+    }
+  }
+
+  const usdt = chain.tokens.USDT;
+  if (!usdt) checks.usdt = { status: "missing" };
+  else {
+    try {
+      const code = await client.getCode({ address: usdt.address });
+      checks.usdt = code && code !== "0x"
+        ? { status: "healthy", address: usdt.address }
+        : { status: "missing", address: usdt.address };
+    } catch {
+      checks.usdt = { status: "unavailable", address: usdt.address };
+    }
+  }
+
+  try {
+    const cursor = await database.query<{ last_indexed_block: string; updated_at: Date }>(
+      "SELECT last_indexed_block::text, updated_at FROM asset_chain_indexer_cursors WHERE chain_id = $1",
+      [chainId],
+    );
+    checks.eventIndexer = cursor.rows[0]
+      ? { status: "healthy" }
+      : { status: "missing" };
+  } catch {
+    checks.eventIndexer = { status: "unavailable" };
+  }
+
+  const ready = Object.values(checks).every((check) => check.status === "healthy");
+  res.set("Cache-Control", "no-store");
+  return res.status(ready ? 200 : 503).json({
+    status: ready ? "ready" : "incomplete",
+    chainId,
+    chain: chain.name,
+    checks,
+    checkedAt: new Date().toISOString(),
+  });
 });
 
 // Milestone 4 public status page: server, bot jobs, last settlement and last validator vote (safe facts only).
