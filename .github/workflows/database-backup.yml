@@ -1,9 +1,20 @@
 name: Database backup
 
-# Weekly encrypted copy of each network's database, kept as a private workflow artifact for 90 days, and checked by
-# opening it again. Switch a network on with the repository variable DB_BACKUP_TESTNET or DB_BACKUP_MAINNET = true,
-# and give its GitHub environment two secrets: BACKUP_DATABASE_URL (a read-only connection string if you can) and
-# BACKUP_PASSPHRASE (a long random phrase kept in your password manager; without it a backup cannot be opened).
+# Weekly encrypted copy of each network's database, checked by opening it again, then stored somewhere PRIVATE.
+# This repository is public, so its workflow artifacts can be downloaded by any signed-in GitHub user: backups are
+# never uploaded as artifacts here while the repository is public.
+#
+# Where backups go: release assets in a separate PRIVATE GitHub repository (free). Set up once:
+#   1. Create a private repository with a README (releases need one commit), e.g. Asset-Oracle-Labs/asset-oracle-backups.
+#   2. Repository variable BACKUP_PRIVATE_REPO = that repository's owner/name.
+#   3. In each network's GitHub environment, secret BACKUP_REPO_TOKEN = a fine-grained token with
+#      "Contents: read and write" on that one repository only.
+# The job checks that the target repository is private before it uploads, and keeps the newest BACKUP_KEEP_WEEKS
+# (default 13, about 90 days) backups per network there.
+#
+# Switch a network on with the repository variable DB_BACKUP_TESTNET or DB_BACKUP_MAINNET = true, and give its GitHub
+# environment two more secrets: BACKUP_DATABASE_URL (a read-only connection string if you can) and BACKUP_PASSPHRASE
+# (32 or more random characters kept in your password manager; without it a backup cannot be opened).
 # Restoring: docs/RECOVERY_PLAN.md.
 
 on:
@@ -70,14 +81,33 @@ jobs:
           echo "BACKUP_FILE=$file.gpg" >> "$GITHUB_ENV"
           echo "Backup of ${{ matrix.network }}: $tables tables, $(du -h "$file.gpg" | cut -f1) encrypted." >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Keep the encrypted backup for 90 days
+      - name: Store the encrypted backup in the private backup repository
         if: steps.gate.outputs.run == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: database-backup-${{ matrix.network }}
-          path: ${{ env.BACKUP_FILE }}
-          retention-days: 90
-          if-no-files-found: error
+        env:
+          GH_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
+          TARGET: ${{ vars.BACKUP_PRIVATE_REPO }}
+          KEEP: ${{ vars.BACKUP_KEEP_WEEKS || '13' }}
+          NETWORK: ${{ matrix.network }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TARGET:-}" ] || [ -z "${GH_TOKEN:-}" ]; then
+            echo "Set the BACKUP_PRIVATE_REPO variable and the BACKUP_REPO_TOKEN secret (see the top of this file)."
+            echo "The backup is not uploaded anywhere: this repository is public, so artifacts here are public too."
+            exit 1
+          fi
+          private=$(gh api "repos/$TARGET" --jq .private)
+          if [ "$private" != "true" ]; then echo "$TARGET is not private; refusing to store a backup there."; exit 1; fi
+          if [ "$TARGET" = "$GITHUB_REPOSITORY" ]; then echo "The backup repository must be a separate repository."; exit 1; fi
+          tag="backup-${NETWORK}-$(date -u +%Y-%m-%dT%H%M%SZ)"
+          gh release create "$tag" "$BACKUP_FILE" --repo "$TARGET" --title "$tag" \
+            --notes "Encrypted ${NETWORK} database backup from ${GITHUB_REPOSITORY} run ${GITHUB_RUN_ID}."
+          echo "Stored as release $tag in the private backup repository." >> "$GITHUB_STEP_SUMMARY"
+          # Keep only the newest $KEEP backups for this network.
+          gh api --paginate "repos/$TARGET/releases?per_page=100" --jq ".[] | select(.tag_name | startswith(\"backup-${NETWORK}-\")) | .tag_name" \
+            | sort -r | tail -n +"$((KEEP + 1))" | while read -r old; do
+              gh release delete "$old" --repo "$TARGET" --yes --cleanup-tag
+            done
+          shred -u "$BACKUP_FILE"
 
       - name: Tell the owner if the backup failed
         if: failure() && steps.gate.outputs.run == 'true'
