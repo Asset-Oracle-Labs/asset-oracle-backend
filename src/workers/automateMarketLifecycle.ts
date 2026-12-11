@@ -16,6 +16,7 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { runV6Keeper } from "../services/v6Keeper.js";
 import { database } from "../config/database.js";
+import { isValidatorDecidedSource } from "../services/validatorDecided.js";
 import {
   CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS,
 } from "../config/assetOracle.js";
@@ -136,7 +137,13 @@ async function hasRecommendation(resolutionRules: string): Promise<boolean> {
   try {
     const proposalId = (JSON.parse(resolutionRules) as { proposalId?: unknown }).proposalId;
     if (typeof proposalId !== "string") return true;
-    return (await getResolutionRecommendation(proposalId, NETWORK.chainId, CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS)) !== null;
+    if ((await getResolutionRecommendation(proposalId, NETWORK.chainId, CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS)) !== null) return true;
+    // Validator-decided markets never get a prepared result, but they are under Review & vote all the same.
+    const source = await database.query<{ source: string | null }>(
+      `SELECT "resolutionRule"->>'sourceId' AS source FROM market_proposals WHERE id::text = $1`,
+      [proposalId],
+    );
+    return isValidatorDecidedSource(source.rows[0]?.source);
   } catch {
     // If we cannot tell, a reminder is safer than silence.
     return true;

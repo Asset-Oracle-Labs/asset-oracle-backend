@@ -139,7 +139,7 @@ router.post("/", async (req, res, next) => {
       }
       votedEvidenceHash = decodedVote.args[2];
     }
-    // The market's prepared evidence (if any): its fingerprint is accepted with its own link.
+    // The market's prepared evidence (if any), or the market's shared fingerprint: every validator commits the same one.
     const prepared = await database.query<{ source_url: string; evidence_hash: string }>(`
       SELECT r.source_url, r.evidence_hash FROM market_resolution_recommendations r
       INNER JOIN market_chain_publications cp ON cp.proposal_id = r.proposal_id
@@ -148,7 +148,7 @@ router.post("/", async (req, res, next) => {
       LIMIT 1
     `, [chainId, managerAddress, input.marketId]);
     const preparedEvidence = prepared.rows[0] ? { sourceUrl: prepared.rows[0].source_url, evidenceHash: prepared.rows[0].evidence_hash } : null;
-    if (!evidenceHashAccepted(votedEvidenceHash, input.sourceUrl, preparedEvidence)) {
+    if (!evidenceHashAccepted(votedEvidenceHash, input.sourceUrl, preparedEvidence, { chainId, managerAddress, marketId: input.marketId })) {
       return res.status(400).json({ error: "The on-chain evidence hash does not commit to the submitted source URL." });
     }
     const hasVoted = await client.readContract({

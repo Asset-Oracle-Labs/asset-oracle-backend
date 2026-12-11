@@ -14,7 +14,8 @@ import {
   initializeMarketResolutionVerificationStore,
   saveResolutionRecommendation,
 } from "../services/marketResolutionVerification.js";
-import { buildVoteDigest, voteByMs, type VoteItem } from "../services/botDigests.js";
+import { buildDecideDigest, buildVoteDigest, voteByMs, type DecideItem, type VoteItem } from "../services/botDigests.js";
+import { unclaimedKeys } from "../services/telegramNotifier.js";
 import { buildManualCheckDigest, buildUnchangedRefundDigest } from "../services/evidenceAlerts.js";
 import { VERIFY_VOTING_WINDOW_MS, isResolutionStillUseful, shouldAskForManualCheck } from "./resolutionPolicy.js";
 import { sendDigestOnce } from "../services/botAlerts.js";
@@ -104,14 +105,42 @@ async function main(): Promise<void> {
     const voteRows: Array<VoteItem & { key: string }> = [];
     const manualRows: Array<{ key: string; question: string }> = [];
     const unchangedRows: Array<{ key: string; question: string; value: number }> = [];
+    const decideRows: Array<DecideItem & { key: string }> = [];
+    // Validator-decided markets not announced yet; the on-chain check runs only for these.
+    const undecidedFresh = targetIds ? new Set<string>() : await unclaimedKeys(
+      dueMarkets.filter((market) => isValidatorDecidedSource(market.resolutionRule.sourceId)).map((market) => `validator-decide:${scopeKey(market)}`),
+      "validators",
+    );
     let proposed = 0;
     let skipped = 0;
     let failed = 0;
     let attempts = 0;
+    // Validator-decided markets are under Review & vote once their Verify question is open, with no prepared result,
+    // so the validators are told about them here (once each, only while the vote is open on-chain).
+    for (const market of dueMarkets) {
+      if (targetIds || !isValidatorDecidedSource(market.resolutionRule.sourceId)) continue;
+      const key = scopeKey(market);
+      if (!undecidedFresh.has(`validator-decide:${key}`)) continue;
+      const chainId = Number(market.onchainChainId);
+      const managerAddress = market.onchainManagerAddress;
+      if (!Number.isSafeInteger(chainId) || chainId <= 0 || !managerAddress || !market.onchainMarketId) continue;
+      try {
+        const activeQuestion = await readActionableVerifyQuestion({ chainId, managerAddress, marketId: String(market.onchainMarketId) });
+        if (!activeQuestion) continue;
+        decideRows.push({
+          key,
+          marketId: String(market.onchainMarketId),
+          question: market.question.replace(/[<>&]/g, ""),
+          voteByMs: voteByMs(Number(activeQuestion.askedAt) * 1000, VERIFY_VOTING_WINDOW_MS),
+        });
+      } catch (error) {
+        console.error(`Could not check the Verify vote for validator-decided market ${market.onchainMarketId}:`, error instanceof Error ? error.message : "Unknown error");
+      }
+    }
     for (const market of dueMarkets) {
       if (!targetIds && attempts >= MAX_MARKETS_PER_RUN) break;
       const provider = market.resolutionRule.sourceId.trim().toLowerCase();
-      // Validators decide these from the official source; there is no provider to read.
+      // Validators decide these from the official source; there is no provider to read (announced above).
       if (isValidatorDecidedSource(provider)) {
         skipped++;
         continue;
@@ -226,6 +255,10 @@ async function main(): Promise<void> {
         (group) => buildUnchangedRefundDigest(group.map((item) => ({ question: item.question, value: item.value }))),
         "validators",
       ).catch((error) => console.error("Could not send the unchanged-market alert:", error instanceof Error ? error.message : "Unknown error"));
+    }
+    if (!targetIds && decideRows.length > 0) {
+      await sendDigestOnce(decideRows, (item) => `validator-decide:${item.key}`, buildDecideDigest, "validators")
+        .catch((error) => console.error("Could not send the validator-decided market alert:", error instanceof Error ? error.message : "Unknown error"));
     }
     if (!targetIds && manualRows.length > 0) {
       await sendDigestOnce(

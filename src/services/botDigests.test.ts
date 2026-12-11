@@ -15,6 +15,7 @@ import {
   buildResultMismatchDigest,
   buildPublishedDigest,
   buildRefundableDigest,
+  buildDecideDigest,
   buildVoteDigest,
   buildVoteReminder,
   chunkRows,
@@ -263,4 +264,15 @@ test("the result-mismatch alert names both outcomes and the dispute deadline", (
   assert.match(text, /YES/);
   assert.match(text, /NO/);
   assert.match(text, /dispute it before the time shown/);
+});
+
+test("validator-decided markets are announced with the Review & vote place and the vote-by time", () => {
+  const text = plainHtml(buildDecideDigest([
+    { marketId: "54", question: "Will Arsenal beat Chelsea on 7 December 2026?", voteByMs: CLOSE },
+    { marketId: "55", question: "Will the central bank cut rates?", voteByMs: CLOSE + HOUR },
+  ]));
+  assert.match(text, /2 markets need your decision/);
+  assert.match(text, /Review &amp; vote/);
+  assert.match(text, /#54/);
+  assert.match(text, new RegExp(formatShortLagos(CLOSE).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 });
