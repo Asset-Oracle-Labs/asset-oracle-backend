@@ -52,8 +52,7 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 
 ## Quick Rounds (5-minute BTC up/down) before mainnet
 
-Testnet runs Quick Rounds only (v2 `0x8476E5dE5f083b3547A1F7f5D1a84C348B5984b2`, block 4596267, deployed 2 Dec 2026; operator `0x7043…458b`; the first contract `0x74fa…3607` is retired), with normal
-markets hidden (`VITE_TESTNET_QUICK_ROUNDS_ONLY=true`). Mainnet gets both normal markets and Quick Rounds, deployed
+Testnet runs Quick Rounds for five assets in Test USDC (addresses in the README; operator `0x7043…458b`). Mainnet gets both normal markets and Quick Rounds, deployed
 fresh with new wallets. Upgrades agreed after the SolidityScan review (1 Dec 2026), for the mainnet version:
 
 - [x] **Price sanity check:** the contract refuses a price more than 5% away from the previous boundary (`PriceJumpTooLarge`); the bot
