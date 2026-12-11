@@ -53,6 +53,7 @@ import { evidencePayloadForRecord } from "../services/marketResolutionVerificati
 import { getMarketTrend, parseTrendRequest } from "../services/marketTrends.js";
 import { getMarketOfTheDay } from "../services/marketOfTheDay.js";
 import { oddsHistory } from "../services/crowdOdds.js";
+import { getMarketActivity } from "../services/marketActivity.js";
 import { resolveVerifyChain } from "../services/verifyChain.js";
 import { getPublishedMarketByOnchainId, getPublishedMarketByOnchainIdForChain } from "../services/marketStore.js";
 
@@ -557,6 +558,31 @@ marketsRouter.get("/public/trend", async (req, res, next) => {
     const trend = await getMarketTrend(request);
     res.set("Cache-Control", trend ? "public, max-age=3600" : "public, max-age=120");
     return res.json(trend ?? { trend: null, change24h: null });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Owner's request (11 Dec 2026): most active markets first. Per on-chain market id: stakes, stakes in the last 24
+// hours, the last stake time and visible comments, for the chosen chain (same chain rules as /public). Public.
+marketsRouter.get("/public/activity", async (req, res, next) => {
+  try {
+    const publicationChain = resolveMarketPublicationChain({
+      requestedChainId: req.query.chainId,
+      network: NETWORK,
+      legacyManager: CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS,
+      legacyRpcUrl: getRpcUrl(),
+      legacyExplorerUrl: process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl,
+      chains: EVM_CHAINS,
+    });
+    if (!publicationChain) {
+      return res.status(400).json({ error: "Unsupported or unconfigured mainnet chainId.", code: "UNSUPPORTED_CHAIN" });
+    }
+    const markets = await getMarketActivity(publicationChain.chainId, publicationChain.managerAddress, {
+      withComments: publicationChain.chainId === NETWORK.chainId,
+    });
+    res.set("Cache-Control", "public, max-age=60");
+    return res.json({ chainId: publicationChain.chainId, manager: publicationChain.managerAddress.toLowerCase(), markets });
   } catch (error) {
     return next(error);
   }
