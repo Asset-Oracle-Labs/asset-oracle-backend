@@ -389,9 +389,9 @@ statsRouter.get("/dashboard", async (req, res) => {
     } catch {
       indexerStatus = "ONCHAIN_EVENT_INDEX_UNAVAILABLE";
     }
-  } else if (!selectedIndexerEnabled) {
+  } else if (!selectedIndexerEnabled && !isLegacyDefaultChain) {
     indexerStatus = "CHAIN_INDEXER_NOT_CONFIGURED";
-  } else if (managerAddress && isAddress(managerAddress) && configuredChainId === parsedChainId) {
+  } else if (selectedIndexerEnabled && managerAddress && isAddress(managerAddress) && configuredChainId === parsedChainId) {
     indexerStatus = "INDEXER_DISABLED";
   }
 
