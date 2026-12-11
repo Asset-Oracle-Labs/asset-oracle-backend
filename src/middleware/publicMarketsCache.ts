@@ -8,7 +8,7 @@ type CachedResponse = {
 /**
  * Short-lived, process-local cache for the public markets GET endpoint.
  * The middleware is mounted at /api/markets/public and caches only GET of that exact
- * path; query strings intentionally do not create separate cache entries.
+ * path; each selected chain gets its own cache entry.
  */
 export function createPublicMarketsCache(options: { ttlMs?: number } = {}): RequestHandler {
   const ttlMs = options.ttlMs ?? 15_000;
