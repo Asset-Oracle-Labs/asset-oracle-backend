@@ -1,6 +1,6 @@
 name: Deploy Asset Oracle Quick Rounds
 
-# Manual only. Deploys Quick Rounds (5-minute up/down on BTC, ETH, GOLD (PAXG) or SOL; one contract per asset), owned by the owner wallet from the start. The operator is
+# Manual only. Deploys Quick Rounds (5-minute up/down on BTC, ETH, GOLD (PAXG), SOL or BNB; one contract per asset), owned by the owner wallet from the start. The operator is
 # a dedicated bot wallet that only records prices.
 # - enugu: the Enugu testnet (test USDC), owned by the testnet owner.
 # - mainnet: Asset Chain mainnet (USDT), owned by the MPCVault owner, with the pinned wallets in
@@ -27,6 +27,7 @@ on:
           - ETH
           - GOLD
           - SOL
+          - BNB
       operator:
         description: "Quick Rounds operator (bot) wallet's public address. A new wallet used only for this."
         required: true

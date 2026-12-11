@@ -35,10 +35,10 @@ import {
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 
-/** Which asset this deployment is for (QUICK_ROUNDS_ASSET: BTC, ETH, GOLD or SOL; default BTC). Same contract for all. */
+/** Which asset this deployment is for (QUICK_ROUNDS_ASSET: BTC, ETH, GOLD, SOL or BNB; default BTC). Same contract for all. */
 function assetNames(prefix: "VITE_TESTNET_" | "VITE_") {
   const asset = String(process.env.QUICK_ROUNDS_ASSET ?? "BTC").trim().toUpperCase();
-  if (!["BTC", "ETH", "GOLD", "SOL"].includes(asset)) throw new Error(`QUICK_ROUNDS_ASSET must be BTC, ETH, GOLD or SOL (got ${asset}).`);
+  if (!["BTC", "ETH", "GOLD", "SOL", "BNB"].includes(asset)) throw new Error(`QUICK_ROUNDS_ASSET must be BTC, ETH, GOLD, SOL or BNB (got ${asset}).`);
   const part = asset === "BTC" ? "" : `${asset}_`;
   return { asset, backend: `QUICK_ROUNDS_${part}ADDRESS`, site: `${prefix}QUICK_ROUNDS_${part}ADDRESS`, block: `${prefix}QUICK_ROUNDS_${part}START_BLOCK` };
 }

@@ -8,13 +8,13 @@ import { dueBoundaries, MAX_MOVE_BPS, priceJumpTooLarge, configuredQuickAssets, 
 import { adminCard } from "../services/adminMessages.js";
 
 /**
- * Quick Rounds bot (5-minute up/down on Bitcoin, Ethereum, gold and Solana: one contract per asset, one operator
+ * Quick Rounds bot (5-minute up/down on Bitcoin, Ethereum, gold, Solana and BNB: one contract per asset, one operator
  * wallet for all of them, handled one after another so its transactions never clash). Each run records the price for every 5-minute boundary that is at
  * least 90 seconds old and still inside the contract's 30-minute window, in one transaction. Missed boundaries
  * (after a restart) are caught up the same way; a boundary that can't be priced in time is refunded by the contract.
  * It uses its own operator wallet, so it never competes with the Markets bot for transaction order.
  * Exits at once unless QUICK_ROUNDS_OPERATOR_PRIVATE_KEY and at least one asset's address are set
- * (QUICK_ROUNDS_ADDRESS for Bitcoin; QUICK_ROUNDS_ETH_ADDRESS, QUICK_ROUNDS_GOLD_ADDRESS, QUICK_ROUNDS_SOL_ADDRESS).
+ * (QUICK_ROUNDS_ADDRESS for Bitcoin; QUICK_ROUNDS_ETH_ADDRESS, QUICK_ROUNDS_GOLD_ADDRESS, QUICK_ROUNDS_SOL_ADDRESS, QUICK_ROUNDS_BNB_ADDRESS).
  */
 const abi = parseAbi([
   "function operator() view returns (address)",
