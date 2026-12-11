@@ -1,0 +1,85 @@
+import { randomUUID } from "node:crypto";
+import express, { type Request } from "express";
+import { NETWORK } from "../config/network.js";
+import { createRateLimiter } from "../middleware/rateLimit.js";
+import { clientIp } from "../services/clientOrigin.js";
+import { handleMcpMessage, RPC_ERROR, type ServerInfo, type ToolContext } from "../mcp/protocol.js";
+import { MCP_TOOLS } from "../mcp/tools.js";
+
+/**
+ * Asset Oracle's MCP server (Streamable HTTP, stateless JSON responses) at /mcp, so AI agents such as Claude and
+ * ChatGPT can read markets and prepare actions. Prepared actions are links the person opens and signs in their own
+ * wallet; the server never holds a key and sends nothing on-chain.
+ *
+ * Env: MCP_ENABLED (default on for testnet, off for mainnet), MCP_SITE_URL (the site the links open; default the
+ * network's site), MCP_RAW_TRANSACTIONS=true (also return unsigned transactions; off by default, because the site's
+ * own checks, such as the country check, only run when the person signs on the site).
+ */
+
+export function mcpEnabled(env: NodeJS.ProcessEnv = process.env, network = NETWORK.name): boolean {
+  const value = env.MCP_ENABLED?.trim().toLowerCase();
+  if (value === "true") return true;
+  if (value === "false") return false;
+  return network === "testnet";
+}
+
+export function mcpSiteUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.MCP_SITE_URL?.trim().replace(/\/+$/, "");
+  if (configured && /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(configured)) return configured;
+  return (NETWORK.corsOrigins[0] ?? "https://testnet.assetoracleapp.xyz").replace(/\/+$/, "");
+}
+
+export const MCP_SERVER_INFO: ServerInfo = {
+  name: "asset-oracle",
+  title: `Asset Oracle (${NETWORK.label})`,
+  version: "1.0.0",
+  instructions: [
+    "Asset Oracle runs prediction markets with on-chain settlement and five-minute Quick Rounds on asset prices.",
+    "Start with get_platform_info. Read tools are free and need no wallet.",
+    "Tools that start with prepare_ never send anything: they return a signLink. Give that link to the person, who opens it on Asset Oracle and confirms in their own wallet. Never ask the person for a private key or seed phrase.",
+    "Show amounts with the token symbol, and tell the person what an action costs before they open the link.",
+  ].join(" "),
+};
+
+/** A session id lets the limiter count each agent conversation apart, since many share an AI provider's address. */
+const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
+function sessionKey(req: Request): string {
+  const header = req.header("mcp-session-id");
+  return header && SESSION_ID.test(header) ? `s:${header}` : `ip:${clientIp(req)}`;
+}
+
+export function createMcpRouter(env: NodeJS.ProcessEnv = process.env) {
+  const router = express.Router();
+  const enabled = mcpEnabled(env);
+  const context = (): ToolContext => ({ siteUrl: mcpSiteUrl(env), rawTransactions: env.MCP_RAW_TRANSACTIONS?.trim().toLowerCase() === "true", now: Date.now() });
+  const perSession = createRateLimiter({ windowMs: 60_000, max: 120, key: sessionKey, message: "Too many Asset Oracle requests from this conversation. Wait a minute and try again." });
+  const overall = createRateLimiter({ windowMs: 60_000, max: Number(env.MCP_GLOBAL_PER_MINUTE) > 0 ? Number(env.MCP_GLOBAL_PER_MINUTE) : 2000, key: () => "all", message: "Asset Oracle is busy. Wait a minute and try again." });
+
+  router.use((_req, res, next) => {
+    if (!enabled) return res.status(404).json({ error: "Endpoint not found" });
+    res.setHeader("Cache-Control", "no-store");
+    return next();
+  });
+
+  // This server only answers requests; it opens no stream of its own and keeps no session state.
+  router.get("/", (_req, res) => res.status(405).setHeader("Allow", "POST").json({ error: "Use POST for MCP requests." }));
+  router.delete("/", (_req, res) => res.status(405).setHeader("Allow", "POST").json({ error: "Sessions don't need closing here." }));
+
+  router.post("/", overall, perSession, async (req, res, next) => {
+    try {
+      const body: unknown = req.body;
+      if (Array.isArray(body)) {
+        return res.status(400).json({ jsonrpc: "2.0", id: null, error: { code: RPC_ERROR.INVALID_REQUEST, message: "Send one JSON-RPC message per request." } });
+      }
+      const response = await handleMcpMessage(body, MCP_TOOLS, MCP_SERVER_INFO, context());
+      if (response === null) return res.status(202).end();
+      const isInitialize = typeof body === "object" && body !== null && (body as { method?: unknown }).method === "initialize";
+      if (isInitialize && "result" in response) res.setHeader("Mcp-Session-Id", randomUUID());
+      return res.status(200).json(response);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  return router;
+}

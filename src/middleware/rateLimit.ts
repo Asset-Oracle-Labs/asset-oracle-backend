@@ -7,13 +7,15 @@ export function createRateLimiter(options: {
   windowMs: number;
   max: number;
   message?: string;
+  /** What to count by. Defaults to the client's IP address. */
+  key?: (req: Request) => string;
 }): RequestHandler {
   const entries = new Map<string, WindowEntry>();
   const message = options.message ?? "Too many requests. Please try again later.";
 
   return (req: Request, res, next) => {
     const now = Date.now();
-    const key = clientIp(req);
+    const key = options.key ? options.key(req) : clientIp(req);
     let entry = entries.get(key);
 
     if (!entry || entry.resetAt <= now) {

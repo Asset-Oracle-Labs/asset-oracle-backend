@@ -1,0 +1,58 @@
+# Asset Oracle for AI agents (MCP)
+
+The backend runs an MCP server at `/mcp`, so AI agents such as Claude, ChatGPT and any other MCP client can use Asset
+Oracle for a person: read markets and Quick Rounds, check a wallet's positions, and prepare stakes, bets and claims.
+
+Testnet address: `https://api-testnet.assetoracleapp.xyz/mcp` (the same path also answers on the site's API address).
+
+## How it works
+
+- **Transport:** MCP Streamable HTTP, stateless, JSON responses only (`POST /mcp`). `GET` and `DELETE` answer 405.
+  `initialize` returns an `Mcp-Session-Id`, used only to count requests per agent conversation.
+- **No sign-in for v1.** Every tool is either a public read or a prepare tool. Nothing needs the person's wallet to
+  sign in to the MCP server.
+- **Prepare, then the person signs.** `prepare_*` tools check the request (market open, amount in range, the wallet's
+  own daily limit or break) and return a `signLink` to the normal site page with the fields filled in and `via=agent`.
+  The person opens it, the site runs its usual checks (country, responsible play, balance, network, approval) and they
+  confirm in their own wallet. The server never holds a key and never sends a transaction.
+- **Costs** are exactly what a person pays on the site: the stake or bet, the contracts' own fees and gas, from the
+  person's wallet. Reads are free, limited per conversation.
+- **Out of scope for agents:** owner, admin, validator, market-maker, proposal and payment tools.
+
+## Tools
+
+| Tool | What it does |
+| --- | --- |
+| `get_platform_info` | Network, chains, settlement token, Quick Rounds assets, how signing works. |
+| `list_markets` | Markets with the crowd's odds and pools (open only by default). |
+| `get_market` | One market in full, with its rule and result. |
+| `get_wallet_positions` | A wallet's market stakes and what it can claim. |
+| `get_quick_rounds` | The round taking bets, the live round and the last result, per asset. |
+| `get_track_record` | Settled markets and how often the crowd was right. |
+| `get_release_calendar` | Upcoming official releases. |
+| `prepare_stake` | A YES or NO stake, as a sign link. |
+| `prepare_claim` | Winnings or a refund from a market, as a sign link. |
+| `prepare_quick_round_bet` | An UP or DOWN Quick Rounds bet, as a sign link. |
+| `prepare_quick_round_claim` | Collecting finished Quick Rounds, as a sign link. |
+| `prepare_test_funds` | Testnet only: where to claim free test USDC. |
+
+## Settings
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `MCP_ENABLED` | on for testnet, off for mainnet | Serve `/mcp` at all. Mainnet needs an explicit `true`. |
+| `MCP_SITE_URL` | the network's site | The https site the sign links open. |
+| `MCP_RAW_TRANSACTIONS` | off | Also return unsigned transactions. Leave off: the site's country and play checks only run when the person signs on the site, and the server sees the AI provider's address, not the person's. |
+| `MCP_GLOBAL_PER_MINUTE` | 2000 | Cap on all MCP requests per minute per instance. Each conversation gets 120 a minute. |
+
+## Connecting
+
+- **Claude:** Settings > Connectors > Add custom connector, URL above, no authentication.
+- **ChatGPT:** Developer mode > create a connector with the URL above, authentication "No authentication".
+- **Other clients:** any MCP client that supports Streamable HTTP.
+
+## Later
+
+- Wallet sign-in (OAuth with a wallet signature) so an agent can read "my" positions without being told the address.
+- Paid access for heavy agent use, reusing the developer API plans, if wanted.
+- Mainnet, once testnet use looks right; links will need the chain for BNB Chain and Base markets.

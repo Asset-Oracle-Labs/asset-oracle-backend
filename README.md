@@ -48,6 +48,7 @@ Both backend services share one Postgres database. Details: [docs/BOT_SERVICE.md
 | `config/` | Market generation templates (`market-generation-templates.json`). |
 | `scripts/` | Operational, audit and dry-run scripts. |
 | `docs/` | Internal runbooks and design notes (public docs live in the frontend repo's `docs/`). |
+| `src/mcp/` | The MCP server for AI agents at `/mcp`: read tools and prepared actions the person signs. See [docs/MCP.md](docs/MCP.md). |
 
 ## Tech stack
 

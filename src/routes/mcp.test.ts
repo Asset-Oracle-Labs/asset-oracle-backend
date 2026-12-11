@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { after, before, test } from "node:test";
+import express from "express";
+
+process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
+const { createMcpRouter, mcpEnabled, mcpSiteUrl } = await import("./mcp.js");
+
+function serve(env: NodeJS.ProcessEnv) {
+  const app = express();
+  app.use(express.json());
+  app.use("/mcp", createMcpRouter(env));
+  return createServer(app);
+}
+
+const on = serve({ MCP_ENABLED: "true" });
+const off = serve({ MCP_ENABLED: "false" });
+let onUrl = "";
+let offUrl = "";
+
+before(async () => {
+  for (const server of [on, off]) server.listen(0, "127.0.0.1");
+  await Promise.all([once(on, "listening"), once(off, "listening")]);
+  const port = (server: typeof on) => { const address = server.address(); if (!address || typeof address === "string") throw new Error("no port"); return address.port; };
+  onUrl = `http://127.0.0.1:${port(on)}/mcp`;
+  offUrl = `http://127.0.0.1:${port(off)}/mcp`;
+});
+after(() => { on.close(); off.close(); });
+
+const post = (url: string, body: unknown, headers: Record<string, string> = {}) => fetch(url, {
+  method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify(body),
+});
+
+test("MCP is on by default on testnet only, and can be switched", () => {
+  assert.equal(mcpEnabled({}, "testnet"), true);
+  assert.equal(mcpEnabled({}, "mainnet"), false);
+  assert.equal(mcpEnabled({ MCP_ENABLED: "true" }, "mainnet"), true);
+  assert.equal(mcpEnabled({ MCP_ENABLED: "false" }, "testnet"), false);
+});
+
+test("links open the configured https site, never anything else", () => {
+  assert.equal(mcpSiteUrl({ MCP_SITE_URL: "https://preview.assetoracleapp.xyz/" }), "https://preview.assetoracleapp.xyz");
+  assert.notEqual(mcpSiteUrl({ MCP_SITE_URL: "javascript:alert(1)" }), "javascript:alert(1)");
+  assert.match(mcpSiteUrl({ MCP_SITE_URL: "http://plain.example" }), /^https:\/\//);
+});
+
+test("initialize answers with a session id, and the tools are listed", async () => {
+  const init = await post(onUrl, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } });
+  assert.equal(init.status, 200);
+  const session = init.headers.get("mcp-session-id");
+  assert.match(session ?? "", /^[0-9a-f-]{36}$/);
+  const body = await init.json() as { result: { protocolVersion: string } };
+  assert.equal(body.result.protocolVersion, "2025-06-18");
+
+  const initialized = await post(onUrl, { jsonrpc: "2.0", method: "notifications/initialized" }, { "mcp-session-id": session ?? "" });
+  assert.equal(initialized.status, 202);
+
+  const list = await post(onUrl, { jsonrpc: "2.0", id: 2, method: "tools/list" }, { "mcp-session-id": session ?? "" });
+  const tools = (await list.json() as { result: { tools: Array<{ name: string; annotations: { readOnlyHint: boolean } }> } }).result.tools;
+  const names = tools.map((tool) => tool.name);
+  for (const name of ["get_platform_info", "list_markets", "get_market", "get_wallet_positions", "get_quick_rounds", "prepare_stake", "prepare_claim", "prepare_quick_round_bet"]) {
+    assert.ok(names.includes(name), name);
+  }
+  // Nothing that only the owner, admins or validators may do is offered to agents.
+  assert.equal(names.some((name) => /admin|owner|resolve|validator|publish|approve|propose/.test(name)), false);
+  assert.ok(tools.filter((tool) => tool.name.startsWith("prepare_")).every((tool) => tool.annotations.readOnlyHint === false));
+  assert.ok(tools.filter((tool) => tool.name.startsWith("get_") || tool.name.startsWith("list_")).every((tool) => tool.annotations.readOnlyHint === true));
+});
+
+test("prepare tools refuse bad input before reading anything", async () => {
+  const response = await post(onUrl, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "prepare_stake", arguments: { marketId: "0", side: "MAYBE", amount: "10" } } });
+  const result = (await response.json() as { result: { isError: boolean } }).result;
+  assert.equal(result.isError, true);
+});
+
+test("batches, GET and DELETE are refused; a switched-off server is not found", async () => {
+  assert.equal((await post(onUrl, [{ jsonrpc: "2.0", id: 1, method: "ping" }])).status, 400);
+  assert.equal((await fetch(onUrl)).status, 405);
+  assert.equal((await fetch(onUrl, { method: "DELETE" })).status, 405);
+  assert.equal((await post(offUrl, { jsonrpc: "2.0", id: 1, method: "ping" })).status, 404);
+});
