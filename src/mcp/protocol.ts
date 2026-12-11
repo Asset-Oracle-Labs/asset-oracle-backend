@@ -39,7 +39,8 @@ export type McpTool = {
   run(args: Record<string, unknown>, context: ToolContext): Promise<Record<string, unknown>>;
 };
 
-export type ServerInfo = { name: string; title: string; version: string; instructions: string };
+export type ServerIcon = { src: string; mimeType: string; sizes: string[] };
+export type ServerInfo = { name: string; title: string; version: string; instructions: string; icons?: ServerIcon[] };
 
 type JsonRpcId = string | number | null;
 export type JsonRpcResponse = {
@@ -130,7 +131,7 @@ export async function handleMcpMessage(
         result: {
           protocolVersion,
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: info.name, title: info.title, version: info.version },
+          serverInfo: { name: info.name, title: info.title, version: info.version, ...(info.icons?.length ? { icons: info.icons } : {}) },
           instructions: info.instructions,
         },
       };

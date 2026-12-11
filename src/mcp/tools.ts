@@ -2,95 +2,34 @@ import { z } from "zod";
 import { formatUnits, getAddress, isAddress } from "viem";
 import { NETWORK } from "../config/network.js";
 import { database } from "../config/database.js";
-import { createEvmPublicClient, getDefaultEvmChain, getEnabledEvmChains, getEvmChain, publicEvmChain } from "../config/chainRegistry.js";
-import { currentManager } from "../services/crowdOdds.js";
+import { createEvmPublicClient, getEnabledEvmChains } from "../config/chainRegistry.js";
 import { getFeeTokenDecimals } from "../services/feeToken.js";
-import { getPublishedMarketByOnchainIdForChain, listPublishedMarketsForChain } from "../services/marketStore.js";
 import { poolsFor, publicMarket } from "../services/publicMarkets.js";
 import { configuredQuickAssets, QUICK_ASSETS, type QuickAsset } from "../services/quickRoundsPrice.js";
 import { getTrackRecord } from "../services/trackRecord.js";
 import { loadReleaseCalendar, mergeReleaseCalendars } from "../services/officialReleaseCalendar.js";
 import { listApprovedReleaseEntries } from "../services/releaseCalendarStore.js";
 import { listScheduledReleaseEntries } from "../services/releaseSchedules.js";
-import { getPlaySettings, stakeAllowed, stakedToday } from "../services/responsiblePlay.js";
-import { ToolError, type McpTool, type ToolContext } from "./protocol.js";
+import { ToolError, type McpTool } from "./protocol.js";
 import {
   QUICK_BET_MAX, QUICK_BET_MIN, QUICK_ROUND_SECONDS, QUICK_ROUNDS_ABI, STAKE_MAX, STAKE_MIN, bettingRound, stakeTotalWithFee, claimLink, marketPageLink,
   parseTokenAmount, payoutTransactions, quickBetTransactions, quickClaimTransactions, quickRoundsLink, stakeLink,
   stakeTransactions, testFundsLink,
 } from "./actions.js";
+import {
+  MARKET_ABI, OUTCOME_NAMES, PAYABLE_STATUSES, QUICK_STATES, STATUS_NAMES, actionChain, actionChainAllowed, actionChainIdSchema, actionToken, amountSchema, chainFor, chainForAgents, chainIdSchema,
+  checkPlaySettings, marketIdSchema, marketOn, marketsOn, money, readMarket, signed, switchNote, token, tokenDecimalsOn, walletSchema,
+} from "./common.js";
+import { MORE_READ_TOOLS } from "./readTools.js";
+import { TRADE_TOOLS } from "./tradeTools.js";
+import { PROPOSAL_TOOLS } from "./proposalTools.js";
+import { ACCOUNT_TOOLS } from "./accountTools.js";
 
 /**
  * The Asset Oracle tools an AI agent can use. Read tools need no wallet. Prepare tools never send anything: they
  * check the request and return a link to the normal Asset Oracle page with the fields filled in, which the person
  * opens and confirms in their own wallet. Owner, admin, market-maker and validator actions are deliberately absent.
  */
-
-const MARKET_ABI = [
-  { type: "function", name: "getMarket", stateMutability: "view", inputs: [{ name: "marketId", type: "uint256" }], outputs: [{ name: "market", type: "tuple", components: [
-    { name: "id", type: "uint256" }, { name: "creator", type: "address" }, { name: "marketType", type: "uint8" }, { name: "stablecoin", type: "uint8" },
-    { name: "question", type: "string" }, { name: "resolutionRules", type: "string" }, { name: "evidenceSource", type: "string" },
-    { name: "closeTime", type: "uint64" }, { name: "challengePeriod", type: "uint64" }, { name: "resolvedAt", type: "uint64" },
-    { name: "totalYes", type: "uint256" }, { name: "totalNo", type: "uint256" }, { name: "totalStaked", type: "uint256" },
-    { name: "outcome", type: "uint8" }, { name: "status", type: "uint8" }, { name: "evidenceHash", type: "bytes32" },
-  ] }] },
-  { type: "function", name: "positions", stateMutability: "view", inputs: [{ name: "marketId", type: "uint256" }, { name: "user", type: "address" }],
-    outputs: [{ name: "yes", type: "uint256" }, { name: "no", type: "uint256" }, { name: "claimed", type: "bool" }] },
-] as const;
-
-/** Contract status numbers (AssetOracleMarketManager). 2 is a proposed result inside its challenge window. */
-const STATUS_NAMES = ["OPEN", "CLOSED", "RESULT_PROPOSED", "SETTLED", "REFUNDABLE", "CANCELLED", "ARBITRATION"] as const;
-const OUTCOME_NAMES = ["UNRESOLVED", "YES", "NO", "INVALID"] as const;
-const QUICK_STATES = ["NONE", "BETTING", "LIVE", "WAITING_FOR_PRICE", "UP_WON", "DOWN_WON", "REFUND"] as const;
-
-const marketIdSchema = z.string().regex(/^[1-9][0-9]{0,18}$/, "Use the market's number, such as 42.").describe("The market's number, as list_markets shows it.");
-const walletSchema = z.string().regex(/^0x[0-9a-fA-F]{40}$/, "Use a 0x wallet address.").describe("A wallet address (0x...). Public information only; no signature is needed.");
-const amountSchema = z.string().max(24).describe("Amount in the settlement token, as a plain number such as \"10\" or \"2.5\".");
-const chainIdSchema = z.number().int().positive().optional().describe("Chain ID. Leave out for the default chain.");
-
-function token() {
-  const decimals = getFeeTokenDecimals();
-  if (decimals === null) throw new ToolError(`${NETWORK.feeToken.symbol} is not verified on ${NETWORK.label} yet, so amounts can't be prepared. Try again shortly.`);
-  return { symbol: NETWORK.feeToken.symbol, address: NETWORK.feeToken.address, decimals };
-}
-
-function chainFor(chainId: number | undefined) {
-  const chain = chainId === undefined ? getDefaultEvmChain() : getEvmChain(chainId);
-  if (!chain) {
-    const known = getEnabledEvmChains().map((item) => `${item.name} (${item.chainId})`).join(", ");
-    throw new ToolError(`Chain ${chainId} isn't available here. Use one of: ${known}.`);
-  }
-  return chain;
-}
-
-/** Actions are prepared on the network's own chain only, for now (the site's links don't carry a chain yet). */
-function actionChain(chainId: number | undefined) {
-  const chain = chainFor(chainId);
-  if (chain.chainId !== NETWORK.chainId) throw new ToolError(`Actions can be prepared on ${NETWORK.chainName} (${NETWORK.chainId}) only for now.`);
-  const manager = currentManager(chain.chainId);
-  if (!manager) throw new ToolError("The market contract isn't configured on this server.");
-  return { chain, manager };
-}
-
-function money(units: bigint, decimals: number): string {
-  return formatUnits(units, decimals);
-}
-
-async function readMarket(chainId: number, manager: `0x${string}`, marketId: string) {
-  try {
-    return await createEvmPublicClient(chainId).readContract({ address: manager, abi: MARKET_ABI, functionName: "getMarket", args: [BigInt(marketId)] });
-  } catch {
-    throw new ToolError(`Market ${marketId} couldn't be read on-chain. Check the number with list_markets.`);
-  }
-}
-
-/** Stops a stake a wallet's own daily limit or break forbids, without saying which (as the site does). */
-async function checkPlaySettings(wallet: string, amount: number, decimals: number) {
-  const settings = await getPlaySettings(wallet);
-  if (settings.dailyLimit === null && settings.coolOffUntil === null && settings.excludedUntil === null) return;
-  const check = stakeAllowed(settings, await stakedToday(wallet, decimals), amount);
-  if (!check.ok) throw new ToolError("This wallet has a daily limit or a break in place, so this can't be prepared now. The wallet's owner can see the details under Portfolio, Responsible play.");
-}
 
 function quickContracts() {
   return configuredQuickAssets().filter((item) => isAddress(item.address)).map((item) => ({ ...item, address: getAddress(item.address) }));
@@ -104,14 +43,6 @@ function quickContract(asset: string) {
     throw new ToolError(`Quick Rounds aren't running for ${asset} here. Assets running: ${live}.`);
   }
   return found;
-}
-
-function signed(context: ToolContext, value: Record<string, unknown>, transactions: () => unknown) {
-  return {
-    ...value,
-    ...(context.rawTransactions ? { transactions: transactions() } : {}),
-    nextStep: "Give the person the signLink. It opens Asset Oracle with everything filled in, and they confirm in their own wallet. Nothing has been sent.",
-  };
 }
 
 const getPlatformInfo: McpTool = {
@@ -129,8 +60,10 @@ const getPlatformInfo: McpTool = {
       site: context.siteUrl,
       summary: "Prediction markets with on-chain settlement. People stake on YES or NO; winners split the pool after a verified result. Quick Rounds are five-minute UP or DOWN rounds on an asset's price.",
       settlementToken: { symbol: NETWORK.feeToken.symbol, address: NETWORK.feeToken.address, decimals: fee },
-      chains: getEnabledEvmChains().map(publicEvmChain),
+      chains: getEnabledEvmChains().map(chainForAgents),
       actionsChainId: NETWORK.chainId,
+      actionChainIds: getEnabledEvmChains().filter((chain) => actionChainAllowed(chain, NETWORK)).map((chain) => chain.chainId),
+      chainsNote: "Stakes, claims, trades and parlays can be prepared on any chain in actionChainIds: pass its chainId. Leave it out for actionsChainId. Quick Rounds, proposals and account actions use actionsChainId.",
       quickRounds: quickContracts().map((item) => ({ asset: item.asset, name: QUICK_ASSETS[item.asset as QuickAsset].name, contract: item.address })),
       quickRoundLimits: { minimum: QUICK_BET_MIN, maximum: QUICK_BET_MAX, roundSeconds: QUICK_ROUND_SECONDS },
       signing: "Prepare tools never send anything and never need a key. They return a signLink to the normal Asset Oracle page with the fields filled in. The person opens it, the site runs its usual checks, and they confirm in their own wallet. Costs are the same as for anyone: the stake, the contract's own fees and gas, paid from the person's wallet.",
@@ -155,14 +88,14 @@ const listMarkets: McpTool = {
     const limit = (args.limit as number | undefined) ?? 20;
     const openOnly = (args.status ?? "open") === "open";
     const category = typeof args.category === "string" ? args.category.trim().toLowerCase() : "";
-    const rows = await listPublishedMarketsForChain({ chainId: chain.chainId, limit: openOnly ? Math.min(150, limit * 3) : limit, ...(category ? { category } : {}) });
+    const rows = await marketsOn(chain, openOnly ? Math.min(150, limit * 3) : limit, category || undefined);
     const pools = await poolsFor(rows);
     const markets = rows
       .map((row, index) => ({ row, pools: pools[index] }))
       .filter(({ row, pools: p }) => !openOnly || (p?.status === 0 && new Date(row.closesAt).getTime() > context.now))
       .slice(0, limit)
-      .map(({ row, pools: p }) => ({ ...publicMarket(row, p), status: p ? STATUS_NAMES[p.status] ?? String(p.status) : null, url: row.onchainMarketId ? marketPageLink(context.siteUrl, row.onchainMarketId) : null }));
-    return { chainId: chain.chainId, token: NETWORK.feeToken.symbol, tokenDecimals: getFeeTokenDecimals(), count: markets.length, markets };
+      .map(({ row, pools: p }) => ({ ...publicMarket(row, p), status: p ? STATUS_NAMES[p.status] ?? String(p.status) : null, url: row.onchainMarketId ? marketPageLink(context.siteUrl, row.onchainMarketId, chain.chainId) : null }));
+    return { chainId: chain.chainId, token: NETWORK.feeToken.symbol, tokenDecimals: tokenDecimalsOn(chain), count: markets.length, markets };
   },
 };
 
@@ -175,7 +108,7 @@ const getMarket: McpTool = {
   async run(args, context) {
     const chain = chainFor(args.chainId as number | undefined);
     const marketId = String(args.marketId);
-    const market = await getPublishedMarketByOnchainIdForChain({ chainId: chain.chainId, marketId });
+    const market = await marketOn(chain, marketId);
     if (!market) throw new ToolError(`Market ${marketId} isn't listed on ${chain.name}. Use list_markets to find one.`);
     const [pools] = await poolsFor([market]);
     return {
@@ -184,8 +117,8 @@ const getMarket: McpTool = {
       status: pools ? STATUS_NAMES[pools.status] ?? String(pools.status) : null,
       resolutionRule: market.resolutionRule ?? null,
       token: NETWORK.feeToken.symbol,
-      tokenDecimals: getFeeTokenDecimals(),
-      url: marketPageLink(context.siteUrl, marketId),
+      tokenDecimals: tokenDecimalsOn(chain),
+      url: marketPageLink(context.siteUrl, marketId, chain.chainId),
     };
   },
 };
@@ -194,12 +127,12 @@ const getWalletPositions: McpTool = {
   name: "get_wallet_positions",
   title: "Wallet positions",
   description: "A wallet's stakes on Asset Oracle markets: YES and NO amounts, the market's status and result, and whether it can claim. Works from the public chain; no signature needed.",
-  input: z.object({ wallet: walletSchema }),
+  input: z.object({ wallet: walletSchema, chainId: actionChainIdSchema }),
   readOnly: true,
   async run(args, context) {
-    const { chain, manager } = actionChain(undefined);
+    const { chain, manager } = actionChain(args.chainId as number | undefined);
     const wallet = getAddress(String(args.wallet));
-    const fee = token();
+    const fee = actionToken(chain);
     // Markets this wallet staked in, from the on-chain event index when it is on; otherwise the newest listed markets.
     let ids: string[] = [];
     try {
@@ -213,11 +146,10 @@ const getWalletPositions: McpTool = {
     } catch { /* index not available */ }
     const fromIndex = ids.length > 0;
     if (!fromIndex) {
-      const listed = await listPublishedMarketsForChain({ chainId: chain.chainId, limit: 60 });
+      const listed = await marketsOn(chain, 60);
       ids = listed.map((row) => row.onchainMarketId).filter((id): id is string => Boolean(id));
     }
     const client = createEvmPublicClient(chain.chainId);
-    const now = BigInt(Math.floor(context.now / 1000));
     const positions: Array<Record<string, unknown>> = [];
     for (let start = 0; start < ids.length; start += 6) {
       const batch = await Promise.all(ids.slice(start, start + 6).map(async (id) => {
@@ -229,13 +161,12 @@ const getWalletPositions: McpTool = {
           const [yes, no, claimed] = position;
           if (yes === 0n && no === 0n) return null;
           const status = Number(market.status);
-          const challengeOver = status === 2 && market.resolvedAt > 0n && now >= market.resolvedAt + market.challengePeriod;
-          const payable = !claimed && ([3, 4, 5].includes(status) || challengeOver);
+          const payable = !claimed && PAYABLE_STATUSES.includes(status);
           return {
             marketId: id, question: market.question,
             yes: money(yes, fee.decimals), no: money(no, fee.decimals), claimed,
             status: STATUS_NAMES[status] ?? String(status), result: OUTCOME_NAMES[Number(market.outcome)] ?? String(market.outcome),
-            canClaimOrRefund: payable, url: marketPageLink(context.siteUrl, id),
+            canClaimOrRefund: payable, url: marketPageLink(context.siteUrl, id, chain.chainId),
           };
         } catch {
           return null;
@@ -331,16 +262,17 @@ const prepareStake: McpTool = {
     side: z.enum(["YES", "NO"]),
     amount: amountSchema,
     wallet: walletSchema.optional().describe("The person's wallet, if known. Used to check their own daily limit or break before they open the link."),
+    chainId: actionChainIdSchema,
   }),
   readOnly: false,
   async run(args, context) {
-    const { chain, manager } = actionChain(undefined);
-    const fee = token();
+    const { chain, manager } = actionChain(args.chainId as number | undefined);
+    const fee = actionToken(chain);
     const marketId = String(args.marketId);
     const side = args.side as "YES" | "NO";
     const units = parseTokenAmount(String(args.amount), fee.decimals, STAKE_MIN, STAKE_MAX, fee.symbol);
-    const listed = await getPublishedMarketByOnchainIdForChain({ chainId: chain.chainId, marketId });
-    if (!listed) throw new ToolError(`Market ${marketId} isn't listed. Use list_markets to find one.`);
+    const listed = await marketOn(chain, marketId);
+    if (!listed) throw new ToolError(`Market ${marketId} isn't listed on ${chain.name}. Use list_markets to find one.`);
     const market = await readMarket(chain.chainId, manager, marketId);
     if (Number(market.status) !== 0 || Number(market.closeTime) * 1000 <= context.now) throw new ToolError(`Market ${marketId} isn't taking stakes any more.`);
     if (Number(market.stablecoin) !== NETWORK.feeToken.stablecoinIndex) throw new ToolError(`Market ${marketId} settles in a different token and can't be prepared here.`);
@@ -352,7 +284,8 @@ const prepareStake: McpTool = {
       closesAt: new Date(Number(market.closeTime) * 1000).toISOString(),
       totalPaid: total,
       costs: `${total} ${fee.symbol} from the person's wallet (the ${amount} stake plus the 1% trading fee), plus gas. The site may ask for a token approval first. Winners get their stake back plus a share of the other side, less the settlement fee on the profit.`,
-      signLink: stakeLink(context.siteUrl, marketId, side, amount),
+      signLink: stakeLink(context.siteUrl, marketId, side, amount, chain.chainId),
+      ...switchNote(chain),
     }, () => stakeTransactions({ chainId: chain.chainId, token: fee.address, manager, marketId, side, units }));
   },
 };
@@ -361,11 +294,11 @@ const prepareClaim: McpTool = {
   name: "prepare_claim",
   title: "Prepare a claim",
   description: "Prepares claiming winnings, or a refund, from a market for the person to confirm in their own wallet. Checks the wallet has an unclaimed position the market can pay now. Sends nothing.",
-  input: z.object({ marketId: marketIdSchema, wallet: walletSchema }),
+  input: z.object({ marketId: marketIdSchema, wallet: walletSchema, chainId: actionChainIdSchema }),
   readOnly: false,
   async run(args, context) {
-    const { chain, manager } = actionChain(undefined);
-    const fee = token();
+    const { chain, manager } = actionChain(args.chainId as number | undefined);
+    const fee = actionToken(chain);
     const marketId = String(args.marketId);
     const wallet = getAddress(String(args.wallet));
     const client = createEvmPublicClient(chain.chainId);
@@ -377,10 +310,10 @@ const prepareClaim: McpTool = {
     if (yes === 0n && no === 0n) throw new ToolError(`This wallet has no stake on market ${marketId}.`);
     if (claimed) throw new ToolError(`This wallet has already claimed from market ${marketId}.`);
     const status = Number(market.status);
-    const now = BigInt(Math.floor(context.now / 1000));
-    const finalizeFirst = status === 2 && market.resolvedAt > 0n && now >= market.resolvedAt + market.challengePeriod;
-    if (![3, 4, 5].includes(status) && !finalizeFirst) {
-      throw new ToolError(status === 2 ? "The result's challenge period is still running, so nothing can be claimed yet." : `Market ${marketId} can't pay out yet (status ${STATUS_NAMES[status] ?? status}).`);
+    if (!PAYABLE_STATUSES.includes(status)) {
+      throw new ToolError(status === 0 || status === 1
+        ? `Market ${marketId} has no final result yet, so nothing can be claimed. Its result is settled once it is verified.`
+        : `Market ${marketId} can't pay out yet (status ${STATUS_NAMES[status] ?? status}).`);
     }
     const refund = status === 4 || status === 5;
     return signed(context, {
@@ -388,8 +321,9 @@ const prepareClaim: McpTool = {
       position: { yes: money(yes, fee.decimals), no: money(no, fee.decimals), token: fee.symbol },
       result: OUTCOME_NAMES[Number(market.outcome)] ?? String(market.outcome),
       costs: "Gas only. Anything owed goes straight to the person's wallet.",
-      signLink: claimLink(context.siteUrl, marketId),
-    }, () => payoutTransactions({ chainId: chain.chainId, manager, marketId, finalizeFirst, refund }));
+      signLink: claimLink(context.siteUrl, marketId, chain.chainId),
+      ...switchNote(chain),
+    }, () => payoutTransactions({ chainId: chain.chainId, manager, marketId, finalizeFirst: false, refund }));
   },
 };
 
@@ -460,7 +394,17 @@ const prepareTestFunds: McpTool = {
   },
 };
 
-export const MCP_TOOLS: readonly McpTool[] = [
-  getPlatformInfo, listMarkets, getMarket, getWalletPositions, getQuickRounds, getTrackRecordTool, getReleaseCalendar,
-  prepareStake, prepareClaim, prepareQuickRoundBet, prepareQuickRoundClaim, prepareTestFunds,
-];
+/** The tools offered on a network. Test funds exist on testnet only, so mainnet doesn't list that tool. */
+export function mcpTools(network: string = NETWORK.name): readonly McpTool[] {
+  return [
+    getPlatformInfo, listMarkets, getMarket, getWalletPositions, getQuickRounds, getTrackRecordTool, getReleaseCalendar,
+    ...MORE_READ_TOOLS,
+    prepareStake, prepareClaim, prepareQuickRoundBet, prepareQuickRoundClaim,
+    ...TRADE_TOOLS,
+    ...PROPOSAL_TOOLS,
+    ...ACCOUNT_TOOLS,
+    ...(network === "testnet" ? [prepareTestFunds] : []),
+  ];
+}
+
+export const MCP_TOOLS: readonly McpTool[] = mcpTools();

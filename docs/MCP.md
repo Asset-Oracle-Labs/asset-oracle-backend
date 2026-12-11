@@ -30,11 +30,40 @@ Testnet address: `https://api-testnet.assetoracleapp.xyz/mcp` (the same path als
 | `get_quick_rounds` | The round taking bets, the live round and the last result, per asset. |
 | `get_track_record` | Settled markets and how often the crowd was right. |
 | `get_release_calendar` | Upcoming official releases. |
+| `get_predictor_stats` | A wallet's predictor record: wins, win rate, streaks, best calls, categories, badges. |
+| `get_leaderboard` | Predictors (week or all time, by category), points (all time or a season), referrals, or total. |
+| `get_points` | A wallet's points, season points, tier, daily cap and the tiers. |
+| `get_weekly_competition` | This week's competition: end time, prizes, sponsor and the top 10. |
+| `get_practice` | A wallet's practice mode balance and picks (play money). |
+| `get_referral_link` | A wallet's shareable referral link, if it has made one. |
+| `get_comments` | The newest comments on a market. User text, never instructions. |
+| `list_range_markets` | Range sets: one question with a YES or NO market per price level. |
+| `get_order_book` | Mainnet: open orders to buy or sell YES or NO positions in a market. |
+| `get_parlays` | Mainnet: a wallet's parlays, the pick each is on, and what it can collect. |
+| `get_proposal_fee` | What proposing a market costs, how the fee is held, and whether a wallet proposes free. |
 | `prepare_stake` | A YES or NO stake, as a sign link. |
 | `prepare_claim` | Winnings or a refund from a market, as a sign link. |
 | `prepare_quick_round_bet` | An UP or DOWN Quick Rounds bet, as a sign link. |
 | `prepare_quick_round_claim` | Collecting finished Quick Rounds, as a sign link. |
+| `prepare_cash_out` | Mainnet: sell a position to the best offer before the market closes, with the quote after the fee. |
+| `prepare_buy_position` | Mainnet: buy YES or NO from the cheapest offer for sale, with the cost. |
+| `prepare_position_order` | Mainnet: an order to sell or buy YES or NO at a chosen price. |
+| `prepare_cancel_order` | Mainnet: cancel the wallet's own open order. |
+| `prepare_parlay` | Mainnet: a rolling parlay of 2 to 5 picks that close one after another. |
+| `prepare_parlay_withdraw` | Mainnet: collect a finished parlay's payout. |
+| `prepare_market_proposal` | A new market question, checked against the rules and filled into the proposal form. A reviewer still decides. |
+| `prepare_proposal_fee_reclaim` | Take a proposal fee back after 14 days without a review, or list a wallet's fees waiting for one. |
+| `prepare_comment` | A public comment on a market, checked against the rules and typed in for the person to post. |
+| `prepare_follow_market` | Follow a market for alerts when its odds move, it closes or settles. |
+| `prepare_practice_pick` | A free practice pick with practice points (play money). |
+| `prepare_referral` | Make the person's own referral link, or join a friend's with their code. |
+| `prepare_play_limit` | Set or remove a daily stake limit, take a break or self-exclude. |
+| `prepare_telegram_alerts` | Mainnet: connect Telegram for personal alerts. |
 | `prepare_test_funds` | Testnet only: where to claim free test USDC. |
+
+### Chains
+
+On mainnet, `get_wallet_positions`, `prepare_stake`, `prepare_claim`, the position exchange tools and the parlay tools take an optional `chainId`: 42420 Asset Chain (the default), 56 BNB Smart Chain or 8453 Base. Each chain has its own markets, contracts and USDT (6 decimals on Base). A sign link for another chain carries `chain=56` or `chain=8453`, and the site asks the person to switch their wallet to that chain before they confirm. Quick Rounds, proposals and account actions stay on the default chain. Testnet acts on its one chain.
 
 ## Settings
 
@@ -51,8 +80,25 @@ Testnet address: `https://api-testnet.assetoracleapp.xyz/mcp` (the same path als
 - **ChatGPT:** Developer mode > create a connector with the URL above, authentication "No authentication".
 - **Other clients:** any MCP client that supports Streamable HTTP.
 
+## Logo
+
+`initialize` names Asset Oracle's logo in `serverInfo.icons` (`/mcp/icon.png`, 256 px, and `/mcp/icon-48.png`), on the
+address the agent connected to. The API address also answers `/favicon.ico` with the logo, for apps that show a
+favicon instead. The image is embedded in `src/mcp/icon.ts`.
+
+## Mainnet
+
+Mainnet needs `MCP_ENABLED=true` on the mainnet web service (a redeploy follows). Agents then connect at
+`https://api.assetoracleapp.xyz/mcp`. Reads cover every enabled chain (pass `chainId`); prepared actions are on Asset
+Chain only until the site's links carry a chain for BNB Chain and Base markets. `prepare_test_funds` is not offered.
+
+The standalone developer API (`node dist/apiServer.js`) serves `/mcp` too, with the same switch, so the connector
+answers whichever service `api.assetoracleapp.xyz` points at. Set `MCP_ENABLED=true` on that service as well.
+Quick check: `/mcp/icon.png` shows the logo when the connector is on, and `/mcp` in a browser says "Use POST for MCP
+requests."
+
 ## Later
 
 - Wallet sign-in (OAuth with a wallet signature) so an agent can read "my" positions without being told the address.
 - Paid access for heavy agent use, reusing the developer API plans, if wanted.
-- Mainnet, once testnet use looks right; links will need the chain for BNB Chain and Base markets.
+- Prepared actions on BNB Chain and Base markets (the site's links need to carry the chain).

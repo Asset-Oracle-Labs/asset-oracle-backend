@@ -1,4 +1,5 @@
 import { encodeFunctionData, parseUnits } from "viem";
+import { NETWORK } from "../config/network.js";
 import { ToolError } from "./protocol.js";
 
 /**
@@ -74,7 +75,7 @@ export function parseTokenAmount(raw: string, decimals: number, min: number, max
   return parseUnits(text, decimals);
 }
 
-function link(siteUrl: string, path: string, params: Record<string, string | undefined>): string {
+export function link(siteUrl: string, path: string, params: Record<string, string | undefined>): string {
   const url = new URL(path, `${siteUrl}/`);
   for (const [key, value] of Object.entries(params)) if (value !== undefined) url.searchParams.set(key, value);
   // Tells the site the fields came from an AI assistant, so it says so above them.
@@ -82,12 +83,17 @@ function link(siteUrl: string, path: string, params: Record<string, string | und
   return url.toString();
 }
 
-export function stakeLink(siteUrl: string, marketId: string, side: "YES" | "NO", amount: string): string {
-  return link(siteUrl, `/markets/${encodeURIComponent(marketId)}`, { side: side.toLowerCase(), amount });
+/** The `chain` a link carries: left out on the network's own chain, so those links stay as they were. */
+export function chainParam(chainId: number | undefined, ownChainId: number = NETWORK.chainId): string | undefined {
+  return chainId === undefined || chainId === ownChainId ? undefined : String(chainId);
 }
 
-export function claimLink(siteUrl: string, marketId: string): string {
-  return link(siteUrl, "/claims", { market: marketId });
+export function stakeLink(siteUrl: string, marketId: string, side: "YES" | "NO", amount: string, chainId?: number): string {
+  return link(siteUrl, `/markets/${encodeURIComponent(marketId)}`, { side: side.toLowerCase(), amount, chain: chainParam(chainId) });
+}
+
+export function claimLink(siteUrl: string, marketId: string, chainId?: number): string {
+  return link(siteUrl, "/claims", { market: marketId, chain: chainParam(chainId) });
 }
 
 export function quickRoundsLink(siteUrl: string, asset: string, direction?: "UP" | "DOWN", amount?: string, tab?: "mine"): string {
@@ -98,8 +104,11 @@ export function testFundsLink(siteUrl: string): string {
   return link(siteUrl, "/portfolio", {});
 }
 
-export function marketPageLink(siteUrl: string, marketId: string): string {
-  return new URL(`/markets/${encodeURIComponent(marketId)}`, `${siteUrl}/`).toString();
+export function marketPageLink(siteUrl: string, marketId: string, chainId?: number): string {
+  const url = new URL(`/markets/${encodeURIComponent(marketId)}`, `${siteUrl}/`);
+  const chain = chainParam(chainId);
+  if (chain) url.searchParams.set("chain", chain);
+  return url.toString();
 }
 
 export function stakeTransactions(input: { chainId: number; token: `0x${string}`; manager: `0x${string}`; marketId: string; side: "YES" | "NO"; units: bigint }): RawTransaction[] {
