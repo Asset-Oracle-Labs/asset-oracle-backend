@@ -51,6 +51,12 @@ Testnet address: `https://api-testnet.assetoracleapp.xyz/mcp` (the same path als
 - **ChatGPT:** Developer mode > create a connector with the URL above, authentication "No authentication".
 - **Other clients:** any MCP client that supports Streamable HTTP.
 
+## Logo
+
+`initialize` names Asset Oracle's logo in `serverInfo.icons` (`/mcp/icon.png`, 256 px, and `/mcp/icon-48.png`), on the
+address the agent connected to. The API address also answers `/favicon.ico` with the logo, for apps that show a
+favicon instead. The image is embedded in `src/mcp/icon.ts`.
+
 ## Mainnet
 
 Mainnet needs `MCP_ENABLED=true` on the mainnet web service (a redeploy follows). Agents then connect at

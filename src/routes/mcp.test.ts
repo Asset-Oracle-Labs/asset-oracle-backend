@@ -8,7 +8,7 @@ process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/un
 // The market contract set by the older single-chain settings, as on testnet today.
 process.env.ASSET_ORACLE_NEW_CONTRACT_VERIFIED = "true";
 process.env.ASSET_ORACLE_MARKET_MANAGER_ADDRESS = "0x1111111111111111111111111111111111111111";
-const { createMcpRouter, mcpEnabled, mcpSiteUrl } = await import("./mcp.js");
+const { createMcpRouter, mcpEnabled, mcpIcons, mcpSiteUrl } = await import("./mcp.js");
 const { mcpTools } = await import("../mcp/tools.js");
 
 function serve(env: NodeJS.ProcessEnv) {
@@ -97,4 +97,24 @@ test("platform info names the market contract even when the chain list leaves it
   const chain = info.chains.find((item) => item.chainId === info.actionsChainId);
   assert.equal(chain?.contracts.marketManager, "0x1111111111111111111111111111111111111111");
   assert.equal(chain && "deploymentBlocks" in chain, false);
+});
+
+test("the connector names its logo, and the logo is served for other sites to show", async () => {
+  const init = await post(onUrl, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } } });
+  const info = (await init.json() as { result: { serverInfo: { icons: Array<{ src: string; mimeType: string }> } } }).result.serverInfo;
+  assert.equal(info.icons[0]?.mimeType, "image/png");
+  const icon = await fetch(info.icons[0]?.src ?? "");
+  assert.equal(icon.status, 200);
+  assert.equal(icon.headers.get("content-type"), "image/png");
+  assert.equal(icon.headers.get("cross-origin-resource-policy"), "cross-origin");
+  const bytes = Buffer.from(await icon.arrayBuffer());
+  assert.deepEqual([...bytes.subarray(1, 4)], [0x50, 0x4e, 0x47]); // "PNG"
+  assert.equal((await fetch(`${onUrl}/icon-48.png`)).status, 200);
+  assert.equal((await fetch(`${offUrl}/icon.png`)).status, 404);
+});
+
+test("logo links use https on a real address and refuse odd host headers", () => {
+  assert.equal(mcpIcons("api.assetoracleapp.xyz")[0]?.src, "https://api.assetoracleapp.xyz/mcp/icon.png");
+  assert.deepEqual(mcpIcons("evil.example/x?"), []);
+  assert.deepEqual(mcpIcons(undefined), []);
 });
