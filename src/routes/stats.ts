@@ -3,6 +3,7 @@ import { createPublicClient, formatUnits, http, isAddress } from "viem";
 import { formatIndexedAmount, normalizeManagerAddresses, getWalletIndexerStatus } from "./walletHistory.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
+import { EVM_CHAINS, createEvmPublicClient } from "../config/chainRegistry.js";
 import { winnerPayout } from "../services/payoutMath.js";
 
 const statsRouter = Router();
@@ -259,7 +260,7 @@ statsRouter.get("/wallet/:address", async (req, res) => {
   }
 });
 
-statsRouter.get("/dashboard", async (_req, res) => {
+statsRouter.get("/dashboard", async (req, res) => {
   let totalMarkets: number | null = null;
   let totalMarketsStatus = "AWAITING_VERIFIED_ONCHAIN_MARKET_MANAGER";
   let totalUsers: number | null = null;
@@ -269,19 +270,51 @@ statsRouter.get("/dashboard", async (_req, res) => {
   let indexerStatus = "AWAITING_VERIFIED_ONCHAIN_INDEX";
   let lastIndexedBlock: string | null = null;
 
-  const managerAddress = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS;
-  const rpcUrl = getRpcUrl();
-  const configuredChainId = Number(process.env.ASSET_CHAIN_ID || EXPECTED_CHAIN_ID);
+  const requestedChainId = req.query.chainId;
+  const explicitChainSelection = requestedChainId !== undefined;
+  const parsedChainId = explicitChainSelection && typeof requestedChainId === "string"
+    ? Number(requestedChainId)
+    : EXPECTED_CHAIN_ID;
+  if (!Number.isSafeInteger(parsedChainId) || parsedChainId <= 0) {
+    return res.status(400).json({ error: "A valid chainId is required.", code: "INVALID_CHAIN" });
+  }
 
-  if (managerAddress && isAddress(managerAddress) && configuredChainId === EXPECTED_CHAIN_ID) {
+  const selectedChain = explicitChainSelection
+    ? EVM_CHAINS.find((chain) => chain.enabled && chain.chainId === parsedChainId)
+    : undefined;
+  if (explicitChainSelection && !selectedChain) {
+    return res.status(400).json({ error: "Unsupported or unconfigured mainnet chainId.", code: "UNSUPPORTED_CHAIN" });
+  }
+
+  const managerAddress = explicitChainSelection
+    ? selectedChain?.contracts.marketManager
+    : CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS;
+  const rpcUrl = explicitChainSelection
+    ? selectedChain?.rpcUrls[0]
+    : getRpcUrl();
+  const configuredChainId = explicitChainSelection
+    ? selectedChain?.chainId
+    : Number(process.env.ASSET_CHAIN_ID || EXPECTED_CHAIN_ID);
+
+  if (!managerAddress || !isAddress(managerAddress)) {
+    totalMarketsStatus = "VERIFIED_MARKET_MANAGER_NOT_CONFIGURED";
+  } else if (!rpcUrl || configuredChainId !== parsedChainId) {
+    totalMarketsStatus = "RPC_CHAIN_ID_CONFIGURATION_MISMATCH";
+  } else {
     try {
-      const client = createPublicClient({ transport: http(rpcUrl, { timeout: 10_000 }) });
+      const client = explicitChainSelection
+        ? createEvmPublicClient(parsedChainId)
+        : createPublicClient({ transport: http(rpcUrl, { timeout: 10_000 }) });
       const actualChainId = await client.getChainId();
-      if (actualChainId === EXPECTED_CHAIN_ID) {
-        const code = await client.getCode({ address: managerAddress });
-        if (code && code !== "0x") {
+      if (actualChainId !== parsedChainId) {
+        totalMarketsStatus = "RPC_CHAIN_ID_MISMATCH";
+      } else {
+        const code = await client.getCode({ address: managerAddress as `0x${string}` });
+        if (!code || code === "0x") {
+          totalMarketsStatus = "MARKET_MANAGER_CODE_NOT_FOUND";
+        } else {
           const count = await client.readContract({
-            address: managerAddress,
+            address: managerAddress as `0x${string}`,
             abi: MARKET_MANAGER_ABI,
             functionName: "marketCount",
           });
@@ -290,35 +323,39 @@ statsRouter.get("/dashboard", async (_req, res) => {
             totalMarkets = safeCount;
             totalMarketsStatus = "VERIFIED_ONCHAIN_MARKET_MANAGER";
           } else totalMarketsStatus = "ONCHAIN_MARKET_COUNT_OUT_OF_RANGE";
-        } else totalMarketsStatus = "MARKET_MANAGER_CODE_NOT_FOUND";
-      } else totalMarketsStatus = "RPC_CHAIN_ID_MISMATCH";
+        }
+      }
     } catch {
       totalMarketsStatus = "ONCHAIN_MARKET_COUNT_UNAVAILABLE";
     }
+  }
 
-    if (process.env.ONCHAIN_STATS_INDEXER_ENABLED === "true") {
-      try {
-        const { readOnchainDashboardMetrics } = await import("../services/onchainStatsIndexer.js");
-        const metrics = await readOnchainDashboardMetrics(managerAddress);
-        indexerStatus = metrics.indexerStatus;
-        lastIndexedBlock = metrics.lastIndexedBlock;
-        if (indexerStatus === "VERIFIED_ONCHAIN_EVENT_INDEX") {
-          totalUsers = metrics.totalUsers;
-          tradingVolume24h = metrics.tradingVolume24h;
-          totalSettled = metrics.totalSettled;
-          totalTradingVolume = metrics.totalTradingVolume;
-        }
-      } catch {
-        indexerStatus = "ONCHAIN_EVENT_INDEX_UNAVAILABLE";
+  // The existing event indexer is bound to the deployment's legacy NETWORK profile.
+  // Never present its aggregates as if they belonged to another selected chain.
+  if (parsedChainId === EXPECTED_CHAIN_ID && managerAddress === CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS &&
+      process.env.ONCHAIN_STATS_INDEXER_ENABLED === "true") {
+    try {
+      const { readOnchainDashboardMetrics } = await import("../services/onchainStatsIndexer.js");
+      const metrics = await readOnchainDashboardMetrics(managerAddress);
+      indexerStatus = metrics.indexerStatus;
+      lastIndexedBlock = metrics.lastIndexedBlock;
+      if (indexerStatus === "VERIFIED_ONCHAIN_EVENT_INDEX") {
+        totalUsers = metrics.totalUsers;
+        tradingVolume24h = metrics.tradingVolume24h;
+        totalSettled = metrics.totalSettled;
+        totalTradingVolume = metrics.totalTradingVolume;
       }
-    } else indexerStatus = "INDEXER_DISABLED";
-  } else if (managerAddress && !isAddress(managerAddress)) {
-    totalMarketsStatus = "INVALID_MARKET_MANAGER_ADDRESS";
-  } else if (configuredChainId !== EXPECTED_CHAIN_ID) {
-    totalMarketsStatus = "RPC_CHAIN_ID_CONFIGURATION_MISMATCH";
+    } catch {
+      indexerStatus = "ONCHAIN_EVENT_INDEX_UNAVAILABLE";
+    }
+  } else if (parsedChainId !== EXPECTED_CHAIN_ID) {
+    indexerStatus = "CHAIN_INDEXER_NOT_CONFIGURED";
+  } else {
+    indexerStatus = "INDEXER_DISABLED";
   }
 
   return res.status(200).json({
+    chainId: parsedChainId,
     totalUsers,
     tradingVolume24h,
     totalMarkets,
