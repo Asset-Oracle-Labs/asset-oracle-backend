@@ -13,9 +13,8 @@ test("links name the chain only when it isn't the network's own", () => {
 });
 
 test("stake, claim and market links carry another chain for the site to switch to", () => {
-  const own = Number(new URL(stakeLink(SITE, "1", "YES", "5")).searchParams.get("chain") ?? "0");
-  assert.equal(own, 0);
-  const other = own === 56 ? 8453 : 56;
+  assert.equal(new URL(stakeLink(SITE, "1", "YES", "5")).searchParams.get("chain"), null);
+  const other = 8453;
   const stake = new URL(stakeLink(SITE, "42", "NO", "5", other));
   assert.equal(stake.searchParams.get("chain"), String(other));
   assert.equal(stake.searchParams.get("via"), "agent");
