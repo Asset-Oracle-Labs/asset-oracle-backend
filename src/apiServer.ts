@@ -38,6 +38,7 @@ import { createPublicClient, http as viemHttp } from "viem";
 import verifyRouter from "./routes/verify.js";
 import { openApiDocument } from "./openapi.js";
 import { initializeVerifyStore } from "./services/verifyStore.js";
+import { trustProxySetting } from "./services/clientOrigin.js";
 
 /**
  * Asset Oracle developer API (v1). Read-only: published markets, their results and the evidence behind
@@ -52,7 +53,8 @@ export const app = express();
  */
 export const developerRouter = express.Router();
 app.disable("x-powered-by");
-app.set("trust proxy", 1);
+// Proxies in front of the app (TRUST_PROXY; default 1, Render). See services/clientOrigin.ts.
+app.set("trust proxy", trustProxySetting());
 app.use(helmet());
 // Browser origins use the configured frontend and network-profile allow-list. Server-to-server clients are not subject to browser CORS; v1 data still requires an API key.
 const allowedOrigins = getAllowedOrigins();
