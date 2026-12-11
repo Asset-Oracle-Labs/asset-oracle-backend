@@ -1,9 +1,9 @@
 name: Contract Security Scan (free tools)
 
-# Free automated security scanners for the contracts going to audit: Asset Oracle Verify and Markets V5.
-# Runs Slither (Trail of Bits). Report only for now: findings are written to the job summary
-# and kept as a downloadable report, and do not block merging. Real problems get fixed before the paid audit;
-# accepted false positives are written down for the auditor.
+# Free automated security scanners for the contracts going to audit: Asset Oracle Verify, Markets V5 and the V6 set.
+# Runs Slither (Trail of Bits). Every finding above informational goes to the job summary and a downloadable report.
+# High-severity findings fail the check; medium and low ones are reported only. Real problems get fixed before the
+# paid audit; accepted false positives are written down in contracts/SECURITY-SCAN-NOTES.md for the auditor.
 
 on:
   pull_request:
@@ -38,7 +38,7 @@ jobs:
       - name: Install Slither
         run: python3 -m pip install --user --break-system-packages "slither-analyzer==0.11.3"
 
-      - name: Slither (Verify and Markets V5)
+      - name: Slither report (all findings above informational)
         run: |
           mkdir -p ../security-reports
           ~/.local/bin/slither . \
@@ -50,9 +50,17 @@ jobs:
           tail -n 20 ../security-reports/slither.log
           cat ../security-reports/slither.md
           {
-            echo "## Slither: Asset Oracle Verify and Markets V5"
+            echo "## Slither: Asset Oracle Verify, Markets V5 and the V6 set"
             if [ -s ../security-reports/slither.md ]; then cat ../security-reports/slither.md; else echo "No findings above informational (or Slither did not run; see slither.log in the report)."; fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail on high-severity findings
+        run: |
+          ~/.local/bin/slither . \
+            --hardhat-ignore-compile \
+            --filter-paths "node_modules|AssetOracleMarketManager\.sol|AssetOracleMarketManagerV4\.sol|ProposalFeeEscrow\.sol|ManualProposalFeeEscrow\.sol|MockStablecoin\.sol" \
+            --exclude-informational --exclude-low --exclude-medium \
+            --fail-high
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
