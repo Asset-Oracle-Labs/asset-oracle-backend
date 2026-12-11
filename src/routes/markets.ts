@@ -652,12 +652,28 @@ marketsRouter.get("/onchain/:id/odds-history", async (req, res, next) => {
   try {
     const id = req.params.id;
     if (!/^[1-9][0-9]{0,77}$/.test(id)) return res.status(400).json({ error: "Invalid market ID." });
-    const market = await getPublishedMarketByOnchainId(id);
+    const publicationChain = resolveMarketPublicationChain({
+      requestedChainId: req.query.chainId,
+      network: NETWORK,
+      legacyManager: CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS,
+      legacyRpcUrl: getRpcUrl(),
+      legacyExplorerUrl: process.env.ASSET_CHAIN_EXPLORER_URL || NETWORK.explorerUrl,
+      chains: EVM_CHAINS,
+    });
+    if (!publicationChain) {
+      return res.status(400).json({ error: "Unsupported or unconfigured mainnet chainId.", code: "UNSUPPORTED_CHAIN" });
+    }
+    const market = publicationChain.source === "registry"
+      ? await getPublishedMarketByOnchainIdForChain({ chainId: publicationChain.chainId, marketId: id })
+      : await getPublishedMarketByOnchainId(id);
     if (!market?.onchainManagerAddress) return res.status(404).json({ error: "Market not found." });
     const to = new Date();
     const from = new Date(to.getTime() - 14 * 86_400_000);
     res.set("Cache-Control", "public, max-age=300");
-    return res.json({ points: await oddsHistory(market.onchainManagerAddress, id, from, to, 400) });
+    return res.json({
+      chainId: publicationChain.chainId,
+      points: await oddsHistory(market.onchainManagerAddress, id, from, to, 400, publicationChain.chainId),
+    });
   } catch (error) {
     return next(error);
   }
