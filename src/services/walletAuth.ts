@@ -33,6 +33,7 @@ export async function initializeWalletAuth(): Promise<void> {
   await database.query("CREATE INDEX IF NOT EXISTS wallet_sessions_address_idx ON wallet_sessions (address)");
   // Set for privileged sessions: their idle and maximum life in hours (normal sessions: NULL, days below).
   await database.query("ALTER TABLE wallet_sessions ADD COLUMN IF NOT EXISTS max_hours INTEGER");
+  await database.query("ALTER TABLE wallet_sessions ADD COLUMN IF NOT EXISTS chain_id INTEGER");
 
   await database.query(`
     CREATE TABLE IF NOT EXISTS wallet_auth_nonces (
@@ -200,21 +201,21 @@ async function verifyContractWalletSignature(address: `0x${string}`, message: st
  * Issue an opaque session after a one-time wallet signature. A privileged wallet (owner, validator, market or
  * Regional creator) gets a session of at most PRIVILEGED_SESSION_HOURS; everyone else keeps the normal days.
  */
-export async function createWalletSession(address: string, options: { privileged?: boolean } = {}): Promise<{ token: string; expiresAt: string }> {
+export async function createWalletSession(address: string, options: { privileged?: boolean; chainId?: number } = {}): Promise<{ token: string; expiresAt: string }> {
   const normalized = address.toLowerCase();
   const token = randomBytes(32).toString("base64url");
   const created = options.privileged
     ? await database.query<{ expires_at: string | Date }>(
-      `INSERT INTO wallet_sessions (token_hash, address, expires_at, max_hours)
-       VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 hour'), $3)
+      `INSERT INTO wallet_sessions (token_hash, address, expires_at, max_hours, chain_id)
+       VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 hour'), $3, $4)
        RETURNING expires_at`,
-      [hashSessionToken(token), normalized, PRIVILEGED_SESSION_HOURS],
+      [hashSessionToken(token), normalized, PRIVILEGED_SESSION_HOURS, options.chainId ?? NETWORK.chainId],
     )
     : await database.query<{ expires_at: string | Date }>(
-      `INSERT INTO wallet_sessions (token_hash, address, expires_at)
-       VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 day'))
+      `INSERT INTO wallet_sessions (token_hash, address, expires_at, chain_id)
+       VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 day'), $4)
        RETURNING expires_at`,
-      [hashSessionToken(token), normalized, SESSION_IDLE_DAYS],
+      [hashSessionToken(token), normalized, SESSION_IDLE_DAYS, options.chainId ?? NETWORK.chainId],
     );
   return { token, expiresAt: new Date(created.rows[0].expires_at).toISOString() };
 }
@@ -223,17 +224,17 @@ export async function createWalletSession(address: string, options: { privileged
  * Verify a session against both its token and the wallet it was issued to. Each use extends the
  * idle expiry, but never past the session's maximum age.
  */
-export async function verifyWalletSession(token: string, address: string): Promise<boolean> {
+export async function verifyWalletSession(token: string, address: string, expectedChainId?: number): Promise<boolean> {
   if (!token || !address || !isAddress(address)) return false;
   const result = await database.query(
     `UPDATE wallet_sessions
      SET expires_at = CASE WHEN max_hours IS NULL
        THEN LEAST(NOW() + ($3 * INTERVAL '1 day'), created_at + ($4 * INTERVAL '1 day'))
        ELSE created_at + (max_hours * INTERVAL '1 hour') END
-     WHERE token_hash = $1 AND address = $2 AND expires_at > NOW()
+     WHERE token_hash = $1 AND address = $2 AND ($5::integer IS NULL OR chain_id IS NULL OR chain_id = $5) AND expires_at > NOW()
        AND created_at > NOW() - CASE WHEN max_hours IS NULL THEN ($4 * INTERVAL '1 day') ELSE (max_hours * INTERVAL '1 hour') END
      RETURNING 1`,
-    [hashSessionToken(token), address.toLowerCase(), SESSION_IDLE_DAYS, SESSION_MAX_AGE_DAYS],
+    [hashSessionToken(token), address.toLowerCase(), SESSION_IDLE_DAYS, SESSION_MAX_AGE_DAYS, expectedChainId ?? null],
   );
   return (result.rowCount ?? 0) === 1;
 }

@@ -115,7 +115,7 @@ developerRouter.post("/keys/session", keyAuth, async (req, res, next) => {
     if (!await verifyWalletSignature(r.data.address, r.data.signature as `0x${string}`, r.data.message, r.data.chainId)) {
       return res.status(401).json({ error: "Wallet verification failed. Request a new nonce and sign again." });
     }
-    const session = await createWalletSession(r.data.address);
+    const session = await createWalletSession(r.data.address, { chainId: r.data.chainId ?? NETWORK.chainId });
     return res.status(201).json({ address: r.data.address, token: session.token, expiresAt: session.expiresAt });
   } catch (e) { return next(e); }
 });
