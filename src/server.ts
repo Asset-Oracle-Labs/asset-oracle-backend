@@ -97,7 +97,7 @@ app.use(cors({
     callback(Object.assign(new Error("Origin not allowed by CORS"), { status: 403 }));
   },
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "X-API-Key", "X-Wallet-Address"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-API-Key", "X-Wallet-Address", "X-Chain-ID"],
 }));
 app.use(express.json({ limit: "100kb" }));
 

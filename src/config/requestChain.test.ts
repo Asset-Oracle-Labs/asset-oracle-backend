@@ -20,7 +20,7 @@ const registry = [
 ] as const;
 
 test("missing chainId resolves to the configured mainnet default", () => {
-  const result = resolveRequestChain({}, registry);
+  const result = resolveRequestChain({}, registry, { name: "mainnet", chainId: 1 });
   assert.equal(result.chainId, 42420);
   assert.equal(result.source, "default");
 });
@@ -57,13 +57,25 @@ test("unknown, disabled and unrelated testnet chains are rejected", () => {
 });
 
 test("a missing mainnet default fails closed", () => {
-  assert.throws(() => resolveRequestChain({}, [chain(56, "bnb-smart-chain")]), /No enabled default mainnet/);
+  assert.throws(
+    () => resolveRequestChain({}, [chain(56, "bnb-smart-chain")], { name: "mainnet", chainId: 1 }),
+    /No enabled default mainnet/,
+  );
+});
+
+test("a testnet deployment keeps its own chain as the default when registry contains mainnets only", () => {
+  const testnetChainId = NETWORK.chainId + 1;
+  const mainnetOnly = registry.filter((item) => item.environment === "mainnet");
+  const result = resolveRequestChain({}, mainnetOnly, { name: "testnet", chainId: testnetChainId });
+  assert.equal(result.chainId, testnetChainId);
+  assert.equal(result.chain.environment, "testnet");
+  assert.equal(result.source, "default");
 });
 
 test("the configured deployment testnet is accepted when explicitly requested", () => {
-  if (NETWORK.name !== "testnet") return;
-  const result = resolveRequestChain({ query: { chainId: String(NETWORK.chainId) } }, registry);
-  assert.equal(result.chainId, NETWORK.chainId);
+  const testnetChainId = NETWORK.chainId + 1;
+  const result = resolveRequestChain({ query: { chainId: String(testnetChainId) } }, registry, { name: "testnet", chainId: testnetChainId });
+  assert.equal(result.chainId, testnetChainId);
   assert.equal(result.chain.environment, "testnet");
   assert.equal(result.source, "request");
 });
