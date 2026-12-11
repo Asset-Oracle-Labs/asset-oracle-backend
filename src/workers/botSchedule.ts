@@ -1,5 +1,7 @@
 /** Timing helpers for the always-on bot (botSupervisor.ts). Pure, so they can be tested. */
 import { NETWORK } from "../config/network.js";
+import { EVM_CHAINS } from "../config/chainRegistry.js";
+import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 
 export type BotJob = {
   name: string;
@@ -23,22 +25,70 @@ export type BotJob = {
  * - evidence: collects provider evidence for every market that is ready. Every 2 minutes: most runs only read the
  *   database, and a provider is called only for a ready market that has no evidence yet.
  */
-export const BOT_JOBS: readonly BotJob[] = [
-  {
-    name: "lifecycle",
+function lifecycleJobs(): BotJob[] {
+  const base = {
     script: "dist/workers/automateMarketLifecycle.js",
     intervalEnv: "BOT_LIFECYCLE_INTERVAL_SECONDS",
     defaultSeconds: 60,
     minSeconds: 30,
     timeoutSeconds: 540,
-    // Defaults follow the selected network (NETWORK=testnet or mainnet), so a mainnet bot never
-    // inherits the testnet RPC or chain ID.
-    env: {
-      ASSET_CHAIN_RPC_URL: NETWORK.defaultRpcUrl,
-      ASSET_CHAIN_ID: String(NETWORK.chainId),
-      ASSET_CHAIN_EXPLORER_URL: NETWORK.explorerUrl,
-    },
-  },
+  };
+  // Keep the existing testnet deployment isolated from the mainnet registry.
+  if (NETWORK.name === "testnet" || EVM_CHAINS.length <= 1) {
+    return [{
+      ...base, name: "lifecycle",
+      env: {
+        ASSET_CHAIN_RPC_URL: NETWORK.defaultRpcUrl,
+        ASSET_CHAIN_ID: String(NETWORK.chainId),
+        ASSET_CHAIN_EXPLORER_URL: NETWORK.explorerUrl,
+      },
+    }];
+  }
+
+  let credentials: Record<string, { privateKey?: string; walletAddress?: string; contractVerified?: boolean }>;
+  try {
+    const raw = process.env.EVM_CHAIN_AUTOMATION_KEYS_JSON?.trim();
+    if (!raw) throw new Error("EVM_CHAIN_AUTOMATION_KEYS_JSON is required when multiple mainnet chains are enabled.");
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("EVM_CHAIN_AUTOMATION_KEYS_JSON must be an object keyed by chain ID.");
+    credentials = parsed as typeof credentials;
+  } catch (error) {
+    throw new Error(error instanceof Error ? error.message : "Invalid EVM_CHAIN_AUTOMATION_KEYS_JSON.");
+  }
+
+  return EVM_CHAINS.filter((chain) => chain.enabled).map((chain) => {
+    const manager = chain.contracts.marketManager
+      ?? (chain.chainId === NETWORK.chainId ? CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS : undefined);
+    const token = chain.tokens.USDT;
+    const wallet = credentials[String(chain.chainId)];
+    if (!manager || !token || !wallet?.privateKey || !wallet.walletAddress || wallet.contractVerified !== true) {
+      throw new Error(`Enabled lifecycle chain ${chain.chainId} needs a marketManager, USDT token, automation privateKey/walletAddress, and contractVerified=true.`);
+    }
+    const env: Record<string, string> = {
+      NETWORK: "mainnet",
+      ASSET_CHAIN_ID: String(chain.chainId),
+      ASSET_CHAIN_RPC_URL: chain.rpcUrls[0],
+      ASSET_CHAIN_EXPLORER_URL: chain.explorerUrl,
+      ASSET_ORACLE_MARKET_MANAGER_ADDRESS: manager,
+      ASSET_ORACLE_NEW_CONTRACT_VERIFIED: "true",
+      AUTOMATION_PRIVATE_KEY: wallet.privateKey,
+      AUTOMATION_WALLET_ADDRESS: wallet.walletAddress,
+    };
+    if (chain.chainId !== NETWORK.chainId) {
+      env.CUSTOM_CHAIN_ID = String(chain.chainId);
+      env.CUSTOM_CHAIN_NAME = chain.name;
+      env.CUSTOM_CHAIN_RPC_URL = chain.rpcUrls[0];
+      env.CUSTOM_CHAIN_EXPLORER_URL = chain.explorerUrl;
+      env.CUSTOM_CHAIN_FEE_TOKEN_ADDRESS = token.address;
+      env.CUSTOM_CHAIN_FEE_TOKEN_SYMBOL = "USDT";
+      env.CUSTOM_CHAIN_SITE_URLS = process.env.PUBLIC_SITE_URL?.trim() || NETWORK.corsOrigins[0];
+    }
+    return { ...base, name: `lifecycle-${chain.key}`, env };
+  });
+}
+
+export const BOT_JOBS: readonly BotJob[] = [
+  ...lifecycleJobs(),
   {
     name: "resolution",
     script: "dist/workers/marketResolutionVerificationWorker.js",
