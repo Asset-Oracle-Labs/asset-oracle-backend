@@ -26,7 +26,7 @@ export const shareCardsApiRouter = Router();
 shareCardsApiRouter.post(
   "/",
   createRateLimiter({ windowMs: 60_000, max: 10, message: "Too many cards at once. Wait a minute and try again." }),
-  express.raw({ type: "image/png", limit: MAX_CARD_BYTES }),
+  // Check the wallet session from the headers before reading up to 2 MB of body.
   async (req, res, next) => {
     try {
       const address = String(req.header("x-wallet-address") ?? "").trim();
@@ -34,6 +34,15 @@ shareCardsApiRouter.post(
       if (!await verifyWalletSession(bearerToken(req.header("authorization")), address)) {
         return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
       }
+      return next();
+    } catch (error) {
+      return next(error);
+    }
+  },
+  express.raw({ type: "image/png", limit: MAX_CARD_BYTES }),
+  async (req, res, next) => {
+    try {
+      const address = String(req.header("x-wallet-address") ?? "").trim();
       const marketId = String(req.query.marketId ?? "").trim();
       if (!/^[1-9][0-9]{0,18}$/.test(marketId)) return res.status(400).json({ error: "A market number is required." });
       const kind = req.query.kind === "win" ? "win" : "prediction";

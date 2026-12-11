@@ -59,6 +59,8 @@ export function lifecycleJobs(chains: typeof EVM_CHAINS = EVM_CHAINS, env: NodeJ
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("EVM_CHAIN_AUTOMATION_KEYS_JSON must be an object keyed by chain ID.");
     credentials = parsed as typeof credentials;
   } catch (error) {
+    // JSON.parse's own message can quote part of the text, and that text holds private keys.
+    if (error instanceof SyntaxError) throw new Error("EVM_CHAIN_AUTOMATION_KEYS_JSON is not valid JSON.");
     throw new Error(error instanceof Error ? error.message : "Invalid EVM_CHAIN_AUTOMATION_KEYS_JSON.");
   }
 

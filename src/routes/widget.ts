@@ -25,6 +25,16 @@ const getMarketAbi = [{
 const STATUS = ["OPEN", "CLOSED", "DISPUTED", "SETTLED", "REFUNDABLE", "CANCELLED", "ARBITRATION"] as const;
 const OUTCOME = ["UNRESOLVED", "YES", "NO", "INVALID"] as const;
 const cache = new Map<string, { at: number; body: unknown }>();
+const missing = new Map<string, number>();
+let published: { at: number; markets: Awaited<ReturnType<typeof listPublishedMarkets>> } | null = null;
+
+/** The published list changes rarely; reading it once per 30 seconds keeps widget traffic off the database. */
+async function publishedMarkets() {
+  if (published && Date.now() - published.at < 30_000) return published.markets;
+  const markets = await listPublishedMarkets({ limit: 2000 });
+  published = { at: Date.now(), markets };
+  return markets;
+}
 
 widgetRouter.use((req, res, next) => {
   res.set("Access-Control-Allow-Origin", "*");
@@ -42,11 +52,17 @@ widgetRouter.get("/market/:marketId", async (req, res, next) => {
     const hit = cache.get(marketId);
     res.set("Cache-Control", "public, max-age=30");
     if (hit && Date.now() - hit.at < 30_000) return res.json(hit.body);
+    const missedAt = missing.get(marketId);
+    if (missedAt && Date.now() - missedAt < 30_000) return res.status(404).json({ error: "Unknown market." });
     const manager = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS;
     if (!manager || !isAddress(manager)) return res.status(503).json({ error: "Markets are not available." });
-    const stored = (await listPublishedMarkets({ limit: 2000 })).find((market) =>
+    const stored = (await publishedMarkets()).find((market) =>
       market.onchainMarketId === marketId && market.onchainManagerAddress && getAddress(market.onchainManagerAddress) === getAddress(manager));
-    if (!stored) return res.status(404).json({ error: "Unknown market." });
+    if (!stored) {
+      if (missing.size > 10_000) missing.clear();
+      missing.set(marketId, Date.now());
+      return res.status(404).json({ error: "Unknown market." });
+    }
     const client = createPublicClient({ transport: http(getRpcUrl(), { timeout: 10_000 }) });
     const onchain = await client.readContract({ address: getAddress(manager), abi: getMarketAbi, functionName: "getMarket", args: [BigInt(marketId)] });
     const total = onchain.totalYes + onchain.totalNo;

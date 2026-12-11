@@ -76,6 +76,8 @@ export function createMcpRouter(env: NodeJS.ProcessEnv = process.env) {
   const enabled = mcpEnabled(env);
   const context = (): ToolContext => ({ siteUrl: mcpSiteUrl(env), rawTransactions: env.MCP_RAW_TRANSACTIONS?.trim().toLowerCase() === "true", now: Date.now() });
   const perSession = createRateLimiter({ windowMs: 60_000, max: 120, key: sessionKey, message: "Too many Asset Oracle requests from this conversation. Wait a minute and try again." });
+  // A client chooses its own session id, so a per-address limit stops one caller from minting ids to skip the limit above.
+  const perAddress = createRateLimiter({ windowMs: 60_000, max: Number(env.MCP_PER_IP_PER_MINUTE) > 0 ? Number(env.MCP_PER_IP_PER_MINUTE) : 600, key: (req) => `ip:${clientIp(req)}`, message: "Too many Asset Oracle requests from this address. Wait a minute and try again." });
   const overall = createRateLimiter({ windowMs: 60_000, max: Number(env.MCP_GLOBAL_PER_MINUTE) > 0 ? Number(env.MCP_GLOBAL_PER_MINUTE) : 2000, key: () => "all", message: "Asset Oracle is busy. Wait a minute and try again." });
 
   router.use((_req, res, next) => {
@@ -95,7 +97,7 @@ export function createMcpRouter(env: NodeJS.ProcessEnv = process.env) {
   router.get("/", (_req, res) => res.status(405).setHeader("Allow", "POST").json({ error: "Use POST for MCP requests." }));
   router.delete("/", (_req, res) => res.status(405).setHeader("Allow", "POST").json({ error: "Sessions don't need closing here." }));
 
-  router.post("/", overall, perSession, async (req, res, next) => {
+  router.post("/", overall, perAddress, perSession, async (req, res, next) => {
     try {
       const body: unknown = req.body;
       if (Array.isArray(body)) {
