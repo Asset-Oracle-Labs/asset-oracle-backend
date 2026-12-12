@@ -95,6 +95,15 @@ Set them in the hosting provider's environment settings, never in the repository
 - Data-provider keys (only needed for normal markets; Quick Rounds uses free Coinbase and Binance prices): see
   [MARKET_DATA_PROVIDERS.md](MARKET_DATA_PROVIDERS.md).
 
+On mainnet with several chains, each chain's lifecycle job also needs its entry in `EVM_CHAIN_AUTOMATION_KEYS_JSON`
+🔒 (valid JSON keyed by chain ID, each with `"contractVerified": true`). A chain whose entry is missing or wrong is left
+out and reported (in the bot's log, on Health as a failed run of `lifecycle-<chain>`, and once in the admin Telegram
+group); every other job keeps running. Before, one bad entry stopped the whole bot.
+
+The web service also watches the bot: when no bot job has finished a run for 30 minutes, it posts "Bot has stopped"
+once to the admin Telegram group (`BOT_WATCHDOG=off` on the web service turns this off). The bot's own watchdog cannot
+do this, because it stops with the bot.
+
 The web service must **not** have `AUTOMATION_PRIVATE_KEY` or `QUICK_ROUNDS_OPERATOR_PRIVATE_KEY`: nothing there uses
 them, and every extra copy of a key is one more place it can leak.
 

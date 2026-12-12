@@ -4,6 +4,10 @@ import { NETWORK } from "../config/network.js";
 import { createEvmPublicClient, getDefaultEvmChain, getEnabledEvmChains, getEvmChain, publicEvmChain, verifyEvmChainRpc } from "../config/chainRegistry.js";
 import { startupState } from "../services/startupState.js";
 import { getPublicStatus } from "../services/publicStatus.js";
+import { onchainIndexerProblem } from "../services/onchainStatsIndexer.js";
+
+/** An event indexer whose cursor has not moved or been confirmed for this long is behind. */
+const INDEXER_STALLED_AFTER_MS = 10 * 60_000;
 
 const healthRouter = Router();
 
@@ -50,7 +54,16 @@ healthRouter.get("/chains/:chainId/readiness", async (req, res) => {
     return res.status(404).json({ status: "unknown", error: "Mainnet chain is not configured or enabled." });
   }
 
-  const checks: Record<string, { status: "healthy" | "missing" | "unavailable"; address?: string; lastIndexedBlock?: string }> = {};
+  const checks: Record<string, {
+    status: "healthy" | "missing" | "unavailable";
+    address?: string;
+    lastIndexedBlock?: string;
+    /** Event indexer only: "stalled" when it has not moved for 10 minutes. It does not change readiness, because the
+     * contracts are still usable; it shows that this chain's stats and points are behind. */
+    indexing?: "current" | "stalled";
+    updatedAt?: string;
+    problem?: string;
+  }> = {};
   let client: ReturnType<typeof createEvmPublicClient> | undefined;
   try {
     await verifyEvmChainRpc(chainId);
@@ -95,8 +108,16 @@ healthRouter.get("/chains/:chainId/readiness", async (req, res) => {
         "SELECT last_scanned_block::text, updated_at FROM onchain_stats_cursors WHERE chain_id = $1 AND lower(manager_address) = lower($2)",
         [chainId, manager],
       );
-      checks.marketEventIndexer = cursor.rows[0]
-        ? { status: "healthy", lastIndexedBlock: cursor.rows[0].last_scanned_block }
+      const row = cursor.rows[0];
+      const problem = onchainIndexerProblem(chainId);
+      checks.marketEventIndexer = row
+        ? {
+          status: "healthy",
+          lastIndexedBlock: row.last_scanned_block,
+          updatedAt: new Date(row.updated_at).toISOString(),
+          indexing: Date.now() - new Date(row.updated_at).getTime() > INDEXER_STALLED_AFTER_MS ? "stalled" : "current",
+          ...(problem ? { problem: problem.message } : {}),
+        }
         : { status: "missing" };
     } catch {
       checks.marketEventIndexer = { status: "unavailable" };

@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { BOT_JOBS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, lifecycleJobs, runTimes } from "./botSchedule.js";
+import { BOT_JOBS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, lifecycleJobs, planLifecycleJobs, runTimes } from "./botSchedule.js";
 import { parseEvmChainRegistry } from "../config/chainRegistry.js";
 
 const job = (name: string) => BOT_JOBS.find((item) => item.name === name)!;
@@ -106,4 +106,28 @@ test("a chain without contractVerified=true is refused even with a shared wallet
     AUTOMATION_WALLET_ADDRESS: "0x00000000000000000000000000000000000000d1",
     EVM_CHAIN_AUTOMATION_KEYS_JSON: JSON.stringify({ "42420": { contractVerified: true } }),
   }, "mainnet"), /56 needs/);
+});
+
+test("one chain's incomplete settings skip only that chain's job instead of stopping the bot", () => {
+  const chains = parseEvmChainRegistry(JSON.stringify([42420, 56].map((chainId, i) => ({
+    key: `c${chainId}`, chainId, environment: "mainnet", rpcUrls: ["https://rpc.example"], explorerUrl: "https://scan.example",
+    nativeCurrency: { name: "N", symbol: "N", decimals: 18 }, default: i === 0,
+    contracts: { marketManager: "0x00000000000000000000000000000000000000a1" },
+    tokens: { USDT: { address: "0x00000000000000000000000000000000000000c1", decimals: 18 } },
+  }))));
+  const env = {
+    AUTOMATION_PRIVATE_KEY: "0xshared",
+    AUTOMATION_WALLET_ADDRESS: "0x00000000000000000000000000000000000000d1",
+    EVM_CHAIN_AUTOMATION_KEYS_JSON: JSON.stringify({ "42420": { contractVerified: true } }),
+  };
+  const plan = planLifecycleJobs(chains, env, "mainnet");
+  assert.deepEqual(plan.jobs.map((job) => job.name), ["lifecycle-c42420"]);
+  assert.deepEqual(plan.problems.map((problem) => [problem.job, problem.chainId]), [["lifecycle-c56", 56]]);
+  assert.match(plan.problems[0].reason, /56 needs/);
+
+  const broken = planLifecycleJobs(chains, { ...env, EVM_CHAIN_AUTOMATION_KEYS_JSON: "{\"42420\": 0xsecret" }, "mainnet");
+  assert.deepEqual(broken.jobs, []);
+  assert.equal(broken.problems.length, 2);
+  assert.equal(broken.problems[0].reason, "EVM_CHAIN_AUTOMATION_KEYS_JSON is not valid JSON.");
+  assert.ok(!broken.problems.some((problem) => problem.reason.includes("0xsecret")));
 });
