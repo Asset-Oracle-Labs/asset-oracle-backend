@@ -95,7 +95,7 @@ const FEE_SWEEP_MIN_WHOLE_TOKENS = BigInt(Math.max(1, Math.trunc(Number(process.
 // One lock per network: testnet keeps its historical key (42421001), mainnet gets its own, so a
 // testnet run can never block mainnet settlement when both share one database.
 const LIFECYCLE_LOCK_KEY = NETWORK.chainId * 1000 + 1;
-import { buildMarketScanIds, orderMarketIdsFromCursor, nextMarketCursor } from "./marketLifecycleScheduling.js";
+import { batchGasLimit, buildMarketScanIds, orderMarketIdsFromCursor, nextMarketCursor } from "./marketLifecycleScheduling.js";
 import { findLogInBlockRanges } from "./marketLifecycleLogRecovery.js";
 import {
   canProcessPayoutBatch,
@@ -1006,14 +1006,8 @@ async function main(): Promise<void> {
       for (let start = 0; start < queue.length; start += MAX_BATCH) {
         const group = queue.slice(start, start + MAX_BATCH);
         let hashes = new Map<string, Hex>();
-        try {
-          const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: batchFunction, args: [group.map((item) => BigInt(item.marketId))] });
-          const receipt = await waitForReceipt(hash);
-          if (receipt.status !== "success") throw new Error(`${batchFunction} reverted: ${hash}`);
-          hashes = new Map(group.map((item) => [item.marketId, hash]));
-        } catch (error) {
-          console.warn(`${batchFunction} unavailable or failed; sending one transaction per market:`, error instanceof Error ? error.message : "Unknown error");
-          for (const item of group) {
+        const sendSingles = async (items: typeof group) => {
+          for (const item of items) {
             try {
               const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: singleFunction, args: [BigInt(item.marketId)] });
               const receipt = await waitForReceipt(hash);
@@ -1022,6 +1016,29 @@ async function main(): Promise<void> {
               console.error(`${singleFunction} failed for market ${item.marketId}:`, singleError instanceof Error ? singleError.message : "Unknown error");
             }
           }
+        };
+        try {
+          const args = [group.map((item) => BigInt(item.marketId))] as const;
+          // The batch wraps each market in try/catch, so a gas estimate can come back too low: the batch still
+          // "succeeds" while a market inside it runs out of gas and is skipped. Send it with generous headroom.
+          const estimate = await publicClient.estimateContractGas({ account, address: manager, abi: managerAbi, functionName: batchFunction, args });
+          const hash = await walletClient.writeContract({ address: manager, abi: managerAbi, functionName: batchFunction, args, gas: batchGasLimit(estimate, group.length) });
+          const receipt = await waitForReceipt(hash);
+          if (receipt.status !== "success") throw new Error(`${batchFunction} reverted: ${hash}`);
+          hashes = new Map(group.map((item) => [item.marketId, hash]));
+          // Any market the batch skipped gets its own transaction straight away, instead of waiting for a later run.
+          const skipped: typeof group = [];
+          for (const item of group) {
+            const after = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "getMarket", args: [BigInt(item.marketId)] }).catch(() => null);
+            if (after && !doneStatuses.includes(after.status)) { hashes.delete(item.marketId); skipped.push(item); }
+          }
+          if (skipped.length > 0) {
+            console.warn(`${batchFunction} skipped ${skipped.length} market(s); sending them one by one: ${skipped.map((item) => item.marketId).join(", ")}`);
+            await sendSingles(skipped);
+          }
+        } catch (error) {
+          console.warn(`${batchFunction} unavailable or failed; sending one transaction per market:`, error instanceof Error ? error.message : "Unknown error");
+          await sendSingles(group);
         }
         for (const item of group) {
           const hash = hashes.get(item.marketId);

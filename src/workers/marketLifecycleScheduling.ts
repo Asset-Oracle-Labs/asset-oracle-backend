@@ -24,3 +24,13 @@ export function nextMarketCursor(processedId: number, totalMarkets: number): num
   if (!Number.isSafeInteger(totalMarkets) || totalMarkets <= 0) return 1;
   return processedId >= totalMarkets ? 1 : processedId + 1;
 }
+
+/**
+ * Gas for a close/finalize batch. The contract runs each market inside try/catch, so the node's estimate can be just
+ * enough for the batch to succeed while a market inside runs out of gas and is skipped. Double the estimate, plus
+ * 400,000 per market, capped at 10,000,000.
+ */
+export function batchGasLimit(estimate: bigint, markets: number): bigint {
+  const limit = estimate * 2n + 400_000n * BigInt(Math.max(1, markets));
+  return limit > 10_000_000n ? 10_000_000n : limit;
+}
