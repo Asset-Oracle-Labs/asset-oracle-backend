@@ -5,6 +5,7 @@ import { database } from "../config/database.js";
 import { createEvmPublicClient, getEnabledEvmChains } from "../config/chainRegistry.js";
 import { getFeeTokenDecimals } from "../services/feeToken.js";
 import { poolsFor, publicMarket } from "../services/publicMarkets.js";
+import { influenceRoom, marketInfluence } from "../services/influenceableMarkets.js";
 import { configuredQuickAssets, QUICK_ASSETS, type QuickAsset } from "../services/quickRoundsPrice.js";
 import { getTrackRecord } from "../services/trackRecord.js";
 import { loadReleaseCalendar, mergeReleaseCalendars } from "../services/officialReleaseCalendar.js";
@@ -277,6 +278,23 @@ const prepareStake: McpTool = {
     if (Number(market.status) !== 0 || Number(market.closeTime) * 1000 <= context.now) throw new ToolError(`Market ${marketId} isn't taking stakes any more.`);
     if (Number(market.stablecoin) !== NETWORK.feeToken.stablecoinIndex) throw new ToolError(`Market ${marketId} settles in a different token and can't be prepared here.`);
     if (typeof args.wallet === "string") await checkPlaySettings(args.wallet, Number(formatUnits(units, fee.decimals)), fee.decimals);
+    // Deep audit D1: on a market whose number a player can move, stakes stay under the market's caps.
+    const influence = marketInfluence(listed.resolutionRule);
+    if (influence) {
+      let walletStaked = 0n;
+      if (typeof args.wallet === "string" && isAddress(args.wallet)) {
+        const [yes, no] = await createEvmPublicClient(chain.chainId).readContract({
+          address: manager, abi: MARKET_ABI, functionName: "positions", args: [BigInt(marketId), getAddress(args.wallet)],
+        });
+        walletStaked = yes + no;
+      }
+      const room = influenceRoom(influence, Number(formatUnits(walletStaked, fee.decimals)), Number(formatUnits(market.totalStaked, fee.decimals)));
+      if (Number(formatUnits(units, fee.decimals)) > room) {
+        throw new ToolError(room <= 0
+          ? `Market ${marketId} is full. ${influence.note} So each wallet may stake at most ${influence.maxStakePerWallet} ${fee.symbol} and the whole market at most ${influence.maxPool} ${fee.symbol}.`
+          : `On market ${marketId} this stake can be at most ${room} ${fee.symbol}. ${influence.note} So each wallet may stake at most ${influence.maxStakePerWallet} ${fee.symbol} and the whole market at most ${influence.maxPool} ${fee.symbol}.`);
+      }
+    }
     const amount = formatUnits(units, fee.decimals);
     const total = formatUnits(stakeTotalWithFee(units), fee.decimals);
     return signed(context, {

@@ -2,6 +2,7 @@ import { isAddress } from "viem";
 import { getDefaultEvmChain } from "../config/chainRegistry.js";
 import { finalResult, publicCrowd, readMarketPools, type MarketPools } from "./crowdOdds.js";
 import type { listPublishedMarkets } from "./marketStore.js";
+import { marketInfluence } from "./influenceableMarkets.js";
 
 /**
  * The public shape of a published market, shared by the developer API (/v1/markets) and the MCP server, so both
@@ -17,6 +18,8 @@ export function publicMarket(m: PublishedMarket, pools: MarketPools | null = nul
     // The crowd's view, read from the market's own pools on Asset Chain (Asset Oracle's own data).
     crowd: publicCrowd(pools),
     result: pools ? finalResult(pools) : null,
+    // Deep audit D1: a market whose number a player can move says so, with its stake caps (whole tokens).
+    influence: marketInfluence(m.resolutionRule),
   };
 }
 

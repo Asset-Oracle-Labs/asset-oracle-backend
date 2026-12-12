@@ -66,3 +66,16 @@ test("mainnet: two markets a day for each of the 10 chosen products, Regional, o
   const testnet = parseGenerationTemplates(repositoryConfigJson("config/market-generation-templates.json", "testnet")!);
   assert.equal(testnet.filter((template) => template.sourceId === "afriflux").length, 0);
 });
+
+test("small products get no market, since one player could move their figure (deep audit D1)", async () => {
+  const { bigEnoughForMarket, afrifluxMinimumSize, DEFAULT_MIN_DAILY_INFLOW_USD, DEFAULT_MIN_DAILY_WALLETS } = await import("./afrifluxProvider.js");
+  const week = (inflow: number, wallets: number) => Array.from({ length: 7 }, (_, i) => day(`2026-12-0${i + 1}`, inflow, wallets));
+  const minimum = { inflowUsd: 100_000, wallets: 200 };
+  assert.equal(bigEnoughForMarket(week(500_000, 1_000), "2026-12-08", minimum), true);
+  assert.equal(bigEnoughForMarket(week(20_000, 1_000), "2026-12-08", minimum), false);
+  assert.equal(bigEnoughForMarket(week(500_000, 40), "2026-12-08", minimum), false);
+  // Too few complete days: no market either.
+  assert.equal(bigEnoughForMarket(week(500_000, 1_000).slice(0, 3), "2026-12-08", minimum), false);
+  assert.deepEqual(afrifluxMinimumSize({}), { inflowUsd: DEFAULT_MIN_DAILY_INFLOW_USD, wallets: DEFAULT_MIN_DAILY_WALLETS });
+  assert.deepEqual(afrifluxMinimumSize({ AFRIFLUX_MIN_DAILY_INFLOW_USD: "50000", AFRIFLUX_MIN_DAILY_WALLETS: "0" }), { inflowUsd: 50_000, wallets: 0 });
+});

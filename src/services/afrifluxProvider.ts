@@ -144,11 +144,49 @@ export function lineFromPoints(points: readonly AfrifluxPoint[], metric: Afriflu
   return line > 0 ? line : null;
 }
 
-/** The generator's line for a product's market about `day` (tomorrow): its own last 7 complete days. */
-export async function afrifluxRecentLine(venue: string, metric: AfrifluxMetric, day: string, offsetPercent = 0): Promise<number | null> {
+/**
+ * Deep audit D1 (12 Dec 2026): a small product's daily figure can be moved by one player depositing their own money,
+ * or depositing from many wallets, for little more than gas. So the bot makes no market on a product whose recent
+ * days fall below these sizes (US dollars of money in a day, and depositing wallets a day). The owner can change them
+ * with AFRIFLUX_MIN_DAILY_INFLOW_USD and AFRIFLUX_MIN_DAILY_WALLETS.
+ */
+export const DEFAULT_MIN_DAILY_INFLOW_USD = 100_000;
+export const DEFAULT_MIN_DAILY_WALLETS = 200;
+
+export function afrifluxMinimumSize(env: NodeJS.ProcessEnv = process.env): { inflowUsd: number; wallets: number } {
+  const read = (value: string | undefined, fallback: number) => {
+    const parsed = Number(value?.trim());
+    return value?.trim() && Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+  };
+  return {
+    inflowUsd: read(env.AFRIFLUX_MIN_DAILY_INFLOW_USD, DEFAULT_MIN_DAILY_INFLOW_USD),
+    wallets: read(env.AFRIFLUX_MIN_DAILY_WALLETS, DEFAULT_MIN_DAILY_WALLETS),
+  };
+}
+
+/**
+ * Pure: whether the product is big enough for a market: its average money in and its average depositing wallets over
+ * the last 7 complete days must both reach the minimums, whichever figure the market is about, since a small product
+ * is easy to move on either.
+ */
+export function bigEnoughForMarket(points: readonly AfrifluxPoint[], beforeDay: string, minimum: { inflowUsd: number; wallets: number }, days = LINE_DAYS): boolean {
+  const inflow = lineFromPoints(points, "inflow_usd", beforeDay, 0, days);
+  const wallets = lineFromPoints(points, "wallets", beforeDay, 0, days);
+  return inflow !== null && wallets !== null && inflow >= minimum.inflowUsd && wallets >= minimum.wallets;
+}
+
+/**
+ * The generator's line for a product's market about `day` (tomorrow): its own last 7 complete days. Null when the
+ * product is too small for a market (deep audit D1).
+ */
+export async function afrifluxRecentLine(venue: string, metric: AfrifluxMetric, day: string, offsetPercent = 0, env: NodeJS.ProcessEnv = process.env): Promise<number | null> {
   const slug = await afrifluxVenueSlug(venue);
   if (!slug) return null;
   const { points } = await dailyFlows(slug, addDays(day, -10), addDays(day, -1));
+  if (!bigEnoughForMarket(points, day, afrifluxMinimumSize(env))) {
+    console.log(`AfriFlux: ${venue} is below the minimum size for a market (deep audit D1); no market this run.`);
+    return null;
+  }
   return lineFromPoints(points, metric, day, offsetPercent);
 }
 

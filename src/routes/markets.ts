@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { marketInfluence } from "../services/influenceableMarkets.js";
 import { managerScope } from "../services/currentContract.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { database } from "../config/database.js";
@@ -783,7 +784,8 @@ marketsRouter.get("/public", async (req, res, next) => {
 
     return res.status(200).json({
       ...(publicationChain.source === "registry" ? { chainId: publicationChain.chainId } : {}),
-      markets: marketsWithLifecycle,
+      // Deep audit D1: markets whose number a player can move carry a label and low stake caps.
+      markets: marketsWithLifecycle.map((market) => ({ ...market, influence: marketInfluence(market.resolutionRule) })),
       count: marketsWithLifecycle.length,
     });
   } catch (error) {
