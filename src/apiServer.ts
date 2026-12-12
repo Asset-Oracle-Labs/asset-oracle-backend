@@ -31,7 +31,6 @@ import { getDefaultEvmChain, getEvmChain } from "./config/chainRegistry.js";
 import { initializeMarketResolutionVerificationStore } from "./services/marketResolutionVerification.js";
 import { bearerToken, initializeWalletAuth, createWalletNonce, createWalletSession, readWalletSession, verifyWalletSession, verifyWalletSignature, revokeWalletSession } from "./services/walletAuth.js";
 import { resolveVerifyChain } from "./services/verifyChain.js";
-import { initializeAdminPasskeys } from "./services/adminPasskeys.js";
 import { FREE_PLAN, createApiKey, getApiKeyDetails, getWalletPlan, initializeApiKeyStore, listApiKeys, recordPlanPayment, revokeApiKey, API_TERMS_URL, API_TERMS_VERSION } from "./services/apiKeys.js";
 import { ALLOWED_MONTHS, API_PLANS, LAUNCH_OFFER_PLANS, PAID_PLAN_NAMES, YEARLY_PAID_MONTHS, clampFrom, formatCents, isPaidPlan, launchOffer, planAccess, priceAtomic, priceCents, type ApiPlan, type PlanAccess } from "./services/apiPlans.js";
 import { getPaidSubmissionConfig } from "./services/paidSubmissionConfig.js";
@@ -142,7 +141,6 @@ developerRouter.post("/keys/session/revoke", keyAuth, async (req, res, next) => 
   try {
     const address = String(req.header("x-wallet-address") ?? "").trim();
     const token = bearerToken(req.header("authorization"));
-    // Signing out never needs the passkey check, so it reads the session without it.
     if (!isAddress(address) || !token || !await readWalletSession(token, address)) {
       return res.status(401).json({ error: "Wallet session is not valid." });
     }
@@ -637,8 +635,6 @@ async function start(): Promise<void> {
   await initializeMarketStore();
   await initializeMarketResolutionVerificationStore();
   await initializeWalletAuth();
-  // The owner's session check reads the passkey table, so the standalone API makes sure it exists too.
-  await initializeAdminPasskeys();
   await initializeApiKeyStore();
   await initializeVerifyStore();
   await initializeDataFeedStore();
