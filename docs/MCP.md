@@ -72,7 +72,8 @@ On mainnet, `get_wallet_positions`, `prepare_stake`, `prepare_claim`, the positi
 | `MCP_ENABLED` | on for testnet, off for mainnet | Serve `/mcp` at all. Mainnet needs an explicit `true`. |
 | `MCP_SITE_URL` | the network's site | The https site the sign links open. |
 | `MCP_RAW_TRANSACTIONS` | off | Also return unsigned transactions. Leave off: the site's country and play checks only run when the person signs on the site, and the server sees the AI provider's address, not the person's. |
-| `MCP_GLOBAL_PER_MINUTE` | 2000 | Cap on all MCP requests per minute per instance. Each conversation gets 120 a minute. |
+| `MCP_PER_IP_PER_MINUTE` | 300 | Requests per minute from one address. Each conversation gets 120 a minute. |
+| `MCP_GLOBAL_PER_MINUTE` | 10000 | Cap on all MCP requests per minute per instance, checked after the other limits so turned-away requests don't use it up. `off` removes it. |
 
 ## Connecting
 
