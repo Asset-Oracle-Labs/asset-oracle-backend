@@ -71,14 +71,30 @@ function sessionKey(req: Request): string {
   return header && SESSION_ID.test(header) ? `s:${header}` : `ip:${clientIp(req)}`;
 }
 
+/**
+ * Request limits per minute (full audit N8). The overall limit must take many busy addresses to reach, so a few
+ * callers can't lock every agent out: by default 300 per address and 10,000 overall, about 33 addresses at full speed.
+ * MCP_PER_IP_PER_MINUTE and MCP_GLOBAL_PER_MINUTE change them; MCP_GLOBAL_PER_MINUTE=off drops the overall limit.
+ */
+export function mcpLimits(env: NodeJS.ProcessEnv = process.env): { perSession: number; perAddress: number; overall: number } {
+  const positive = (raw: string | undefined, fallback: number) => (Number(raw) > 0 ? Math.floor(Number(raw)) : fallback);
+  const overallOff = env.MCP_GLOBAL_PER_MINUTE?.trim().toLowerCase() === "off";
+  return {
+    perSession: 120,
+    perAddress: positive(env.MCP_PER_IP_PER_MINUTE, 300),
+    overall: overallOff ? Number.MAX_SAFE_INTEGER : positive(env.MCP_GLOBAL_PER_MINUTE, 10_000),
+  };
+}
+
 export function createMcpRouter(env: NodeJS.ProcessEnv = process.env) {
   const router = express.Router();
   const enabled = mcpEnabled(env);
   const context = (): ToolContext => ({ siteUrl: mcpSiteUrl(env), rawTransactions: env.MCP_RAW_TRANSACTIONS?.trim().toLowerCase() === "true", now: Date.now() });
-  const perSession = createRateLimiter({ windowMs: 60_000, max: 120, key: sessionKey, message: "Too many Asset Oracle requests from this conversation. Wait a minute and try again." });
+  const limits = mcpLimits(env);
+  const perSession = createRateLimiter({ windowMs: 60_000, max: limits.perSession, key: sessionKey, message: "Too many Asset Oracle requests from this conversation. Wait a minute and try again." });
   // A client chooses its own session id, so a per-address limit stops one caller from minting ids to skip the limit above.
-  const perAddress = createRateLimiter({ windowMs: 60_000, max: Number(env.MCP_PER_IP_PER_MINUTE) > 0 ? Number(env.MCP_PER_IP_PER_MINUTE) : 600, key: (req) => `ip:${clientIp(req)}`, message: "Too many Asset Oracle requests from this address. Wait a minute and try again." });
-  const overall = createRateLimiter({ windowMs: 60_000, max: Number(env.MCP_GLOBAL_PER_MINUTE) > 0 ? Number(env.MCP_GLOBAL_PER_MINUTE) : 2000, key: () => "all", message: "Asset Oracle is busy. Wait a minute and try again." });
+  const perAddress = createRateLimiter({ windowMs: 60_000, max: limits.perAddress, key: (req) => `ip:${clientIp(req)}`, message: "Too many Asset Oracle requests from this address. Wait a minute and try again." });
+  const overall = createRateLimiter({ windowMs: 60_000, max: limits.overall, key: () => "all", message: "Asset Oracle is busy. Wait a minute and try again." });
 
   router.use((_req, res, next) => {
     if (!enabled) return res.status(404).json({ error: "Endpoint not found" });
@@ -97,7 +113,9 @@ export function createMcpRouter(env: NodeJS.ProcessEnv = process.env) {
   router.get("/", (_req, res) => res.status(405).setHeader("Allow", "POST").json({ error: "Use POST for MCP requests." }));
   router.delete("/", (_req, res) => res.status(405).setHeader("Allow", "POST").json({ error: "Sessions don't need closing here." }));
 
-  router.post("/", overall, perAddress, perSession, async (req, res, next) => {
+  // The overall limit is checked last, so a request another limit already turned away never uses up its room
+  // (full audit N8: before, one busy address used the shared room even while its own limit refused it).
+  router.post("/", perAddress, perSession, overall, async (req, res, next) => {
     try {
       const body: unknown = req.body;
       if (Array.isArray(body)) {

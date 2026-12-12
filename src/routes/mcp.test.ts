@@ -8,7 +8,7 @@ process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/un
 // The market contract set by the older single-chain settings, as on testnet today.
 process.env.ASSET_ORACLE_NEW_CONTRACT_VERIFIED = "true";
 process.env.ASSET_ORACLE_MARKET_MANAGER_ADDRESS = "0x1111111111111111111111111111111111111111";
-const { createMcpRouter, mcpEnabled, mcpIcons, mcpSiteUrl } = await import("./mcp.js");
+const { createMcpRouter, mcpEnabled, mcpIcons, mcpLimits, mcpSiteUrl } = await import("./mcp.js");
 const { mcpTools } = await import("../mcp/tools.js");
 
 function serve(env: NodeJS.ProcessEnv) {
@@ -117,4 +117,33 @@ test("logo links use https on a real address and refuse odd host headers", () =>
   assert.equal(mcpIcons("api.assetoracleapp.xyz")[0]?.src, "https://api.assetoracleapp.xyz/mcp/icon.png");
   assert.deepEqual(mcpIcons("evil.example/x?"), []);
   assert.deepEqual(mcpIcons(undefined), []);
+});
+
+test("full audit N8: limits default to 300 per address and 10,000 overall, and can be changed", () => {
+  assert.deepEqual(mcpLimits({}), { perSession: 120, perAddress: 300, overall: 10_000 });
+  assert.deepEqual(mcpLimits({ MCP_PER_IP_PER_MINUTE: "150", MCP_GLOBAL_PER_MINUTE: "20000" }), { perSession: 120, perAddress: 150, overall: 20_000 });
+  assert.equal(mcpLimits({ MCP_GLOBAL_PER_MINUTE: "off" }).overall, Number.MAX_SAFE_INTEGER);
+  assert.equal(mcpLimits({ MCP_PER_IP_PER_MINUTE: "0", MCP_GLOBAL_PER_MINUTE: "nonsense" }).perAddress, 300);
+});
+
+test("full audit N8: requests one address's limit turns away don't use up the overall limit", async () => {
+  const server = serve({ MCP_ENABLED: "true", MCP_PER_IP_PER_MINUTE: "3", MCP_GLOBAL_PER_MINUTE: "5" });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no port");
+    const url = `http://127.0.0.1:${address.port}/mcp`;
+    const errors: string[] = [];
+    for (let i = 0; i < 10; i += 1) {
+      const response = await post(url, { jsonrpc: "2.0", id: i, method: "tools/list" });
+      if (response.status === 429) errors.push((await response.json() as { error: string }).error);
+      else await response.arrayBuffer();
+    }
+    assert.equal(errors.length, 7);
+    // Every refusal is this address's own limit; the shared room (5) was never reached by its 3 allowed requests.
+    assert.ok(errors.every((error) => /from this address/.test(error)), errors.join(" | "));
+  } finally {
+    server.close();
+  }
 });
