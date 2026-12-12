@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { proposalChecks } from "../services/supportDesk.js";
 import { marketInfluence } from "../services/influenceableMarkets.js";
 import { managerScope } from "../services/currentContract.js";
 import { createHash, timingSafeEqual } from "node:crypto";
@@ -214,7 +215,10 @@ marketsRouter.post("/admin/proposals/list/session", async (req, res, next) => {
     if (!await verifyWalletSession(sessionToken(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
     if (!isAdminWallet(address) && !isMarketCreatorWallet(address)) return res.status(403).json({ error: "Only the configured owner or market creator wallets can review proposals." });
     // Deep audit D5: each proposal says whether its number can be moved by a player; only the owner approves those.
-    const proposals = (await listMarketProposals()).map((proposal) => ({ ...proposal, influence: marketInfluence(proposal.resolutionRule) }));
+    const listed = await listMarketProposals();
+    // The Support admin's pre-check (Looks good / Needs work, with a note), shown to the reviewer; it decides nothing.
+    const checks = await proposalChecks(listed.filter((proposal) => proposal.status === "PENDING_APPROVAL").map((proposal) => proposal.id)).catch(() => new Map());
+    const proposals = listed.map((proposal) => ({ ...proposal, influence: marketInfluence(proposal.resolutionRule), supportCheck: checks.get(proposal.id) ?? null }));
     return res.status(200).json({ proposals, count: proposals.length });
   } catch (error) { return next(error); }
 });

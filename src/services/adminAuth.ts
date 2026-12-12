@@ -48,8 +48,11 @@ export function isMarketCreatorWallet(address: string): boolean {
 
 /**
  * Support admin wallets (REGIONAL_CREATOR_WALLET_ADDRESSES; the role keeps its old name REGIONAL_CREATOR).
- * They open the site's Support admin page and nothing else: they cannot propose markets for free, submit release
- * dates, or review, approve or reject anything. Any duty added later must be checked here, on the server.
+ * They open the site's Support admin page and nothing else: moderating comments, looking up a user's wallet, market,
+ * Quick Rounds and points, and preparing things the owner decides (market flags, proposal pre-checks and escalated
+ * cases; routes/supportAdmin.ts). They cannot propose markets for free, submit release dates (official-release
+ * markets were dropped), or approve, reject, settle or pay anything, and never reach fees, treasury, validators,
+ * contract settings or the admin wallet list. Every duty is checked on the server, on each call.
  */
 export function isRegionalCreatorWallet(address: string): boolean {
   if (!isAddress(address)) return false;
