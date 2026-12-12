@@ -60,6 +60,7 @@ import { initializeSubmissionQuoteStore } from "./services/submissionQuoteStore.
 import { NETWORK, assertNetworkReady, getAllowedOrigins } from "./config/network.js";
 import { loadFeeTokenDecimals } from "./services/feeToken.js";
 import { trustProxySetting } from "./services/clientOrigin.js";
+import { scanPlatformFees } from "./services/platformFees.js";
 
 process.on("unhandledRejection", (reason) => {
   console.error("Unhandled promise rejection:", reason);
@@ -303,3 +304,10 @@ server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;
 
 void startServer();
+
+// Owner's fees page: keep reading new fee events from every chain in the background, so the page is ready when opened.
+// PLATFORM_FEES_BACKGROUND=off stops it (the page then reads them when opened).
+if (process.env.PLATFORM_FEES_BACKGROUND?.trim().toLowerCase() !== "off") {
+  setTimeout(() => { void scanPlatformFees(); }, 60_000).unref();
+  setInterval(() => { void scanPlatformFees(); }, 10 * 60_000).unref();
+}
