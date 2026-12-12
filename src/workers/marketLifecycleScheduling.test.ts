@@ -28,3 +28,10 @@ test("handles an empty market set safely", () => {
   assert.deepEqual(orderMarketIdsFromCursor([], 1, 0), []);
   assert.equal(nextMarketCursor(1, 0), 1);
 });
+
+test("batch gas: double the estimate plus 400,000 per market, capped at 10 million", async () => {
+  const { batchGasLimit } = await import("./marketLifecycleScheduling.js");
+  assert.equal(batchGasLimit(150_000n, 1), 700_000n);
+  assert.equal(batchGasLimit(500_000n, 4), 2_600_000n);
+  assert.equal(batchGasLimit(3_000_000n, 50), 10_000_000n);
+});
