@@ -195,6 +195,7 @@ function decode(kind: ScanKind, logs: readonly Log[]): Decoded[] {
   for (const log of logs) {
     try {
       const event = decodeEventLog({ abi, data: log.data, topics: log.topics });
+      if (!event.eventName) continue;
       out.push({ eventName: event.eventName, args: event.args as unknown as Record<string, unknown>, log });
     } catch { /* not one of ours */ }
   }
