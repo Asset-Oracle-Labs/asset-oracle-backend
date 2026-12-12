@@ -59,10 +59,12 @@ import {
   type RefundableItem,
   type ResultMismatchItem,
   type VoteReminderItem,
+  ownerTagLine,
 } from "../services/botDigests.js";
 import { buildCouldNotDigest, type ClosedItem, type CouldNotItem } from "../services/lifecycleAlerts.js";
 import { approvalItemsFromProposals, listCandidateApprovalItems, sendApprovalAlerts, sendDigestOnce } from "../services/botAlerts.js";
 import { sendDisputeAlerts, type DisputeWatchItem } from "../services/disputeAlerts.js";
+import { pendingSeatChanges, sendSeatChangeAlerts } from "../services/seatChangeAlerts.js";
 import { getResolutionRecommendation } from "../services/marketResolutionVerification.js";
 import { SPORTS_CHALLENGE_PERIOD_SECONDS, challengePeriodSecondsFor, isAcceptedChallengePeriod } from "../services/publicationVerification.js";
 
@@ -237,6 +239,13 @@ const managerAbi = [
 ] as const;
 
 /** Asset Oracle Verify (version 5 markets only): the bot reads each question and closes voting after 48 hours. */
+/** Deep audit D6: the Verify seat getters, to see an announced seat replacement. */
+const verifySeatAbi = [
+  { type: "function", name: "validators", stateMutability: "view", inputs: [{ name: "", type: "uint256" }], outputs: [{ type: "address" }] },
+  { type: "function", name: "pendingValidator", stateMutability: "view", inputs: [{ name: "", type: "uint256" }], outputs: [{ type: "address" }] },
+  { type: "function", name: "pendingValidatorEffectiveAt", stateMutability: "view", inputs: [{ name: "", type: "uint256" }], outputs: [{ type: "uint64" }] },
+] as const;
+
 const verifyAbi = [
   {
     type: "function", name: "getQuestion", stateMutability: "view", inputs: [{ name: "questionId", type: "uint256" }],
@@ -1103,6 +1112,22 @@ async function main(): Promise<void> {
       await sendDisputeAlerts(disputeRows, { key: (key) => SCOPE.key(key), label: (text) => SCOPE.label(text) });
     } catch (error) {
       console.error("Could not send lifecycle digests:", error instanceof Error ? error.message : "Unknown error");
+    }
+
+    // Deep audit D6: every announced validator seat change, to the admin and validators groups, once each. A failed
+    // read only skips this pass.
+    try {
+      const reads = await Promise.all([0n, 1n, 2n, 3n, 4n].map(async (seat) => {
+        const [current, pending, effectiveAt] = await Promise.all([
+          publicClient.readContract({ address: verifyAddress, abi: verifySeatAbi, functionName: "validators", args: [seat] }),
+          publicClient.readContract({ address: verifyAddress, abi: verifySeatAbi, functionName: "pendingValidator", args: [seat] }),
+          publicClient.readContract({ address: verifyAddress, abi: verifySeatAbi, functionName: "pendingValidatorEffectiveAt", args: [seat] }),
+        ]);
+        return { current, pending, effectiveAt };
+      }));
+      await sendSeatChangeAlerts(pendingSeatChanges(reads), { verify: verifyAddress, key: (key) => SCOPE.key(key), label: (text) => SCOPE.label(text) }, { notifyOnce, ownerTagLine });
+    } catch (error) {
+      console.error("Could not check validator seat changes:", error instanceof Error ? error.message : "Unknown error");
     }
 
     // Close proposals whose change request was not answered in time, refunding any escrowed fee.
