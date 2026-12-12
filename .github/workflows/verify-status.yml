@@ -13,6 +13,10 @@ on:
         description: Market IDs to map to questions (comma-separated)
         required: false
         default: "54,96,101,108,128,132,201,357,358,359"
+      simulate:
+        description: Market IDs to dry-run finalizeMarket for (eth_call only, nothing is sent)
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -33,4 +37,5 @@ jobs:
           MANAGER: "${{ inputs.manager }}"
           FROM_BLOCK: "4605000"
           MARKETS: "${{ inputs.markets }}"
+          SIMULATE: "${{ inputs.simulate }}"
         run: node scripts/verifyStatusReadonly.mjs
