@@ -6,6 +6,7 @@ import { createEvmPublicClient, getEnabledEvmChains } from "../config/chainRegis
 import { getFeeTokenDecimals } from "../services/feeToken.js";
 import { poolsFor, publicMarket } from "../services/publicMarkets.js";
 import { influenceRoom, marketInfluence } from "../services/influenceableMarkets.js";
+import { bridgedUsdtNote, chainStakeCaps, isBridgedUsdtChain } from "../services/bridgedStablecoin.js";
 import { configuredQuickAssets, QUICK_ASSETS, type QuickAsset } from "../services/quickRoundsPrice.js";
 import { getTrackRecord } from "../services/trackRecord.js";
 import { loadReleaseCalendar, mergeReleaseCalendars } from "../services/officialReleaseCalendar.js";
@@ -279,8 +280,10 @@ const prepareStake: McpTool = {
     if (Number(market.stablecoin) !== NETWORK.feeToken.stablecoinIndex) throw new ToolError(`Market ${marketId} settles in a different token and can't be prepared here.`);
     if (typeof args.wallet === "string") await checkPlaySettings(args.wallet, Number(formatUnits(units, fee.decimals)), fee.decimals);
     // Deep audit D1: on a market whose number a player can move, stakes stay under the market's caps.
+    // Full audit N6: on Base (bridged USDT), stakes stay under the Base caps for now.
     const influence = marketInfluence(listed.resolutionRule);
-    if (influence) {
+    const chainCaps = chainStakeCaps(chain.chainId);
+    if (influence || chainCaps) {
       let walletStaked = 0n;
       if (typeof args.wallet === "string" && isAddress(args.wallet)) {
         const [yes, no] = await createEvmPublicClient(chain.chainId).readContract({
@@ -288,11 +291,24 @@ const prepareStake: McpTool = {
         });
         walletStaked = yes + no;
       }
-      const room = influenceRoom(influence, Number(formatUnits(walletStaked, fee.decimals)), Number(formatUnits(market.totalStaked, fee.decimals)));
-      if (Number(formatUnits(units, fee.decimals)) > room) {
-        throw new ToolError(room <= 0
-          ? `Market ${marketId} is full. ${influence.note} So each wallet may stake at most ${influence.maxStakePerWallet} ${fee.symbol} and the whole market at most ${influence.maxPool} ${fee.symbol}.`
-          : `On market ${marketId} this stake can be at most ${room} ${fee.symbol}. ${influence.note} So each wallet may stake at most ${influence.maxStakePerWallet} ${fee.symbol} and the whole market at most ${influence.maxPool} ${fee.symbol}.`);
+      const stakeUnits = Number(formatUnits(units, fee.decimals));
+      const walletTokens = Number(formatUnits(walletStaked, fee.decimals));
+      const marketTokens = Number(formatUnits(market.totalStaked, fee.decimals));
+      if (influence) {
+        const room = influenceRoom(influence, walletTokens, marketTokens);
+        if (stakeUnits > room) {
+          throw new ToolError(room <= 0
+            ? `Market ${marketId} is full. ${influence.note} So each wallet may stake at most ${influence.maxStakePerWallet} ${fee.symbol} and the whole market at most ${influence.maxPool} ${fee.symbol}.`
+            : `On market ${marketId} this stake can be at most ${room} ${fee.symbol}. ${influence.note} So each wallet may stake at most ${influence.maxStakePerWallet} ${fee.symbol} and the whole market at most ${influence.maxPool} ${fee.symbol}.`);
+        }
+      }
+      if (chainCaps) {
+        const room = influenceRoom(chainCaps, walletTokens, marketTokens);
+        if (stakeUnits > room) {
+          throw new ToolError(room <= 0
+            ? `Market ${marketId} on ${chain.name} is full for now. ${bridgedUsdtNote(fee.symbol)}`
+            : `On market ${marketId} this stake can be at most ${room} ${fee.symbol} for now. ${bridgedUsdtNote(fee.symbol)}`);
+        }
       }
     }
     const amount = formatUnits(units, fee.decimals);
@@ -303,6 +319,7 @@ const prepareStake: McpTool = {
       totalPaid: total,
       costs: `${total} ${fee.symbol} from the person's wallet (the ${amount} stake plus the 1% trading fee), plus gas. The site may ask for a token approval first. Winners get their stake back plus a share of the other side, less the settlement fee on the profit.`,
       signLink: stakeLink(context.siteUrl, marketId, side, amount, chain.chainId),
+      ...(isBridgedUsdtChain(chain.chainId) ? { tokenNote: bridgedUsdtNote(fee.symbol) } : {}),
       ...switchNote(chain),
     }, () => stakeTransactions({ chainId: chain.chainId, token: fee.address, manager, marketId, side, units }));
   },
