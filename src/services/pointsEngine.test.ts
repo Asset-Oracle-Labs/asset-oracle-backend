@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
-const { predictionPoints, lagosDay, streakLength, streakPoints, capped, DAILY_CAP, pointsTargets } = await import("./pointsEngine.js");
+const { predictionPoints, lagosDay, streakLength, streakPoints, capped, DAILY_CAP, pointsTargets, refundEarnsPoints } = await import("./pointsEngine.js");
 const { parseEvmChainRegistry } = await import("../config/chainRegistry.js");
 const { tierFor, seasonOf } = await import("./pointsStore.js");
 const { boosterDecision, boosterSettings } = await import("./holderBooster.js");
@@ -13,6 +13,17 @@ test("a settled prediction: 10, plus 1 per whole unit up to 50, plus 10 when rig
   assert.equal(predictionPoints(5.9, true), 25);
   assert.equal(predictionPoints(500, true), 70);
   assert.equal(predictionPoints(500, false), 60);
+});
+
+test("refunds earn half points only on two-sided markets that were cancelled or ended INVALID (audit N1)", () => {
+  const both = { totalYes: 5_000_000n, totalNo: 3_000_000n };
+  assert.equal(refundEarnsPoints({ ...both, status: 5, outcome: 0 }), true); // cancelled by the owner
+  assert.equal(refundEarnsPoints({ ...both, status: 3, outcome: 3 }), true); // settled INVALID
+  assert.equal(refundEarnsPoints({ totalYes: 5_000_000n, totalNo: 0n, status: 4, outcome: 0 }), false); // one side: voided
+  assert.equal(refundEarnsPoints({ totalYes: 0n, totalNo: 2_000_000n, status: 5, outcome: 0 }), false); // cancelled, one side
+  assert.equal(refundEarnsPoints({ totalYes: 0n, totalNo: 0n, status: 3, outcome: 3 }), false);
+  assert.equal(refundEarnsPoints({ ...both, status: 4, outcome: 0 }), false); // under the minimum, or Verify timed out
+  assert.equal(refundEarnsPoints({ ...both, status: 3, outcome: 1 }), false); // a real result is not a refund
 });
 
 test("streaks: days in a row ending on the day, at most 7, 5 points a day", () => {
