@@ -17,26 +17,34 @@ bot token and a chat ID**. Without them nothing is sent and nothing breaks.
 | --- | --- |
 | 🗳️ Vote table | The bot's recommendation for closed markets is ready |
 | ⏰ Votes still missing | Near the validator deadline |
-| ⚖️ Dispute | A participant disputed a result; validators decide |
+| ⚖️ Dispute | A participant disputed a result; validators are alerted at once (48-hour target, reminder halfway) |
+| 🪑 Validator seat change announced | The owner announced a new wallet for a Verify seat (also sent to admin) |
 | Asset Oracle Verify | A partner question is ready, needs a manual decision, or still needs votes |
 
 **Admin group**
 
 | Alert | When |
 | --- | --- |
-| 🛑 Backend crashed / bot job failing | The service restarted, or a job keeps failing |
+| 🛑 Backend crashed / bot job failing or stopped | The service restarted, or a job keeps failing or has stopped |
+| 🔄 Bot started (mainnet) | Normal after a deploy |
 | ⛽ Low gas | The bot wallet is running out of RWA |
 | 🚨 Publication failed / could not close or finalize | A market is stuck |
 | Approved market expired | An approved market closed before it could be published |
 | Result differs from evidence | An on-chain result disagrees with the evidence |
-| Approvals waiting | Generated markets, Regional creator proposals and release dates waiting for the owner |
+| Approvals waiting | Only what the bot can't approve itself: generated markets that failed a check, and proposals on a number a player could move ("Can be influenced") |
+| Overdue dispute | Validators have not decided a dispute in time |
+| 🪑 Validator seat change announced | Any seat-change announcement, so an unplanned one can be cancelled |
+| Large stakes on movable markets | Stakes over the "Can be influenced" caps, which can only come straight through the contract |
+| Unexpected fee creator | A market got a fee creator the bot didn't expect |
+| Quick Rounds price not recorded | A Quick Rounds price was not recorded for a round |
+| 🚩 / ✅ / 🆘 Support | The Support admin flagged a market, passed a proposal to you, or escalated a user problem |
 | 🛠 Evidence follow-up | Provider evidence is missing or unusable; owner investigates in Admin |
 
 **Validator chat rule:** a market appears only when there is an actionable on-chain Verify vote, an outstanding vote reminder, or a dispute requiring validator votes. Evidence collection failures and manual provider checks go to admin, not validators.
 
 **Not sent** (nobody has to act): market published, closed, finalized or refundable; evidence approved by the bot; a job
-working again; expired change requests closed; reclaimed fees; a Regional proposal rejected by the bot's check (the
-creator sees the reason on his page).
+working again; expired change requests closed; reclaimed fees. The 30-minute stopped-bot alert was removed on
+December 12, because the owner sometimes stops the mainnet bot on purpose.
 
 Each alert is sent **once**. A small table, `notification_log`, remembers what was sent. If Telegram cannot be reached, the alert is retried on the next run. Times are shown in Lagos time.
 
