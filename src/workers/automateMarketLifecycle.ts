@@ -36,6 +36,7 @@ import { syncReclaimedProposalFees } from "../services/reclaimedProposalFees.js"
 import { retentionDays, runRetention } from "../services/dataRetention.js";
 import { removeSettledMarkets, settledRetentionDays } from "../services/settledMarketRemoval.js";
 import { runGasCheck } from "../services/opsMonitor.js";
+import { runFeeCreatorWatch } from "../services/feeCreatorWatch.js";
 import { runWeeklyGas } from "../services/weeklyGas.js";
 import { adminCard } from "../services/adminMessages.js";
 import { lagosNow, reportUnsettledMarkets, sendDailySummary } from "../services/opsReports.js";
@@ -785,6 +786,23 @@ async function main(): Promise<void> {
         }
       }
     }
+
+    // Security audit 12 Dec 2026 (finding 3): tell the owner about any market whose fee creator is not the
+    // proposer's wallet, such as one named with a stolen bot key. Read-only; never blocks settlement.
+    const startRaw = process.env.ASSET_ORACLE_INDEXER_START_BLOCK?.trim();
+    await runFeeCreatorWatch({
+      publicClient: {
+        getBlockNumber: () => publicClient.getBlockNumber(),
+        getLogs: (args) => publicClient.getLogs(args),
+      },
+      chainId: actualChainId,
+      manager,
+      explorerUrl: EXPLORER,
+      scopeKey: SCOPE.key,
+      scopeLabel: SCOPE.label,
+      // The deployment block setting describes the default chain's contract only.
+      startBlock: SCOPE.primary && startRaw && /^\d+$/.test(startRaw) ? BigInt(startRaw) : null,
+    });
 
     // Settlement automation never chooses an outcome. Asset Oracle Verify requires three matching votes
     // from five validator seats; its 48-hour voting deadline and challenge/dispute windows remain authoritative.
