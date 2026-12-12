@@ -5,7 +5,7 @@ import { privateKeyToAccount } from "viem/accounts";
 process.env.DATABASE_URL ??= "postgresql://test:test@127.0.0.1:5432/test";
 const { database } = await import("../config/database.js");
 process.env.WALLET_AUTH_CONTRACT_WALLETS = "false";
-const { createWalletNonce, createWalletSession, PRIVILEGED_SESSION_HOURS, verifyWalletSignature, buildSignInMessage, resolveSignInOrigin } = await import("./walletAuth.js");
+const { createWalletNonce, createWalletSession, MAX_OPEN_NONCES_PER_ADDRESS, PRIVILEGED_SESSION_HOURS, verifyWalletSignature, buildSignInMessage, resolveSignInOrigin } = await import("./walletAuth.js");
 
 type Row = Record<string, unknown>;
 type Query = (sql: string, values?: unknown[]) => Promise<{ rows: Row[]; rowCount?: number | null }>;
@@ -41,6 +41,7 @@ test("concurrent wallet nonces coexist and are consumed independently", async ()
       const record = records.get(`${address}:${nonce}`);
       return { rows: record ? [{ nonce: record.nonce, expiresAt: record.expiresAt, message: record.message }] : [] };
     }
+    if (sql.includes("DELETE FROM wallet_auth_nonces") && sql.includes("NOT IN")) return { rows: [], rowCount: 0 };
     if (sql.includes("DELETE FROM wallet_auth_nonces") && sql.includes("AND nonce = $2")) {
       const nonce = String(values?.[1]);
       const key = `${address}:${nonce}`;
@@ -129,4 +130,29 @@ test("privileged sessions are created with a 12-hour limit; normal ones without"
   assert.equal(inserts[0]!.values[2], PRIVILEGED_SESSION_HOURS);
   assert.equal(PRIVILEGED_SESSION_HOURS, 12);
   assert.doesNotMatch(inserts[1]!.sql, /max_hours/);
+});
+
+test("a wallet keeps at most 10 open sign-in requests; the newest stay (deep audit D13)", async () => {
+  const account = privateKeyToAccount(`0x${"55".repeat(32)}`);
+  const open: Array<{ nonce: string; expiresAt: Date; order: number }> = [];
+  let counter = 0;
+  db.query = async (sql, values) => {
+    if (sql.includes("INSERT INTO wallet_auth_nonces")) {
+      open.push({ nonce: String(values?.[1]), expiresAt: values?.[2] as Date, order: counter++ });
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("NOT IN")) {
+      assert.equal(values?.[1], MAX_OPEN_NONCES_PER_ADDRESS);
+      open.sort((a, b) => b.order - a.order);
+      const removed = open.splice(Number(values?.[1]));
+      return { rows: [], rowCount: removed.length };
+    }
+    if (sql.includes("DELETE FROM wallet_auth_nonces")) return { rows: [], rowCount: 0 };
+    throw new Error(`Unexpected wallet-auth query: ${sql}`);
+  };
+  let last = "";
+  for (let i = 0; i < 12; i++) last = (await createWalletNonce(account.address)).nonce;
+  assert.equal(MAX_OPEN_NONCES_PER_ADDRESS, 10);
+  assert.equal(open.length, 10);
+  assert.ok(open.some((item) => item.nonce === last));
 });
