@@ -86,3 +86,30 @@ export function influenceRoom(influence: Pick<MarketInfluence, "maxStakePerWalle
   const pool = Math.max(0, influence.maxPool - Math.max(0, marketStaked));
   return Math.min(wallet, pool);
 }
+
+/**
+ * Deep audit D5: a person's proposal (not one the bot generated) that settles on a number a player can move waits for
+ * the owner wallet alone. This is the owner's Telegram note for each such proposal still waiting, once per proposal.
+ */
+export function ownerOnlyProposalNotes(
+  proposals: ReadonlyArray<{ id: string; status: string; question: unknown; resolutionRule: unknown }>,
+  card: (input: { icon: string; title: string; lines?: string[]; facts?: Array<[string, string]>; action?: string }) => string,
+  env: NodeJS.ProcessEnv = process.env,
+): Array<{ key: string; text: string }> {
+  const notes: Array<{ key: string; text: string }> = [];
+  for (const proposal of proposals) {
+    if (proposal.status !== "PENDING_APPROVAL") continue;
+    const influence = marketInfluence(proposal.resolutionRule as { sourceId?: unknown; metric?: unknown } | null, env);
+    if (!influence) continue;
+    notes.push({
+      key: `owner-only-proposal:${proposal.id}`,
+      text: card({
+        icon: "⚠️", title: "A proposal waits for you: a player could move its number",
+        lines: [influence.note, "Only the owner wallet can approve it. Market creators can still reject it."],
+        facts: [["Market", String(proposal.question ?? "").replace(/[<>&]/g, "").slice(0, 200)]],
+        action: "Check it in Admin → Proposals before approving.",
+      }),
+    });
+  }
+  return notes;
+}

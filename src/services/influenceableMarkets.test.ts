@@ -42,3 +42,15 @@ test("room left is the smaller of the wallet's and the market's", () => {
   assert.equal(influenceRoom(caps, 30, 0), 0);
   assert.equal(influenceRoom(caps, 0, 300), 0);
 });
+
+test("people's proposals on a number a player can move are flagged to the owner (deep audit D5)", async () => {
+  const { ownerOnlyProposalNotes } = await import("./influenceableMarkets.js");
+  const card = (input: { title: string; lines?: string[] }) => `${input.title} | ${(input.lines ?? []).join(" ")}`;
+  const notes = ownerOnlyProposalNotes([
+    { id: "a", status: "PENDING_APPROVAL", question: "Wikipedia views?", resolutionRule: { sourceId: "wikipedia", metric: "views" } },
+    { id: "b", status: "PENDING_APPROVAL", question: "BTC price?", resolutionRule: { sourceId: "coingecko", metric: "price_usd" } },
+    { id: "c", status: "APPROVED", question: "AfriFlux?", resolutionRule: { sourceId: "afriflux", metric: "inflow_usd" } },
+  ], card, {});
+  assert.deepEqual(notes.map((note) => note.key), ["owner-only-proposal:a"]);
+  assert.match(notes[0].text, /Only the owner wallet can approve it/);
+});

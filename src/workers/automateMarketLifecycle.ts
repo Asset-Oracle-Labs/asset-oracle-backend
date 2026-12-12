@@ -39,6 +39,7 @@ import { runGasCheck } from "../services/opsMonitor.js";
 import { runFeeCreatorWatch } from "../services/feeCreatorWatch.js";
 import { runWeeklyGas } from "../services/weeklyGas.js";
 import { adminCard } from "../services/adminMessages.js";
+import { ownerOnlyProposalNotes } from "../services/influenceableMarkets.js";
 import { lagosNow, reportUnsettledMarkets, sendDailySummary } from "../services/opsReports.js";
 import { runEngagementJobs } from "../services/engagementJobs.js";
 import { deleteExpiredShareCards } from "../services/shareCards.js";
@@ -516,6 +517,8 @@ async function main(): Promise<void> {
       const candidateItems = await listCandidateApprovalItems().catch(() => []);
       // While the bot approves generated markets itself, only the ones it could not approve reach the owner.
       await sendApprovalAlerts([...approvalItemsFromProposals(automatedProposals), ...candidateItems], Date.now(), { botApproves: autoApprovalEnabled() });
+      // Deep audit D5: people's proposals on a number a player can move wait for the owner wallet alone; tell the owner.
+      for (const note of ownerOnlyProposalNotes(manualProposals.filter((proposal) => Date.parse(String(proposal.closesAt)) > Date.now()), adminCard)) await notifyOnce(note.key, note.text, "admin");
     } catch (error) {
       console.error("Could not send approval alerts:", error instanceof Error ? error.message : "Unknown error");
     }
