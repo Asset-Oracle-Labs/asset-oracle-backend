@@ -212,7 +212,8 @@ marketsRouter.post("/admin/proposals/list/session", async (req, res, next) => {
     const { address } = parsed.data;
     if (!await verifyWalletSession(sessionToken(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
     if (!isAdminWallet(address) && !isMarketCreatorWallet(address)) return res.status(403).json({ error: "Only the configured owner or market creator wallets can review proposals." });
-    const proposals = await listMarketProposals();
+    // Deep audit D5: each proposal says whether its number can be moved by a player; only the owner approves those.
+    const proposals = (await listMarketProposals()).map((proposal) => ({ ...proposal, influence: marketInfluence(proposal.resolutionRule) }));
     return res.status(200).json({ proposals, count: proposals.length });
   } catch (error) { return next(error); }
 });
@@ -298,6 +299,11 @@ marketsRouter.post("/admin/proposals/:id/decision/session", async (req, res, nex
     if (!isAdminWallet(address)) {
       const target = await getMarketProposal(idResult.data);
       if (target?.reviewPath === "BOT") return res.status(403).json({ error: "Only the owner wallet can approve or reject Regional creator proposals." });
+      // Deep audit D5: a market on a number a player can move (deposits, page views, a token's own trading, a thin
+      // price) is approved by the owner wallet only. Market creators can still reject it.
+      if (status === "APPROVED" && target && marketInfluence(target.resolutionRule)) {
+        return res.status(403).json({ error: "Only the owner wallet can approve this market: a player could move the number it settles on." });
+      }
     }
 
     const paidEscrow = await getPaidProposalEscrowContext(idResult.data);
