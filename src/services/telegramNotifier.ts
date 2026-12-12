@@ -122,21 +122,43 @@ export async function clearFirstSeen(key: string): Promise<void> {
   await database.query("DELETE FROM notification_log WHERE notification_key = $1", [`marker:${key}`]).catch(() => undefined);
 }
 
-export async function notifyOnce(key: string, text: string, audience: TelegramAudience): Promise<void> {
-  if (!telegramConfigured(audience)) return;
+/**
+ * Returns true when this alert has reached the group (now or on an earlier run), false when it could not be sent.
+ */
+export async function notifyOnce(key: string, text: string, audience: TelegramAudience): Promise<boolean> {
+  if (!telegramConfigured(audience)) return false;
   try {
     await ensureLogTable();
     const legacy = await database.query("SELECT 1 FROM notification_log WHERE notification_key = $1", [key]);
-    if (legacy.rows.length > 0) return;
+    if (legacy.rows.length > 0) return true;
     const claimed = await database.query(
       "INSERT INTO notification_log (notification_key) VALUES ($1) ON CONFLICT DO NOTHING RETURNING notification_key",
       [groupKey(audience, key)],
     );
-    if (claimed.rows.length === 0) return;
+    if (claimed.rows.length === 0) return true;
     const sent = await sendTelegramMessage(text, { html: true, audience });
     if (!sent) await database.query("DELETE FROM notification_log WHERE notification_key = $1", [groupKey(audience, key)]);
+    return sent;
   } catch (error) {
     console.warn("Could not record or send an alert:", error instanceof Error ? error.message : "unknown error");
+    return false;
+  }
+}
+
+/**
+ * Records these keys as announced without sending anything, because another message already told the group about
+ * them. A digest then skips them, and its later reminder still goes out. Never throws.
+ */
+export async function markAnnounced(keys: string[], audience: TelegramAudience): Promise<void> {
+  if (!telegramConfigured(audience) || keys.length === 0) return;
+  try {
+    await ensureLogTable();
+    await database.query(
+      "INSERT INTO notification_log (notification_key) SELECT unnest($1::text[]) ON CONFLICT DO NOTHING RETURNING notification_key",
+      [keys.map((key) => groupKey(audience, key))],
+    );
+  } catch (error) {
+    console.warn("Could not record announced alerts:", error instanceof Error ? error.message : "unknown error");
   }
 }
 

@@ -8,7 +8,7 @@ const originalChat = process.env.TELEGRAM_CHAT_ID;
 process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
 
 const { database } = await import("../config/database.js");
-const { approvalItemsFromProposals, sendApprovalAlerts, sendDigestOnce } = await import("./botAlerts.js");
+const { BOT_APPROVAL_GRACE_MS, approvalItemsFromProposals, notifyOwnerBotCouldNotApprove, sendApprovalAlerts, sendDigestOnce } = await import("./botAlerts.js");
 
 if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
 else process.env.DATABASE_URL = originalDatabaseUrl;
@@ -22,7 +22,8 @@ const sent: Array<{ text: string; parse_mode?: string }> = [];
 before(() => {
   // A tiny in-memory stand-in for the notification_log table.
   db.query = async (sql, values = []) => {
-    const keys = (values[0] as string[] | undefined) ?? [];
+    const first = values[0];
+    const keys = Array.isArray(first) ? first as string[] : first === undefined ? [] : [String(first)];
     if (sql.includes("SELECT notification_key")) {
       return { rows: keys.filter((key) => claimed.has(key)).map((key) => ({ notification_key: key })) };
     }
@@ -177,4 +178,51 @@ test("only recent proposals that are waiting for approval become table rows", ()
   assert.equal(items[0]!.id, "1");
   assert.equal(items[0]!.stage, "approve");
   assert.ok(!items[0]!.question.includes("<"));
+});
+
+// ------------------------------------------------ while the bot approves generated markets itself
+
+function reviewItem(id: string, closesInHours: number, createdAgoMs: number) {
+  return { ...approvalItem(id, closesInHours, createdAgoMs), stage: "review" as const };
+}
+
+test("while the bot approves markets itself, a market it is still working on is not sent to the owner", async () => {
+  // 12 Dec 2026: the table went out two minutes after the markets were made, while the bot was approving them.
+  const items = [reviewItem("a", 10, 2 * 60_000), reviewItem("b", 10, 2 * 60_000)];
+  await sendApprovalAlerts(items, NOW, { botApproves: true });
+  assert.equal(sent.length, 0);
+  assert.equal(claimed.size, 0);
+});
+
+test("while the bot approves markets itself, a market still waiting after the grace period goes to the owner", async () => {
+  const items = [reviewItem("a", 10, BOT_APPROVAL_GRACE_MS + 60_000)];
+  await sendApprovalAlerts(items, NOW, { botApproves: true });
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!.text, /1 new market needs your action/);
+});
+
+test("with automatic approval paused, new markets go to the owner as before", async () => {
+  await sendApprovalAlerts([reviewItem("a", 10, 2 * 60_000)], NOW, { botApproves: false });
+  assert.equal(sent.length, 1);
+});
+
+test("a market the bot could not approve is told once, with its reason, and not repeated in the table", async () => {
+  await notifyOwnerBotCouldNotApprove("auto-approve-invalid:a", "<b>Not approved automatically</b>", { id: "a", stage: "review" });
+  assert.equal(sent.length, 1);
+  await sendApprovalAlerts([reviewItem("a", 10, BOT_APPROVAL_GRACE_MS + 60_000)], NOW, { botApproves: true });
+  assert.equal(sent.length, 1);
+});
+
+test("a market the bot could not approve still gets the reminder before its approve-by time", async () => {
+  await notifyOwnerBotCouldNotApprove("auto-approve-late:p", "<b>Could not be approved</b>", { id: "p", stage: "approve" });
+  // Closes in 3.5 hours: the approve-by time is 30 minutes away, inside the reminder hour.
+  await sendApprovalAlerts([approvalItem("p", 3.5, 5 * 60_000)], NOW, { botApproves: true });
+  assert.equal(sent.length, 2);
+  assert.match(sent[1]!.text, /still waiting/);
+});
+
+test("if the bot's message could not be sent, the market stays in the owner's table", async () => {
+  globalThis.fetch = (async () => new Response("{}", { status: 500 })) as typeof fetch;
+  await notifyOwnerBotCouldNotApprove("auto-approve-invalid:a", "<b>Not approved automatically</b>", { id: "a", stage: "review" });
+  assert.equal(claimed.has("admin|candidate-review:a") || claimed.has("candidate-review:a"), false);
 });

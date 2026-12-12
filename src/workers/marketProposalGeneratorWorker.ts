@@ -8,7 +8,7 @@ import { loadCurrentTemplateKeys, TEMPLATES_FILE } from "../services/currentTemp
 import { repositoryConfigJson } from "../services/networkConfig.js";
 import { decideAutomatedMarketProposal } from "../services/marketStore.js";
 import { autoApprovalEnabled, runAutoApproval } from "../services/marketAutoApproval.js";
-import { notifyOnce } from "../services/telegramNotifier.js";
+import { notifyOwnerBotCouldNotApprove } from "../services/botAlerts.js";
 
 // Must be unique per worker: evidence = 4242182, resolution verification = 4242183,
 // lifecycle = 42421001. Sharing an ID makes one worker silently skip its run.
@@ -58,7 +58,8 @@ async function main(): Promise<void> {
         listPending: () => listPendingMarketCandidates(1000, "oldest"),
         promote: (candidateId) => reviewMarketCandidate({ candidateId, decision: "PROMOTED", reviewerAddress: "automation-bot" }),
         approve: (proposalId) => decideAutomatedMarketProposal(proposalId, "APPROVED"),
-        notifyOwner: (key, text) => notifyOnce(key, text, "admin"),
+        // One message per market the bot leaves for the owner, with the reason; the approval table then skips it.
+        notifyOwner: (key, text, market) => notifyOwnerBotCouldNotApprove(key, text, market),
       });
       console.log("Automatic approval complete:", approval);
     } else {

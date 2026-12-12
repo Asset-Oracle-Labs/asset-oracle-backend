@@ -115,6 +115,7 @@ import { lifecycleChainScope, proposalsToPublish } from "./lifecycleChainScope.j
 import { EVM_CHAINS } from "../config/chainRegistry.js";
 import { listChainPublishedProposalIds, recordMarketChainPublication } from "../services/marketChainPublicationStore.js";
 import { ensureSchema, schemaVersionOf } from "../services/schemaSetup.js";
+import { autoApprovalEnabled } from "../services/marketAutoApproval.js";
 
 const chain = defineChain({
   id: NETWORK.chainId,
@@ -494,7 +495,7 @@ async function main(): Promise<void> {
           isDuplicate: (proposal) => hasOpenProposalWithQuestion(proposal.question, proposal.id),
           pass: (id) => markBotCheckPassed(id),
           reject: (id, note) => rejectBotReviewProposal(id, note),
-          notifyOwner: (key, text) => notifyOnce(key, text, "admin"),
+          notifyOwner: async (key, text) => { await notifyOnce(key, text, "admin"); },
           minLeadMinutes: minLeadMinutes(),
         });
         if (regional.passed + regional.rejected + regional.skipped > 0) {
@@ -513,7 +514,8 @@ async function main(): Promise<void> {
     // A failed alert must never affect publication or settlement. Approval is chain-agnostic: default chain only.
     if (SCOPE.primary) try {
       const candidateItems = await listCandidateApprovalItems().catch(() => []);
-      await sendApprovalAlerts([...approvalItemsFromProposals(automatedProposals), ...candidateItems]);
+      // While the bot approves generated markets itself, only the ones it could not approve reach the owner.
+      await sendApprovalAlerts([...approvalItemsFromProposals(automatedProposals), ...candidateItems], Date.now(), { botApproves: autoApprovalEnabled() });
     } catch (error) {
       console.error("Could not send approval alerts:", error instanceof Error ? error.message : "Unknown error");
     }

@@ -20,7 +20,8 @@ export type AutoApprovalDeps = {
   listPending: () => Promise<Array<{ id: string; proposal: { question: string } }>>;
   promote: (candidateId: string) => Promise<{ result: "UPDATED" | "NOT_FOUND" | "CONFLICT" | "INVALID"; proposal?: { id: string }; reason?: string }>;
   approve: (proposalId: string) => Promise<unknown | undefined>;
-  notifyOwner: (key: string, text: string) => Promise<void>;
+  /** Tells the owner why the bot left this market for them. market says which approval table row it replaces. */
+  notifyOwner: (key: string, text: string, market: { id: string; stage: "review" | "approve" }) => Promise<void>;
 };
 
 export type AutoApprovalReport = { approved: number; needsOwner: number; skipped: number };
@@ -42,7 +43,7 @@ export async function runAutoApproval(deps: AutoApprovalDeps): Promise<AutoAppro
         icon: "⚠️", title: "Generated market not approved automatically",
         facts: [["Market", question], ["Reason", clean(promoted.reason ?? "it failed the market checks")]],
         action: "Review it in Admin → Generated markets.",
-      }));
+      }), { id: candidate.id, stage: "review" });
       continue;
     }
     const approved = await deps.approve(promoted.proposal.id);
@@ -55,7 +56,7 @@ export async function runAutoApproval(deps: AutoApprovalDeps): Promise<AutoAppro
         lines: ["It closes too soon, or it changed after it was generated."],
         facts: [["Market", question]],
         action: "Check it in Admin → Generated markets.",
-      }));
+      }), { id: promoted.proposal.id, stage: "approve" });
     }
   }
   return report;
