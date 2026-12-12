@@ -51,6 +51,28 @@ export function priceJumpTooLarge(previous: bigint, next: bigint, maxBps: bigint
   const diff = next > previous ? next - previous : previous - next;
   return diff * 10_000n > previous * maxBps;
 }
+/** How many boundaries back the bot looks for an earlier price when the one just before is blank: 30 minutes. */
+export const GAP_LOOKBACK_BOUNDARIES = 6;
+
+/**
+ * Deep security audit (12 Dec 2026), D7: the contract compares a new price only with the boundary just before it, and
+ * checks nothing when that boundary is blank. So the bot never relies on that: when the boundary before is blank it
+ * compares with the newest earlier price it can find within 30 minutes, with the same 5% limit. Only when nothing was
+ * recorded in the last 30 minutes (a long outage) is there nothing to compare with. `read` returns 0 for a blank
+ * boundary. Returns the price to compare with and its time, or null.
+ */
+export async function guardReference(
+  time: number,
+  read: (time: number) => Promise<bigint>,
+  lookback: number = GAP_LOOKBACK_BOUNDARIES,
+): Promise<{ time: number; price: bigint } | null> {
+  for (let back = 1; back <= lookback; back++) {
+    const earlier = time - back * ROUND_SECONDS;
+    const price = await read(earlier);
+    if (price > 0n) return { time: earlier, price };
+  }
+  return null;
+}
 export type QuickPrice = { time: number; price: bigint; source: 1 | 2 | 3; sourceUrl: string };
 
 /** Pure: the source's name for logs and alerts. */

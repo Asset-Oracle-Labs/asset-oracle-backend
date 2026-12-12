@@ -37,6 +37,8 @@ test("the alert gives the recorded price, the public price and the gap", () => {
   assert.match(text, /\$90,000/);
   assert.match(text, /2\.00%/);
   assert.match(buildOutsidePriceAlert({ label: "BTC", time: T, onchainPrice: PRICE, reference: null }), /couldn't read/);
+  assert.doesNotMatch(text, /5% check/);
+  assert.match(buildOutsidePriceAlert({ label: "BTC", time: T, onchainPrice: PRICE, reference: PRICE, guardSkipped: true }), /5% check didn't apply/);
 });
 
 type Query = (sql: string, values?: unknown[]) => Promise<{ rows: unknown[] }>;

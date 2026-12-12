@@ -4,7 +4,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
-import { dueBoundaries, MAX_MOVE_BPS, priceJumpTooLarge, configuredQuickAssets, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, ROUND_SECONDS, sourceName, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
+import { dueBoundaries, guardReference, MAX_MOVE_BPS, priceJumpTooLarge, configuredQuickAssets, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, ROUND_SECONDS, sourceName, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
 import { adminCard } from "../services/adminMessages.js";
 import { checkRecordedPrices, rememberOwnPrices } from "../services/quickRoundsPriceWatch.js";
 
@@ -78,14 +78,19 @@ async function runAsset(
     else recorded.set(time, price);
   }
   // Security audit 12 Dec 2026 (finding 4): tell the owner about any price this bot didn't send. Never throws.
-  await checkRecordedPrices({ asset, label, contract, nowSeconds: now, recorded });
+  const readPrice = async (time: number): Promise<bigint> => {
+    const [price] = await publicClient.readContract({ address: contract, abi, functionName: "priceAt", args: [BigInt(time)] });
+    return price;
+  };
+  await checkRecordedPrices({ asset, label, contract, nowSeconds: now, recorded, readPrice });
   if (missing.length === 0) {
     console.log(`Quick Rounds ${asset}: every due boundary already has its price.`);
     return;
   }
 
   const ready: QuickPrice[] = [];
-  // Each new price is compared with the boundary 5 minutes before it (already on-chain, or read in this run).
+  // Each new price is compared with the newest earlier price (already on-chain, or read in this run), normally the
+  // boundary 5 minutes before it.
   const known = new Map<number, bigint>();
   const previousPrice = async (time: number): Promise<bigint> => {
     if (known.has(time)) return known.get(time)!;
@@ -97,17 +102,21 @@ async function runAsset(
     try {
       // Mainnet (security review, 7 Dec 2026): the middle of three exchanges. Testnet's contract takes only one source.
       const reading = NETWORK.name === "mainnet" ? await readMedianQuickPrice(time, console.log, asset) : await readQuickPrice(time, console.log, asset);
-      const previous = await previousPrice(time - ROUND_SECONDS);
+      // Deep audit D7: if the boundary just before is blank, compare with the newest earlier price (within 30 minutes),
+      // because the contract checks nothing in that case.
+      const reference = await guardReference(time, previousPrice);
+      const previous = reference?.price ?? 0n;
       if (priceJumpTooLarge(previous, reading.price)) {
         const when = new Date(time * 1000).toISOString().slice(11, 16);
         const move = (Number(reading.price - previous) / Number(previous)) * 100;
-        console.error(`Quick Rounds ${asset}: refused ${when} UTC price ${Number(reading.price) / 1e8} USD (${move.toFixed(2)}% from the boundary before).`);
+        const minutes = (time - reference!.time) / 60;
+        console.error(`Quick Rounds ${asset}: refused ${when} UTC price ${Number(reading.price) / 1e8} USD (${move.toFixed(2)}% from the price ${minutes} minutes before).`);
         await notifyOnce(
           `quick-rounds-jump:${asset === "BTC" ? "" : `${asset}:`}${time}`,
           adminCard({
             icon: "⚠️", title: `Quick Rounds: ${label} price for ${when} UTC not recorded`,
             lines: ["It looks like a bad reading, so the bot ignored it and keeps checking."],
-            facts: [["Move in 5 min", `${move.toFixed(2)}%`], ["Limit", `${Number(MAX_MOVE_BPS) / 100}%`]],
+            facts: [[`Move in ${minutes} min`, `${move.toFixed(2)}%`], ["Limit", `${Number(MAX_MOVE_BPS) / 100}%`]],
             action: "Nothing to do now. If no believable price comes within 30 minutes, the rounds that need it are refunded.",
             tagOwner: false,
           }),
