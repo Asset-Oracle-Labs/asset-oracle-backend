@@ -9,7 +9,8 @@ import {
   defiLlamaProtocolTvl, fredObservations, openMeteoHistorical,
   sportmonksFixturesByDate, worldBankIndicator, gdeltArticlesInWindow,
 } from "./dataProviders.js";
-import { defiLlamaCoinPriceAt, defiLlamaRwaOverview, dexscreenerBestPair } from "./rwaDataProviders.js";
+import { defiLlamaCoinPriceAt, defiLlamaCoingeckoPriceAt, defiLlamaRwaOverview, dexscreenerBestPair } from "./rwaDataProviders.js";
+import { isPointUsdPrice, pricesAgree, type Comparison } from "./priceSecondSource.js";
 import { exchangeRateLatest, frankfurterCovers, frankfurterRate, ratesAgree } from "./exchangeRateProvider.js";
 import { afrifluxDayEvidence } from "./afrifluxProvider.js";
 import { firmsCount, openMeteoDayEvidence, usgsCount, wikipediaViews, type OpenMeteoKind } from "./regionalProviders.js";
@@ -306,6 +307,26 @@ export async function fetchRuleEvidence(input: {
       }
     }
   }
+  // Deep audit D4: a CoinGecko price market also reads DeFiLlama's price for the same coin and moment. The two must be
+  // within 1% and give the same answer, or nothing is recorded and validators check by hand. A coin DeFiLlama doesn't
+  // price is noted in the evidence and settles on CoinGecko alone; DeFiLlama being unreachable means a retry.
+  let secondSource: Record<string, unknown> | null = null;
+  if (selected === "coingecko" && query.coinId && isPointUsdPrice(rule.metric, query.vsCurrency) && normalizedValue !== null) {
+    const second = await defiLlamaCoingeckoPriceAt(query.coinId, observationTime);
+    if (second === null) {
+      secondSource = { second_source: "defillama", second_source_status: "not covered for this coin" };
+    } else {
+      const comparison = (rule as { comparison?: unknown }).comparison;
+      const targetValue = Number((rule as { targetValue?: unknown }).targetValue);
+      const check = typeof comparison === "string" && Number.isFinite(targetValue)
+        ? pricesAgree(Number(normalizedValue), second.price, { comparison: comparison as Comparison, targetValue })
+        : pricesAgree(Number(normalizedValue), second.price, { comparison: "ABOVE", targetValue: 0 });
+      if (!check.agree) {
+        throw new Error(`CoinGecko (${normalizedValue}) and DeFiLlama (${second.price}) disagree on ${query.coinId}: ${check.reason}; manual review needed.`);
+      }
+      secondSource = { second_source: "defillama", second_source_status: "agrees", second_source_price: second.price, second_source_url: second.sourceUrl };
+    }
+  }
   // A match that is still being played, postponed, or decided only after extra time has no regular-time
   // result yet. Record nothing, so no recommendation is built; the verification worker tries again.
   if (selected === "football-data" && normalizedValue === null) {
@@ -351,7 +372,7 @@ export async function fetchRuleEvidence(input: {
     sourceUrl: result.sourceUrl,
     retrievedAt: result.retrievedAt,
     contentHash,
-    rawData: result.data,
+    rawData: secondSource ? { ...(result.data as Record<string, unknown>), ...secondSource } : result.data,
     metric: rule.metric,
     normalizedValue,
   };

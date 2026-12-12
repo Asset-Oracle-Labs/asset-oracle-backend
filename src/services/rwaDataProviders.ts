@@ -140,6 +140,24 @@ export async function defiLlamaCoinPriceAt(chain: string, tokenAddress: string, 
   return { ...result, data: parseHistoricalCoinPrice(result.data, key, observedAtMs) };
 }
 
+/**
+ * Deep audit D4: DeFiLlama's price for a CoinGecko coin id at a time, the second source for CoinGecko price markets.
+ * Null when DeFiLlama has no usable price near that time for the coin (not covered); throws when it can't be reached.
+ */
+export async function defiLlamaCoingeckoPriceAt(coinId: string, observedAtMs: number): Promise<{ price: number; sourceUrl: string } | null> {
+  if (!/^[a-z0-9][a-z0-9-]{0,99}$/.test(coinId)) return null;
+  if (!Number.isFinite(observedAtMs) || observedAtMs > Date.now()) throw new Error("Invalid or future observation time.");
+  const key = `coingecko:${coinId}`;
+  const url = new URL(`https://coins.llama.fi/prices/historical/${Math.floor(observedAtMs / 1000)}/${key}`);
+  url.searchParams.set("searchWidth", "1h");
+  const result = await getJsonPaced<unknown>("defillama", url);
+  try {
+    return { price: parseHistoricalCoinPrice(result.data, key, observedAtMs).price, sourceUrl: result.sourceUrl };
+  } catch {
+    return null;
+  }
+}
+
 // ---------- DeFiLlama: protocols (RWA total, protocol value and growth) ----------
 
 export type ProtocolSummary = {
