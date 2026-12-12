@@ -1,0 +1,33 @@
+name: Verify status (read-only)
+
+# Manual only. Reads testnet Verify questions, every vote's outcome and evidence fingerprint, and which market each
+# question decides. Public chain reads; no secrets, no writes.
+on:
+  workflow_dispatch:
+    inputs:
+      markets:
+        description: Market IDs to map to questions (comma-separated)
+        required: false
+        default: "54,96,101,108,128,132,201,357,358,359"
+
+permissions:
+  contents: read
+
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Read Verify
+        env:
+          RPC: https://enugu-rpc.assetchain.org
+          VERIFY: "${{ vars.ASSET_ORACLE_VERIFY_ADDRESS }}"
+          MANAGER: "${{ vars.ASSET_ORACLE_MARKET_MANAGER_ADDRESS }}"
+          FROM_BLOCK: "4605000"
+          MARKETS: "${{ inputs.markets }}"
+        run: node scripts/verifyStatusReadonly.mjs
