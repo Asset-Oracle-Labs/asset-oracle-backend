@@ -7,6 +7,12 @@ import { assertPasskeyNotNeeded } from "./adminPasskeyPolicy.js";
 
 /** How long a sign-in request stays valid. 30 minutes, so a multi-approval wallet (MPCVault 2-of-3) has time to collect its approvals. Each request is single-use and tied to one wallet. */
 const NONCE_TTL_MS = 30 * 60_000;
+/**
+ * Deep security audit (12 Dec 2026), D13: at most this many open sign-in requests per wallet. A new one removes the
+ * oldest beyond this, so the table can't be filled for one address; the newest ones (the person's own, when they retry)
+ * always stay usable.
+ */
+export const MAX_OPEN_NONCES_PER_ADDRESS = 10;
 /** A session that is not used for this long expires. */
 const SESSION_IDLE_DAYS = 7;
 /** A session can never live longer than this, however often it is used. */
@@ -140,6 +146,11 @@ export async function createWalletNonce(
   await database.query(
     `INSERT INTO wallet_auth_nonces (address, nonce, "expiresAt", message) VALUES ($1, $2, $3, $4)`,
     [normalized, nonce, expiresAt, message],
+  );
+  await database.query(
+    `DELETE FROM wallet_auth_nonces WHERE address = $1 AND nonce NOT IN (
+       SELECT nonce FROM wallet_auth_nonces WHERE address = $1 ORDER BY "expiresAt" DESC, nonce LIMIT $2)`,
+    [normalized, MAX_OPEN_NONCES_PER_ADDRESS],
   );
 
   return { nonce, message };

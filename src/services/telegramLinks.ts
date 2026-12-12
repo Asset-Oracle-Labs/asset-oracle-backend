@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { getAddress } from "viem";
 import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
-import { parseBotCommand } from "./telegramCommands.js";
+import { linkCodeHash, parseBotCommand } from "./telegramCommands.js";
 import { withNetworkLabel } from "./telegramNetworkLabel.js";
 
 export { parseBotCommand };
@@ -62,6 +62,7 @@ async function call<T>(method: string, body: Record<string, unknown>): Promise<{
 export async function initializeTelegramLinkStore(): Promise<void> {
   await database.query(`
     CREATE TABLE IF NOT EXISTS telegram_link_codes (
+      -- Deep audit D12: the SHA-256 of the code (linkCodeHash), never the code itself.
       code TEXT PRIMARY KEY,
       wallet_address TEXT NOT NULL,
       expires_at TIMESTAMPTZ NOT NULL
@@ -109,7 +110,7 @@ export async function createTelegramLink(walletInput: string): Promise<{ link: s
   const code = randomBytes(16).toString("base64url");
   const expires = await database.query<{ expires_at: Date }>(
     `INSERT INTO telegram_link_codes (code, wallet_address, expires_at) VALUES ($1, $2, NOW() + INTERVAL '${CODE_MINUTES} minutes') RETURNING expires_at`,
-    [code, wallet],
+    [linkCodeHash(code), wallet],
   );
   await database.query("DELETE FROM telegram_link_codes WHERE expires_at < NOW()");
   return { link: `https://t.me/${username}?start=${code}`, expiresAt: expires.rows[0].expires_at.toISOString() };
@@ -178,8 +179,9 @@ export async function processTelegramUpdates(): Promise<number> {
       try {
         if (command?.kind === "link") {
           const claimed = await database.query<{ wallet_address: string }>(
-            "DELETE FROM telegram_link_codes WHERE code = $1 AND expires_at > NOW() RETURNING wallet_address",
-            [command.code],
+            // Codes made before D12 were stored as they are; they expire within 15 minutes, so both forms are accepted.
+            "DELETE FROM telegram_link_codes WHERE code = ANY($1::text[]) AND expires_at > NOW() RETURNING wallet_address",
+            [[linkCodeHash(command.code), command.code]],
           );
           const wallet = claimed.rows[0]?.wallet_address;
           if (wallet) {

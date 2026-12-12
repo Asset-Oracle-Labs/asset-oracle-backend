@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 /** Bot commands, kept free of database imports so they can be tested on their own. */
 
 /** Reply text for a private message. Pure, so it can be tested. */
@@ -10,3 +11,11 @@ export function parseBotCommand(text: string | undefined): { kind: "link"; code:
   return null;
 }
 
+
+/**
+ * Deep security audit (12 Dec 2026), D12: the database keeps only a fingerprint (SHA-256) of each Telegram link code,
+ * so anyone who can see the table (the owner's database viewer included) can't use a code to link a wallet.
+ */
+export function linkCodeHash(code: string): string {
+  return createHash("sha256").update(code).digest("hex");
+}

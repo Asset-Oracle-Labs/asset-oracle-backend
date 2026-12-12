@@ -7,7 +7,7 @@ import { isAdminWallet } from "../services/adminAuth.js";
 import { NETWORK } from "../config/network.js";
 
 const router = Router();
-const hiddenTable = /(^|_)(wallet_sessions|wallet_auth_nonces|api_keys|api_key|secrets|secret|credentials|sessions|nonces|private_keys|passwords)(_|$)/i;
+const hiddenTable = /(^|_)(wallet_sessions|wallet_auth_nonces|api_keys|api_key|secrets|secret|credentials|sessions|nonces|private_keys|passwords|link_codes)(_|$)/i;
 const hiddenColumn = /(token|secret|password|private.?key|signature|credential|api.?key|nonce|raw_data)/i;
 const identifier = (value: string) => '"' + value.replace(/"/g, '""') + '"';
 

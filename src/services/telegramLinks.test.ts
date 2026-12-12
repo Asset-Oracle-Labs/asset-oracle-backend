@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseBotCommand } from "./telegramCommands.js";
+import { linkCodeHash, parseBotCommand } from "./telegramCommands.js";
 import { personalAlertText } from "./personalAlertText.js";
 
 test("bot commands: Start with a code links, Start alone or Help explains, Stop unlinks", () => {
@@ -23,3 +23,11 @@ test("personal alerts say win, loss, refund and close in plain words, with HTML 
   assert.match(personalAlertText({ marketId: "7", question: "Q", kind: "closed" }, { yes: 5n, no: 0n }, site)!, /has closed/);
 });
 
+
+test("only a fingerprint of a link code is stored, never the code (deep audit D12)", () => {
+  const code = "abcDEF123_-xyz";
+  assert.match(linkCodeHash(code), /^[0-9a-f]{64}$/);
+  assert.notEqual(linkCodeHash(code), code);
+  assert.equal(linkCodeHash(code), linkCodeHash(code));
+  assert.notEqual(linkCodeHash(code), linkCodeHash(`${code}x`));
+});
