@@ -51,7 +51,7 @@ export function referralCode(raw: string): string {
 const prepareComment: McpTool = {
   name: "prepare_comment",
   title: "Prepare a comment on a market",
-  description: "Checks a comment against the site's rules (2 to 280 characters, no links) and returns a link that opens the market with the comment typed in. Comments are public: anyone can read them. The person reads it and presses Post themselves. Sends nothing.",
+  description: "Checks a comment against the site's rules (2 to 280 characters, no links) and returns a link that opens the market with the comment shown as a draft. Comments are public: anyone can read them. The person reads it, presses Use this text, then presses Post themselves. Sends nothing.",
   input: z.object({ marketId: marketIdSchema, text: z.string().max(400).describe("The comment, in the person's own words.") }),
   readOnly: false,
   async run(args, context) {
@@ -62,7 +62,7 @@ const prepareComment: McpTool = {
       action: "comment", marketId, question: market.question, comment: text,
       visibility: "Public: anyone can read it, next to the person's wallet address.",
       signLink: link(context.siteUrl, `/markets/${encodeURIComponent(marketId)}`, { comment: text }),
-      howToSign: `The link opens the market with the comment typed under Discussion. ${SIGN_IN} Then they press Post.`,
+      howToSign: `The link opens the market with the comment shown as a draft under Discussion, marked as coming from the link. ${SIGN_IN} Then they press Use this text, and Post.`,
     });
   },
 };
