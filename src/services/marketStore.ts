@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { database } from "../config/database.js";
+import { ensureSchema } from "./schemaSetup.js";
 import { NETWORK } from "../config/network.js";
 import type { MarketProposalInput } from "./marketValidation.js";
 import { currentContractCondition, managerScope } from "./currentContract.js";
@@ -98,7 +99,17 @@ function mapProposal(row: MarketProposalRow, options: { includeReview?: boolean 
   };
 }
 
+/**
+ * Sets up the market tables. The table changes run only when this code changed (see schemaSetup.ts), because each
+ * ALTER TABLE locks the markets table and the bot starts a worker every minute. Copying published markets into
+ * market_chain_publications is a plain insert and still runs every time.
+ */
 export async function initializeMarketStore(): Promise<void> {
+  await ensureSchema("market-store", createMarketStoreTables);
+  await initializeMarketChainPublicationStore();
+}
+
+async function createMarketStoreTables(): Promise<void> {
   await database.query(`
     CREATE TABLE IF NOT EXISTS market_proposals (
       id UUID PRIMARY KEY,
@@ -225,7 +236,6 @@ export async function initializeMarketStore(): Promise<void> {
     ON market_publish_attempts (chain_id, manager_address, status, proposal_id)
     WHERE status IN ('PREPARED', 'SUBMITTED', 'RECONCILIATION_REQUIRED', 'PUBLISHED')
   `);
-  await initializeMarketChainPublicationStore();
   await database.query(`
     CREATE TABLE IF NOT EXISTS market_store_migrations (
       migration_key TEXT PRIMARY KEY,

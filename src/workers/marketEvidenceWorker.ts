@@ -20,6 +20,7 @@ import {
 } from "../services/marketEvidenceStore.js";
 import { collectMarketEvidence } from "../services/marketEvidenceCollector.js";
 import { proposalsNeedingNoResult } from "../services/marketNoResult.js";
+import { ensureSchema } from "../services/schemaSetup.js";
 
 // Testnet keeps its historical lock number; mainnet gets its own so the two never block each other on a shared database.
 const LOCK_ID = NETWORK.name === "testnet" ? 4242182 : 4242182 + 100_000;
@@ -53,8 +54,9 @@ async function main(): Promise<void> {
   }
 
   await initializeMarketStore();
-  await initializeMarketEvidenceStore();
-  await ensureAttemptColumns();
+  // Table changes run only when their code changed (see services/schemaSetup.ts): this worker starts every 2 minutes.
+  await ensureSchema("market-evidence-store", initializeMarketEvidenceStore);
+  await ensureSchema("market-evidence-attempt-columns", ensureAttemptColumns);
   const lockClient = await database.connect();
   const lockResult = await lockClient.query("SELECT pg_try_advisory_lock($1) AS locked", [LOCK_ID]);
   if (!lockResult.rows[0]?.locked) {

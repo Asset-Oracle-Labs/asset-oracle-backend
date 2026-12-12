@@ -104,6 +104,9 @@ app.use(cors({
   },
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization", "X-API-Key", "X-Wallet-Address", "X-Chain-ID"],
+  // Browsers ask permission (a preflight request) before most API calls; let them remember the answer for 2 hours
+  // (Chrome keeps it at most 2 hours) instead of the default 5 seconds, so each click is one request, not two.
+  maxAge: 7200,
 }));
 app.use(express.json({ limit: "100kb" }));
 
@@ -162,7 +165,9 @@ app.use("/api/referrals", createRateLimiter({ windowMs: 60_000, max: 40, message
 app.use("/api/validator-evidence", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many requests. Wait a minute and try again." }));
 app.use("/api/verify-validators", createRateLimiter({ windowMs: 60_000, max: 60, message: "Too many requests. Wait a minute and try again." }));
 
-app.use("/api/markets/public", createRateLimiter({ windowMs: 60_000, max: 60 }));
+// The Markets page reads one price trend per market card, so one visitor makes dozens of these reads a minute, and
+// people on the same mobile network share one address. Repeated reads are served from the 15-second cache below.
+app.use("/api/markets/public", createRateLimiter({ windowMs: 60_000, max: 240 }));
 app.use("/api/markets/public", createPublicMarketsCache({ ttlMs: 15_000 }));
 app.use("/api/stats/wallet", createRateLimiter({ windowMs: 60_000, max: 6 }));
 app.use("/api/release-calendar", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many requests. Wait a minute and try again." }));
