@@ -114,6 +114,7 @@ import { initializeMarketLifecycleProgressStore } from "./marketLifecycleProgres
 import { lifecycleChainScope, proposalsToPublish } from "./lifecycleChainScope.js";
 import { EVM_CHAINS } from "../config/chainRegistry.js";
 import { listChainPublishedProposalIds, recordMarketChainPublication } from "../services/marketChainPublicationStore.js";
+import { ensureSchema, schemaVersionOf } from "../services/schemaSetup.js";
 
 const chain = defineChain({
   id: NETWORK.chainId,
@@ -348,7 +349,13 @@ async function main(): Promise<void> {
   }
 
   try {
-    await initializeMarketLifecycleProgressStore(lockClient, NETWORK.chainId, manager);
+    // Table setup runs only when its code changed (see services/schemaSetup.ts): this worker starts every minute, and
+    // repeating the ALTER TABLEs each time locked the markets table and made the website wait.
+    await ensureSchema(
+      `lifecycle-progress:${NETWORK.chainId}:${manager.toLowerCase()}`,
+      () => initializeMarketLifecycleProgressStore(lockClient, NETWORK.chainId, manager),
+      schemaVersionOf(initializeMarketLifecycleProgressStore),
+    );
     await initializeMarketStore();
     // Tell the owner, at most every 6 hours, when the bot wallet is running out of gas. Skipped
     // while the chain's gas price is zero: then the bot needs no RWA at all.
@@ -384,13 +391,7 @@ async function main(): Promise<void> {
       const unhidden = await privatizeUnpublishedAutomated();
       if (unhidden > 0) console.warn(`Queued ${unhidden} moved market(s) for publishing on this contract.`);
     }
-    await database.query(`CREATE TABLE IF NOT EXISTS market_lifecycle_transactions (id BIGSERIAL PRIMARY KEY, chain_id INTEGER NOT NULL, manager_address TEXT NOT NULL, market_id TEXT NOT NULL, transaction_type TEXT NOT NULL, transaction_hash TEXT NOT NULL, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
-    await database.query(`ALTER TABLE market_lifecycle_transactions DROP CONSTRAINT IF EXISTS market_lifecycle_transactions_chain_id_check`);
-    // One batch transaction can finalise many markets, so a hash is unique per market, not overall.
-    await database.query("ALTER TABLE market_lifecycle_transactions DROP CONSTRAINT IF EXISTS market_lifecycle_transactions_transaction_hash_key");
-    await database.query("DROP INDEX IF EXISTS market_lifecycle_transactions_hash_market_idx");
-    await database.query("CREATE UNIQUE INDEX IF NOT EXISTS market_lifecycle_transactions_chain_hash_market_idx ON market_lifecycle_transactions (chain_id, transaction_hash, market_id)");
-    await database.query("CREATE TABLE IF NOT EXISTS bot_periodic_tasks (task_key TEXT PRIMARY KEY, ran_at TIMESTAMPTZ NOT NULL DEFAULT NOW())");
+    await ensureSchema("lifecycle-transactions", createLifecycleTransactionTables);
 
     // Once a day: delete old working records (testnet: after 15 days) and settled markets (30 days) so the database stays small.
     // Shared, chain-agnostic housekeeping runs only in the default chain's job (SCOPE.primary).
@@ -1140,3 +1141,13 @@ main().catch((error) => {
   console.error("Asset Oracle lifecycle automation stopped:", error instanceof Error ? error.message : "Unknown error");
   process.exitCode = 1;
 });
+
+async function createLifecycleTransactionTables(): Promise<void> {
+  await database.query(`CREATE TABLE IF NOT EXISTS market_lifecycle_transactions (id BIGSERIAL PRIMARY KEY, chain_id INTEGER NOT NULL, manager_address TEXT NOT NULL, market_id TEXT NOT NULL, transaction_type TEXT NOT NULL, transaction_hash TEXT NOT NULL, recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+  await database.query(`ALTER TABLE market_lifecycle_transactions DROP CONSTRAINT IF EXISTS market_lifecycle_transactions_chain_id_check`);
+  // One batch transaction can finalise many markets, so a hash is unique per market, not overall.
+  await database.query("ALTER TABLE market_lifecycle_transactions DROP CONSTRAINT IF EXISTS market_lifecycle_transactions_transaction_hash_key");
+  await database.query("DROP INDEX IF EXISTS market_lifecycle_transactions_hash_market_idx");
+  await database.query("CREATE UNIQUE INDEX IF NOT EXISTS market_lifecycle_transactions_chain_hash_market_idx ON market_lifecycle_transactions (chain_id, transaction_hash, market_id)");
+  await database.query("CREATE TABLE IF NOT EXISTS bot_periodic_tasks (task_key TEXT PRIMARY KEY, ran_at TIMESTAMPTZ NOT NULL DEFAULT NOW())");
+}

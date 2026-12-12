@@ -20,6 +20,7 @@ import { buildManualCheckDigest, buildUnchangedRefundDigest } from "../services/
 import { VERIFY_VOTING_WINDOW_MS, isResolutionStillUseful, shouldAskForManualCheck } from "./resolutionPolicy.js";
 import { sendDigestOnce } from "../services/botAlerts.js";
 import { proposalsNeedingNoResult, proposalsNeedingNoResultByChain } from "../services/marketNoResult.js";
+import { ensureSchema } from "../services/schemaSetup.js";
 
 // Keep the historical testnet lock; derive a separate lock for every other chain.
 const LOCK_ID = NETWORK.name === "testnet" ? 4_442_183 : NETWORK.chainId * 1000 + 2_183;
@@ -51,8 +52,9 @@ async function main(): Promise<void> {
   }
   const targetIds = requestedMarketIds();
   await initializeMarketStore();
-  await initializeMarketEvidenceStore();
-  await initializeMarketResolutionVerificationStore();
+  // Table changes run only when their code changed (see services/schemaSetup.ts): this worker starts every 5 minutes.
+  await ensureSchema("market-evidence-store", initializeMarketEvidenceStore);
+  await ensureSchema("market-resolution-verification-store", initializeMarketResolutionVerificationStore);
 
   const lockClient = await database.connect();
   const lock = await lockClient.query("SELECT pg_try_advisory_lock($1) AS locked", [LOCK_ID]);
