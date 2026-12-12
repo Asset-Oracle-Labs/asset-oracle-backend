@@ -39,8 +39,10 @@ export function pointsTargets(
 /**
  * Points v2. Points come only from activity that is real and finished:
  *
- * - A prediction, when its market settles with YES or NO (refunded and INVALID markets earn nothing): 10, plus 1 per
- *   whole unit staked (up to 50), plus 10 when the wallet staked on the winning side. At least 1 unit staked.
+ * - A prediction, when its market settles with YES or NO: 10, plus 1 per whole unit staked (up to 50), plus 10 when
+ *   the wallet staked on the winning side. At least 1 unit staked.
+ * - A refunded prediction (one-sided, INVALID or cancelled market; owner's request 12 Dec 2026): half of what the
+ *   prediction would earn if it settled, without the winning-side bonus, when the refund is paid. No streak.
  * - A daily streak: 5 per day in a row with a prediction, up to 35 (7 days), once per day, when that day's prediction
  *   settles.
  * - A referral: 20 to the referrer when the invited wallet's first prediction settles.
@@ -55,8 +57,8 @@ export function pointsTargets(
  */
 
 export const DAILY_CAP = 500;
-export const CAPPED_TYPES = ["MARKET_SETTLED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "HOLDER_BOOST", "QUICK_ROUND"] as const;
-export const BOOSTED_TYPES = ["MARKET_SETTLED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "QUALIFIED_PAID_SUBMISSION", "QUICK_ROUND"] as const;
+export const CAPPED_TYPES = ["MARKET_SETTLED", "MARKET_REFUNDED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "HOLDER_BOOST", "QUICK_ROUND"] as const;
+export const BOOSTED_TYPES = ["MARKET_SETTLED", "MARKET_REFUNDED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "QUALIFIED_PAID_SUBMISSION", "QUICK_ROUND"] as const;
 const YES = 1;
 const NO = 2;
 
@@ -64,6 +66,11 @@ const NO = 2;
 export function predictionPoints(stakeUnits: number, right: boolean): number {
   if (!(stakeUnits >= 1)) return 0;
   return 10 + Math.min(50, Math.floor(stakeUnits)) + (right ? 10 : 0);
+}
+
+/** Pure: points for one refunded prediction: half of a settled one, without the winning-side bonus. */
+export function refundedPredictionPoints(stakeUnits: number): number {
+  return Math.floor(predictionPoints(stakeUnits, false) / 2);
 }
 
 /** Pure: the Lagos calendar day of a moment, "2026-12-04". */
@@ -217,6 +224,40 @@ async function settleMarkets(target: PointsTarget, since: Date, decimals: number
   return count;
 }
 
+/**
+ * Refunded predictions earn half points, once per wallet and market, when the refund is paid (the Refunded event).
+ * An award the daily cap has no room for today waits for a later day instead of being lost.
+ */
+async function creditRefundedPredictions(target: PointsTarget, since: Date, decimals: number): Promise<number> {
+  const { chainId, manager, refPrefix } = target;
+  const refunds = await database.query<{ market_id: string; wallet: string; total: string }>(
+    `SELECT r.market_id::text, r.wallet_address AS wallet,
+            (SELECT COALESCE(SUM(s.gross_amount), 0) FROM onchain_stats_events s
+              WHERE s.chain_id = r.chain_id AND s.manager_address = r.manager_address AND s.event_name = 'Staked'
+                AND s.market_id = r.market_id AND s.wallet_address = r.wallet_address)::text AS total
+       FROM onchain_stats_events r
+      WHERE r.chain_id = $1 AND r.manager_address = $2 AND r.event_name = 'Refunded' AND r.block_timestamp >= $3
+        AND r.wallet_address IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM points_processed p WHERE p.kind = 'refund'
+                         AND p.ref = $4 || r.market_id::text || ':' || r.wallet_address)
+      ORDER BY r.block_number, r.log_index LIMIT 100`,
+    [chainId, manager, since, `${refPrefix}${manager}:`],
+  );
+  let count = 0;
+  for (const row of refunds.rows) {
+    const ref = `${refPrefix}${manager}:${row.market_id}:${row.wallet}`;
+    const units = Number(formatUnits(BigInt(row.total.split(".")[0] ?? "0"), decimals));
+    const points = refundedPredictionPoints(units);
+    if (points > 0 && !isTeamWallet(row.wallet) && capped(points, await pointsToday(row.wallet)) === 0) continue;
+    if (points > 0) {
+      const credited = await credit(row.wallet, "MARKET_REFUNDED", `refunded:${ref}`, points, { chainId, manager, marketId: row.market_id, stakeUnits: units });
+      if (credited > 0) count += 1;
+    }
+    await markProcessed("refund", ref);
+  }
+  return count;
+}
+
 async function creditValidatorVotes(target: PointsTarget, since: Date): Promise<number> {
   const { chainId, manager, refPrefix } = target;
   const results = await database.query<{ question: string; outcome: number }>(
@@ -304,6 +345,7 @@ export async function runPointsEngine(now = Date.now()): Promise<{ markets: numb
         // One chain failing (or without known USDT decimals) never stops points on the others.
         try {
           if (target.decimals !== null) markets += await settleMarkets(target, since, target.decimals);
+          if (target.decimals !== null) markets += await creditRefundedPredictions(target, since, target.decimals);
           votes += await creditValidatorVotes(target, since);
         } catch (error) {
           console.warn(`Points for chain ${target.chainId} skipped:`, error instanceof Error ? error.message : "unknown error");
