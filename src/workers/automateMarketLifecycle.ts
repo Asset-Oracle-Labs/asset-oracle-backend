@@ -495,7 +495,7 @@ async function main(): Promise<void> {
           isDuplicate: (proposal) => hasOpenProposalWithQuestion(proposal.question, proposal.id),
           pass: (id) => markBotCheckPassed(id),
           reject: (id, note) => rejectBotReviewProposal(id, note),
-          notifyOwner: (key, text) => notifyOnce(key, text, "admin"),
+          notifyOwner: async (key, text) => { await notifyOnce(key, text, "admin"); },
           minLeadMinutes: minLeadMinutes(),
         });
         if (regional.passed + regional.rejected + regional.skipped > 0) {
