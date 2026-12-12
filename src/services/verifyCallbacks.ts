@@ -1,11 +1,11 @@
-import { lookup } from "node:dns/promises";
 import { database } from "../config/database.js";
 import { VERIFY_COLUMNS } from "./verifyStore.js";
 import { isSafeCallbackUrl, publicVerifyRequest, type VerifyRequestRow } from "./verifyRequests.js";
-import { callbackSignatureHeader, isPublicIpAddress, nextCallbackDelayMs, partnerCallbackSecret, type CallbackEvent } from "./verifyAttestation.js";
+import { callbackSignatureHeader, nextCallbackDelayMs, partnerCallbackSecret, type CallbackEvent } from "./verifyAttestation.js";
 export { initializeVerifyCallbacks, queueCallback, queueCallbacks } from "./verifyCallbackQueue.js";
 import { attestVerifyResult } from "./verifySigner.js";
 import { getDispute, listVotes } from "./verifyResolutionStore.js";
+import { NOT_PUBLIC_MESSAGE, postCallback } from "./callbackDelivery.js";
 
 /**
  * Asset Oracle Verify callbacks (pilot). When a partner's request is proposed, disputed or final, a callback is queued;
@@ -14,12 +14,6 @@ import { getDispute, listVotes } from "./verifyResolutionStore.js";
  */
 /** The request's columns, qualified with the request table's alias (the callback table also has an "id"). */
 const REQUEST_COLUMNS = VERIFY_COLUMNS.split(",").map((column) => `r.${column.trim()}`).join(", ");
-
-/** True when every address the host resolves to is public. Checked right before each delivery. */
-async function resolvesPublicly(hostname: string): Promise<boolean> {
-  const addresses = await lookup(hostname, { all: true, verbatim: true });
-  return addresses.length > 0 && addresses.every((entry) => isPublicIpAddress(entry.address));
-}
 
 export type DeliveryReport = { delivered: number; failed: number; gaveUp: number };
 
@@ -51,9 +45,8 @@ export async function deliverDueCallbacks(limit: number, deadline: number): Prom
       let error: string | null = null;
       try {
         const url = job.callback_url ?? "";
-        if (!isSafeCallbackUrl(url) || !(await resolvesPublicly(new URL(url).hostname))) {
-          throw new Error("The callback address is not a public https address.");
-        }
+        // The host's addresses are checked inside postCallback, on the same lookup the connection uses.
+        if (!isSafeCallbackUrl(url)) throw new Error(NOT_PUBLIC_MESSAGE);
         const [votes, dispute] = await Promise.all([listVotes([job.id]), getDispute(job.id)]);
         const body = JSON.stringify({
           event: job.event,
@@ -62,20 +55,13 @@ export async function deliverDueCallbacks(limit: number, deadline: number): Prom
           attestation: await attestVerifyResult(job),
         });
         const secret = partnerCallbackSecret(masterSecret, job.partner_wallet);
-        const response = await fetch(url, {
-          method: "POST",
-          redirect: "error",
-          signal: AbortSignal.timeout(10_000),
-          headers: {
-            "Content-Type": "application/json",
-            "User-Agent": "AssetOracleVerify/1",
-            "X-Asset-Oracle-Event": job.event,
-            "X-Asset-Oracle-Signature": callbackSignatureHeader(secret, Math.floor(Date.now() / 1000), body),
-          },
-          body,
-        });
-        status = response.status;
-        if (!response.ok) throw new Error(`The partner answered HTTP ${response.status}.`);
+        status = await postCallback(url, {
+          "Content-Type": "application/json",
+          "User-Agent": "AssetOracleVerify/1",
+          "X-Asset-Oracle-Event": job.event,
+          "X-Asset-Oracle-Signature": callbackSignatureHeader(secret, Math.floor(Date.now() / 1000), body),
+        }, body);
+        if (status < 200 || status > 299) throw new Error(`The partner answered HTTP ${status}.`);
       } catch (caught) {
         error = (caught instanceof Error ? caught.message : "Delivery failed.").slice(0, 300);
       }
