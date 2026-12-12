@@ -5,11 +5,12 @@ import { bearerToken, verifyWalletSession } from "../services/walletAuth.js";
 import { isAdminWallet, isRegionalCreatorWallet } from "../services/adminAuth.js";
 import { cleanComment } from "../services/engagementRules.js";
 import {
-  addComment, getCompetition, listComments, listWatch, moderationQueue, placePracticePick, practiceSummary,
+  addComment, approveCompetition, competitionReview, getCompetition, listComments, listWatch, moderationQueue, placePracticePick, practiceSummary,
   predictorLeaderboard, reportComment, setCommentHidden, setCompetition, setWatch, topUpPractice, walletStats,
 } from "../services/engagementStore.js";
 import { EARLY_TESTER_MIN_SETTLED, listEarlyTesters } from "../services/earlyTesters.js";
 import { NETWORK } from "../config/network.js";
+import { postApprovedWinners } from "../services/engagementJobs.js";
 
 /**
  * Milestone 5 engagement API. Reading is public (comments, stats, leaderboards, competition, practice records);
@@ -140,6 +141,26 @@ engagementRouter.post("/competition/session", async (req, res) => {
   const parsed = z.object({ prizes: z.string().max(300), sponsor: z.string().max(80).default(""), nextWeek: z.boolean().default(false) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Prizes up to 300 characters, sponsor up to 80." });
   try { await setCompetition(wallet, parsed.data); return res.json({ ok: true }); } catch (error) { return fail(res, error, "Could not save the prizes."); }
+});
+
+/** Owner only (deep audit D3): last week's top 10 with flags, and whether the winners are approved. */
+engagementRouter.post("/competition/review/session", async (req, res) => {
+  const wallet = await signedIn(req, res); if (!wallet) return;
+  if (!isAdminWallet(wallet)) return res.status(403).json({ error: "Only the owner wallet can review the competition." });
+  try { return res.json(await competitionReview()); } catch (error) { return fail(res, error, "Could not load last week's competition."); }
+});
+
+/** Owner only (deep audit D3): approve last week's winners; only then are they posted to the social group. */
+engagementRouter.post("/competition/approve/session", async (req, res) => {
+  const wallet = await signedIn(req, res); if (!wallet) return;
+  if (!isAdminWallet(wallet)) return res.status(403).json({ error: "Only the owner wallet can approve winners." });
+  const parsed = z.object({ winners: z.array(address).max(10) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Choose up to 10 wallets from last week's top 10." });
+  try {
+    const approved = await approveCompetition(wallet, parsed.data.winners.map(lower));
+    const posted = await postApprovedWinners(approved.week).catch(() => false);
+    return res.json({ ok: true, ...approved, posted });
+  } catch (error) { return fail(res, error, "Could not approve the winners."); }
 });
 
 // ---------------------------------------------------------------- practice mode

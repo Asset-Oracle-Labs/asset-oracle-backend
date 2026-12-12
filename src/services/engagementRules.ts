@@ -9,6 +9,74 @@ export const COMMENT_MAX_LENGTH = 280;
 export const ODDS_ALERT_POINTS = 10;
 export const LEADERBOARD_MIN_SETTLED = 3;
 
+/**
+ * Deep audit D3: the weekly competition is ranked by win rate, not by number of wins, so two wallets betting opposite
+ * sides of many markets (about 50% each) can't buy their way past a real predictor. A wallet needs at least this many
+ * settled predictions in the week to be ranked; COMPETITION_MIN_SETTLED changes it (3 to 1000).
+ */
+export const COMPETITION_MIN_SETTLED = 10;
+export function competitionMinSettled(env: NodeJS.ProcessEnv = process.env): number {
+  const value = Number(env.COMPETITION_MIN_SETTLED);
+  return Number.isInteger(value) && value >= 3 && value <= 1000 ? value : COMPETITION_MIN_SETTLED;
+}
+
+export type CompetitionScore = { wallet: string; wins: number; settled: number };
+export type CompetitionRow = CompetitionScore & { rank: number; winRate: number };
+
+/** Pure: the competition's order. Best win rate first, then more wins, then more settled, then wallet (stable). */
+export function rankCompetition(scores: ReadonlyArray<CompetitionScore>, minimumSettled: number): CompetitionRow[] {
+  return scores
+    .filter((score) => score.settled >= minimumSettled)
+    .map((score) => ({ ...score, rate: score.wins / score.settled }))
+    .sort((a, b) => b.rate - a.rate || b.wins - a.wins || b.settled - a.settled || a.wallet.localeCompare(b.wallet))
+    .map(({ rate, ...score }, index) => ({ rank: index + 1, ...score, winRate: Math.round(rate * 1000) / 10 }));
+}
+
+export type SidePick = { wallet: string; marketId: string; side: "YES" | "NO" };
+export type OppositeFlag = { other: string; opposite: number; shared: number };
+
+/**
+ * Pure: wallets that keep taking the other side of one of the given wallets (deep audit D3). A pair is flagged when
+ * they share at least `minShared` markets and took opposite sides on at least `minShare` of them. It is a flag for
+ * the owner to look at, not proof: two honest players can disagree often.
+ */
+export function oppositeSideFlags(
+  picks: ReadonlyArray<SidePick>,
+  wallets: ReadonlyArray<string>,
+  options: { minShared?: number; minShare?: number } = {},
+): Map<string, OppositeFlag[]> {
+  const minShared = options.minShared ?? 5;
+  const minShare = options.minShare ?? 0.8;
+  const byMarket = new Map<string, Map<string, "YES" | "NO">>();
+  for (const pick of picks) {
+    const market = byMarket.get(pick.marketId) ?? new Map<string, "YES" | "NO">();
+    market.set(pick.wallet, pick.side);
+    byMarket.set(pick.marketId, market);
+  }
+  const flags = new Map<string, OppositeFlag[]>();
+  for (const wallet of wallets) {
+    const counts = new Map<string, { opposite: number; shared: number }>();
+    for (const market of byMarket.values()) {
+      const mine = market.get(wallet);
+      if (!mine) continue;
+      for (const [other, side] of market) {
+        if (other === wallet) continue;
+        const entry = counts.get(other) ?? { opposite: 0, shared: 0 };
+        entry.shared += 1;
+        if (side !== mine) entry.opposite += 1;
+        counts.set(other, entry);
+      }
+    }
+    const found = [...counts.entries()]
+      .filter(([, count]) => count.shared >= minShared && count.opposite / count.shared >= minShare)
+      .map(([other, count]) => ({ other, ...count }))
+      .sort((a, b) => b.opposite - a.opposite || a.other.localeCompare(b.other))
+      .slice(0, 3);
+    if (found.length) flags.set(wallet, found);
+  }
+  return flags;
+}
+
 /** Monday 00:00 Lagos (UTC+1) of the week containing `at`, as an ISO date (the week's key) and its start/end in ms. */
 export function lagosWeek(at: number): { key: string; startMs: number; endMs: number } {
   const lagos = new Date(at + 3_600_000);
@@ -202,5 +270,32 @@ export function winnersPostText(weekKey: string, winners: ReadonlyArray<{ wallet
     DIVIDER,
     `📈 Top predictors: ${shortLink(siteUrl, "/referrals/predictors")}`,
     HASHTAGS,
+  ].join("\n");
+}
+
+/** Deep audit D3: the owner's Monday review of last week's top 10, posted to the admin group before any prize. */
+export function competitionReviewText(
+  weekKey: string,
+  rows: ReadonlyArray<CompetitionRow & { flags: ReadonlyArray<OppositeFlag> }>,
+  minimumSettled: number,
+  prizes: string | null,
+): string | null {
+  if (!rows.length) return null;
+  const short = (wallet: string) => `${wallet.slice(0, 6)}…${wallet.slice(-4)}`;
+  const lines = rows.map((row) => {
+    const flags = row.flags.map((flag) => `\n   ⚠️ took the other side of <code>${short(flag.other)}</code> on ${flag.opposite} of ${flag.shared} shared markets`).join("");
+    return `${row.rank}. <code>${short(row.wallet)}</code> · ${row.winRate}% (${row.wins} of ${row.settled})${flags}`;
+  });
+  const flagged = rows.filter((row) => row.flags.length).length;
+  return [
+    "🏆 <b>WEEKLY COMPETITION: CHECK BEFORE PAYING</b>",
+    `📅 Week of ${escapeHtml(weekKey)} · ranked by win rate, at least ${minimumSettled} settled predictions`,
+    DIVIDER,
+    "",
+    ...lines,
+    ...(prizes ? ["", `🎁 Prizes: ${escapeHtml(prizes)}`] : []),
+    "",
+    flagged ? `⚠️ ${flagged} of these wallets often took the opposite side of another wallet. That can be one person with two wallets.` : "No wallet here kept taking the opposite side of another.",
+    "Owner: approve the winners in Admin → Competition before paying. Nothing goes to the social group until you approve.",
   ].join("\n");
 }
