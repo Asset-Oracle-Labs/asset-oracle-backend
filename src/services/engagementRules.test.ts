@@ -73,3 +73,43 @@ test("market of the day is a social post with the question, why it was picked an
   assert.match(text, /\/markets\/42/);
   assert.doesNotMatch(text, /Market makers|starting pool/);
 });
+
+test("weekly competition ranks by win rate with a minimum, not by wins (deep audit D3)", async () => {
+  const { competitionMinSettled, rankCompetition } = await import("./engagementRules.js");
+  const ranked = rankCompetition([
+    { wallet: "0xfarm1", wins: 50, settled: 100 },
+    { wallet: "0xfarm2", wins: 50, settled: 100 },
+    { wallet: "0xskill", wins: 9, settled: 12 },
+    { wallet: "0xlucky", wins: 3, settled: 3 },
+  ], 10);
+  assert.deepEqual(ranked.map((row) => row.wallet), ["0xskill", "0xfarm1", "0xfarm2"]);
+  assert.equal(ranked[0].winRate, 75);
+  assert.equal(ranked[0].rank, 1);
+  assert.equal(competitionMinSettled({}), 10);
+  assert.equal(competitionMinSettled({ COMPETITION_MIN_SETTLED: "20" }), 20);
+  assert.equal(competitionMinSettled({ COMPETITION_MIN_SETTLED: "1" }), 10);
+});
+
+test("wallets that keep taking each other's opposite side are flagged (deep audit D3)", async () => {
+  const { oppositeSideFlags } = await import("./engagementRules.js");
+  const picks: Array<{ wallet: string; marketId: string; side: "YES" | "NO" }> = [];
+  for (let market = 1; market <= 6; market += 1) {
+    picks.push({ wallet: "0xa", marketId: String(market), side: "YES" }, { wallet: "0xb", marketId: String(market), side: "NO" });
+    picks.push({ wallet: "0xc", marketId: String(market), side: market % 2 ? "YES" : "NO" });
+  }
+  const flags = oppositeSideFlags(picks, ["0xa", "0xc"]);
+  assert.deepEqual(flags.get("0xa"), [{ other: "0xb", opposite: 6, shared: 6 }]);
+  assert.equal(flags.has("0xc"), false); // half the time on each side: not flagged
+  assert.equal(oppositeSideFlags(picks.slice(0, 6), ["0xa"]).size, 0); // too few shared markets
+});
+
+test("the owner's competition review lists flags and says nothing goes out before approval (deep audit D3)", async () => {
+  const { competitionReviewText } = await import("./engagementRules.js");
+  const text = competitionReviewText("2026-12-07", [
+    { rank: 1, wallet: "0x1111111111111111111111111111111111111111", wins: 9, settled: 12, winRate: 75, flags: [{ other: "0x2222222222222222222222222222222222222222", opposite: 6, shared: 6 }] },
+  ], 10, "1st 50 USDT") ?? "";
+  assert.match(text, /ranked by win rate, at least 10 settled/);
+  assert.match(text, /took the other side of <code>0x2222…2222<\/code> on 6 of 6/);
+  assert.match(text, /Nothing goes to the social group until you approve/);
+  assert.equal(competitionReviewText("2026-12-07", [], 10, null), null);
+});

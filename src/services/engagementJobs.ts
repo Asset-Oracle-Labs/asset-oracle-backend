@@ -3,15 +3,16 @@ import { NETWORK } from "../config/network.js";
 import { lagosNow } from "./opsReports.js";
 import { notifyOnce, resetMenuButton, telegramConfigured } from "./telegramNotifier.js";
 import { linkedChats, sendPersonalAlertOnce, telegramAlertsAvailable } from "./telegramLinks.js";
-import { escapeHtml, lagosWeek, marketOfTheDayPostText, morningPostText, oddsMoved, recapPostText, winnersPostText, yesPercent, type PostMarket, type RecapMarket } from "./engagementRules.js";
-import { currentManager, initializeEngagementStore, marketsWithStakes, predictorLeaderboard } from "./engagementStore.js";
+import { competitionReviewText, escapeHtml, lagosWeek, marketOfTheDayPostText, morningPostText, oddsMoved, recapPostText, winnersPostText, yesPercent, type PostMarket, type RecapMarket } from "./engagementRules.js";
+import { competitionApproval, competitionPosted, competitionReview, currentManager, markCompetitionPosted, initializeEngagementStore, marketsWithStakes } from "./engagementStore.js";
 import { getMarketOfTheDay } from "./marketOfTheDay.js";
 
 /**
  * Milestone 5 bot jobs, run from the lifecycle worker on every pass. Each one is guarded so it sends at most once
  * (per day, per week or per market) and never throws: engagement must never get in the way of settling markets.
  *  - Morning "big questions" post and evening results recap to the social team's group (TELEGRAM_SOCIAL_CHAT_ID).
- *  - Weekly competition winners on Monday morning to the admin and social groups (the owner pays prizes by hand).
+ *  - Weekly competition: on Monday morning last week's top 10 (with flags) goes to the admin group for the owner to
+ *    check; the winners go to the social group only once the owner approves them (deep audit D3). Prizes are paid by hand.
  *  - Watchlist alerts to people who connected Telegram: odds moved 10+ points, closing within an hour, settled.
  *  - The bot's menu button kept as Telegram's normal menu (the mini app is removed), checked once a day.
  */
@@ -67,19 +68,37 @@ export async function sendSocialPosts(now = Date.now(), env: NodeJS.ProcessEnv =
   }
 }
 
-/** Monday from 09:00 Lagos: last week's winners, to the admin group (to pay prizes) and the social group (to announce). */
+/**
+ * Weekly competition (deep audit D3). Monday from 09:00 Lagos: last week's top 10, ranked by win rate, with any
+ * wallet that kept taking another's opposite side, to the admin group for the owner to check. The winners go to the
+ * social group only after the owner approves them in Admin → Competition (checked on every pass, any day).
+ */
 export async function announceCompetitionWinners(now = Date.now()): Promise<void> {
   const clock = lagosNow(now);
   const thisWeek = lagosWeek(now);
-  if (clock.date !== thisWeek.key || clock.hour < 9) return;
-  const lastWeekNow = thisWeek.startMs - 60_000;
-  const lastWeek = lagosWeek(lastWeekNow);
-  const board = await predictorLeaderboard({ period: "week", now: lastWeekNow });
-  const prizes = (await database.query<{ prizes: string | null }>("SELECT prizes FROM competition_weeks WHERE week = $1", [lastWeek.key]).catch(() => ({ rows: [] }))).rows[0]?.prizes ?? null;
-  const text = winnersPostText(lastWeek.key, board.leaderboard, prizes, siteUrl());
-  if (!text) return;
-  await notifyOnce(`competition-winners:${lastWeek.key}`, `${text}\n\nOwner: pay the prizes by hand to the wallets above (full addresses in Admin → Competition).`, "admin");
-  await notifyOnce(`competition-winners:${lastWeek.key}`, text, "social");
+  const lastWeekKey = lagosWeek(thisWeek.startMs - 60_000).key;
+  const posted = await competitionPosted(lastWeekKey);
+  if (telegramConfigured("admin") && !posted.review && !posted.approved && clock.date === thisWeek.key && clock.hour >= 9) {
+    const review = await competitionReview(now);
+    const text = competitionReviewText(review.week, review.top, review.minimumSettled, review.prizes);
+    if (!text || await notifyOnce(`competition-review:${review.week}`, text, "admin")) await markCompetitionPosted(review.week, "review");
+  }
+  if (posted.approved && !posted.winners) await postApprovedWinners(lastWeekKey);
+}
+
+/** The approved winners of a week to the social group, once. */
+export async function postApprovedWinners(weekKey: string): Promise<boolean> {
+  if (!telegramConfigured("social")) return false;
+  const approval = await competitionApproval(weekKey);
+  if (!approval || !approval.winners.length) return false;
+  const review = await competitionReview(Date.parse(`${weekKey}T12:00:00+01:00`) + 7 * 86_400_000);
+  if (review.week !== weekKey) return false;
+  const byWallet = new Map(review.top.map((row) => [row.wallet, row]));
+  const winners = approval.winners.map((wallet) => byWallet.get(wallet)).filter((row): row is NonNullable<typeof row> => Boolean(row));
+  const text = winnersPostText(weekKey, winners, review.prizes, siteUrl());
+  const sent = text ? await notifyOnce(`competition-winners:${weekKey}`, text, "social") : false;
+  if (sent || !text) await markCompetitionPosted(weekKey, "winners");
+  return sent;
 }
 
 /** Alerts for people who follow a market and connected Telegram. */

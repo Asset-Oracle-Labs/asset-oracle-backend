@@ -5,7 +5,8 @@ import { isTeamWallet, refreshKnownValidators } from "./referralEligibility.js";
 import { isEarlyTester } from "./earlyTesters.js";
 import {
   LEADERBOARD_MIN_SETTLED, PRACTICE_MAX_PICK, PRACTICE_RESET_BELOW, PRACTICE_START,
-  badgesFor, lagosWeek, practiceBalance, practiceOdds, practicePayout, winStreaks, yesPercent,
+  badgesFor, competitionMinSettled, lagosWeek, oppositeSideFlags, practiceBalance, practiceOdds, practicePayout, rankCompetition, winStreaks, yesPercent,
+  type CompetitionRow, type OppositeFlag,
 } from "./engagementRules.js";
 
 /**
@@ -32,6 +33,12 @@ export function initializeEngagementStore(): Promise<void> {
       PRIMARY KEY (comment_id, wallet))`);
     await database.query(`CREATE TABLE IF NOT EXISTS competition_weeks (
       week TEXT PRIMARY KEY, prizes TEXT, sponsor TEXT, updated_by TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+    // Deep audit D3: the winners the owner approved (a JSON list of wallets, best first), and who approved them.
+    await database.query("ALTER TABLE competition_weeks ADD COLUMN IF NOT EXISTS approved_winners TEXT");
+    await database.query("ALTER TABLE competition_weeks ADD COLUMN IF NOT EXISTS approved_by TEXT");
+    await database.query("ALTER TABLE competition_weeks ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ");
+    await database.query("ALTER TABLE competition_weeks ADD COLUMN IF NOT EXISTS review_posted_at TIMESTAMPTZ");
+    await database.query("ALTER TABLE competition_weeks ADD COLUMN IF NOT EXISTS winners_posted_at TIMESTAMPTZ");
     await database.query(`CREATE TABLE IF NOT EXISTS practice_picks (
       wallet TEXT NOT NULL, manager TEXT NOT NULL, market_id NUMERIC(78, 0) NOT NULL, yes BOOLEAN NOT NULL,
       amount INTEGER NOT NULL CHECK (amount > 0), odds_pct INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -263,12 +270,96 @@ export async function predictorLeaderboard(options: { period: "week" | "all"; ca
 
 // ---------------------------------------------------------------- weekly competition
 
+export type CompetitionStanding = CompetitionRow & { flags: OppositeFlag[] };
+
+/**
+ * The week's top 10 (deep audit D3): ranked by win rate with a minimum number of settled predictions, team wallets
+ * left out, each with any wallet that kept taking its opposite side.
+ */
+export async function competitionStandings(now = Date.now()): Promise<{ week: ReturnType<typeof lagosWeek>; minimumSettled: number; top: CompetitionStanding[] }> {
+  await initializeEngagementStore();
+  await refreshKnownValidators();
+  const week = lagosWeek(now);
+  const minimumSettled = competitionMinSettled();
+  const settled = (await predictions()).filter((prediction) => decided(prediction) && prediction.settledAt
+    && prediction.settledAt.getTime() >= week.startMs && prediction.settledAt.getTime() < week.endMs && !isTeamWallet(prediction.wallet));
+  const byWallet = new Map<string, { wins: number; settled: number }>();
+  for (const prediction of settled) {
+    const entry = byWallet.get(prediction.wallet) ?? { wins: 0, settled: 0 };
+    entry.settled += 1;
+    if (won(prediction)) entry.wins += 1;
+    byWallet.set(prediction.wallet, entry);
+  }
+  const ranked = rankCompetition([...byWallet.entries()].map(([wallet, value]) => ({ wallet, ...value })), minimumSettled).slice(0, 10);
+  const flags = oppositeSideFlags(settled.map((prediction) => ({ wallet: prediction.wallet, marketId: prediction.marketId, side: prediction.side })), ranked.map((row) => row.wallet));
+  return { week, minimumSettled, top: ranked.map((row) => ({ ...row, flags: flags.get(row.wallet) ?? [] })) };
+}
+
+/** Public: this week's competition. Flags stay with the owner (Admin → Competition). */
 export async function getCompetition(now = Date.now()) {
   await initializeEngagementStore();
   const week = lagosWeek(now);
   const row = (await database.query<{ prizes: string | null; sponsor: string | null }>("SELECT prizes, sponsor FROM competition_weeks WHERE week = $1", [week.key])).rows[0];
-  const board = await predictorLeaderboard({ period: "week", now });
-  return { week: week.key, endsAt: new Date(week.endMs).toISOString(), prizes: row?.prizes ?? null, sponsor: row?.sponsor ?? null, top: board.leaderboard.slice(0, 10) };
+  const standings = await competitionStandings(now);
+  return {
+    week: week.key, endsAt: new Date(week.endMs).toISOString(), prizes: row?.prizes ?? null, sponsor: row?.sponsor ?? null,
+    rankedBy: "win rate" as const, minimumSettled: standings.minimumSettled, ownerApproves: true,
+    top: standings.top.map(({ flags: _flags, ...rest }) => rest),
+  };
+}
+
+const lastWeekOf = (now: number) => lagosWeek(lagosWeek(now).startMs - 60_000);
+
+/** The approval saved for a week: the approved wallets (best first) or null when the owner hasn't approved yet. */
+export async function competitionApproval(weekKey: string): Promise<{ winners: string[]; approvedBy: string | null; approvedAt: string | null } | null> {
+  await initializeEngagementStore();
+  const row = (await database.query<{ approved_winners: string | null; approved_by: string | null; approved_at: Date | null }>(
+    "SELECT approved_winners, approved_by, approved_at FROM competition_weeks WHERE week = $1", [weekKey])).rows[0];
+  if (!row?.approved_winners) return null;
+  let winners: string[] = [];
+  try { const parsed = JSON.parse(row.approved_winners); if (Array.isArray(parsed)) winners = parsed.filter((value): value is string => typeof value === "string"); } catch { winners = []; }
+  return { winners, approvedBy: row.approved_by, approvedAt: row.approved_at ? new Date(row.approved_at).toISOString() : null };
+}
+
+/** Cheap check before the heavy work: has the week's review or winners post already gone out? */
+export async function competitionPosted(weekKey: string): Promise<{ review: boolean; winners: boolean; approved: boolean }> {
+  await initializeEngagementStore();
+  const row = (await database.query<{ review_posted_at: Date | null; winners_posted_at: Date | null; approved_winners: string | null }>(
+    "SELECT review_posted_at, winners_posted_at, approved_winners FROM competition_weeks WHERE week = $1", [weekKey])).rows[0];
+  return { review: Boolean(row?.review_posted_at), winners: Boolean(row?.winners_posted_at), approved: Boolean(row?.approved_winners) };
+}
+
+export async function markCompetitionPosted(weekKey: string, post: "review" | "winners"): Promise<void> {
+  const column = post === "review" ? "review_posted_at" : "winners_posted_at";
+  await database.query(
+    `INSERT INTO competition_weeks (week, ${column}) VALUES ($1, NOW()) ON CONFLICT (week) DO UPDATE SET ${column} = NOW()`, [weekKey]);
+}
+
+/** Owner: last week's top 10 with flags, the prizes, and whether the winners are approved yet. */
+export async function competitionReview(now = Date.now()) {
+  const lastWeek = lastWeekOf(now);
+  const standings = await competitionStandings(lastWeek.startMs + 1000);
+  const prizes = (await database.query<{ prizes: string | null }>("SELECT prizes FROM competition_weeks WHERE week = $1", [lastWeek.key])).rows[0]?.prizes ?? null;
+  return { week: lastWeek.key, minimumSettled: standings.minimumSettled, prizes, top: standings.top, approval: await competitionApproval(lastWeek.key) };
+}
+
+/**
+ * Owner: approve last week's winners (deep audit D3). `wallets` is the list the owner keeps from the top 10, best
+ * first; a flagged wallet the owner leaves out simply isn't a winner. Prizes are still paid by hand.
+ */
+export async function approveCompetition(owner: string, wallets: string[], now = Date.now()): Promise<{ week: string; winners: string[] }> {
+  const review = await competitionReview(now);
+  const allowed = new Set(review.top.map((row) => row.wallet));
+  const chosen = [...new Set(wallets.map((wallet) => wallet.toLowerCase()))];
+  if (!review.top.length) throw new Error("Nobody qualified last week, so there is nothing to approve.");
+  if (chosen.some((wallet) => !allowed.has(wallet))) throw new Error("Approve only wallets from last week's top 10.");
+  const ordered = review.top.map((row) => row.wallet).filter((wallet) => chosen.includes(wallet));
+  await database.query(
+    `INSERT INTO competition_weeks (week, approved_winners, approved_by, approved_at) VALUES ($1, $2, $3, NOW())
+     ON CONFLICT (week) DO UPDATE SET approved_winners = EXCLUDED.approved_winners, approved_by = EXCLUDED.approved_by, approved_at = NOW()`,
+    [review.week, JSON.stringify(ordered), owner],
+  );
+  return { week: review.week, winners: ordered };
 }
 
 export async function setCompetition(owner: string, input: { prizes: string; sponsor: string; nextWeek: boolean }, now = Date.now()): Promise<void> {

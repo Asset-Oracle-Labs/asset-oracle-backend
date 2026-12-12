@@ -192,7 +192,7 @@ const getPoints: McpTool = {
 const getWeeklyCompetition: McpTool = {
   name: "get_weekly_competition",
   title: "Weekly competition",
-  description: "This week's predictor competition: when it ends (Lagos time), the prizes and sponsor if set, and the top 10 by wins.",
+  description: "This week's predictor competition: when it ends (Lagos time), the prizes and sponsor if set, and the top 10 by win rate (with a minimum number of settled predictions). The owner checks the top 10 before any prize is paid.",
   input: z.object({}),
   readOnly: true,
   async run(_args, context) {
