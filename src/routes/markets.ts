@@ -10,6 +10,7 @@ import { regionalReading } from "../services/regionalReadings.js";
 import { getTrackRecord } from "../services/trackRecord.js";
 import { getValidatorProfiles } from "../services/validatorProfiles.js";
 import { getFeeRules, getTreasuryReport } from "../services/treasuryFees.js";
+import { getPlatformFeesReport } from "../services/platformFees.js";
 import { getWalletRole, getWalletRoleDetails, isAdminWallet, isMarketCreatorWallet } from "../services/adminAuth.js";
 import {
   createMarketProposal,
@@ -677,6 +678,19 @@ marketsRouter.post("/admin/treasury/session", async (req, res, next) => {
     if (!await verifyWalletSession(sessionToken(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
     if (!isAdminWallet(address)) return res.status(403).json({ error: "Only the owner wallet can see fees earned." });
     return res.status(200).json(await getTreasuryReport());
+  } catch (error) { return next(error); }
+});
+
+// Owner only: every fee the platform charges on this network (each chain), and the wallets it went to, half hidden.
+marketsRouter.post("/admin/platform-fees/session", async (req, res, next) => {
+  try {
+    const parsed = z.object({ address: z.string().refine(isAddress, "Invalid wallet address") }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "A valid owner wallet address is required." });
+    const { address } = parsed.data;
+    if (!await verifyWalletSession(sessionToken(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    if (!isAdminWallet(address)) return res.status(403).json({ error: "Only the owner wallet can see platform fees." });
+    res.set("Cache-Control", "no-store");
+    return res.status(200).json(await getPlatformFeesReport());
   } catch (error) { return next(error); }
 });
 

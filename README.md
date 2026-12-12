@@ -111,6 +111,8 @@ A mainnet service additionally needs, after the contracts are deployed:
 - `BOT_ENABLED=true` on the bot service (on mainnet the bot stays off until this is set on purpose).
 - `ASSET_ORACLE_INDEXER_START_BLOCK` / `ASSET_CHAIN_INDEXER_START_BLOCK` if the indexers are enabled (no default on mainnet).
 
+**Owner's fees page (Admin → Fees).** `POST /api/markets/admin/platform-fees/session` (owner wallet only) lists every fee this network charges, per chain, and the wallets it went to (half hidden): Markets trading fee (treasury and creator parts), settlement fee (treasury and validators parts), lost dispute bonds and rounding, the position exchange fee, each Quick Rounds contract's fee, the proposal fee escrow and paid API plans. Fee events are read from each chain into `platform_fee_events`, in the background every 10 minutes and when the page is opened. It reads the contracts above plus `EVM_CHAINS_JSON` (`contracts.positionExchange`, `quickRounds`, `proposalEscrow`); a contract's first block comes from `deploymentBlocks.<name>`, else the block its code first appears, else the Markets start block. Optional: `PLATFORM_FEES_BLOCKS_PER_CALL` (default 2000) and `PLATFORM_FEES_BACKGROUND=off`.
+
 Paid-submission quotes and intents persist their originating `chain_id`; existing rows are backfilled during startup. Payment verification checks the stored chain against the configured RPC, and transaction-hash uniqueness is scoped by chain. Testnet continues to use its existing Enugu chain ID, USDC token, and fee policy.
 
 ## Scripts
