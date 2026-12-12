@@ -1,5 +1,5 @@
 // Read-only: Verify questions, their votes (outcome, evidence fingerprint, matching count) and the markets they decide.
-import { createPublicClient, http, parseAbi, parseAbiItem } from "viem";
+import { createPublicClient, encodeFunctionData, http, parseAbi, parseAbiItem } from "viem";
 const client = createPublicClient({ transport: http(process.env.RPC) });
 const manager = process.env.MANAGER || "0x6647685320a72415a0dd101c6e80b28854c445f9";
 const vAbi = parseAbi([
@@ -34,4 +34,16 @@ console.log("markets on manager:", n.toString());
 for (const id of (process.env.MARKETS || "").split(",").filter(Boolean)) {
   const qid = await client.readContract({ address: manager, abi: mAbi, functionName: "verifyQuestionId", args: [BigInt(id)] }).catch(() => "unreadable");
   console.log(`market ${id} -> question ${qid}`);
+}
+
+// Dry run (eth_call, nothing sent): would finalizeMarket succeed for these markets right now? Prints the revert data.
+for (const id of (process.env.SIMULATE || "").split(",").filter(Boolean)) {
+  const data = encodeFunctionData({ abi: parseAbi(["function finalizeMarket(uint256)"]), functionName: "finalizeMarket", args: [BigInt(id)] });
+  try {
+    await client.call({ to: manager, data, account: "0x000000000000000000000000000000000000dEaD" });
+    console.log(`simulate finalizeMarket(${id}): would succeed`);
+  } catch (e) {
+    const raw = e?.cause?.data ?? e?.data ?? e?.walk?.((x) => x?.data)?.data ?? "";
+    console.log(`simulate finalizeMarket(${id}): reverts ${typeof raw === "string" ? raw.slice(0, 74) : JSON.stringify(raw)} | ${e.shortMessage ?? e.message}`.slice(0, 600));
+  }
 }
