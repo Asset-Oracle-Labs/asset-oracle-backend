@@ -5,13 +5,13 @@ import { isTeamWallet } from "./referralEligibility.js";
 export type PointEventType = "QUALIFIED_PAID_SUBMISSION" | "MARKET_PARTICIPATION" | "QUALIFIED_REFERRAL";
 
 /**
- * Points v2 (see pointsEngine.ts): points come when a market settles, plus streaks, referrals whose first prediction
+ * Points v2 (see pointsEngine.ts): points come when a market settles (half when it is refunded), plus streaks, referrals whose first prediction
  * settled, validator votes that matched the result, the holder booster, and owner adjustments (which may be negative).
  * MARKET_PARTICIPATION and QUALIFIED_REFERRAL are the old rules: points already earned under them are kept.
  */
 export const ALL_POINT_EVENT_TYPES = [
   "QUALIFIED_PAID_SUBMISSION", "MARKET_PARTICIPATION", "QUALIFIED_REFERRAL",
-  "MARKET_SETTLED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "HOLDER_BOOST", "QUICK_ROUND", "ADJUSTMENT",
+  "MARKET_SETTLED", "MARKET_REFUNDED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "HOLDER_BOOST", "QUICK_ROUND", "ADJUSTMENT",
 ] as const;
 const EVENT_TYPE_LIST = ALL_POINT_EVENT_TYPES.map((type) => `'${type}'`).join(", ");
 

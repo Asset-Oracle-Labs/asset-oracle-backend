@@ -11,6 +11,7 @@ import {
 import { EARLY_TESTER_MIN_SETTLED, listEarlyTesters } from "../services/earlyTesters.js";
 import { NETWORK } from "../config/network.js";
 import { postApprovedWinners } from "../services/engagementJobs.js";
+import { walletNotifications } from "../services/walletNotifications.js";
 
 /**
  * Milestone 5 engagement API. Reading is public (comments, stats, leaderboards, competition, practice records);
@@ -115,6 +116,16 @@ engagementRouter.get("/stats/:address", async (req, res, next) => {
     if (!parsed.success) return res.status(400).json({ error: "Invalid wallet address." });
     res.set("Cache-Control", "public, max-age=60");
     return res.json(await walletStats(lower(parsed.data)));
+  } catch (error) { return next(error); }
+});
+
+// The bell: results, payouts, refunds and points for one wallet. Public data, so no sign-in.
+engagementRouter.get("/notifications/:address", async (req, res, next) => {
+  try {
+    const parsed = address.safeParse(req.params.address);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid wallet address." });
+    res.set("Cache-Control", "public, max-age=30");
+    return res.json(await walletNotifications(lower(parsed.data)));
   } catch (error) { return next(error); }
 });
 
