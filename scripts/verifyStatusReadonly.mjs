@@ -1,7 +1,7 @@
 // Read-only: Verify questions, their votes (outcome, evidence fingerprint, matching count) and the markets they decide.
 import { createPublicClient, http, parseAbi, parseAbiItem } from "viem";
 const client = createPublicClient({ transport: http(process.env.RPC) });
-const verify = process.env.VERIFY, manager = process.env.MANAGER;
+const manager = process.env.MANAGER || "0x6647685320a72415a0dd101c6e80b28854c445f9";
 const vAbi = parseAbi([
   "function questionCount() view returns (uint256)",
   "function getQuestion(uint256) view returns ((address requester,uint256 ref,uint64 challengePeriod,uint64 askedAt,uint64 proposedAt,uint64 disputeFiledAt,uint64 finalizedAt,uint8 status,uint8 outcome,uint8 decidedBy,bool disputed,uint8 challengedOutcome,bytes32 evidenceHash,bytes32 disputeEvidenceHash))",
@@ -13,8 +13,8 @@ const mAbi = parseAbi([
 ]);
 const t = (s) => (Number(s) ? new Date(Number(s) * 1000).toISOString().slice(0, 16) : "-");
 const S = ["NONE", "VOTING", "PROPOSED", "DISPUTED", "FINAL"], O = ["-", "YES", "NO", "INVALID"], D = ["-", "VOTES", "SPLIT", "DEADLINE", "DISPUTE_TIMEOUT"];
-const managerVerify = await client.readContract({ address: manager, abi: mAbi, functionName: "verify" }).catch((e) => `unreadable (${e.shortMessage ?? e.message})`);
-console.log("manager:", manager, "| its Verify:", managerVerify, "| Verify read here:", verify);
+const verify = process.env.VERIFY || await client.readContract({ address: manager, abi: mAbi, functionName: "verify" });
+console.log("manager:", manager, "| Verify:", verify);
 const count = await client.readContract({ address: verify, abi: vAbi, functionName: "questionCount" });
 console.log("questions:", count.toString(), "| now:", new Date().toISOString().slice(0, 16));
 const ev = parseAbiItem("event VoteSubmitted(uint256 indexed questionId, uint8 round, address indexed validator, uint8 outcome, bytes32 evidenceHash, uint8 matchingVotes)");
