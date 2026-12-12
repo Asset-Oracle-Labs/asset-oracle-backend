@@ -53,7 +53,7 @@ Testnet address: `https://api-testnet.assetoracleapp.xyz/mcp` (the same path als
 | `prepare_parlay_withdraw` | Mainnet: collect a finished parlay's payout. |
 | `prepare_market_proposal` | A new market question, checked against the rules and filled into the proposal form. A reviewer still decides. |
 | `prepare_proposal_fee_reclaim` | Take a proposal fee back after 14 days without a review, or list a wallet's fees waiting for one. |
-| `prepare_comment` | A public comment on a market, checked against the rules and typed in for the person to post. |
+| `prepare_comment` | A public comment on a market, checked against the rules and shown as a draft for the person to choose and post. |
 | `prepare_follow_market` | Follow a market for alerts when its odds move, it closes or settles. |
 | `prepare_practice_pick` | A free practice pick with practice points (play money). |
 | `prepare_referral` | Make the person's own referral link, or join a friend's with their code. |
