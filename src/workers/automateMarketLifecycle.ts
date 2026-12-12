@@ -1157,7 +1157,7 @@ async function main(): Promise<void> {
       await sendLargeStakeAlerts(
         { chainId: actualChainId, manager, decimals: feeTokenDecimals, symbol: NETWORK.feeToken.symbol, key: (key) => SCOPE.key(key), label: (text) => SCOPE.label(text) },
         {
-          query: async (sql, values) => database.query(sql, values),
+          query: async <T>(sql: string, values: unknown[]) => ({ rows: (await database.query(sql, values)).rows as T[] }),
           readPool: async (marketId) => {
             const market = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "getMarket", args: [BigInt(marketId)] });
             return market.totalYes + market.totalNo;
