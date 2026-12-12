@@ -1,13 +1,22 @@
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
-import { createPublicClient, http, parseAbiItem, type Log } from "viem";
+import { createPublicClient, fallback, http, parseAbiItem, type Log } from "viem";
 import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { EVM_CHAINS, type EvmChainConfig } from "../config/chainRegistry.js";
 import { getFeeTokenDecimals } from "./feeToken.js";
 import { runPointsEngine } from "./pointsEngine.js";
+import { nextBatchSize, publicIndexerError } from "./indexerBatch.js";
 
 const DEFAULT_BATCH_SIZE = 1_000n;
 const DEFAULT_POLL_INTERVAL_MS = 15_000;
+
+/** The latest problem of each chain's indexer (no RPC address or secret), cleared when a batch succeeds. */
+const indexerProblems = new Map<number, { at: string; message: string }>();
+
+/** The latest problem of this chain's event indexer, or null when its last batch worked. */
+export function onchainIndexerProblem(chainId: number): { at: string; message: string } | null {
+  return indexerProblems.get(chainId) ?? null;
+}
 
 const stakedEvent = parseAbiItem(
   "event Staked(uint256 indexed marketId, address indexed user, bool yesSide, uint256 grossAmount, uint256 fee, uint256 netAmount)",
@@ -107,7 +116,9 @@ export async function initializeOnchainStatsIndexer(): Promise<void> {
 async function initializeManagerIndexer(managerAddress: string, chain?: EvmChainConfig): Promise<void> {
   const chainId = chain?.chainId ?? NETWORK.chainId;
   const chainLabel = chain?.name ?? NETWORK.label;
-  const rpcUrl = chain?.rpcUrls[0] ?? getRpcUrl();
+  // Every configured RPC is used in turn, so one that refuses log queries (BNB's public dataseed nodes do) or is
+  // rate limited does not stop the chain's indexer.
+  const rpcUrls = chain?.rpcUrls.length ? chain.rpcUrls : [getRpcUrl()];
   const confirmations = BigInt(chain?.confirmations ?? Number(process.env.ASSET_ORACLE_INDEXER_CONFIRMATIONS ?? 3));
 
   await database.query(`
@@ -159,7 +170,9 @@ async function initializeManagerIndexer(managerAddress: string, chain?: EvmChain
   const startBlock = BigInt(configuredStart || String(NETWORK.defaultStatsIndexerStartBlock));
   if (startBlock < 0n) throw new Error("Indexer start block must not be negative.");
 
-  const client = createPublicClient({ transport: http(rpcUrl, { timeout: 15_000 }) });
+  const client = createPublicClient({
+    transport: fallback(rpcUrls.map((url) => http(url, { timeout: 15_000, retryCount: 1, retryDelay: 500 }))),
+  });
   const actualChainId = await client.getChainId();
   if (actualChainId !== chainId) {
     throw new Error(`Indexer RPC chain ID does not match ${chainLabel}.`);
@@ -197,6 +210,8 @@ async function initializeManagerIndexer(managerAddress: string, chain?: EvmChain
   }
 
   let busy = false;
+  const maxBatchSize = BigInt(safeIntegerEnv("ASSET_ORACLE_INDEXER_BATCH_SIZE", Number(DEFAULT_BATCH_SIZE), 100, 2_000));
+  let batchSize = maxBatchSize;
   const pollOnce = async () => {
     if (busy) return;
     busy = true;
@@ -217,7 +232,6 @@ async function initializeManagerIndexer(managerAddress: string, chain?: EvmChain
         );
         return;
       }
-      const batchSize = BigInt(safeIntegerEnv("ASSET_ORACLE_INDEXER_BATCH_SIZE", Number(DEFAULT_BATCH_SIZE), 100, 2_000));
       const fromBlock = lastScanned + 1n;
       const toBlock = fromBlock + batchSize - 1n < head - confirmations
         ? fromBlock + batchSize - 1n
@@ -230,22 +244,24 @@ async function initializeManagerIndexer(managerAddress: string, chain?: EvmChain
         verifyByManager.set(verifyCacheKey, verify && !/^0x0{40}$/i.test(verify) ? verify : null);
       }
       const verifyAddress = verifyByManager.get(verifyCacheKey) ?? null;
-      const [stakeLogs, finalizedLogs, claimedLogs, refundedLogs, voteLogs, resultLogs] = await Promise.all([
-        client.getLogs({ address: managerAddress as `0x${string}`, event: stakedEvent, fromBlock, toBlock }),
-        client.getLogs({ address: managerAddress as `0x${string}`, event: finalizedEvent, fromBlock, toBlock }),
-        client.getLogs({ address: managerAddress as `0x${string}`, event: claimedEvent, fromBlock, toBlock }),
-        client.getLogs({ address: managerAddress as `0x${string}`, event: refundedEvent, fromBlock, toBlock }),
-        verifyAddress ? client.getLogs({ address: verifyAddress, event: voteSubmittedEvent, fromBlock, toBlock }) : Promise.resolve([]),
-        verifyAddress ? client.getLogs({ address: verifyAddress, event: resultFinalizedEvent, fromBlock, toBlock }) : Promise.resolve([]),
-      ]);
-      const logs = [
-        ...voteLogs.map((log) => ({ log, eventName: "VoteSubmitted" as const })),
-        ...resultLogs.map((log) => ({ log, eventName: "ResultFinalized" as const })),
-        ...stakeLogs.map((log) => ({ log, eventName: "Staked" as const })),
-        ...finalizedLogs.map((log) => ({ log, eventName: "MarketFinalized" as const })),
-        ...claimedLogs.map((log) => ({ log, eventName: "Claimed" as const })),
-        ...refundedLogs.map((log) => ({ log, eventName: "Refunded" as const })),
-      ].sort((a, b) => Number(a.log.blockNumber! - b.log.blockNumber!) ||
+      // Two log queries per batch, one after the other (not six at once), so public RPCs do not rate limit them.
+      // A range the RPC refuses is retried smaller on the next poll.
+      const shrinkOnError = (error: unknown): never => {
+        batchSize = nextBatchSize(toBlock - fromBlock + 1n, false, maxBatchSize);
+        throw error;
+      };
+      const managerLogs = await client.getLogs({
+        address: managerAddress as `0x${string}`,
+        events: [stakedEvent, finalizedEvent, claimedEvent, refundedEvent],
+        fromBlock, toBlock,
+      }).catch(shrinkOnError);
+      const verifyLogs = verifyAddress
+        ? await client.getLogs({ address: verifyAddress, events: [voteSubmittedEvent, resultFinalizedEvent], fromBlock, toBlock })
+          .catch(shrinkOnError)
+        : [];
+      const logs = [...verifyLogs, ...managerLogs]
+        .map((log) => ({ log, eventName: log.eventName as IndexedEvent["eventName"] }))
+        .sort((a, b) => Number(a.log.blockNumber! - b.log.blockNumber!) ||
         Number(a.log.logIndex! - b.log.logIndex!));
 
       const timestamps = new Map<string, Date>();
@@ -328,6 +344,8 @@ async function initializeManagerIndexer(managerAddress: string, chain?: EvmChain
         // Points v2: settle points for markets, votes and the booster (at most once a minute, never throws).
         // Every chain earns points (one combined leaderboard); the engine runs at most once a minute.
         void runPointsEngine();
+        indexerProblems.delete(chainId);
+        batchSize = nextBatchSize(batchSize, true, maxBatchSize);
       } catch (error) {
         await dbClient.query("ROLLBACK");
         throw error;
@@ -335,7 +353,9 @@ async function initializeManagerIndexer(managerAddress: string, chain?: EvmChain
         dbClient.release();
       }
     } catch (error) {
-      console.error("On-chain stats indexer batch failed:", error instanceof Error ? error.message : "Unknown error");
+      const message = publicIndexerError(error);
+      indexerProblems.set(chainId, { at: new Date().toISOString(), message });
+      console.error(`On-chain stats indexer batch failed on ${chainLabel} (next range ${batchSize} blocks):`, message);
     } finally {
       busy = false;
     }

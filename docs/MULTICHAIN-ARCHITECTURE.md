@@ -103,6 +103,10 @@ The addresses above are placeholders and must never be deployed or used. The act
 - Keep chain status visible in health/monitoring; a secondary chain outage must not mark the entire API unavailable.
 - Keep all write operations disabled for a chain until its deployment and operational readiness checks pass.
 
+- Give each chain at least one RPC that allows `eth_getLogs` (log queries). BNB's public `bsc-dataseed` nodes refuse
+  them, and busy public RPCs rate limit them, which leaves that chain's event indexer (stats and points) behind. The
+  indexer tries every URL in `rpcUrls` in turn and shrinks the block range after a refusal; the chain's readiness
+  check shows `indexing: "stalled"` and the last problem when it has not moved for 10 minutes.
 
 ## Multi-chain indexer implementation
 

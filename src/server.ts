@@ -42,6 +42,7 @@ import { initializeVerifyStore } from "./services/verifyStore.js";
 import { initializeDataFeedStore } from "./services/dataFeedStore.js";
 import { initializeTelegramLinkStore } from "./services/telegramLinks.js";
 import { database } from "./config/database.js";
+import { startBotWatchdog } from "./services/botWatchdog.js";
 import { initializeReferralStore } from "./services/referralStore.js";
 import { initializeMarketStore } from "./services/marketStore.js";
 import { initializeValidatorEvidenceStore } from "./services/validatorEvidenceStore.js";
@@ -307,6 +308,9 @@ server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;
 
 void startServer();
+
+// Warn the owner's Telegram group when the separate bot service stops finishing runs (BOT_WATCHDOG=off turns it off).
+startBotWatchdog();
 
 // Owner's fees page: keep reading new fee events from every chain in the background, so the page is ready when opened.
 // PLATFORM_FEES_BACKGROUND=off stops it (the page then reads them when opened).

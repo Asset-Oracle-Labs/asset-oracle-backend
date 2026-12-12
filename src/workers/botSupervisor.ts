@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { BOT_JOBS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, runTimes, type BotJob, type TimedJob } from "./botSchedule.js";
+import { BOT_JOBS, BOT_SETUP_PROBLEMS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, runTimes, type BotJob, type TimedJob } from "./botSchedule.js";
 import { NETWORK } from "../config/network.js";
 import { botAutomationEnabled, botAutomationStatus } from "./automationSwitch.js";
 import { JobHealth, healthMessage, restartAlertsOn, stalledJobs, type JobOutcome } from "./jobHealth.js";
@@ -144,6 +144,22 @@ if (restartAlertsOn(process.env, NETWORK.name)) {
     lines: ["A deploy does this. If you did not deploy, the server restarted."],
     action: "If you did not deploy, check Render's logs.",
     tagOwner: false,
+  }), { html: true, audience: "admin" }).catch(() => undefined);
+}
+// A chain whose lifecycle settings are incomplete is left out instead of stopping the whole bot. Say so in the log,
+// on Health (as a failed run of that chain's job) and once to the owner, so the missing chain is noticed.
+for (const problem of BOT_SETUP_PROBLEMS) {
+  log(`${problem.job} was not started: ${problem.reason}`);
+  void recordJobRun(problem.job, new Date(), false, problem.reason).catch(() => undefined);
+}
+if (BOT_SETUP_PROBLEMS.length > 0) {
+  void sendTelegramMessage(adminCard({
+    icon: "⚠️", title: `Bot (${NETWORK.name}): ${BOT_SETUP_PROBLEMS.length === 1 ? "one chain is" : `${BOT_SETUP_PROBLEMS.length} chains are`} not running`,
+    lines: [
+      "Every other job is running. These chains' markets are not published or settled until their settings are fixed.",
+      ...BOT_SETUP_PROBLEMS.map((problem) => `Chain ${problem.chainId}: ${problem.reason}`),
+    ],
+    action: "Fix EVM_CHAIN_AUTOMATION_KEYS_JSON or the chain's settings on the bot service, then redeploy it.",
   }), { html: true, audience: "admin" }).catch(() => undefined);
 }
 // Watchdog: every 5 minutes, warn (at most hourly per job) when a job has stopped starting runs.

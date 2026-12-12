@@ -23,6 +23,131 @@ export type BotJob = {
   chainEnv?: Record<string, string | null>;
 };
 
+/** A lifecycle job that could not be set up, with a reason that holds no secret (shown on Health and in Telegram). */
+export type LifecycleSetupProblem = { job: string; chainId: number; reason: string };
+
+type ChainCredentials = Record<string, { privateKey?: string; walletAddress?: string; contractVerified?: boolean }>;
+
+const LIFECYCLE_BASE = {
+  script: "dist/workers/automateMarketLifecycle.js",
+  intervalEnv: "BOT_LIFECYCLE_INTERVAL_SECONDS",
+  defaultSeconds: 60,
+  minSeconds: 30,
+  timeoutSeconds: 540,
+};
+
+function readChainCredentials(env: NodeJS.ProcessEnv): ChainCredentials {
+  try {
+    const raw = env.EVM_CHAIN_AUTOMATION_KEYS_JSON?.trim();
+    if (!raw) throw new Error("EVM_CHAIN_AUTOMATION_KEYS_JSON is required when multiple mainnet chains are enabled.");
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("EVM_CHAIN_AUTOMATION_KEYS_JSON must be an object keyed by chain ID.");
+    return parsed as ChainCredentials;
+  } catch (error) {
+    // JSON.parse's own message can quote part of the text, and that text holds private keys.
+    if (error instanceof SyntaxError) throw new Error("EVM_CHAIN_AUTOMATION_KEYS_JSON is not valid JSON.");
+    throw new Error(error instanceof Error ? error.message : "Invalid EVM_CHAIN_AUTOMATION_KEYS_JSON.");
+  }
+}
+
+function chainLifecycleJob(chain: (typeof EVM_CHAINS)[number], credentials: ChainCredentials, env: NodeJS.ProcessEnv): BotJob {
+  const manager = chain.contracts.marketManager
+    ?? (chain.default ? CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS : undefined);
+  const token = chain.tokens.USDT;
+  const entry = credentials[String(chain.chainId)];
+  // One automation wallet can serve every chain: a chain's entry may leave out privateKey and walletAddress, and
+  // then uses the service's own AUTOMATION_PRIVATE_KEY and AUTOMATION_WALLET_ADDRESS. Each chain still needs its
+  // own contractVerified=true. Nonces stay separate because each chain's job is its own process on its own RPC.
+  const privateKey = entry?.privateKey?.trim() || env.AUTOMATION_PRIVATE_KEY?.trim();
+  const walletAddress = entry?.walletAddress?.trim() || env.AUTOMATION_WALLET_ADDRESS?.trim();
+  if (!manager || !token || !privateKey || !walletAddress || entry?.contractVerified !== true) {
+    throw new Error(`Enabled lifecycle chain ${chain.chainId} needs a marketManager, USDT token, an automation wallet (its own or the service's AUTOMATION_PRIVATE_KEY/AUTOMATION_WALLET_ADDRESS), and contractVerified=true.`);
+  }
+  const chainEnv: Record<string, string | null> = {
+    NETWORK: "mainnet",
+    ASSET_CHAIN_ID: String(chain.chainId),
+    ASSET_CHAIN_RPC_URL: chain.rpcUrls[0],
+    ASSET_CHAIN_EXPLORER_URL: chain.explorerUrl,
+    ASSET_ORACLE_MARKET_MANAGER_ADDRESS: manager,
+    ASSET_ORACLE_NEW_CONTRACT_VERIFIED: "true",
+    AUTOMATION_PRIVATE_KEY: privateKey,
+    AUTOMATION_WALLET_ADDRESS: walletAddress,
+    // Parlay and exchange housekeeping uses this chain's own contracts; off when the chain has none.
+    PARLAY_ADDRESS: chain.contracts.parlay ?? null,
+    POSITION_EXCHANGE_ADDRESS: chain.contracts.positionExchange ?? null,
+  };
+  const customKeys = [
+    "CUSTOM_CHAIN_ID", "CUSTOM_CHAIN_NAME", "CUSTOM_CHAIN_RPC_URL", "CUSTOM_CHAIN_EXPLORER_URL",
+    "CUSTOM_CHAIN_FEE_TOKEN_ADDRESS", "CUSTOM_CHAIN_FEE_TOKEN_SYMBOL", "CUSTOM_CHAIN_SITE_URLS", "CUSTOM_CHAIN_NATIVE_SYMBOL",
+  ];
+  if (!chain.default) {
+    chainEnv.CUSTOM_CHAIN_ID = String(chain.chainId);
+    chainEnv.CUSTOM_CHAIN_NAME = chain.name;
+    chainEnv.CUSTOM_CHAIN_RPC_URL = chain.rpcUrls[0];
+    chainEnv.CUSTOM_CHAIN_EXPLORER_URL = chain.explorerUrl;
+    chainEnv.CUSTOM_CHAIN_FEE_TOKEN_ADDRESS = token.address;
+    chainEnv.CUSTOM_CHAIN_FEE_TOKEN_SYMBOL = "USDT";
+    chainEnv.CUSTOM_CHAIN_NATIVE_SYMBOL = chain.nativeCurrency.symbol;
+    chainEnv.CUSTOM_CHAIN_SITE_URLS = env.PUBLIC_SITE_URL?.trim() || NETWORK.corsOrigins[0];
+  } else {
+    // The Asset Chain job must never pick up another chain's override.
+    for (const key of customKeys) chainEnv[key] = null;
+  }
+  return { ...LIFECYCLE_BASE, name: `lifecycle-${chain.key}`, env: {}, chainEnv };
+}
+
+/**
+ * The lifecycle jobs to run, and the chains left out because their settings are incomplete. One chain's bad or
+ * missing settings no longer stop the bot: that chain is skipped and reported, and every other job (feeds, evidence,
+ * Quick Rounds, the other chains) keeps running. Before, the error was thrown while the bot loaded, so a single bad
+ * setting stopped every job.
+ */
+export function planLifecycleJobs(chains: typeof EVM_CHAINS = EVM_CHAINS, env: NodeJS.ProcessEnv = process.env, networkName: string = NETWORK.name): { jobs: BotJob[]; problems: LifecycleSetupProblem[] } {
+  // Keep the existing testnet deployment isolated from the mainnet registry.
+  if (networkName === "testnet" || chains.length <= 1) {
+    return {
+      jobs: [{
+        ...LIFECYCLE_BASE, name: "lifecycle",
+        env: {
+          ASSET_CHAIN_RPC_URL: NETWORK.defaultRpcUrl,
+          ASSET_CHAIN_ID: String(NETWORK.chainId),
+          ASSET_CHAIN_EXPLORER_URL: NETWORK.explorerUrl,
+        },
+      }],
+      problems: [],
+    };
+  }
+  const enabled = chains.filter((chain) => chain.enabled);
+  let credentials: ChainCredentials;
+  try {
+    credentials = readChainCredentials(env);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "Invalid EVM_CHAIN_AUTOMATION_KEYS_JSON.";
+    return { jobs: [], problems: enabled.map((chain) => ({ job: `lifecycle-${chain.key}`, chainId: chain.chainId, reason })) };
+  }
+  const jobs: BotJob[] = [];
+  const problems: LifecycleSetupProblem[] = [];
+  for (const chain of enabled) {
+    try {
+      jobs.push(chainLifecycleJob(chain, credentials, env));
+    } catch (error) {
+      problems.push({ job: `lifecycle-${chain.key}`, chainId: chain.chainId, reason: error instanceof Error ? error.message : "Invalid lifecycle settings." });
+    }
+  }
+  return { jobs, problems };
+}
+
+/** The lifecycle jobs; throws when any enabled chain's settings are incomplete (planLifecycleJobs skips it instead). */
+export function lifecycleJobs(chains: typeof EVM_CHAINS = EVM_CHAINS, env: NodeJS.ProcessEnv = process.env, networkName: string = NETWORK.name): BotJob[] {
+  const plan = planLifecycleJobs(chains, env, networkName);
+  if (plan.problems.length) throw new Error(plan.problems[0].reason);
+  return plan.jobs;
+}
+
+const LIFECYCLE_PLAN = planLifecycleJobs();
+/** Lifecycle chains the bot left out at start because their settings are incomplete (empty when all is well). */
+export const BOT_SETUP_PROBLEMS: readonly LifecycleSetupProblem[] = LIFECYCLE_PLAN.problems;
+
 /**
  * The three workers GitHub Actions used to start on a schedule.
  * - lifecycle: publishes approved markets, settles, finalises, sends Telegram alerts. Every minute.
@@ -31,89 +156,8 @@ export type BotJob = {
  * - evidence: collects provider evidence for every market that is ready. Every 2 minutes: most runs only read the
  *   database, and a provider is called only for a ready market that has no evidence yet.
  */
-export function lifecycleJobs(chains: typeof EVM_CHAINS = EVM_CHAINS, env: NodeJS.ProcessEnv = process.env, networkName: string = NETWORK.name): BotJob[] {
-  const base = {
-    script: "dist/workers/automateMarketLifecycle.js",
-    intervalEnv: "BOT_LIFECYCLE_INTERVAL_SECONDS",
-    defaultSeconds: 60,
-    minSeconds: 30,
-    timeoutSeconds: 540,
-  };
-  // Keep the existing testnet deployment isolated from the mainnet registry.
-  if (networkName === "testnet" || chains.length <= 1) {
-    return [{
-      ...base, name: "lifecycle",
-      env: {
-        ASSET_CHAIN_RPC_URL: NETWORK.defaultRpcUrl,
-        ASSET_CHAIN_ID: String(NETWORK.chainId),
-        ASSET_CHAIN_EXPLORER_URL: NETWORK.explorerUrl,
-      },
-    }];
-  }
-
-  let credentials: Record<string, { privateKey?: string; walletAddress?: string; contractVerified?: boolean }>;
-  try {
-    const raw = env.EVM_CHAIN_AUTOMATION_KEYS_JSON?.trim();
-    if (!raw) throw new Error("EVM_CHAIN_AUTOMATION_KEYS_JSON is required when multiple mainnet chains are enabled.");
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("EVM_CHAIN_AUTOMATION_KEYS_JSON must be an object keyed by chain ID.");
-    credentials = parsed as typeof credentials;
-  } catch (error) {
-    // JSON.parse's own message can quote part of the text, and that text holds private keys.
-    if (error instanceof SyntaxError) throw new Error("EVM_CHAIN_AUTOMATION_KEYS_JSON is not valid JSON.");
-    throw new Error(error instanceof Error ? error.message : "Invalid EVM_CHAIN_AUTOMATION_KEYS_JSON.");
-  }
-
-  return chains.filter((chain) => chain.enabled).map((chain) => {
-    const manager = chain.contracts.marketManager
-      ?? (chain.default ? CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS : undefined);
-    const token = chain.tokens.USDT;
-    const entry = credentials[String(chain.chainId)];
-    // One automation wallet can serve every chain: a chain's entry may leave out privateKey and walletAddress, and
-    // then uses the service's own AUTOMATION_PRIVATE_KEY and AUTOMATION_WALLET_ADDRESS. Each chain still needs its
-    // own contractVerified=true. Nonces stay separate because each chain's job is its own process on its own RPC.
-    const privateKey = entry?.privateKey?.trim() || env.AUTOMATION_PRIVATE_KEY?.trim();
-    const walletAddress = entry?.walletAddress?.trim() || env.AUTOMATION_WALLET_ADDRESS?.trim();
-    if (!manager || !token || !privateKey || !walletAddress || entry?.contractVerified !== true) {
-      throw new Error(`Enabled lifecycle chain ${chain.chainId} needs a marketManager, USDT token, an automation wallet (its own or the service's AUTOMATION_PRIVATE_KEY/AUTOMATION_WALLET_ADDRESS), and contractVerified=true.`);
-    }
-    const wallet = { privateKey, walletAddress };
-    const chainEnv: Record<string, string | null> = {
-      NETWORK: "mainnet",
-      ASSET_CHAIN_ID: String(chain.chainId),
-      ASSET_CHAIN_RPC_URL: chain.rpcUrls[0],
-      ASSET_CHAIN_EXPLORER_URL: chain.explorerUrl,
-      ASSET_ORACLE_MARKET_MANAGER_ADDRESS: manager,
-      ASSET_ORACLE_NEW_CONTRACT_VERIFIED: "true",
-      AUTOMATION_PRIVATE_KEY: wallet.privateKey,
-      AUTOMATION_WALLET_ADDRESS: wallet.walletAddress,
-      // Parlay and exchange housekeeping uses this chain's own contracts; off when the chain has none.
-      PARLAY_ADDRESS: chain.contracts.parlay ?? null,
-      POSITION_EXCHANGE_ADDRESS: chain.contracts.positionExchange ?? null,
-    };
-    const customKeys = [
-      "CUSTOM_CHAIN_ID", "CUSTOM_CHAIN_NAME", "CUSTOM_CHAIN_RPC_URL", "CUSTOM_CHAIN_EXPLORER_URL",
-      "CUSTOM_CHAIN_FEE_TOKEN_ADDRESS", "CUSTOM_CHAIN_FEE_TOKEN_SYMBOL", "CUSTOM_CHAIN_SITE_URLS", "CUSTOM_CHAIN_NATIVE_SYMBOL",
-    ];
-    if (!chain.default) {
-      chainEnv.CUSTOM_CHAIN_ID = String(chain.chainId);
-      chainEnv.CUSTOM_CHAIN_NAME = chain.name;
-      chainEnv.CUSTOM_CHAIN_RPC_URL = chain.rpcUrls[0];
-      chainEnv.CUSTOM_CHAIN_EXPLORER_URL = chain.explorerUrl;
-      chainEnv.CUSTOM_CHAIN_FEE_TOKEN_ADDRESS = token.address;
-      chainEnv.CUSTOM_CHAIN_FEE_TOKEN_SYMBOL = "USDT";
-      chainEnv.CUSTOM_CHAIN_NATIVE_SYMBOL = chain.nativeCurrency.symbol;
-      chainEnv.CUSTOM_CHAIN_SITE_URLS = env.PUBLIC_SITE_URL?.trim() || NETWORK.corsOrigins[0];
-    } else {
-      // The Asset Chain job must never pick up another chain's override.
-      for (const key of customKeys) chainEnv[key] = null;
-    }
-    return { ...base, name: `lifecycle-${chain.key}`, env: {}, chainEnv };
-  });
-}
-
 export const BOT_JOBS: readonly BotJob[] = [
-  ...lifecycleJobs(),
+  ...LIFECYCLE_PLAN.jobs,
   {
     name: "resolution",
     script: "dist/workers/marketResolutionVerificationWorker.js",
