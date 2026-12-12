@@ -66,6 +66,7 @@ import { buildCouldNotDigest, type ClosedItem, type CouldNotItem } from "../serv
 import { approvalItemsFromProposals, listCandidateApprovalItems, sendApprovalAlerts, sendDigestOnce } from "../services/botAlerts.js";
 import { sendDisputeAlerts, type DisputeWatchItem } from "../services/disputeAlerts.js";
 import { pendingSeatChanges, sendSeatChangeAlerts } from "../services/seatChangeAlerts.js";
+import { sendLargeStakeAlerts } from "../services/largeStakeAlerts.js";
 import { getResolutionRecommendation } from "../services/marketResolutionVerification.js";
 import { SPORTS_CHALLENGE_PERIOD_SECONDS, challengePeriodSecondsFor, isAcceptedChallengePeriod } from "../services/publicationVerification.js";
 
@@ -1148,6 +1149,25 @@ async function main(): Promise<void> {
       await sendSeatChangeAlerts(pendingSeatChanges(reads), { verify: verifyAddress, key: (key) => SCOPE.key(key), label: (text) => SCOPE.label(text) }, { notifyOnce, ownerTagLine });
     } catch (error) {
       console.error("Could not check validator seat changes:", error instanceof Error ? error.message : "Unknown error");
+    }
+
+    // Full audit N5: stakes over the "Can be influenced" caps (only possible straight through the contract), to the
+    // admin group once each. A failed read only skips this pass.
+    try {
+      await sendLargeStakeAlerts(
+        { chainId: actualChainId, manager, decimals: feeTokenDecimals, symbol: NETWORK.feeToken.symbol, key: (key) => SCOPE.key(key), label: (text) => SCOPE.label(text) },
+        {
+          query: async <T>(sql: string, values: unknown[]) => ({ rows: (await database.query(sql, values)).rows as T[] }),
+          readPool: async (marketId) => {
+            const market = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "getMarket", args: [BigInt(marketId)] });
+            return market.totalYes + market.totalNo;
+          },
+          notifyOnce,
+          ownerTagLine,
+        },
+      );
+    } catch (error) {
+      console.error("Could not check large stakes on movable markets:", error instanceof Error ? error.message : "Unknown error");
     }
 
     // Close proposals whose change request was not answered in time, refunding any escrowed fee.
