@@ -6,6 +6,7 @@ import { NETWORK, getRpcUrl } from "../config/network.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
 import { dueBoundaries, MAX_MOVE_BPS, priceJumpTooLarge, configuredQuickAssets, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, ROUND_SECONDS, sourceName, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
 import { adminCard } from "../services/adminMessages.js";
+import { checkRecordedPrices, rememberOwnPrices } from "../services/quickRoundsPriceWatch.js";
 
 /**
  * Quick Rounds bot (5-minute up/down on Bitcoin, Ethereum, gold, Solana and BNB: one contract per asset, one operator
@@ -70,10 +71,14 @@ async function runAsset(
   const block = await publicClient.getBlock();
   const now = Number(block.timestamp);
   const missing: number[] = [];
+  const recorded = new Map<number, bigint>();
   for (const time of dueBoundaries(now)) {
     const [price] = await publicClient.readContract({ address: contract, abi, functionName: "priceAt", args: [BigInt(time)] });
     if (price === 0n) missing.push(time);
+    else recorded.set(time, price);
   }
+  // Security audit 12 Dec 2026 (finding 4): tell the owner about any price this bot didn't send. Never throws.
+  await checkRecordedPrices({ asset, label, contract, nowSeconds: now, recorded });
   if (missing.length === 0) {
     console.log(`Quick Rounds ${asset}: every due boundary already has its price.`);
     return;
@@ -132,6 +137,8 @@ async function runAsset(
   }
   if (ready.length === 0) return;
 
+  // Remembered before sending, so the watch above never mistakes the bot's own prices for someone else's.
+  await rememberOwnPrices(contract, ready);
   const hash = await walletClient.writeContract({
     account: walletClient.account!,
     chain: walletClient.chain,
