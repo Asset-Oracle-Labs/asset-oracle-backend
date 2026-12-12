@@ -7,7 +7,7 @@ import { isTeamWallet, referralExclusion, refreshKnownValidators } from "./refer
 import { checkBooster, type BoosterCheck } from "./holderBooster.js";
 import { QUICK_DAILY_CAP, runQuickRoundsPoints } from "./quickRoundsPoints.js";
 import { refreshEarlyTesters } from "./earlyTesters.js";
-import { EVM_CHAINS, type EvmChainConfig } from "../config/chainRegistry.js";
+import { EVM_CHAINS, createEvmPublicClient, type EvmChainConfig } from "../config/chainRegistry.js";
 
 export type PointsTarget = { chainId: number; manager: string; decimals: number | null; refPrefix: string };
 
@@ -41,8 +41,11 @@ export function pointsTargets(
  *
  * - A prediction, when its market settles with YES or NO: 10, plus 1 per whole unit staked (up to 50), plus 10 when
  *   the wallet staked on the winning side. At least 1 unit staked.
- * - A refunded prediction (one-sided, INVALID or cancelled market; owner's request 12 Dec 2026): half of what the
- *   prediction would earn if it settled, without the winning-side bonus, when the refund is paid. No streak.
+ * - A refunded prediction, only when the market had stakes on both sides and was then cancelled or ended INVALID
+ *   (owner's request 12 Dec 2026; full audit N1): half of what the prediction would earn if it settled, without the
+ *   winning-side bonus, when the refund is paid. No streak. A market refunded because only one side had stakes, or
+ *   one side was under the minimum, or Verify timed out, earns nothing, so nobody can collect points by staking alone
+ *   on an empty market and getting every coin back.
  * - A daily streak: 5 per day in a row with a prediction, up to 35 (7 days), once per day, when that day's prediction
  *   settles.
  * - A referral: 20 to the referrer when the invited wallet's first prediction settles.
@@ -71,6 +74,44 @@ export function predictionPoints(stakeUnits: number, right: boolean): number {
 /** Pure: points for one refunded prediction: half of a settled one, without the winning-side bonus. */
 export function refundedPredictionPoints(stakeUnits: number): number {
   return Math.floor(predictionPoints(stakeUnits, false) / 2);
+}
+
+const MARKET_STATUS_SETTLED = 3;
+const MARKET_STATUS_CANCELLED = 5;
+const OUTCOME_INVALID = 3;
+
+/**
+ * Pure: whether a refunded market earns half points (full audit N1). It must have had stakes on both sides, and then
+ * been cancelled by the owner or settled INVALID. Voided (one side empty or under the minimum) and timed-out markets
+ * are refundable too, but earn nothing.
+ */
+export function refundEarnsPoints(market: { status: number; outcome: number; totalYes: bigint; totalNo: bigint }): boolean {
+  if (!(market.totalYes > 0n && market.totalNo > 0n)) return false;
+  if (market.status === MARKET_STATUS_CANCELLED) return true;
+  return market.status === MARKET_STATUS_SETTLED && market.outcome === OUTCOME_INVALID;
+}
+
+const MARKET_STATE_ABI = [
+  { type: "function", name: "getMarket", stateMutability: "view", inputs: [{ name: "marketId", type: "uint256" }], outputs: [{ name: "market", type: "tuple", components: [
+    { name: "id", type: "uint256" }, { name: "creator", type: "address" }, { name: "marketType", type: "uint8" }, { name: "stablecoin", type: "uint8" },
+    { name: "question", type: "string" }, { name: "resolutionRules", type: "string" }, { name: "evidenceSource", type: "string" },
+    { name: "closeTime", type: "uint64" }, { name: "challengePeriod", type: "uint64" }, { name: "resolvedAt", type: "uint64" },
+    { name: "totalYes", type: "uint256" }, { name: "totalNo", type: "uint256" }, { name: "totalStaked", type: "uint256" },
+    { name: "outcome", type: "uint8" }, { name: "status", type: "uint8" }, { name: "evidenceHash", type: "bytes32" },
+  ] }] },
+] as const;
+
+/** Reads a market's status, outcome and side totals from its contract. Throws when the chain can't be read. */
+async function readMarketState(chainId: number, manager: string, marketId: string): Promise<{ status: number; outcome: number; totalYes: bigint; totalNo: bigint }> {
+  const raw = await createEvmPublicClient(chainId).readContract({
+    address: manager as `0x${string}`, abi: MARKET_STATE_ABI, functionName: "getMarket", args: [BigInt(marketId)],
+  }) as unknown as readonly unknown[] & { totalYes?: bigint; totalNo?: bigint; outcome?: number; status?: number };
+  return {
+    status: Number(raw.status ?? raw[14]),
+    outcome: Number(raw.outcome ?? raw[13]),
+    totalYes: BigInt((raw.totalYes ?? raw[10]) as bigint),
+    totalNo: BigInt((raw.totalNo ?? raw[11]) as bigint),
+  };
 }
 
 /** Pure: the Lagos calendar day of a moment, "2026-12-04". */
@@ -225,8 +266,11 @@ async function settleMarkets(target: PointsTarget, since: Date, decimals: number
 }
 
 /**
- * Refunded predictions earn half points, once per wallet and market, when the refund is paid (the Refunded event).
- * An award the daily cap has no room for today waits for a later day instead of being lost.
+ * Refunded predictions earn half points, once per wallet and market, when the refund is paid (the Refunded event),
+ * but only on a market that had stakes on both sides and was then cancelled or ended INVALID (refundEarnsPoints).
+ * Other refunds are marked done with no points. When the market can't be read from the chain, the refund waits for
+ * the next run. An award the daily cap has no room for today waits for a later day instead of being lost.
+ * Points already credited stay as they are (the owner kept the 353 back-paid points of 12 Dec 2026).
  */
 async function creditRefundedPredictions(target: PointsTarget, since: Date, decimals: number): Promise<number> {
   const { chainId, manager, refPrefix } = target;
@@ -244,8 +288,18 @@ async function creditRefundedPredictions(target: PointsTarget, since: Date, deci
     [chainId, manager, since, `${refPrefix}${manager}:`],
   );
   let count = 0;
+  const eligible = new Map<string, boolean | null>();
   for (const row of refunds.rows) {
     const ref = `${refPrefix}${manager}:${row.market_id}:${row.wallet}`;
+    if (!eligible.has(row.market_id)) {
+      eligible.set(row.market_id, await readMarketState(chainId, manager, row.market_id).then(refundEarnsPoints).catch((error) => {
+        console.warn(`Refund points for market ${row.market_id} on chain ${chainId} wait: market not readable:`, error instanceof Error ? error.message : "unknown error");
+        return null;
+      }));
+    }
+    const earns = eligible.get(row.market_id);
+    if (earns === null) continue; // tried again next run
+    if (!earns) { await markProcessed("refund", ref); continue; }
     const units = Number(formatUnits(BigInt(row.total.split(".")[0] ?? "0"), decimals));
     const points = refundedPredictionPoints(units);
     if (points > 0 && !isTeamWallet(row.wallet) && capped(points, await pointsToday(row.wallet)) === 0) continue;
