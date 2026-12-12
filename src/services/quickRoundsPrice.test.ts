@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { binanceCloseAt, coinbaseCloseAt, dueBoundaries, priceJumpTooLarge, toPrice8 } from "./quickRoundsPrice.js";
+import { binanceCloseAt, coinbaseCloseAt, dueBoundaries, guardReference, priceJumpTooLarge, ROUND_SECONDS, toPrice8 } from "./quickRoundsPrice.js";
 
 const T = 1_796_000_100; // a 5-minute boundary (divisible by 300)
 
@@ -78,4 +78,17 @@ test("mainnet price: the middle of three exchanges; two must agree within 0.5%",
   assert.throws(() => krakenCloseAt({ error: ["EGeneral:Too many requests"] }, t), /unexpected/);
   assert.match(krakenUrl(t, "SOL"), /pair=SOLUSD&interval=1/);
   assert.match(krakenUrl(t, "BNB"), /pair=BNBUSD&interval=1/);
+});
+
+test("a blank boundary before a new price doesn't skip the check: the newest earlier price within 30 minutes is used", async () => {
+  const T = 1_800_000_000 - (1_800_000_000 % ROUND_SECONDS);
+  const onchain = new Map<number, bigint>([[T - 3 * ROUND_SECONDS, 7n], [T - 5 * ROUND_SECONDS, 9n]]);
+  const read = async (time: number) => onchain.get(time) ?? 0n;
+  assert.deepEqual(await guardReference(T, read), { time: T - 3 * ROUND_SECONDS, price: 7n });
+  onchain.set(T - ROUND_SECONDS, 5n);
+  assert.deepEqual(await guardReference(T, read), { time: T - ROUND_SECONDS, price: 5n });
+  // Nothing in the last 30 minutes (a long outage): nothing to compare with.
+  assert.equal(await guardReference(T, async () => 0n), null);
+  const old = new Map<number, bigint>([[T - 7 * ROUND_SECONDS, 3n]]);
+  assert.equal(await guardReference(T, async (time) => old.get(time) ?? 0n), null);
 });

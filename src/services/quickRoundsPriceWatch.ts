@@ -1,7 +1,7 @@
 import { database } from "../config/database.js";
 import { adminCard } from "./adminMessages.js";
 import { notifyOnce } from "./telegramNotifier.js";
-import { readMedianQuickPrice, type QuickAsset } from "./quickRoundsPrice.js";
+import { readMedianQuickPrice, ROUND_SECONDS, type QuickAsset } from "./quickRoundsPrice.js";
 
 /**
  * Security audit 12 Dec 2026, finding 4: one operator key records every Quick Rounds price, and the contract accepts
@@ -50,6 +50,8 @@ export function buildOutsidePriceAlert(input: {
   time: number;
   onchainPrice: bigint;
   reference: bigint | null;
+  /** Deep audit D7: the boundary just before was blank, so the contract's 5% check didn't apply to this price. */
+  guardSkipped?: boolean;
 }): string {
   const when = new Date(input.time * 1000).toISOString().slice(11, 16);
   const facts: Array<[string, string]> = [["Recorded", usd(input.onchainPrice)]];
@@ -62,7 +64,10 @@ export function buildOutsidePriceAlert(input: {
   return adminCard({
     icon: "🚨",
     title: `Quick Rounds: ${input.label} price for ${when} UTC wasn't recorded by the bot`,
-    lines: ["Someone used the Quick Rounds operator key outside the bot. If it wasn't you, the key may be stolen."],
+    lines: [
+      "Someone used the Quick Rounds operator key outside the bot. If it wasn't you, the key may be stolen.",
+      ...(input.guardSkipped ? ["The boundary just before it was blank, so the contract's 5% check didn't apply to this price."] : []),
+    ],
     facts,
     action: "If it wasn't you, pause Quick Rounds and announce a new operator wallet.",
   });
@@ -120,6 +125,8 @@ export async function checkRecordedPrices(input: {
   nowSeconds: number;
   recorded: ReadonlyMap<number, bigint>;
   readReference?: (time: number, asset: QuickAsset) => Promise<bigint>;
+  /** Reads an on-chain price (0 when blank), to tell whether the contract's 5% check was skipped. */
+  readPrice?: (time: number) => Promise<bigint>;
 }): Promise<void> {
   const contract = input.contract.toLowerCase();
   const readReference = input.readReference
@@ -156,10 +163,13 @@ export async function checkRecordedPrices(input: {
       const result = classifyRecordedPrice({ time, onchainPrice, ownPrices: ownByTime.get(time) ?? [], watchStartedAt });
       if (result.kind === "outside-bot") {
         const reference = await readReference(time, input.asset).catch(() => null);
+        const before = input.recorded.get(time - ROUND_SECONDS)
+          ?? (input.readPrice ? await input.readPrice(time - ROUND_SECONDS).catch(() => null) : null);
+        const guardSkipped = before === 0n;
         console.error(`Quick Rounds ${input.asset}: price ${onchainPrice} at ${time} was not recorded by the bot (public ${reference ?? "unknown"}).`);
         const sent = await notifyOnce(
           `quick-rounds-outside:${input.asset}:${time}`,
-          buildOutsidePriceAlert({ label: input.label, time, onchainPrice, reference }),
+          buildOutsidePriceAlert({ label: input.label, time, onchainPrice, reference, guardSkipped }),
           "admin",
         );
         // Telegram didn't take it: try again on the next run, while the boundary is still in view.
