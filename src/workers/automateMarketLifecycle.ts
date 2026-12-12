@@ -48,13 +48,11 @@ import { buildPublicationFailureMessage, outcomeLabel } from "../services/notifi
 import {
   REMINDER_LEAD_MS,
   buildExpiredDigest,
-  buildDisputeDigest,
   buildLowGasMessage,
   buildResultMismatchDigest,
   onchainResultMismatch,
   buildVoteReminder,
   voteByMs,
-  type DisputeItem,
   type ExpiredItem,
   type FinalizedItem,
   type PublishedItem,
@@ -64,6 +62,7 @@ import {
 } from "../services/botDigests.js";
 import { buildCouldNotDigest, type ClosedItem, type CouldNotItem } from "../services/lifecycleAlerts.js";
 import { approvalItemsFromProposals, listCandidateApprovalItems, sendApprovalAlerts, sendDigestOnce } from "../services/botAlerts.js";
+import { sendDisputeAlerts, type DisputeWatchItem } from "../services/disputeAlerts.js";
 import { getResolutionRecommendation } from "../services/marketResolutionVerification.js";
 import { SPORTS_CHALLENGE_PERIOD_SECONDS, challengePeriodSecondsFor, isAcceptedChallengePeriod } from "../services/publicationVerification.js";
 
@@ -542,7 +541,7 @@ async function main(): Promise<void> {
     const closedThisRun: ClosedItem[] = [];
     const couldNotThisRun: CouldNotItem[] = [];
     const reminderRows: VoteReminderItem[] = [];
-    const disputeRows: DisputeItem[] = [];
+    const disputeRows: DisputeWatchItem[] = [];
     const mismatchRows: ResultMismatchItem[] = [];
     // Personal Telegram alerts for people who staked and connected Telegram.
     const personalEvents: MarketEvent[] = [];
@@ -855,14 +854,19 @@ async function main(): Promise<void> {
           });
         }
       }
-      // A staker disputed the result: validators have 7 days to review it.
+      // A staker disputed the result: validators have 7 days to review it, and the team aims for 48 hours (deep audit D2).
       if (market.status === 6 || question?.status === VERIFY_STATUS.DISPUTED) {
+        const onVerify = question?.status === VERIFY_STATUS.DISPUTED;
         disputeRows.push({
           marketId: String(id),
           question: market.question.replace(/[<>&]/g, ""),
-          decideByMs: question?.status === VERIFY_STATUS.DISPUTED
+          decideByMs: onVerify
             ? Number(question.disputeFiledAt + VERIFY_DISPUTE_TIMEOUT_SECONDS) * 1000
             : Number(market.resolvedAt + DISPUTE_RESOLUTION_TIMEOUT_SECONDS) * 1000,
+          // Verify records when the dispute was filed; older markets don't, so the bot's first sight of it stands in.
+          filedMs: onVerify && question.disputeFiledAt > 0n
+            ? Number(question.disputeFiledAt) * 1000
+            : await firstSeenMs(SCOPE.key(`dispute-seen:${id}`)),
         });
       }
       const v5Action = verifyAddress && market.status === 1 ? v5ClosedMarketAction(question, market.closeTime, now) : null;
@@ -1096,7 +1100,7 @@ async function main(): Promise<void> {
       await sendDigestOnce(mismatchRows, (item) => SCOPE.key(`result-mismatch:${item.marketId}:${item.onchainOutcome}`), (group) => SCOPE.label(buildResultMismatchDigest(group)), "admin");
       // Validators group: votes still missing near the deadline, and disputes to decide.
       await sendDigestOnce(reminderRows, (item) => SCOPE.key(`reminder:${item.marketId}`), (group) => SCOPE.label(buildVoteReminder(group)), "validators");
-      await sendDigestOnce(disputeRows, (item) => SCOPE.key(`dispute:${item.marketId}`), (group) => SCOPE.label(buildDisputeDigest(group)), "validators");
+      await sendDisputeAlerts(disputeRows, { key: (key) => SCOPE.key(key), label: (text) => SCOPE.label(text) });
     } catch (error) {
       console.error("Could not send lifecycle digests:", error instanceof Error ? error.message : "Unknown error");
     }

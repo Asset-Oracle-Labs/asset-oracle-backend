@@ -368,22 +368,59 @@ export function buildVoteReminder(items: VoteReminderItem[]): string {
 
 // -------------------------------------------------------------- disputes
 
-export type DisputeItem = { marketId: string; question: string; decideByMs: number };
+/**
+ * decideByMs is the contract's deadline (7 days after the dispute); targetMs is the team's own target, 48 hours after the
+ * dispute was filed (deep audit D2), so a slow review never turns into a free refund.
+ */
+export type DisputeItem = { marketId: string; question: string; decideByMs: number; targetMs?: number };
 
-/** A staker disputed a result: two validators must review it before the 7-day deadline. */
+/** A staker disputed a result: validators should decide within 48 hours, and must before the 7-day deadline. */
 export function buildDisputeDigest(items: DisputeItem[]): string {
+  const columns: TableColumn[] = [
+    { header: "ID", width: 4 },
+    { header: "Decide by", width: 12 },
+    { header: "Deadline", width: 12 },
+    { header: "Market", width: 30 },
+  ];
+  const rows = items.map((item) => [`#${item.marketId}`, formatShortLagos(item.targetMs ?? item.decideByMs), formatShortLagos(item.decideByMs), item.question]);
+  return withMentions([
+    `<b>⚖️ ${items.length} ${plural(items.length, "result was", "results were")} disputed</b>`,
+    "",
+    tableBlock(columns, rows),
+    "Open the Validators page, check the staker's evidence and vote again. Please decide within 48 hours (Decide by). Three matching votes out of five must agree before the Deadline, or every staker is refunded and the disputer gets the deposit back. Times are Lagos time.",
+  ], "Validators", getMentionGroups().validators);
+}
+
+/** Halfway to the 48-hour target and still undecided. */
+export function buildDisputeReminder(items: DisputeItem[]): string {
   const columns: TableColumn[] = [
     { header: "ID", width: 4 },
     { header: "Decide by", width: 12 },
     { header: "Market", width: 30 },
   ];
-  const rows = items.map((item) => [`#${item.marketId}`, formatShortLagos(item.decideByMs), item.question]);
+  const rows = items.map((item) => [`#${item.marketId}`, formatShortLagos(item.targetMs ?? item.decideByMs), item.question]);
   return withMentions([
-    `<b>⚖️ ${items.length} ${plural(items.length, "result was", "results were")} disputed</b>`,
+    `<b>⏰ ${items.length} ${plural(items.length, "dispute is", "disputes are")} still waiting for votes</b>`,
     "",
     tableBlock(columns, rows),
-    "Open the Validators page, check the staker's evidence and vote again. Three matching votes out of five must agree before the deadline, or every staker is refunded. Times are Lagos time.",
+    "Half of the 48 hours has passed. Open the Validators page and vote. Times are Lagos time.",
   ], "Validators", getMentionGroups().validators);
+}
+
+/** Past the 48-hour target and still undecided: the owner is told, since a timeout refunds everyone. */
+export function buildDisputeOverdueDigest(items: DisputeItem[]): string {
+  const columns: TableColumn[] = [
+    { header: "ID", width: 4 },
+    { header: "Deadline", width: 12 },
+    { header: "Market", width: 30 },
+  ];
+  const rows = items.map((item) => [`#${item.marketId}`, formatShortLagos(item.decideByMs), item.question]);
+  return withMentions([
+    `<b>🚨 ${items.length} ${plural(items.length, "dispute has", "disputes have")} gone past the 48-hour target</b>`,
+    "",
+    tableBlock(columns, rows),
+    "The validators haven't decided yet. If they don't by the Deadline, the market ends INVALID, every staker is refunded and the disputer gets the deposit back, whoever was right. Please chase the validators. Times are Lagos time.",
+  ], "Owner", getMentionGroups().owners);
 }
 
 // ------------------------------------------------- result vs evidence
