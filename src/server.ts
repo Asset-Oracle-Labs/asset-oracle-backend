@@ -5,6 +5,7 @@ import helmet from "helmet";
 import healthRouter from "./routes/health.js";
 import chainAdminRouter from "./routes/chainAdmin.js";
 import ownerDatabaseRouter from "./routes/ownerDatabase.js";
+import ownerValidationRouter from "./routes/ownerValidation.js";
 import { shareCardPagesRouter, shareCardsApiRouter } from "./routes/shareCards.js";
 import { initializeShareCardStore } from "./services/shareCards.js";
 import { startupAttempted, startupFailed, startupState, startupSucceeded } from "./services/startupState.js";
@@ -180,6 +181,8 @@ app.use("/api/stats/dashboard", createPublicMarketsCache({ ttlMs: 30_000 }));
 app.use("/api/markets", ownerOnlyActionGuard);
 app.use("/api/markets", marketsRouter);
 app.use("/api/owner/database", ownerDatabaseRouter);
+// The owner's read-only Validation page (Partner verify part).
+app.use("/api/owner/validation", ownerValidationRouter);
 app.use("/api/markets/paid-submissions", paidSubmissionsRouter);
 app.use("/api/proposal-review", proposalReviewRouter);
 app.use("/api/validator-evidence", validatorEvidenceRouter);
