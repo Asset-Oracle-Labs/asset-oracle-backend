@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { BOT_JOBS, BOT_SETUP_PROBLEMS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, runTimes, type BotJob, type TimedJob } from "./botSchedule.js";
 import { NETWORK } from "../config/network.js";
 import { botAutomationEnabled, botAutomationStatus } from "./automationSwitch.js";
-import { JobHealth, healthMessage, restartAlertsOn, stalledJobs, type JobOutcome } from "./jobHealth.js";
+import { JobHealth, healthMessage, stalledJobs, type JobOutcome } from "./jobHealth.js";
 import { sendTelegramMessage } from "../services/telegramNotifier.js";
 import { recordJobRun } from "../services/ownerHealth.js";
 import { adminCard } from "../services/adminMessages.js";
@@ -135,17 +135,7 @@ if (!botAutomationEnabled(process.env, NETWORK.name)) {
   setInterval(() => undefined, 3_600_000);
   await new Promise<never>(() => undefined);
 }
-// Tell the owner the bot (re)started (a deploy or a restart by the host), so an unexpected restart is noticed.
-if (restartAlertsOn(process.env, NETWORK.name)) {
-  const lagos = new Date(Date.now() + 3_600_000).toISOString().slice(11, 16);
-  void sendTelegramMessage(adminCard({
-    icon: "🔄", title: `Bot (${NETWORK.name}) started`,
-    facts: [["Started (Lagos)", lagos]],
-    lines: ["A deploy does this. If you did not deploy, the server restarted."],
-    action: "If you did not deploy, check Render's logs.",
-    tagOwner: false,
-  }), { html: true, audience: "admin" }).catch(() => undefined);
-}
+// No "Bot started" message any more (owner, 13 Dec 2026): it came with every deploy and told the team nothing.
 // A chain whose lifecycle settings are incomplete is left out instead of stopping the whole bot. Say so in the log,
 // on Health (as a failed run of that chain's job) and once to the owner, so the missing chain is noticed.
 for (const problem of BOT_SETUP_PROBLEMS) {

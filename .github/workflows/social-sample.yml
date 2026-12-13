@@ -1,8 +1,15 @@
-name: Social post sample (Telegram)
+name: Telegram post sample
 
-# Manual only: sends a SAMPLE of the social group posts to the SOCIAL group (never the admin group), to check the layout.
+# Manual only: sends a SAMPLE of the main channel's posts (picture cards) and the evening recap to the TEAM group
+# (never the main channel or the admin group), to check the layout.
 on:
   workflow_dispatch:
+    inputs:
+      posts:
+        description: "motd = market of the day only, all = every post"
+        type: choice
+        options: [motd, all]
+        default: motd
 
 permissions:
   contents: read
@@ -21,10 +28,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Send samples to the social group
+      - name: Send samples to the team group
         env:
           TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          # The social media team's group (owner's choice): social content never goes to the admin group.
+          # The team group (called the social group before 13 Dec 2026). Samples never go to the main channel.
           CHAT: "-1005811556722"
+          POSTS: ${{ inputs.posts }}
           SITE: https://testnet.assetoracleapp.xyz
         run: npx tsx scripts/social-sample.ts

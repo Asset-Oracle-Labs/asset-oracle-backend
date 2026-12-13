@@ -161,7 +161,7 @@ engagementRouter.post("/competition/review/session", async (req, res) => {
   try { return res.json(await competitionReview()); } catch (error) { return fail(res, error, "Could not load last week's competition."); }
 });
 
-/** Owner only (deep audit D3): approve last week's winners; only then are they posted to the social group. */
+/** Owner only (deep audit D3): approve last week's winners; only then are they posted to the main channel. */
 engagementRouter.post("/competition/approve/session", async (req, res) => {
   const wallet = await signedIn(req, res); if (!wallet) return;
   if (!isAdminWallet(wallet)) return res.status(403).json({ error: "Only the owner wallet can approve winners." });

@@ -1,25 +1,48 @@
 import { database } from "../config/database.js";
+import { NETWORK } from "../config/network.js";
 import { plainHtml, richHtml } from "./botDigests.js";
 import { withNetworkLabel } from "./telegramNetworkLabel.js";
+import { replyMarkup, type TelegramPost } from "./telegramMessage.js";
 
 const TELEGRAM_API = "https://api.telegram.org";
 const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_MESSAGE_LENGTH = 3900;
 
 /**
- * Two groups, and only messages that need someone to act:
+ * Where messages go:
  *  - "validators": validators must vote or check something (vote tables, manual checks, reminders, disputes, Verify);
- *  - "admin": the owner must act (failures, stuck markets, approvals waiting, low gas).
- * Each group has its own chat (TELEGRAM_VALIDATORS_CHAT_ID, TELEGRAM_ADMIN_CHAT_ID). A group without its own setting
- * uses TELEGRAM_CHAT_ID, so a single-group setup keeps working. Purely informational messages are not sent at all.
+ *  - "admin": the owner must act (failures, stuck markets, approvals waiting, low gas);
+ *  - "team": the team group (called the social group before 13 Dec 2026): the evening results recap;
+ *  - "channel": the Asset Oracle main channel, where users are: today's biggest question, market of the day and the
+ *    weekly winners (owner, 13 Dec 2026).
+ * Validators and admin have their own chats (TELEGRAM_VALIDATORS_CHAT_ID, TELEGRAM_ADMIN_CHAT_ID) and otherwise use
+ * TELEGRAM_CHAT_ID, so a single-group setup keeps working. The team group and the channel never fall back to another
+ * group. Purely informational messages are not sent at all.
  */
-export type TelegramAudience = "validators" | "admin" | "social";
+export type TelegramAudience = "validators" | "admin" | "team" | "channel";
 
-export function telegramChatId(audience: TelegramAudience, env: NodeJS.ProcessEnv = process.env): string | null {
-  // Milestone 5: the social media team's group gets the daily posts only, and never falls back to another group.
-  if (audience === "social") return env.TELEGRAM_SOCIAL_CHAT_ID?.trim() || null;
+/** The Asset Oracle main channel (owner, 13 Dec 2026). Mainnet only: testnet posts nothing there unless it is set. */
+export const MAINNET_CHANNEL_CHAT_ID = "-1004396188105";
+
+export function telegramChatId(audience: TelegramAudience, env: NodeJS.ProcessEnv = process.env, network: string = NETWORK.name): string | null {
+  // TELEGRAM_SOCIAL_CHAT_ID is the team group's old setting, still read so nothing has to change on the servers.
+  if (audience === "team") return env.TELEGRAM_TEAM_CHAT_ID?.trim() || env.TELEGRAM_SOCIAL_CHAT_ID?.trim() || null;
+  if (audience === "channel") {
+    const own = env.TELEGRAM_CHANNEL_CHAT_ID?.trim();
+    if (own?.toLowerCase() === "off") return null;
+    return own || (network === "mainnet" ? MAINNET_CHANNEL_CHAT_ID : null);
+  }
   const own = audience === "admin" ? env.TELEGRAM_ADMIN_CHAT_ID : env.TELEGRAM_VALIDATORS_CHAT_ID;
   return own?.trim() || env.TELEGRAM_CHAT_ID?.trim() || null;
+}
+
+/**
+ * The network line (🧪 TESTNET / 🟢 MAINNET) on every message, except in the main channel on mainnet: the channel is
+ * mainnet's own and its readers are users, not the team.
+ */
+export function labelFor(text: string, html: boolean, audience: TelegramAudience, network: string = NETWORK.name): string {
+  if (audience === "channel" && network === "mainnet") return text;
+  return withNetworkLabel(text, html, network === "mainnet" ? "mainnet" : "testnet");
 }
 
 /** Alerts are optional: without the bot token and a chat for the group, nothing is sent and nothing is logged as an error. */
@@ -32,6 +55,8 @@ export function telegramConfigured(audience: TelegramAudience): boolean {
  * counts as sent, so nothing already announced is announced again after the change.
  */
 const groupKey = (audience: TelegramAudience, key: string) => `${audience}|${key}`;
+/** Keys that count as already sent: the plain key, and the team group's keys from when it was the social group. */
+const sentKeys = (audience: TelegramAudience, key: string) => (audience === "team" ? [key, `social|${key}`] : [key]);
 
 async function callTelegram(method: string, body: Record<string, unknown>): Promise<number | null> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
@@ -60,9 +85,9 @@ async function callTelegram(method: string, body: Record<string, unknown>): Prom
  * HTML messages with tables are tried as a rich message first (real bordered tables); if Telegram does not accept that,
  * the same message goes out as a normal message with each table drawn as a monospace grid. Set TELEGRAM_RICH_TABLES=off to skip the rich attempt.
  */
-export async function sendTelegramMessage(message: string, options: { html?: boolean; audience: TelegramAudience }): Promise<boolean> {
+export async function sendTelegramMessage(message: string, options: { html?: boolean; audience: TelegramAudience; buttons?: TelegramPost["buttons"] }): Promise<boolean> {
   const chatId = telegramChatId(options.audience);
-  const text = withNetworkLabel(message, Boolean(options.html));
+  const text = labelFor(message, Boolean(options.html), options.audience);
   if (!process.env.TELEGRAM_BOT_TOKEN?.trim() || !chatId) return false;
   // Only messages with a table need the rich method; everything else goes straight out as a normal HTML message.
   if (options.html && text.includes("<table") && process.env.TELEGRAM_RICH_TABLES?.trim().toLowerCase() !== "off") {
@@ -76,10 +101,45 @@ export async function sendTelegramMessage(message: string, options: { html?: boo
     text: options.html ? plainHtml(text) : text.slice(0, MAX_MESSAGE_LENGTH),
     disable_web_page_preview: true,
     ...(options.html ? { parse_mode: "HTML" } : {}),
+    ...(replyMarkup(options.buttons) ? { reply_markup: replyMarkup(options.buttons) } : {}),
   });
   if (status === 200) return true;
   if (status) console.warn(`Telegram did not accept the message (HTTP ${status}). Check the bot token, that the bot is in the group, and the chat ID.`);
   return false;
+}
+
+/** Telegram's limit for a photo's caption. */
+export const MAX_CAPTION_LENGTH = 1024;
+
+/**
+ * Send a picture with its caption (Telegram HTML) and buttons. Returns whether Telegram accepted it. The caption must
+ * fit Telegram's 1,024 characters; the caller keeps it short.
+ */
+export async function sendTelegramPhoto(png: Buffer, post: TelegramPost, audience: TelegramAudience): Promise<boolean> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = telegramChatId(audience);
+  if (!token || !chatId) return false;
+  const caption = labelFor(post.text, true, audience);
+  if (caption.length > MAX_CAPTION_LENGTH) return false;
+  const form = new FormData();
+  form.set("chat_id", chatId);
+  form.set("caption", caption);
+  form.set("parse_mode", "HTML");
+  const markup = replyMarkup(post.buttons);
+  if (markup) form.set("reply_markup", JSON.stringify(markup));
+  form.set("photo", new Blob([new Uint8Array(png)], { type: "image/png" }), "card.png");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS * 3);
+  try {
+    const response = await fetch(`${TELEGRAM_API}/bot${token}/sendPhoto`, { method: "POST", body: form, signal: controller.signal });
+    if (!response.ok) console.warn(`Telegram did not accept the picture (HTTP ${response.status}).`);
+    return response.ok;
+  } catch (error) {
+    console.warn("Telegram picture could not be sent:", error instanceof Error ? error.name : "unknown error");
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 let tableReady: Promise<void> | null = null;
@@ -129,7 +189,7 @@ export async function notifyOnce(key: string, text: string, audience: TelegramAu
   if (!telegramConfigured(audience)) return false;
   try {
     await ensureLogTable();
-    const legacy = await database.query("SELECT 1 FROM notification_log WHERE notification_key = $1", [key]);
+    const legacy = await database.query("SELECT 1 FROM notification_log WHERE notification_key = ANY($1::text[])", [sentKeys(audience, key)]);
     if (legacy.rows.length > 0) return true;
     const claimed = await database.query(
       "INSERT INTO notification_log (notification_key) VALUES ($1) ON CONFLICT DO NOTHING RETURNING notification_key",
@@ -141,6 +201,34 @@ export async function notifyOnce(key: string, text: string, audience: TelegramAu
     return sent;
   } catch (error) {
     console.warn("Could not record or send an alert:", error instanceof Error ? error.message : "unknown error");
+    return false;
+  }
+}
+
+/**
+ * A post with a picture on top (the main channel's posts), at most once for this key. The picture is made only when
+ * the post is due; if it can't be made or Telegram refuses it, the same words and buttons go out as a normal message,
+ * so a post is never lost to the picture. Returns true when the post reached the group (now or before). Never throws.
+ */
+export async function notifyPostOnce(key: string, post: TelegramPost, picture: () => Promise<Buffer | null>, audience: TelegramAudience): Promise<boolean> {
+  if (!telegramConfigured(audience)) return false;
+  try {
+    await ensureLogTable();
+    const claimed = await database.query(
+      "INSERT INTO notification_log (notification_key) VALUES ($1) ON CONFLICT DO NOTHING RETURNING notification_key",
+      [groupKey(audience, key)],
+    );
+    if (claimed.rows.length === 0) return true;
+    const png = await picture().catch((error) => {
+      console.warn("Post picture could not be made:", error instanceof Error ? error.message.slice(0, 160) : "unknown error");
+      return null;
+    });
+    const sent = (png ? await sendTelegramPhoto(png, post, audience) : false)
+      || await sendTelegramMessage(post.text, { html: true, audience, buttons: post.buttons });
+    if (!sent) await database.query("DELETE FROM notification_log WHERE notification_key = $1", [groupKey(audience, key)]);
+    return sent;
+  } catch (error) {
+    console.warn("Could not record or send a post:", error instanceof Error ? error.message : "unknown error");
     return false;
   }
 }

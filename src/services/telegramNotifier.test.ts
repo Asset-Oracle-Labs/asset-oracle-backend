@@ -9,6 +9,7 @@ process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/un
 
 const { database } = await import("../config/database.js");
 const { notifyOnce, sendTelegramMessage, telegramChatId, telegramConfigured } = await import("./telegramNotifier.js");
+const notifierExtras = await import("./telegramNotifier.js");
 
 if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
 else process.env.DATABASE_URL = originalDatabaseUrl;
@@ -170,7 +171,7 @@ test("a key announced before the split (no group prefix) is not announced again"
   globalThis.fetch = (async () => { calls++; return new Response("{}", { status: 200 }); }) as typeof fetch;
   const query = db.query;
   db.query = async (sql, values = []) => {
-    if (sql.includes("SELECT 1 FROM notification_log")) return { rows: values[0] === "reminder:7" ? [{}] : [] };
+    if (sql.includes("SELECT 1 FROM notification_log")) return { rows: ([] as unknown[]).concat(values[0]).includes("reminder:7") ? [{}] : [] };
     return query(sql, values);
   };
   try {
@@ -178,5 +179,43 @@ test("a key announced before the split (no group prefix) is not announced again"
     assert.equal(calls, 0);
   } finally {
     db.query = query;
+  }
+});
+
+test("the team group reads its old social setting, and the main channel is mainnet's own", () => {
+  const { labelFor } = notifierExtras;
+  assert.equal(telegramChatId("team", { TELEGRAM_SOCIAL_CHAT_ID: "-100social" }), "-100social");
+  assert.equal(telegramChatId("team", { TELEGRAM_TEAM_CHAT_ID: "-100team", TELEGRAM_SOCIAL_CHAT_ID: "-100social" }), "-100team");
+  assert.equal(telegramChatId("team", { TELEGRAM_CHAT_ID: "-100admin" }), null);
+  assert.equal(telegramChatId("channel", {}, "mainnet"), "-1004396188105");
+  assert.equal(telegramChatId("channel", {}, "testnet"), null);
+  assert.equal(telegramChatId("channel", { TELEGRAM_CHANNEL_CHAT_ID: "off" }, "mainnet"), null);
+  assert.equal(telegramChatId("channel", { TELEGRAM_CHANNEL_CHAT_ID: "-100test" }, "testnet"), "-100test");
+  assert.equal(labelFor("hi", true, "channel", "mainnet"), "hi");
+  assert.match(labelFor("hi", true, "team", "mainnet"), /MAINNET/);
+});
+
+test("a channel post goes out as a picture with buttons, and as text with the same buttons if the picture fails", async () => {
+  const { notifyPostOnce } = notifierExtras;
+  const post = { text: "⭐ <b>Market of the day</b>", buttons: [[{ text: "⭐ Predict", url: "https://ao.test/markets/1" }]] };
+  const calls: Array<{ url: string; body: unknown }> = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    calls.push({ url, body: init?.body });
+    return new Response(JSON.stringify({ ok: true, result: {} }));
+  }) as typeof fetch;
+  process.env.TELEGRAM_CHANNEL_CHAT_ID = "-100channel";
+  try {
+    assert.equal(await notifyPostOnce("motd:1", post, async () => Buffer.from("png"), "channel"), true);
+    assert.match(calls[0].url, /sendPhoto$/);
+    const form = calls[0].body as FormData;
+    assert.equal(form.get("chat_id"), "-100channel");
+    assert.deepEqual(JSON.parse(String(form.get("reply_markup"))), { inline_keyboard: post.buttons });
+    assert.equal(await notifyPostOnce("motd:1", post, async () => Buffer.from("png"), "channel"), true);
+    assert.equal(calls.length, 1);
+    assert.equal(await notifyPostOnce("motd:2", post, async () => null, "channel"), true);
+    assert.match(calls[1].url, /sendMessage$/);
+    assert.deepEqual(JSON.parse(String(calls[1].body)).reply_markup, { inline_keyboard: post.buttons });
+  } finally {
+    delete process.env.TELEGRAM_CHANNEL_CHAT_ID;
   }
 });

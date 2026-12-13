@@ -48,8 +48,9 @@ test("the validators' message shows the 48-hour target and the deadline; the own
 });
 
 test("a validator's personal message names the market and the time to vote by", () => {
-  const text = alerts.personalDisputeText({ marketId: "9", question: "Will <b>X</b> happen?", decideByMs: deadline, targetMs: filed + 48 * HOUR }, (t) => t);
-  assert.match(text, /Market #9 was disputed/);
-  assert.doesNotMatch(text, /<b>/);
-  assert.match(text, /14 Dec/);
+  const post = alerts.personalDisputeText({ marketId: "9", question: "Will <b>X</b> happen?", decideByMs: deadline, targetMs: filed + 48 * HOUR }, "https://example.test");
+  assert.match(post.text, /Market #9 was disputed/);
+  assert.doesNotMatch(post.text, /<b>X<\/b>/);
+  assert.match(post.text, /14 Dec/);
+  assert.deepEqual(post.buttons, [[{ text: "⚖️ Open the Validators page", url: "https://example.test/validators" }]]);
 });

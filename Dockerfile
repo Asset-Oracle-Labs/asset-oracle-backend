@@ -14,5 +14,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
 COPY config ./config
+# Fonts and the logo for the main channel's picture cards.
+COPY assets ./assets
 USER node
 CMD ["node", "dist/workers/botSupervisor.js"]

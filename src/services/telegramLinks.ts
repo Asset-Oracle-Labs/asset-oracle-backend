@@ -3,7 +3,9 @@ import { getAddress } from "viem";
 import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
 import { botIdFromToken, linkCodeHash, parseBotCommand } from "./telegramCommands.js";
-import { withNetworkLabel } from "./telegramNetworkLabel.js";
+import { withPrivateChatLabel } from "./telegramNetworkLabel.js";
+import { alertsOffPost, connectedPost, helpPost, linkExpiredPost } from "./personalAlertText.js";
+import { asPost, publicSiteUrl, replyMarkup, type TelegramPost } from "./telegramMessage.js";
 
 export { parseBotCommand };
 
@@ -161,11 +163,16 @@ export async function unlinkTelegram(walletInput: string): Promise<void> {
   const wallet = getAddress(walletInput).toLowerCase();
   const removed = await database.query<{ chat_id: string }>("DELETE FROM telegram_wallet_links WHERE wallet_address = $1 RETURNING chat_id::text", [wallet]);
   const chatId = removed.rows[0]?.chat_id;
-  if (chatId) await sendToChat(chatId, "🔕 Asset Oracle alerts are turned off for this wallet. You can turn them on again from the website.");
+  if (chatId) await sendToChat(chatId, alertsOffPost(publicSiteUrl()));
 }
 
-async function sendToChat(chatId: string | number, text: string): Promise<boolean> {
-  const sent = await call("sendMessage", { chat_id: chatId, text: withNetworkLabel(text, true), parse_mode: "HTML", disable_web_page_preview: true });
+async function sendToChat(chatId: string | number, message: string | TelegramPost): Promise<boolean> {
+  const post = asPost(message);
+  const markup = replyMarkup(post.buttons);
+  const sent = await call("sendMessage", {
+    chat_id: chatId, text: withPrivateChatLabel(post.text), parse_mode: "HTML", disable_web_page_preview: true,
+    ...(markup ? { reply_markup: markup } : {}),
+  });
   if (!sent.ok && sent.status === 403) {
     // The person blocked the bot: stop sending to that chat.
     await database.query("DELETE FROM telegram_wallet_links WHERE chat_id = $1", [chatId]).catch(() => undefined);
@@ -174,8 +181,6 @@ async function sendToChat(chatId: string | number, text: string): Promise<boolea
 }
 
 type Update = { update_id: number; message?: { chat?: { id: number; type?: string }; text?: string } };
-
-const HELP_TEXT = "👋 This is the Asset Oracle bot. To get alerts about your predictions, open the website, go to Portfolio and tap <b>Connect Telegram</b>. Send /stop at any time to turn alerts off.";
 
 /** Read new private messages sent to the bot and link or unlink wallets. Safe to run repeatedly. */
 export async function processTelegramUpdates(): Promise<number> {
@@ -216,15 +221,15 @@ export async function processTelegramUpdates(): Promise<number> {
               "INSERT INTO telegram_wallet_links (wallet_address, chat_id, bot_id) VALUES ($1, $2, $3) ON CONFLICT (wallet_address) DO UPDATE SET chat_id = EXCLUDED.chat_id, bot_id = EXCLUDED.bot_id, linked_at = NOW()",
               [wallet, chat.id, currentBotId()],
             );
-            await sendToChat(chat.id, `✅ Connected. You'll get alerts here for wallet <code>${wallet.slice(0, 6)}…${wallet.slice(-4)}</code>: when your markets close, when results are in, and when you're paid or refunded. Send /stop to turn them off.`);
+            await sendToChat(chat.id, connectedPost(wallet, publicSiteUrl()));
           } else {
-            await sendToChat(chat.id, "That link has expired. Open the website again and tap <b>Connect Telegram</b> for a new one.");
+            await sendToChat(chat.id, linkExpiredPost(publicSiteUrl()));
           }
         } else if (command?.kind === "stop") {
           await database.query("DELETE FROM telegram_wallet_links WHERE chat_id = $1", [chat.id]);
-          await sendToChat(chat.id, "🔕 Alerts are off. Tap <b>Connect Telegram</b> on the website to turn them on again.");
+          await sendToChat(chat.id, alertsOffPost(publicSiteUrl()));
         } else if (command?.kind === "help") {
-          await sendToChat(chat.id, HELP_TEXT);
+          await sendToChat(chat.id, helpPost(publicSiteUrl()));
         }
         handled++;
       } catch (error) {
@@ -253,7 +258,7 @@ export async function linkedChats(wallets: string[]): Promise<Map<string, string
 }
 
 /** Send a personal alert at most once per key. Never throws. */
-export async function sendPersonalAlertOnce(key: string, chatId: string, text: string): Promise<boolean> {
+export async function sendPersonalAlertOnce(key: string, chatId: string, text: string | TelegramPost): Promise<boolean> {
   try {
     const claimed = await database.query("INSERT INTO telegram_personal_alerts (alert_key) VALUES ($1) ON CONFLICT DO NOTHING RETURNING alert_key", [key]);
     if ((claimed.rowCount ?? 0) === 0) return false;
