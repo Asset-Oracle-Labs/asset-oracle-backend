@@ -1,8 +1,8 @@
 import { NETWORK } from "../config/network.js";
 
 /**
- * Testnet and mainnet can share one Telegram bot and the same groups, so every message starts with the network it
- * comes from. TELEGRAM_NETWORK_LABEL=off removes the line (for a setup with a separate bot per network).
+ * Testnet and mainnet can post to the same groups (with one bot or a bot each), so every message starts with the
+ * network it comes from. TELEGRAM_NETWORK_LABEL=off removes the line; use it only where a network has groups of its own.
  */
 export function networkLabel(network: "testnet" | "mainnet" = NETWORK.name): string {
   return network === "testnet" ? "🧪 TESTNET" : "🟢 MAINNET";

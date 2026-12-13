@@ -56,7 +56,7 @@ Each alert is sent **once**. A small table, `notification_log`, remembers what w
 3. **Find the group's chat ID.** Send any message in the group. Then open this address in a browser, replacing `TOKEN` with your token: `https://api.telegram.org/botTOKEN/getUpdates`. Look for `"chat":{"id":-100...`. The number, including the minus sign, is the chat ID. If the result is empty, send another message in the group and reload.
 4. **Test it.** Open `https://api.telegram.org/botTOKEN/sendMessage?chat_id=CHATID&text=test`. The word "test" should appear in the group.
 5. **Add the settings to the bot service** (in the hosting provider's environment settings, never in Git):
-   - `TELEGRAM_BOT_TOKEN` and `TELEGRAM_BOT_USERNAME` (without the @)
+   - `TELEGRAM_BOT_TOKEN` and `TELEGRAM_BOT_USERNAME` (without the @), for this network's own bot
    - `TELEGRAM_ADMIN_CHAT_ID` and `TELEGRAM_VALIDATORS_CHAT_ID`
    - `TELEGRAM_CHAT_ID` set to the **admin** group (the fallback for any message without its own group)
 
@@ -64,6 +64,27 @@ Each alert is sent **once**. A small table, `notification_log`, remembers what w
    alerts from the site. Only the bot service sends messages and listens for Start / Stop.
 
 The bot starts posting on its next run.
+
+## One bot per network
+
+Testnet and mainnet each have their own bot (13 Dec 2026). Each network's services hold only that network's token:
+
+| Where | Testnet | Mainnet |
+| --- | --- | --- |
+| Render web service and bot service: `TELEGRAM_BOT_TOKEN` 🔒, `TELEGRAM_BOT_USERNAME` | testnet bot | mainnet bot |
+| GitHub environment secrets `TELEGRAM_BOT_TOKEN` 🔒, `TELEGRAM_ADMIN_CHAT_ID` (backup-failure message; testnet also its daily posts) | `asset-oracle-testnet` | `asset-oracle-mainnet` |
+
+- **Groups.** The chat IDs don't change if both bots post to the same groups: add the mainnet bot to each group
+  (admin, validators, social) as a member. To give mainnet groups of its own, make the groups, add the mainnet bot and
+  put their chat IDs in the mainnet settings. Keep the 🧪 TESTNET / 🟢 MAINNET line on while groups are shared.
+- **Personal alerts (Connect Telegram).** Each link and the bot's message offset are stored per bot. After mainnet moves
+  to its new bot, wallets connected to the old bot show Connect Telegram again and nothing is sent to them until they
+  reconnect. Deploy this before changing the token, so links made earlier are recorded as the old bot's.
+- **Personal alerts on testnet.** Testnet leaves them off. Now that it has its own bot, setting
+  `TELEGRAM_PERSONAL_ALERTS_ENABLED=true` on testnet is safe if wanted.
+- **Username.** The link on the site uses the username of the bot that owns the token, so a leftover
+  `TELEGRAM_BOT_USERNAME` can't send people to the other network's bot.
+- **Only one reader per bot.** Telegram lets one service read a bot's messages. Never set a webhook on either bot.
 
 ## Local development
 
