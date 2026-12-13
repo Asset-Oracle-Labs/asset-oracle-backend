@@ -35,6 +35,7 @@ bot token and a chat ID**. Without them nothing is sent and nothing breaks.
 | Overdue dispute | Validators have not decided a dispute in time |
 | 🪑 Validator seat change announced | Any seat-change announcement, so an unplanned one can be cancelled |
 | Large stakes on movable markets | Stakes over the "Can be influenced" caps, which can only come straight through the contract |
+| 🪑 Incoming validator holds a position | A wallet announced for a Verify seat holds a position in a market that may still need votes, so it can't vote there once seated (often a gifted position) |
 | Unexpected fee creator | A market got a fee creator the bot didn't expect |
 | Quick Rounds price not recorded | A Quick Rounds price was not recorded for a round |
 | 🚩 / ✅ / 🆘 Support | The Support admin flagged a market, passed a proposal to you, or escalated a user problem |
