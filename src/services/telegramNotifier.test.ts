@@ -219,3 +219,18 @@ test("a channel post goes out as a picture with buttons, and as text with the sa
     delete process.env.TELEGRAM_CHANNEL_CHAT_ID;
   }
 });
+
+test("testnet sends only today's biggest question and the market of the day", () => {
+  const { scheduledPostOn } = notifierExtras;
+  assert.equal(scheduledPostOn("biggest-question", "testnet"), true);
+  assert.equal(scheduledPostOn("market-of-the-day", "testnet"), true);
+  assert.equal(scheduledPostOn("recap", "testnet"), false);
+  assert.equal(scheduledPostOn("winners", "testnet"), false);
+  for (const post of ["biggest-question", "market-of-the-day", "recap", "winners"] as const) assert.equal(scheduledPostOn(post, "mainnet"), true);
+});
+
+test("testnet's main channel follows TELEGRAM_CHANNEL_CHAT_ID, and off stops it", () => {
+  assert.equal(telegramChatId("channel", {}, "testnet"), null);
+  assert.equal(telegramChatId("channel", { TELEGRAM_CHANNEL_CHAT_ID: "-1004396188105" }, "testnet"), "-1004396188105");
+  assert.equal(telegramChatId("channel", { TELEGRAM_CHANNEL_CHAT_ID: "off" }, "testnet"), null);
+});
