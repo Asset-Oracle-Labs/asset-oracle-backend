@@ -99,7 +99,8 @@ Change: in `transferPosition`, also refuse `to` when it is a pending validator o
 refuse `to == address(this)` or the exchange. Tests: transfer to a pending validator reverts; the vote still works
 after seating.
 
-Off-chain option (not built): alert the admins on `PositionTransferred` to a pending validator's wallet.
+Off-chain now (PR #572): while a seat change is pending, the bot checks the incoming wallet for positions in markets
+that may still need votes and alerts the admin group.
 
 ## S2: dust transfers grow the payout list (Low, SolidityScan review 13 Dec 2026)
 
