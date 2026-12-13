@@ -67,6 +67,7 @@ import { approvalItemsFromProposals, listCandidateApprovalItems, sendApprovalAle
 import { sendDisputeAlerts, type DisputeWatchItem } from "../services/disputeAlerts.js";
 import { pendingSeatChanges, sendSeatChangeAlerts } from "../services/seatChangeAlerts.js";
 import { sendLargeStakeAlerts } from "../services/largeStakeAlerts.js";
+import { sendPendingValidatorPositionAlerts } from "../services/pendingValidatorPositionAlerts.js";
 import { getResolutionRecommendation } from "../services/marketResolutionVerification.js";
 import { SPORTS_CHALLENGE_PERIOD_SECONDS, challengePeriodSecondsFor, isAcceptedChallengePeriod } from "../services/publicationVerification.js";
 
@@ -238,6 +239,11 @@ const managerAbi = [
   { type: "function", name: "heldTradingFeeByMarket", stateMutability: "view", inputs: [{ name: "marketId", type: "uint256" }], outputs: [{ type: "uint256" }] },
   // Paused contracts take no new markets (claims, closing and payouts still work).
   { type: "function", name: "paused", stateMutability: "view", inputs: [], outputs: [{ type: "bool" }] },
+] as const;
+
+/** SolidityScan review S1: whether a wallet holds a position in a market (V5 and V6, the call Verify makes). */
+const hasPositionAbi = [
+  { type: "function", name: "hasPosition", stateMutability: "view", inputs: [{ name: "marketId", type: "uint256" }, { name: "account", type: "address" }], outputs: [{ type: "bool" }] },
 ] as const;
 
 /** Asset Oracle Verify (version 5 markets only): the bot reads each question and closes voting after 48 hours. */
@@ -1146,7 +1152,20 @@ async function main(): Promise<void> {
         ]);
         return { current, pending, effectiveAt };
       }));
-      await sendSeatChangeAlerts(pendingSeatChanges(reads), { verify: verifyAddress, key: (key) => SCOPE.key(key), label: (text) => SCOPE.label(text) }, { notifyOnce, ownerTagLine });
+      const seatChanges = pendingSeatChanges(reads);
+      await sendSeatChangeAlerts(seatChanges, { verify: verifyAddress, key: (key) => SCOPE.key(key), label: (text) => SCOPE.label(text) }, { notifyOnce, ownerTagLine });
+      // SolidityScan review S1: an incoming validator that holds a position (often gifted, to block its vote) is
+      // reported to the admin group. Reads nothing while no seat change is announced.
+      await sendPendingValidatorPositionAlerts(
+        seatChanges,
+        { chainId: actualChainId, manager, key: (key) => SCOPE.key(key), label: (text) => SCOPE.label(text) },
+        {
+          query: async <T>(sql: string, values: unknown[]) => ({ rows: (await database.query(sql, values)).rows as T[] }),
+          hasPosition: (marketId, wallet) => publicClient.readContract({ address: manager, abi: hasPositionAbi, functionName: "hasPosition", args: [BigInt(marketId), getAddress(wallet)] }),
+          sendDigest: sendDigestOnce,
+          ownerTagLine,
+        },
+      ).catch((error) => console.error("Could not check incoming validators' positions:", error instanceof Error ? error.message : "Unknown error"));
     } catch (error) {
       console.error("Could not check validator seat changes:", error instanceof Error ? error.message : "Unknown error");
     }
