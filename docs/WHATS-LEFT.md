@@ -23,7 +23,7 @@ SUPPORT ADMIN (live now: comment moderation, flagging markets, proposal pre-chec
 1. Answer the Contact page inbox
 2. Watch stuck or late markets (read-only) and tell the owner
 3. Watch gas wallet levels (read-only) and ask for top-ups
-4. Approve social posts before they go to the social group
+4. Approve the weekly winners before they go to the main channel
 5. Moderate the Telegram community groups
 6. Collect dispute evidence links for the validators
 7. Suggest the market of the day (owner confirms)

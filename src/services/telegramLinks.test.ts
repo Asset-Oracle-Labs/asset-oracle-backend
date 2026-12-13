@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { botIdFromToken, linkCodeHash, parseBotCommand } from "./telegramCommands.js";
-import { personalAlertText } from "./personalAlertText.js";
+import { alertsOffPost, connectedPost, helpPost, personalAlertText, tokenText, watchClosingPost, watchOddsPost, watchSettledPost } from "./personalAlertText.js";
+import { withPrivateChatLabel } from "./telegramNetworkLabel.js";
 
 test("bot commands: Start with a code links, Start alone or Help explains, Stop unlinks", () => {
   assert.deepEqual(parseBotCommand("/start abcDEF123_-xyz"), { kind: "link", code: "abcDEF123_-xyz" });
@@ -12,17 +13,43 @@ test("bot commands: Start with a code links, Start alone or Help explains, Stop 
   assert.deepEqual(parseBotCommand("/start bad code"), null);
 });
 
-test("personal alerts say win, loss, refund and close in plain words, with HTML escaped", () => {
+test("personal alerts say win, loss, refund and close in plain words, with HTML escaped and a button to the right page", () => {
   const site = "https://example.test";
+  const token = { decimals: 6, symbol: "USDT" };
   const win = personalAlertText({ marketId: "7", question: "A < B?", kind: "finalized", outcome: 1 }, { yes: 5n, no: 0n }, site)!;
-  assert.match(win, /You called it/);
-  assert.match(win, /A &lt; B\?/);
-  assert.match(personalAlertText({ marketId: "7", question: "Q", kind: "finalized", outcome: 2 }, { yes: 5n, no: 0n }, site)!, /didn't go your way/);
-  assert.match(personalAlertText({ marketId: "7", question: "Q", kind: "finalized", outcome: 3 }, { yes: 5n, no: 0n }, site)!, /INVALID/);
-  assert.match(personalAlertText({ marketId: "7", question: "Q", kind: "refundable" }, { yes: 5n, no: 0n }, site)!, /refundable/);
-  assert.match(personalAlertText({ marketId: "7", question: "Q", kind: "closed" }, { yes: 5n, no: 0n }, site)!, /has closed/);
+  assert.match(win.text, /You called it/);
+  assert.match(win.text, /A &lt; B\?/);
+  assert.deepEqual(win.buttons, [[{ text: "💰 Claim winnings", url: `${site}/claims` }, { text: "📣 Share my win", url: `${site}/markets/7` }]]);
+  const loss = personalAlertText({ marketId: "7", question: "Q", kind: "finalized", outcome: 2 }, { yes: 5n, no: 0n }, site)!;
+  assert.match(loss.text, /Not this time/);
+  assert.match(loss.text, /didn't go your way/);
+  assert.match(personalAlertText({ marketId: "7", question: "Q", kind: "finalized", outcome: 3 }, { yes: 5n, no: 0n }, site)!.text, /INVALID/);
+  const refund = personalAlertText({ marketId: "7", question: "Q", kind: "refundable" }, { yes: 5n, no: 0n }, site)!;
+  assert.match(refund.text, /refundable/);
+  assert.equal(refund.buttons?.[0]?.[0]?.url, `${site}/claims`);
+  const closed = personalAlertText({ marketId: "7", question: "Q", kind: "closed" }, { yes: 25_000_000n, no: 0n }, site, token)!;
+  assert.match(closed.text, /Market closed/);
+  assert.match(closed.text, /Your stake: 25 USDT on YES\./);
+  assert.doesNotMatch(personalAlertText({ marketId: "7", question: "Q", kind: "closed" }, { yes: 5n, no: 0n }, site)!.text, /Your stake/);
+  assert.equal(tokenText(12_500_000n, 6), "12.5");
+  assert.equal(tokenText(750_000n, 6), "0.75");
 });
 
+test("watchlist alerts, the connect reply and the stop reply each carry their button", () => {
+  const site = "https://example.test";
+  assert.match(watchClosingPost("Q", 55.4, "3", site).text, /Closing in under an hour[\s\S]*55% YES/);
+  assert.match(watchOddsPost("Q", 41, 58, "3", site).text, /^📈[\s\S]*from 41% to 58%/);
+  assert.match(watchOddsPost("Q", 58, 41, "3", site).text, /^📉/);
+  assert.match(watchSettledPost("Q", 2, "3", site).text, /settled <b>NO<\/b>/);
+  assert.match(connectedPost("0x3f2a00000000000000000000000000000000091c4", site).text, /0x3f2a…91c4/);
+  assert.equal(alertsOffPost(site).buttons?.[0]?.[0]?.url, `${site}/portfolio`);
+  assert.equal(helpPost("http://localhost:5173").buttons?.length, 0);
+});
+
+test("private chats carry the network line on testnet only", () => {
+  assert.equal(withPrivateChatLabel("hi", "mainnet", {}), "hi");
+  assert.equal(withPrivateChatLabel("hi", "testnet", {}), "<b>🧪 TESTNET</b>\nhi");
+});
 
 test("only a fingerprint of a link code is stored, never the code (deep audit D12)", () => {
   const code = "abcDEF123_-xyz";

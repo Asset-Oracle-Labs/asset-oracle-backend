@@ -19,3 +19,11 @@ export function withNetworkLabel(
   if (text.startsWith(label) || text.startsWith(`<b>${label}</b>`)) return text;
   return html ? `<b>${label}</b>\n${text}` : `${label}\n${text}`;
 }
+
+/**
+ * Private chats (owner, 13 Dec 2026): mainnet has its own bot, so its messages to people carry no network line. Testnet
+ * messages keep 🧪 TESTNET so nobody mistakes test money for real money.
+ */
+export function withPrivateChatLabel(text: string, network: "testnet" | "mainnet" = NETWORK.name, env: NodeJS.ProcessEnv = process.env): string {
+  return network === "mainnet" ? text : withNetworkLabel(text, true, network, env);
+}

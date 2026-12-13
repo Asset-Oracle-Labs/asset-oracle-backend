@@ -460,8 +460,8 @@ async function main(): Promise<void> {
     } catch (error) {
       console.log("Ops check skipped:", error instanceof Error ? error.message : "Unknown error");
     }
-    // Milestone 5: social posts, competition winners, watchlist alerts and the Mini App button (never throws).
-    if (SCOPE.primary) await runEngagementJobs();
+    // Milestone 5: main channel and team group posts, competition winners, watchlist alerts and the Mini App button (never throws).
+    if (SCOPE.primary) await runEngagementJobs(Date.now(), { decimals: feeTokenDecimals, symbol: NETWORK.feeToken.symbol });
 
     // Once an hour (mainnet): record the crowd's odds on every open market, for the developer API's odds history.
     if (SCOPE.primary && oddsHistoryEnabled()) {
@@ -1208,7 +1208,7 @@ async function main(): Promise<void> {
     }
 
     // Personal alerts never affect settlement: every failure is contained inside notifyStakers.
-    const personalSent = await notifyStakers(publicClient, manager, personalEvents, process.env.PUBLIC_SITE_URL?.trim() || NETWORK.corsOrigins[0] || "", SCOPE.primary ? "" : `chain-${actualChainId}:`);
+    const personalSent = await notifyStakers(publicClient, manager, personalEvents, process.env.PUBLIC_SITE_URL?.trim() || NETWORK.corsOrigins[0] || "", SCOPE.primary ? "" : `chain-${actualChainId}:`, { decimals: feeTokenDecimals, symbol: NETWORK.feeToken.symbol });
     if (personalSent > 0) console.log(`Sent ${personalSent} personal Telegram alert(s).`);
 
     // Mainnet (Markets V6): roll parlays on and return buyers' money from ended exchange orders. Never blocks settlement.

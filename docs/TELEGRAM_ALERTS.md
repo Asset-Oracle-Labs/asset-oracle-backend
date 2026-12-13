@@ -1,13 +1,16 @@
 # Telegram alerts
 
-Workers post to **two Telegram groups**, and only messages that need someone to act. Alerts are **off until you add the
-bot token and a chat ID**. Without them nothing is sent and nothing breaks.
+Workers post to **two Telegram groups for the team**, and only messages that need someone to act, plus the **team group**
+and the **Asset Oracle main channel** for users. Alerts are **off until you add the bot token and a chat ID**. Without
+them nothing is sent and nothing breaks.
 
 | Setting | Group |
 | --- | --- |
 | `TELEGRAM_VALIDATORS_CHAT_ID` | Validators: active on-chain votes, vote reminders and disputes only |
 | `TELEGRAM_ADMIN_CHAT_ID` | Admin: something the owner must do |
-| `TELEGRAM_CHAT_ID` | Used for any group above that has no chat ID of its own (a single-group setup) |
+| `TELEGRAM_CHAT_ID` | Used for validators or admin when it has no chat ID of its own (a single-group setup) |
+| `TELEGRAM_TEAM_CHAT_ID` | Team group (called the social group before 13 Dec 2026): the evening results recap. The old `TELEGRAM_SOCIAL_CHAT_ID` still works |
+| `TELEGRAM_CHANNEL_CHAT_ID` | Asset Oracle main channel. Mainnet uses `-1004396188105` when this is empty; `off` turns the channel posts off. Testnet posts nothing there unless it is set |
 
 ## What gets posted
 
@@ -26,7 +29,6 @@ bot token and a chat ID**. Without them nothing is sent and nothing breaks.
 | Alert | When |
 | --- | --- |
 | 🛑 Backend crashed / bot job failing or stopped | The service restarted, or a job keeps failing or has stopped |
-| 🔄 Bot started (mainnet) | Normal after a deploy |
 | ⛽ Low gas | The bot wallet is running out of RWA |
 | 🚨 Publication failed / could not close or finalize | A market is stuck |
 | Approved market expired | An approved market closed before it could be published |
@@ -41,10 +43,32 @@ bot token and a chat ID**. Without them nothing is sent and nothing breaks.
 | 🚩 / ✅ / 🆘 Support | The Support admin flagged a market, passed a proposal to you, or escalated a user problem |
 | 🛠 Evidence follow-up | Provider evidence is missing or unusable; owner investigates in Admin |
 
+**Asset Oracle main channel** (users). Each post is a picture card with a short caption and buttons to the website.
+The channel shows its own name and photo, not the bot's. The bot must be an admin of the channel with permission to post.
+
+| Post | When |
+| --- | --- |
+| 🔮 Today's biggest question | Daily from 09:00 Lagos (`SOCIAL_MORNING_HOUR_LAGOS`): the most followed market closing within 48 hours, and up to four more |
+| ⭐ Market of the day | Daily from 08:00 Lagos (`SOCIAL_MOTD_HOUR_LAGOS`) |
+| 🏆 This week's top predictors | After the owner approves last week's winners in Admin → Competition |
+
+If a picture can't be made, the post goes out as text with the same buttons.
+
+**Team group**
+
+| Post | When |
+| --- | --- |
+| 📊 Today's results | Daily from 21:00 Lagos (`SOCIAL_RECAP_HOUR_LAGOS`), when markets settled that day |
+
+**Personal alerts** (people who tapped Connect Telegram) each have a bold headline, the market's question and a button:
+market closed, won, lost, refund, a followed market closing soon, odds moved or settled, and a dispute for validators.
+On testnet they start with 🧪 TESTNET; mainnet's have no network line.
+
 **Validator chat rule:** a market appears only when there is an actionable on-chain Verify vote, an outstanding vote reminder, or a dispute requiring validator votes. Evidence collection failures and manual provider checks go to admin, not validators.
 
 **Not sent** (nobody has to act): market published, closed, finalized or refundable; evidence approved by the bot; a job
-working again; expired change requests closed; reclaimed fees. The 30-minute stopped-bot alert was removed on
+working again; expired change requests closed; reclaimed fees; the bot starting after a deploy (removed on
+December 13). The 30-minute stopped-bot alert was removed on
 December 12, because the owner sometimes stops the mainnet bot on purpose.
 
 Each alert is sent **once**. A small table, `notification_log`, remembers what was sent. If Telegram cannot be reached, the alert is retried on the next run. Times are shown in Lagos time.
@@ -75,7 +99,7 @@ Testnet and mainnet each have their own bot (13 Dec 2026). Each network's servic
 | GitHub environment secrets `TELEGRAM_BOT_TOKEN` 🔒, `TELEGRAM_ADMIN_CHAT_ID` (backup-failure message; testnet also its daily posts) | `asset-oracle-testnet` | `asset-oracle-mainnet` |
 
 - **Groups.** The chat IDs don't change if both bots post to the same groups: add the mainnet bot to each group
-  (admin, validators, social) as a member. To give mainnet groups of its own, make the groups, add the mainnet bot and
+  (admin, validators, team) as a member. To give mainnet groups of its own, make the groups, add the mainnet bot and
   put their chat IDs in the mainnet settings. Keep the 🧪 TESTNET / 🟢 MAINNET line on while groups are shared.
 - **Personal alerts (Connect Telegram).** Each link and the bot's message offset are stored per bot. After mainnet moves
   to its new bot, wallets connected to the old bot show Connect Telegram again and nothing is sent to them until they

@@ -74,10 +74,10 @@ export function seedAmount(env: NodeJS.ProcessEnv = process.env): number {
   return Number.isFinite(value) && value > 0 && value <= 1000 ? value : 5;
 }
 
-let cache: { at: number; result: { id: string; question: string; reason: string; seed: number; onchainMarketId: string | null } | null } | null = null;
+let cache: { at: number; result: { id: string; question: string; reason: string; seed: number; onchainMarketId: string | null; category: string | null; closesAt: string } | null } | null = null;
 
-/** Today's market of the day (cached 5 minutes). Announced to the social group by the engagement job, never to admins. */
-export async function getMarketOfTheDay(nowMs = Date.now()): Promise<{ id: string; question: string; reason: string; seed: number; onchainMarketId: string | null } | null> {
+/** Today's market of the day (cached 5 minutes). Announced to the main channel by the engagement job, never to admins. */
+export async function getMarketOfTheDay(nowMs = Date.now()): Promise<{ id: string; question: string; reason: string; seed: number; onchainMarketId: string | null; category: string | null; closesAt: string } | null> {
   if (cache && nowMs - cache.at < 5 * 60_000) return cache.result;
   const markets = await listPublishedMarkets({ limit: 2000 });
   const pools = await database.query<{ market_id: string; pool: string }>(
@@ -100,7 +100,7 @@ export async function getMarketOfTheDay(nowMs = Date.now()): Promise<{ id: strin
   const pick = pickMarketOfTheDay(candidates, nowMs);
   const chosen = pick ? candidates.find((candidate) => candidate.id === pick.id) ?? null : null;
   const onchainMarketId = markets.find((market) => market.id === pick?.id)?.onchainMarketId ?? null;
-  const result = pick && chosen ? { id: pick.id, question: chosen.question, reason: pick.reason, seed: seedAmount(), onchainMarketId: onchainMarketId ? String(onchainMarketId) : null } : null;
+  const result = pick && chosen ? { id: pick.id, question: chosen.question, reason: pick.reason, seed: seedAmount(), onchainMarketId: onchainMarketId ? String(onchainMarketId) : null, category: chosen.category ?? null, closesAt: chosen.closesAt } : null;
   cache = { at: nowMs, result };
   return result;
 }

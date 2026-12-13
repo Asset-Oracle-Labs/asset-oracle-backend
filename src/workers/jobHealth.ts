@@ -62,11 +62,3 @@ export function stalledJobs(
   }
   return out;
 }
-
-/** Pure: whether to announce a bot (re)start. Mainnet by default; BOT_RESTART_ALERTS=true/false overrides. */
-export function restartAlertsOn(env: NodeJS.ProcessEnv, network: string): boolean {
-  const setting = env.BOT_RESTART_ALERTS?.trim().toLowerCase();
-  if (setting === "true") return true;
-  if (setting === "false") return false;
-  return network === "mainnet";
-}

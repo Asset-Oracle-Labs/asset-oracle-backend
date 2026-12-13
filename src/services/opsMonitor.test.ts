@@ -5,7 +5,7 @@ import { parseEther } from "viem";
 process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
 const { dailyUse, daysLeft, gasReserveAddress, lowGasWei, operatingWallets, topUpAmount, validatorDailyWei, mergeValidators } = await import("./opsMonitor.js");
 const { overdueMarkets, lagosNow } = await import("./opsReports.js");
-const { restartAlertsOn, stalledJobs } = await import("../workers/jobHealth.js");
+const { stalledJobs } = await import("../workers/jobHealth.js");
 
 const KEY = `0x${"0".repeat(63)}1`; // the well-known test key 1, never funded
 
@@ -65,9 +65,6 @@ test("Lagos clock and the bot watchdogs", () => {
   const now = 1_000_000_000;
   assert.deepEqual(stalledJobs(jobs, new Map([["lifecycle", now - 5 * 60_000]]), now), []);
   assert.deepEqual(stalledJobs(jobs, new Map([["lifecycle", now - 20 * 60_000]]), now), [{ name: "lifecycle", minutes: 20 }]);
-  assert.equal(restartAlertsOn({}, "mainnet"), true);
-  assert.equal(restartAlertsOn({}, "testnet"), false);
-  assert.equal(restartAlertsOn({ BOT_RESTART_ALERTS: "true" }, "testnet"), true);
 });
 
 test("validators' daily gas: 0.2 RWA on testnet, 0.02 RWA on mainnet", () => {

@@ -2,6 +2,7 @@ import { activeValidatorAddresses } from "./adminAuth.js";
 import { buildDisputeDigest, buildDisputeOverdueDigest, buildDisputeReminder, type DisputeItem } from "./botDigests.js";
 import { sendDigestOnce } from "./botAlerts.js";
 import { linkedChats, sendPersonalAlertOnce } from "./telegramLinks.js";
+import { button, buttonRows, publicSiteUrl, type TelegramPost } from "./telegramMessage.js";
 
 /**
  * Deep audit D2 (12 Dec 2026): if validators leave a dispute undecided for 7 days, the market ends INVALID, everyone is
@@ -28,14 +29,22 @@ export function disputeStage(filedMs: number, deadlineMs: number, nowMs: number)
   return "new";
 }
 
-/** Pure: the personal message one validator gets about one dispute. */
-export function personalDisputeText(item: DisputeItem, label: (text: string) => string): string {
+/** Pure: the personal message one validator gets about one dispute, with a button to the Validators page. */
+export function personalDisputeText(item: DisputeItem, siteUrl: string = publicSiteUrl()): TelegramPost {
   const target = item.targetMs ?? item.decideByMs;
   const when = new Date(target).toLocaleString("en-GB", {
     day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Lagos",
   });
   const question = item.question.replace(/[<>&]/g, "");
-  return label(`⚖️ Market #${item.marketId} was disputed: ${question}\n\nPlease open the Validators page, check the staker's evidence and vote by ${when} (Lagos time). If the validators don't decide in time, everyone is refunded.`);
+  return {
+    text: [
+      `⚖️ <b>Market #${item.marketId} was disputed</b>`,
+      question,
+      "",
+      `Please check the staker's evidence and vote by ${when} (Lagos time). If the validators don't decide in time, everyone is refunded.`,
+    ].join("\n"),
+    buttons: buttonRows([button("⚖️ Open the Validators page", siteUrl, "/validators")]),
+  };
 }
 
 export type DisputeWatchItem = DisputeItem & { filedMs: number };
@@ -65,7 +74,7 @@ export async function sendDisputeAlerts(items: DisputeWatchItem[], options: {
     const chats = await linkedChats(validators);
     for (const item of rows) {
       for (const [wallet, chatId] of chats) {
-        await sendPersonalAlertOnce(options.key(`dispute:${item.marketId}:${wallet}`), chatId, personalDisputeText(item, options.label));
+        await sendPersonalAlertOnce(options.key(`dispute:${item.marketId}:${wallet}`), chatId, personalDisputeText(item));
       }
     }
   } catch (error) {
