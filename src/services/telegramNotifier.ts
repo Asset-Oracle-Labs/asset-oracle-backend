@@ -24,6 +24,17 @@ export type TelegramAudience = "validators" | "admin" | "team" | "channel";
 /** The Asset Oracle main channel (owner, 13 Dec 2026). Mainnet only: testnet posts nothing there unless it is set. */
 export const MAINNET_CHANNEL_CHAT_ID = "-1004396188105";
 
+export type ScheduledPost = "biggest-question" | "market-of-the-day" | "recap" | "winners";
+
+/**
+ * Testnet sends only today's biggest question and the market of the day, to the main channel when
+ * TELEGRAM_CHANNEL_CHAT_ID is set there; the evening recap (team group) and the weekly winners (main channel) are
+ * mainnet's alone (owner, 13 Dec 2026). Once mainnet is live, TELEGRAM_CHANNEL_CHAT_ID=off stops testnet's two posts.
+ */
+export function scheduledPostOn(post: ScheduledPost, network: string = NETWORK.name): boolean {
+  return network === "mainnet" || post === "biggest-question" || post === "market-of-the-day";
+}
+
 export function telegramChatId(audience: TelegramAudience, env: NodeJS.ProcessEnv = process.env, network: string = NETWORK.name): string | null {
   // TELEGRAM_SOCIAL_CHAT_ID is the team group's old setting, still read so nothing has to change on the servers.
   if (audience === "team") return env.TELEGRAM_TEAM_CHAT_ID?.trim() || env.TELEGRAM_SOCIAL_CHAT_ID?.trim() || null;

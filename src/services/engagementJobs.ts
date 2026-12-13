@@ -1,7 +1,7 @@
 import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
 import { lagosNow } from "./opsReports.js";
-import { notifyOnce, notifyPostOnce, resetMenuButton, telegramConfigured } from "./telegramNotifier.js";
+import { notifyOnce, notifyPostOnce, resetMenuButton, scheduledPostOn, telegramConfigured } from "./telegramNotifier.js";
 import { biggestQuestionPost, channelCardSvg, marketOfTheDayPost, weeklyWinnersPost, type ChannelMarket, type ChannelPost } from "./channelPosts.js";
 import { renderCardPng } from "./postCards.js";
 import { watchClosingPost, watchOddsPost, watchSettledPost } from "./personalAlertText.js";
@@ -89,7 +89,8 @@ export async function marketOfTheDayChannelPost(now: number, token: PostToken, m
 
 export async function sendChannelAndTeamPosts(now = Date.now(), env: NodeJS.ProcessEnv = process.env, token: PostToken = defaultToken()): Promise<void> {
   const channel = telegramConfigured("channel");
-  const team = telegramConfigured("team");
+  // Testnet sends no evening recap to the team group (owner, 13 Dec 2026).
+  const team = scheduledPostOn("recap") && telegramConfigured("team");
   if (!channel && !team) return;
   const clock = lagosNow(now);
   const site = siteUrl();
@@ -151,9 +152,9 @@ export async function approvedWinnersPost(weekKey: string): Promise<ChannelPost 
   return weeklyWinnersPost(weekKey, winners, review.prizes, review.minimumSettled, siteUrl());
 }
 
-/** The approved winners of a week to the main channel, once. */
+/** The approved winners of a week to the main channel, once. Mainnet only: testnet never posts winners. */
 export async function postApprovedWinners(weekKey: string): Promise<boolean> {
-  if (!telegramConfigured("channel")) return false;
+  if (!scheduledPostOn("winners") || !telegramConfigured("channel")) return false;
   const post = await approvedWinnersPost(weekKey);
   if (post === undefined) return false;
   const sent = post ? await sendChannelPost(`competition-winners:${weekKey}`, post) : false;
