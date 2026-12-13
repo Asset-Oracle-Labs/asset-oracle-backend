@@ -11,8 +11,6 @@ import {
   createDynamicCandidateHash,
   findActiveCandidateHashes,
   generateWithinNextCategory,
-  isAssetClawMarketOpen,
-  lastCandidateTimes,
   saveMarketCandidate,
 } from "./marketGenerationStore.js";
 import { selectProvidersForMarket } from "./marketProviderRouter.js";
@@ -408,9 +406,12 @@ const generationTemplateSchema = z.object({
       message: `resolveAfterMinutes must be at most ${MAX_RESOLUTION_DELAY_MINUTES} minutes after closeAfterMinutes. Validators have only a 3-hour window after close, and the API recommendation is prepared at the resolution time.`,
     });
   }
-  if (template.refundIfUnchanged && (template.targetMode !== "percent_from_spot" || (template.targetOffsetPercent ?? 0) !== 0 ||
+  // "Higher or lower" on a change in percent (owner, 13 Dec 2026): a fixed line of 0 on a *_change_24h_pct metric, and a
+  // change of exactly 0 is refunded.
+  const changeAtZero = (template.targetMode === undefined || template.targetMode === "fixed") && template.targetValue === 0 && /_change_24h_pct$/.test(template.metric);
+  if (template.refundIfUnchanged && ((!changeAtZero && (template.targetMode !== "percent_from_spot" || (template.targetOffsetPercent ?? 0) !== 0)) ||
       template.targetRounding !== undefined || (template.comparison !== "ABOVE" && template.comparison !== "BELOW"))) {
-    context.addIssue({ code: "custom", path: ["refundIfUnchanged"], message: "refundIfUnchanged needs percent_from_spot with targetOffsetPercent 0, no targetRounding, and ABOVE or BELOW." });
+    context.addIssue({ code: "custom", path: ["refundIfUnchanged"], message: "refundIfUnchanged needs percent_from_spot with targetOffsetPercent 0 (or a fixed 0 on a *_change_24h_pct metric), no targetRounding, and ABOVE or BELOW." });
   }
   if (template.targetMode === "percent_from_spot") {
     if (template.targetOffsetPercent === undefined) {
@@ -520,27 +521,6 @@ function isAssetClawMedianTemplate(template: Pick<GenerationTemplate, "sourceId"
 /** Every AssetClaw template: pool markets, NFT sales markets and discovered tokens. */
 function isAssetClawTemplate(template: Pick<GenerationTemplate, "sourceId">): boolean {
   return template.sourceId.trim().toLowerCase() === "assetclaw";
-}
-
-/**
- * Pure (owner, 11 Dec 2026): one AssetClaw market at a time, the next only once it closes. While one is open, every
- * AssetClaw template waits (`waiting` counts them). Otherwise the AssetClaw templates go last in the run, the one that
- * waited longest first (never made before anything made; the configured order on a tie), and the run makes only the
- * first of them that succeeds, so a token skipped by the thin-pool guard hands the turn to the next.
- */
-export function planAssetClawTurn<T extends { template: Pick<GenerationTemplate, "id" | "sourceId"> }>(
-  due: readonly T[],
-  openNow: boolean,
-  lastMade: ReadonlyMap<string, number>,
-): { run: T[]; waiting: number } {
-  const others = due.filter(({ template }) => !isAssetClawTemplate(template));
-  const assetClaw = due.filter(({ template }) => isAssetClawTemplate(template));
-  if (openNow) return { run: others, waiting: assetClaw.length };
-  const turn = assetClaw
-    .map((item, index) => ({ item, index, last: lastMade.get(item.template.id) ?? -Infinity }))
-    .sort((a, b) => (a.last - b.last) || (a.index - b.index))
-    .map(({ item }) => item);
-  return { run: [...others, ...turn], waiting: 0 };
 }
 
 /** Every AssetClaw template on a token (pool or NFT): the thin-pool guard checks pool templates before each market. */
@@ -1108,15 +1088,10 @@ export async function generateNextMarketCandidate(): Promise<{
       }
       return true;
     });
-    // One AssetClaw market at a time (owner, 11 Dec 2026): while one is open the rest wait; otherwise they take turns.
-    const assetClawIds = notActive.filter(({ template }) => isAssetClawTemplate(template)).map(({ template }) => template.id);
-    let pending = notActive;
-    if (assetClawIds.length > 0) {
-      const openNow = await isAssetClawMarketOpen(client);
-      const plan = planAssetClawTurn(notActive, openNow, openNow ? new Map() : await lastCandidateTimes(assetClawIds, client));
-      duplicates += plan.waiting;
-      pending = plan.run;
-    }
+    // AssetClaw (owner, 13 Dec 2026): each market type on its own clock. A type opens again only once its last market
+    // has closed (the active-candidate check above), so a 24-hour type comes every 24 hours and the 7-day type every 7
+    // days; one type never waits for another.
+    const pending = notActive;
 
     // Current value per template. One CoinGecko request covers every CoinGecko template; one DeFiLlama
     // price call and at most one DeFiLlama protocol-list call cover every DeFiLlama template; FRED needs
@@ -1357,13 +1332,7 @@ export async function generateNextMarketCandidate(): Promise<{
       return assetClawSnapshots.get(key)!;
     };
 
-    let assetClawMade = false;
     for (const { template, times } of pending) {
-      // Only the first AssetClaw market that succeeds opens this run; the others wait for it to close.
-      if (assetClawMade && isAssetClawTemplate(template)) {
-        duplicates++;
-        continue;
-      }
       let target: ResolvedTarget = { value: template.targetValue ?? 0, question: template.question, description: template.description };
       let proposalTemplate: GenerationTemplate = template;
       if (isDynamicTemplate(template)) {
@@ -1435,7 +1404,6 @@ export async function generateNextMarketCandidate(): Promise<{
         ...(hasTemplateIdentity(template) ? { dynamicKey: dynamicKeyFor(template) } : {}),
       }, client);
       if (saved.inserted) inserted++; else if (saved.limited) limited++; else duplicates++;
-      if (saved.inserted && isAssetClawTemplate(template)) assetClawMade = true;
     }
 
     // Match templates: one market per featured upcoming football match or NBA game. Each UTC start day has

@@ -15,8 +15,8 @@ import type { DataSourceResult } from "./dataProviders.js";
  * - volume_change_24h_pct, trades_change_24h_pct: the USD volume (volUsd) or number of trades in the token's main pool
  *   over the 24 whole hours before the observation time, compared with the 24 hours before that, in percent. From the
  *   same hourly candles, so anyone can recompute it later.
- * - nft_sales_7d: sales of an NFT collection (query.tokenAddress = the collection) in the 7 days before the observation
- *   time, counted from the collection's activity (each sale has its time and transaction).
+ * - nft_sales_7d, nft_sales_24h: sales of an NFT collection (query.tokenAddress = the collection) in the 7 days or 24
+ *   hours before the observation time, counted from the collection's activity (each sale has its time and transaction).
  * - price_usd, volume_24h_usd, liquidity_usd, holders, market_cap_usd: AssetClaw's token figures. Read live close to
  *   the observation time, or later from AssetClaw's hourly history ("as of" the observation time).
  *
@@ -38,7 +38,7 @@ export const ASSETCLAW_LIVE_METRICS = ["price_usd", "volume_24h_usd", "liquidity
 /** Metrics read from the token's main pool candles: the pool is pinned into the market when it is created. */
 export const ASSETCLAW_POOL_METRICS = ["median_price_change_24h_pct", "volume_change_24h_pct", "trades_change_24h_pct"] as const;
 /** Metrics on an NFT collection (query.tokenAddress = the collection's contract). */
-export const ASSETCLAW_NFT_METRICS = ["nft_sales_7d"] as const;
+export const ASSETCLAW_NFT_METRICS = ["nft_sales_7d", "nft_sales_24h"] as const;
 export const ASSETCLAW_METRICS = [...ASSETCLAW_POOL_METRICS, ...ASSETCLAW_NFT_METRICS, ...ASSETCLAW_LIVE_METRICS] as const;
 export type AssetClawMetric = typeof ASSETCLAW_METRICS[number];
 
@@ -331,8 +331,8 @@ export function parseNftSales(data: unknown): { sales: NftSale[]; oldestMs: numb
 }
 
 /** Pure: sales in [windowEnd − 7 days, windowEnd). */
-export function nftSalesInWindow(sales: readonly NftSale[], windowEndMs: number): NftSale[] {
-  const start = windowEndMs - 7 * DAY_MS;
+export function nftSalesInWindow(sales: readonly NftSale[], windowEndMs: number, windowMs = 7 * DAY_MS): NftSale[] {
+  const start = windowEndMs - windowMs;
   return sales.filter((sale) => sale.ts >= start && sale.ts < windowEndMs);
 }
 
@@ -397,25 +397,27 @@ export async function assetClawEvidence(input: {
       },
     };
   }
-  if (metric === "nft_sales_7d") {
-    if (Date.now() < input.observationMs) throw new Error("The 7-day window has not ended yet.");
+  if (metric === "nft_sales_7d" || metric === "nft_sales_24h") {
+    const windowMs = metric === "nft_sales_7d" ? 7 * DAY_MS : DAY_MS;
+    const label = metric === "nft_sales_7d" ? "7d" : "24h";
+    if (Date.now() < input.observationMs) throw new Error(`The ${metric === "nft_sales_7d" ? "7-day" : "24-hour"} window has not ended yet.`);
     const page = await getJson(`/nfts/${token}/activity?limit=100`);
     const { sales, oldestMs, rows } = parseNftSales(page.body);
     // The newest 100 moves must reach back to the window's start, or some sales could be missed.
-    if (rows >= 100 && (oldestMs === null || oldestMs > input.observationMs - 7 * DAY_MS)) {
+    if (rows >= 100 && (oldestMs === null || oldestMs > input.observationMs - windowMs)) {
       throw new Error("More than 100 NFT moves since the window started; the sales cannot all be counted from one page.");
     }
-    const inWindow = nftSalesInWindow(sales, input.observationMs);
+    const inWindow = nftSalesInWindow(sales, input.observationMs, windowMs);
     return {
       provider: "assetclaw",
       sourceUrl: page.sourceUrl,
       retrievedAt: page.retrievedAt,
       contentHash: createHash("sha256").update(page.text).digest("hex"),
       data: {
-        collection: token, nft_sales_7d: inWindow.length,
-        sales_volume_7d_usd: Number(inWindow.reduce((sum, sale) => sum + (sale.paidUsd ?? 0), 0).toFixed(2)),
+        collection: token, [metric]: inWindow.length,
+        [`sales_volume_${label}_usd`]: Number(inWindow.reduce((sum, sale) => sum + (sale.paidUsd ?? 0), 0).toFixed(2)),
         sales: inWindow.map((sale) => ({ ts: new Date(sale.ts).toISOString(), tokenId: sale.tokenId, txHash: sale.txHash, paidUsd: sale.paidUsd })),
-        window_start: new Date(input.observationMs - 7 * DAY_MS).toISOString(), window_end: new Date(input.observationMs).toISOString(),
+        window_start: new Date(input.observationMs - windowMs).toISOString(), window_end: new Date(input.observationMs).toISOString(),
         credit, assetclaw_signatures: [page.signature].filter(Boolean),
       },
     };
