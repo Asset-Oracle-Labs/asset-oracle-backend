@@ -92,6 +92,25 @@ export async function getDispute(requestId: string): Promise<VerifyDisputeRow | 
   return (r.rows[0] as VerifyDisputeRow | undefined) ?? null;
 }
 
+/** The owner's Validation page: every partner question not finished yet (not FINAL or CANCELLED), oldest first. */
+export async function listOpenRequestsForOwner(limit: number): Promise<{ row: VerifyRequestRow; votes: VerifyVoteRow[]; dispute: VerifyDisputeRow | null }[]> {
+  const r = await database.query(
+    `SELECT ${VERIFY_COLUMNS} FROM verify_requests
+     WHERE status IN ('ACCEPTED','AWAITING_EVIDENCE','VOTING','PROPOSED','DISPUTED')
+     ORDER BY created_at ASC
+     LIMIT $1`, [limit]);
+  const rows = r.rows as VerifyRequestRow[];
+  const votes = await listVotes(rows.map((row) => row.id));
+  const disputes = new Map<string, VerifyDisputeRow>();
+  if (rows.length) {
+    const d = await database.query(
+      `SELECT request_id, reason, evidence_url, filed_at, decided_at, decision FROM verify_disputes WHERE request_id = ANY($1::text[])`,
+      [rows.map((row) => row.id)]);
+    for (const row of d.rows as (VerifyDisputeRow & { request_id: string })[]) disputes.set(row.request_id, row);
+  }
+  return rows.map((row) => ({ row, votes: votes.get(row.id) ?? [], dispute: disputes.get(row.id) ?? null }));
+}
+
 /** Requests validators work on: waiting for votes or in dispute first, then recent proposed and final ones. */
 export async function listRequestsForValidators(limit: number): Promise<{ row: VerifyRequestRow; votes: VerifyVoteRow[]; dispute: VerifyDisputeRow | null }[]> {
   const r = await database.query(
