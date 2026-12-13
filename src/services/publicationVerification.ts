@@ -65,23 +65,15 @@ export function isNightDeadline(deadlineSeconds: number): boolean {
 }
 
 /**
- * Challenge period a new market from this data source is published with. Without a close time: the normal period
- * (3 hours; sports 4 hours). With one: extended by the night rule so the deadline is 11:00 Lagos time.
+ * The wait between the validators' result and settlement, for new markets (owner, 13 Dec 2026): 1 hour for every
+ * market, the shortest the contracts allow. On Verify, validators already have 48 hours to vote whatever the time of
+ * day, so this window is only the dispute window; the night rule no longer stretches it. The longer periods above stay
+ * accepted for markets created before the change.
  */
-export function challengePeriodSecondsFor(sourceId: string | null | undefined, closeTimeSeconds?: number | bigint): number {
-  const base = isFredSource(sourceId)
-    ? FRED_CHALLENGE_PERIOD_SECONDS
-    : isLongSportsSource(sourceId)
-    ? LONG_SPORTS_CHALLENGE_PERIOD_SECONDS
-    : isSportsSource(sourceId) ? SPORTS_CHALLENGE_PERIOD_SECONDS : REQUIRED_CHALLENGE_PERIOD_SECONDS;
-  if (closeTimeSeconds === undefined) return base;
-  const close = Number(closeTimeSeconds);
-  if (!Number.isFinite(close)) return base;
-  const deadline = close + base;
-  if (!isNightDeadline(deadline)) return base;
-  const second = lagosSecondOfDay(deadline);
-  const morning = deadline - second + MORNING_DEADLINE_SECONDS + (second > NIGHT_STARTS_SECONDS ? DAY : 0);
-  return morning - close;
+export const SETTLE_WAIT_SECONDS = 3600;
+
+export function challengePeriodSecondsFor(_sourceId?: string | null, _closeTimeSeconds?: number | bigint): number {
+  return SETTLE_WAIT_SECONDS;
 }
 
 /**

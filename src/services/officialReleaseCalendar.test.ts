@@ -68,17 +68,10 @@ test("the FOMC and GDP templates parse; official releases must read FRED with a 
   assert.throws(() => generator.parseGenerationTemplates(JSON.stringify([late])));
 });
 
-test("FRED markets get a 24-hour validator window; the night rule can extend it to 11:00 Lagos", () => {
-  assert.equal(challengePeriodSecondsFor("fred"), FRED_CHALLENGE_PERIOD_SECONDS);
+test("FRED markets wait 1 hour after the vote like every new market; 24 hours stays accepted for older ones", () => {
+  assert.equal(challengePeriodSecondsFor("fred"), 3600);
+  assert.equal(challengePeriodSecondsFor("fred", Date.parse("2027-01-27T21:30:00Z") / 1000), 3600);
   assert.equal(isAcceptedChallengePeriod(FRED_CHALLENGE_PERIOD_SECONDS, null), true);
-  // FOMC in winter: closes 18:50 UTC (19:50 Lagos); 24 hours later is still daytime, so no change.
-  const winterClose = Date.parse("2027-01-27T18:50:00Z") / 1000;
-  assert.equal(challengePeriodSecondsFor("fred", winterClose), FRED_CHALLENGE_PERIOD_SECONDS);
-  // A market closing at 21:30 UTC (22:30 Lagos) would end at night, so it waits until 11:00 the day after.
-  const lateClose = Date.parse("2027-01-27T21:30:00Z") / 1000;
-  const period = challengePeriodSecondsFor("fred", lateClose);
-  assert.equal(new Date((lateClose + period) * 1000).toISOString(), "2027-01-29T10:00:00.000Z");
-  assert.equal(isAcceptedChallengePeriod(period, lateClose), true);
 });
 
 test("Milestone 3: no validator-decided Regional release templates remain (every market fetches its own evidence)", () => {
@@ -89,10 +82,10 @@ test("Milestone 3: no validator-decided Regional release templates remain (every
   }
 });
 
-test("validator-decided sources: no provider, 24-hour window", async () => {
+test("validator-decided sources: no provider, 1-hour wait after the vote", async () => {
   const { isValidatorDecidedSource } = await import("./validatorDecided.js");
   assert.equal(isValidatorDecidedSource("official-release"), true);
   assert.equal(isValidatorDecidedSource(" Human-Validation "), true);
   assert.equal(isValidatorDecidedSource("fred"), false);
-  assert.equal(challengePeriodSecondsFor("official-release"), FRED_CHALLENGE_PERIOD_SECONDS);
+  assert.equal(challengePeriodSecondsFor("official-release"), 3600);
 });

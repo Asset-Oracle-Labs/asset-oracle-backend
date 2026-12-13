@@ -49,17 +49,17 @@ test("an NFL template with the wrong sport or competitions is refused", () => {
   assert.throws(() => generator.parseGenerationTemplates(JSON.stringify([{ ...base, fixtures: { ...base.fixtures, competitions: ["PL"] } }])), /competitions/);
 });
 
-test("NFL markets get a 6-hour validator window; other sports keep 4 hours", () => {
+test("NFL and other sports markets wait 1 hour after the vote", () => {
   assert.equal(isSportsSource("api-american-football"), true);
-  assert.equal(challengePeriodSecondsFor("api-american-football"), LONG_SPORTS_CHALLENGE_PERIOD_SECONDS);
-  assert.equal(challengePeriodSecondsFor("api-nba"), SPORTS_CHALLENGE_PERIOD_SECONDS);
+  // New markets wait 1 hour after the validators' result; the longer periods stay accepted for older markets.
+  assert.equal(challengePeriodSecondsFor("api-american-football"), 3600);
+  assert.equal(challengePeriodSecondsFor("api-nba"), 3600);
+  assert.equal(isAcceptedChallengePeriod(SPORTS_CHALLENGE_PERIOD_SECONDS, null), true);
   assert.equal(isAcceptedChallengePeriod(LONG_SPORTS_CHALLENGE_PERIOD_SECONDS, null), true);
 });
 
-test("night rule: an NFL market closing at 16:30 Lagos waits until 11:00 the next morning", () => {
-  const close = Date.parse("2026-12-06T15:30:00Z") / 1000; // 16:30 Lagos
-  const period = challengePeriodSecondsFor("api-american-football", close);
-  const deadline = new Date((close + period) * 1000);
-  assert.equal(deadline.toISOString(), "2026-12-07T10:00:00.000Z"); // 11:00 Lagos
-  assert.equal(isAcceptedChallengePeriod(period, close), true);
+test("an NFL market closing in the afternoon still waits only 1 hour after the vote", () => {
+  const close = Date.parse("2026-12-06T15:30:00Z") / 1000;
+  assert.equal(challengePeriodSecondsFor("api-american-football", close), 3600);
+  assert.equal(isAcceptedChallengePeriod(3600, close), true);
 });
