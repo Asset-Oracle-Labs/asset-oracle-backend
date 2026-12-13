@@ -26,6 +26,14 @@ export function mergeConfigLists(shared: unknown[], extras: unknown[]): unknown[
   ];
 }
 
+/**
+ * MAINNET_MARKETS_ON_TESTNET=true: testnet also loads the mainnet extras, so the owner can preview mainnet's full market
+ * set on testnet (owner, 13 Dec 2026). Remove the setting to go back.
+ */
+export function mainnetMarketsOnTestnet(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.MAINNET_MARKETS_ON_TESTNET?.trim().toLowerCase() === "true";
+}
+
 function readArray(file: string): unknown[] {
   let parsed: unknown;
   try { parsed = JSON.parse(readFileSync(file, "utf8")); } catch { throw new Error(`${file} is not valid JSON.`); }
@@ -37,10 +45,10 @@ function readArray(file: string): unknown[] {
  * The repository list for this network as JSON text, or null when the shared file is missing. On mainnet a missing
  * extras file is fine (the shared list alone); an invalid one throws, like an invalid shared file.
  */
-export function repositoryConfigJson(baseFile: string, network: NetworkName, cwd = process.cwd()): string | null {
+export function repositoryConfigJson(baseFile: string, network: NetworkName, cwd = process.cwd(), env: NodeJS.ProcessEnv = process.env): string | null {
   const shared = resolve(cwd, baseFile);
   if (!existsSync(shared)) return null;
   const extra = resolve(cwd, mainnetExtraFile(baseFile));
-  if (network !== "mainnet" || !existsSync(extra)) return readFileSync(shared, "utf8");
+  if ((network !== "mainnet" && !mainnetMarketsOnTestnet(env)) || !existsSync(extra)) return readFileSync(shared, "utf8");
   return JSON.stringify(mergeConfigLists(readArray(shared), readArray(extra)));
 }

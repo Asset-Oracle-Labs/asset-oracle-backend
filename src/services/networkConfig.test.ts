@@ -71,3 +71,12 @@ test("weather markets are about tomorrow, close at 23:30 UTC and get the 24-hour
   assert.equal(new Date((close + period) * 1000).toISOString(), "2026-12-06T10:00:00.000Z");
   assert.ok(period > 26.5 * 3600, "the market is read before the validators' deadline");
 });
+
+test("MAINNET_MARKETS_ON_TESTNET=true lets testnet preview mainnet's market set", () => {
+  const plain = JSON.parse(repositoryConfigJson(TEMPLATES_FILE, "testnet", process.cwd(), {})!) as { id: string }[];
+  const preview = JSON.parse(repositoryConfigJson(TEMPLATES_FILE, "testnet", process.cwd(), { MAINNET_MARKETS_ON_TESTNET: "true" })!) as { id: string }[];
+  const mainnet = JSON.parse(repositoryConfigJson(TEMPLATES_FILE, "mainnet", process.cwd(), {})!) as { id: string }[];
+  assert.ok(!plain.some((template) => template.id.startsWith("afriflux-")));
+  assert.ok(preview.some((template) => template.id.startsWith("afriflux-")));
+  assert.equal(preview.length, mainnet.length);
+});
