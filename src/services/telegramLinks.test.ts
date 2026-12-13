@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { linkCodeHash, parseBotCommand } from "./telegramCommands.js";
+import { botIdFromToken, linkCodeHash, parseBotCommand } from "./telegramCommands.js";
 import { personalAlertText } from "./personalAlertText.js";
 
 test("bot commands: Start with a code links, Start alone or Help explains, Stop unlinks", () => {
@@ -30,4 +30,12 @@ test("only a fingerprint of a link code is stored, never the code (deep audit D1
   assert.notEqual(linkCodeHash(code), code);
   assert.equal(linkCodeHash(code), linkCodeHash(code));
   assert.notEqual(linkCodeHash(code), linkCodeHash(`${code}x`));
+});
+
+test("each bot is told apart by the ID before the colon in its token, never by the secret part", () => {
+  assert.equal(botIdFromToken("123456789:AAEexampleSecret_part-1"), "123456789");
+  assert.equal(botIdFromToken("  987654321:BBother  "), "987654321");
+  assert.equal(botIdFromToken(""), null);
+  assert.equal(botIdFromToken(undefined), null);
+  assert.equal(botIdFromToken("not-a-token"), null);
 });

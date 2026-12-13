@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { getAddress } from "viem";
 import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
-import { linkCodeHash, parseBotCommand } from "./telegramCommands.js";
+import { botIdFromToken, linkCodeHash, parseBotCommand } from "./telegramCommands.js";
 import { withNetworkLabel } from "./telegramNetworkLabel.js";
 
 export { parseBotCommand };
@@ -15,6 +15,10 @@ export { parseBotCommand };
  * chat and the chat is linked to that wallet. /stop unlinks. No one types an ID.
  *
  * Only the bot token from the environment is used; it is never logged or returned.
+ *
+ * Testnet and mainnet can each have their own bot (13 Dec 2026). Every link and the update offset are kept per bot (the
+ * bot's ID from its token), so after a service moves to a new bot the old bot's links stop counting (people see
+ * Connect Telegram again instead of alerts that silently fail) and the new bot's messages are read from the start.
  */
 
 const TELEGRAM_API = "https://api.telegram.org";
@@ -25,10 +29,14 @@ function token(): string | null {
   return process.env.TELEGRAM_BOT_TOKEN?.trim() || null;
 }
 
+function currentBotId(): string | null {
+  return botIdFromToken(token());
+}
+
 /**
- * Personal alerts read the bot's private messages, and only one service may read them. Testnet and mainnet share one
- * bot, so personal alerts are mainnet's: off on testnet unless TELEGRAM_PERSONAL_ALERTS_ENABLED=true. Group alerts are
- * not affected.
+ * Personal alerts read the bot's private messages, and only one service may read them. They are mainnet's by default:
+ * off on testnet unless TELEGRAM_PERSONAL_ALERTS_ENABLED=true, which is safe only once testnet and mainnet have
+ * separate bots. Group alerts are not affected.
  */
 export function telegramAlertsAvailable(env: NodeJS.ProcessEnv = process.env, network: "testnet" | "mainnet" = NETWORK.name): boolean {
   if (!token()) return false;
@@ -76,6 +84,11 @@ export async function initializeTelegramLinkStore(): Promise<void> {
     )
   `);
   await database.query("CREATE INDEX IF NOT EXISTS telegram_wallet_links_chat_idx ON telegram_wallet_links (chat_id)");
+  // Which bot each link belongs to. Links made before this column existed belong to the bot in use when it was added,
+  // so deploy this before changing TELEGRAM_BOT_TOKEN.
+  await database.query("ALTER TABLE telegram_wallet_links ADD COLUMN IF NOT EXISTS bot_id TEXT");
+  const botId = currentBotId();
+  if (botId) await database.query("UPDATE telegram_wallet_links SET bot_id = $1 WHERE bot_id IS NULL", [botId]);
   await database.query(`
     CREATE TABLE IF NOT EXISTS telegram_bot_state (
       state_key TEXT PRIMARY KEY,
@@ -90,14 +103,25 @@ export async function initializeTelegramLinkStore(): Promise<void> {
   `);
 }
 
-let botUsername: string | null = null;
+let botUsername: { token: string; username: string } | null = null;
+/**
+ * The username of the bot that owns TELEGRAM_BOT_TOKEN, asked from Telegram, so a TELEGRAM_BOT_USERNAME left over from
+ * another bot can never send people to the wrong bot. TELEGRAM_BOT_USERNAME is used only if Telegram can't be asked.
+ */
 async function getBotUsername(): Promise<string | null> {
-  if (botUsername) return botUsername;
-  const configured = process.env.TELEGRAM_BOT_USERNAME?.trim().replace(/^@/, "");
-  if (configured) return (botUsername = configured);
+  const botToken = token();
+  if (!botToken) return null;
+  if (botUsername?.token === botToken) return botUsername.username;
+  const configured = process.env.TELEGRAM_BOT_USERNAME?.trim().replace(/^@/, "") || null;
   const me = await call<{ username?: string }>("getMe", {});
-  botUsername = me.ok && me.result?.username ? me.result.username : null;
-  return botUsername;
+  const actual = me.ok && me.result?.username ? me.result.username : null;
+  if (actual && configured && actual.toLowerCase() !== configured.toLowerCase()) {
+    console.warn(`TELEGRAM_BOT_USERNAME is ${configured}, but the token belongs to ${actual}; using ${actual}.`);
+  }
+  const username = actual ?? configured;
+  // Cache only an answer from Telegram, so a passing failure is asked again next time.
+  if (actual) botUsername = { token: botToken, username: actual };
+  return username;
 }
 
 /** A one-time code and the link that opens the bot with it. */
@@ -122,7 +146,7 @@ const LISTENING_WINDOW_MS = 2 * 60_000;
 export async function getTelegramLinkStatus(walletInput: string): Promise<{ available: boolean; linked: boolean; botListening: boolean }> {
   const wallet = getAddress(walletInput).toLowerCase();
   const [result, heartbeat] = await Promise.all([
-    database.query("SELECT 1 FROM telegram_wallet_links WHERE wallet_address = $1", [wallet]),
+    database.query("SELECT 1 FROM telegram_wallet_links WHERE wallet_address = $1 AND bot_id = $2", [wallet, currentBotId()]),
     database.query<{ state_value: string }>("SELECT state_value FROM telegram_bot_state WHERE state_key = 'last_poll_at'"),
   ]);
   const lastPoll = Date.parse(heartbeat.rows[0]?.state_value ?? "");
@@ -156,7 +180,10 @@ const HELP_TEXT = "👋 This is the Asset Oracle bot. To get alerts about your p
 /** Read new private messages sent to the bot and link or unlink wallets. Safe to run repeatedly. */
 export async function processTelegramUpdates(): Promise<number> {
   if (!telegramAlertsAvailable()) return 0;
-  const state = await database.query<{ state_value: string }>("SELECT state_value FROM telegram_bot_state WHERE state_key = 'update_offset'");
+  // Each bot counts its messages from its own number, so the offset is kept per bot: another bot's offset could skip
+  // every message the new bot receives.
+  const offsetKey = `update_offset:${currentBotId() ?? "unknown"}`;
+  const state = await database.query<{ state_value: string }>("SELECT state_value FROM telegram_bot_state WHERE state_key = $1", [offsetKey]);
   const offset = Number(state.rows[0]?.state_value ?? 0);
   // Only private messages: group messages are never read.
   const response = await call<Update[]>("getUpdates", { offset, timeout: 0, limit: 100, allowed_updates: ["message"] });
@@ -186,8 +213,8 @@ export async function processTelegramUpdates(): Promise<number> {
           const wallet = claimed.rows[0]?.wallet_address;
           if (wallet) {
             await database.query(
-              "INSERT INTO telegram_wallet_links (wallet_address, chat_id) VALUES ($1, $2) ON CONFLICT (wallet_address) DO UPDATE SET chat_id = EXCLUDED.chat_id, linked_at = NOW()",
-              [wallet, chat.id],
+              "INSERT INTO telegram_wallet_links (wallet_address, chat_id, bot_id) VALUES ($1, $2, $3) ON CONFLICT (wallet_address) DO UPDATE SET chat_id = EXCLUDED.chat_id, bot_id = EXCLUDED.bot_id, linked_at = NOW()",
+              [wallet, chat.id, currentBotId()],
             );
             await sendToChat(chat.id, `✅ Connected. You'll get alerts here for wallet <code>${wallet.slice(0, 6)}…${wallet.slice(-4)}</code>: when your markets close, when results are in, and when you're paid or refunded. Send /stop to turn them off.`);
           } else {
@@ -208,19 +235,19 @@ export async function processTelegramUpdates(): Promise<number> {
   if (updates.length > 0) {
     const next = String(updates[updates.length - 1].update_id + 1);
     await database.query(
-      "INSERT INTO telegram_bot_state (state_key, state_value) VALUES ('update_offset', $1) ON CONFLICT (state_key) DO UPDATE SET state_value = EXCLUDED.state_value",
-      [next],
+      "INSERT INTO telegram_bot_state (state_key, state_value) VALUES ($1, $2) ON CONFLICT (state_key) DO UPDATE SET state_value = EXCLUDED.state_value",
+      [offsetKey, next],
     );
   }
   return handled;
 }
 
-/** Linked chats for these wallets (lower-case addresses). */
+/** Linked chats for these wallets (lower-case addresses), on the bot in use now. */
 export async function linkedChats(wallets: string[]): Promise<Map<string, string>> {
   if (wallets.length === 0) return new Map();
   const result = await database.query<{ wallet_address: string; chat_id: string }>(
-    "SELECT wallet_address, chat_id::text FROM telegram_wallet_links WHERE wallet_address = ANY($1::text[])",
-    [wallets.map((wallet) => wallet.toLowerCase())],
+    "SELECT wallet_address, chat_id::text FROM telegram_wallet_links WHERE wallet_address = ANY($1::text[]) AND bot_id = $2",
+    [wallets.map((wallet) => wallet.toLowerCase()), currentBotId()],
   );
   return new Map(result.rows.map((row) => [row.wallet_address, row.chat_id]));
 }

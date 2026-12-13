@@ -19,3 +19,11 @@ export function parseBotCommand(text: string | undefined): { kind: "link"; code:
 export function linkCodeHash(code: string): string {
   return createHash("sha256").update(code).digest("hex");
 }
+
+/**
+ * The bot's own ID: the number before the colon in its token (123456789:AA... -> "123456789"). It is public (it is
+ * also the bot's user ID), so it can be stored. Lets one database tell links and offsets of one bot from another's.
+ */
+export function botIdFromToken(token: string | null | undefined): string | null {
+  return /^(\d+):/.exec(token?.trim() ?? "")?.[1] ?? null;
+}
