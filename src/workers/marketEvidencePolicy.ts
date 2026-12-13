@@ -29,6 +29,28 @@ export function evidenceWindowEndsAt(proposal: EvidenceCandidate, env: NodeJS.Pr
   return Math.max(resolves, Number.isFinite(observation) ? observation : resolves) + evidenceWindowMs(proposal.category, env);
 }
 
+/**
+ * Sources whose markets close before the day they measure (tomorrow's weather, air or sea; an app's flows tomorrow).
+ * Their figure is final only at the market's result time, so evidence is collected from then on, never at close: an
+ * earlier reading is a forecast or a part day (owner, 13 Dec 2026).
+ */
+export const DAY_EVIDENCE_SOURCES = new Set(["open-meteo", "afriflux"]);
+
+/** Pure: the earliest moment evidence may be collected for a market. */
+export function evidenceReadyAt(proposal: EvidenceCandidate): number {
+  const observation = Date.parse(String(proposal.resolutionRule?.observationTime ?? ""));
+  const source = String(proposal.resolutionRule?.sourceId ?? "").trim().toLowerCase();
+  const resolves = Date.parse(String(proposal.resolvesAt));
+  if (DAY_EVIDENCE_SOURCES.has(source) && Number.isFinite(resolves)) return Math.max(resolves, Number.isFinite(observation) ? observation : resolves);
+  return Number.isFinite(observation) ? observation : -Infinity;
+}
+
+/** Pure: stored evidence collected before the market's ready time (a forecast or part day), to be collected again. */
+export function isPrematureEvidence(proposal: EvidenceCandidate, retrievedAt: string | Date): boolean {
+  const retrieved = Date.parse(String(retrievedAt instanceof Date ? retrievedAt.toISOString() : retrievedAt));
+  return Number.isFinite(retrieved) && retrieved < evidenceReadyAt(proposal);
+}
+
 export type EvidenceCandidate = {
   status: string;
   category?: string;
@@ -51,9 +73,7 @@ export function selectEvidenceEligibleProposals<T extends EvidenceCandidate>(pro
       if (isValidatorDecidedSource(source)) return false;
       const resolves = Date.parse(String(proposal.resolvesAt));
       if (!Number.isFinite(resolves)) return false;
-      const observationText = proposal.resolutionRule?.observationTime;
-      const observation = observationText ? Date.parse(observationText) : NaN;
-      if (Number.isFinite(observation) && observation > now) return false;
+      if (evidenceReadyAt(proposal) > now) return false;
       return now <= evidenceWindowEndsAt(proposal);
     })
     .sort((a, b) => Date.parse(String(a.resolvesAt)) - Date.parse(String(b.resolvesAt)));

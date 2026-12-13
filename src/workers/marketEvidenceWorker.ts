@@ -2,7 +2,7 @@ import "dotenv/config";
 import { NETWORK } from "../config/network.js";
 import { database } from "../config/database.js";
 import { initializeMarketStore, listApprovedMarketProposalsForEvidence } from "../services/marketStore.js";
-import { selectEvidenceEligibleProposals, selectEvidenceMissedProposals } from "./marketEvidencePolicy.js";
+import { isPrematureEvidence, selectEvidenceEligibleProposals, selectEvidenceMissedProposals } from "./marketEvidencePolicy.js";
 import { sendDigestOnce } from "../services/botAlerts.js";
 import { buildEvidenceMissedDigest, buildManualCheckDigest } from "../services/evidenceAlerts.js";
 import { approveCollectedEvidence, hasUsableOutcome } from "../services/evidenceAutoApproval.js";
@@ -86,7 +86,8 @@ async function main(): Promise<void> {
     for (const proposal of ready) {
       if (attempted >= MAX_MARKETS_PER_RUN || Date.now() - startedAt > RUN_BUDGET_MS) break;
       // Evidence is collected once. If the bot or the owner already stored it, leave it alone.
-      if ((await listMarketEvidence(proposal.id)).length > 0) {
+      // ...except a reading taken before the market's ready time (a forecast or part day): it is collected again.
+      if ((await listMarketEvidence(proposal.id)).some((row) => !isPrematureEvidence(proposal, row.retrievedAt))) {
         alreadyHave++;
         continue;
       }

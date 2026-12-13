@@ -56,3 +56,19 @@ test("the bot's window defaults to 2 hours and can be set per category", () => {
   assert.equal(evidenceWindowMs("Economics", { MARKET_EVIDENCE_WINDOW_MINUTES: "180", MARKET_EVIDENCE_ECONOMICS_WINDOW_MINUTES: "60" }), h);
   assert.equal(evidenceWindowMs("Economics", { MARKET_EVIDENCE_ECONOMICS_WINDOW_MINUTES: "nonsense" }), 2 * h);
 });
+
+test("tomorrow's weather, air and app-flow markets wait for their result time; earlier readings are collected again", async () => {
+  const { isPrematureEvidence, evidenceReadyAt } = await import("./marketEvidencePolicy.js");
+  const air = { id: "a", status: "APPROVED", category: "Regional", resolvesAt: "2026-12-14T01:30:00.000Z", resolutionRule: { sourceId: "open-meteo", observationTime: "2026-12-12T23:30:00.000Z" } };
+  const price = { id: "p", status: "APPROVED", category: "Digital Assets", resolvesAt: "2026-12-13T05:45:00.000Z", resolutionRule: { sourceId: "coingecko", observationTime: "2026-12-13T05:30:00.000Z" } };
+  // An hour into the measured day: the air market is not ready; it is from its result time.
+  assert.deepEqual(selectEvidenceEligibleProposals([air], Date.parse("2026-12-13T00:01:45.000Z")), []);
+  assert.equal(selectEvidenceEligibleProposals([air], Date.parse("2026-12-14T01:31:00.000Z")).length, 1);
+  assert.equal(evidenceReadyAt(air), Date.parse("2026-12-14T01:30:00.000Z"));
+  assert.equal(isPrematureEvidence(air, "2026-12-13T00:01:45.579Z"), true);
+  assert.equal(isPrematureEvidence(air, "2026-12-14T01:32:00.000Z"), false);
+  // Price markets keep their observation time.
+  assert.equal(evidenceReadyAt(price), Date.parse("2026-12-13T05:30:00.000Z"));
+  assert.equal(isPrematureEvidence(price, "2026-12-13T05:31:00.000Z"), false);
+  assert.equal(selectEvidenceEligibleProposals([{ ...air, resolutionRule: { ...air.resolutionRule, sourceId: "afriflux" } }], Date.parse("2026-12-13T12:00:00.000Z")).length, 0);
+});
