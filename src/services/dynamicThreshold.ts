@@ -26,7 +26,14 @@ export function computeDynamicTarget(spotPrice: number, offsetPercent: number, r
   return target;
 }
 
+/**
+ * The target as written in a question. Values under 1 keep their 6 significant digits, so a tiny token price such
+ * as 0.00000000119175 is written in full instead of being rounded to "0" (OciCat and Giant Token, 13 Dec 2026).
+ */
 export function formatTargetValue(value: number): string {
+  if (value !== 0 && Math.abs(value) < 1) {
+    return new Intl.NumberFormat("en-US", { maximumSignificantDigits: 6 }).format(value);
+  }
   return new Intl.NumberFormat("en-US", { maximumFractionDigits: 8 }).format(value);
 }
 

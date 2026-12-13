@@ -42,3 +42,12 @@ test("replaces every placeholder in a text", () => {
     "Above 122,000 USD? Target is 122,000.",
   );
 });
+
+test("tiny token prices are written in full, never as 0", async () => {
+  const { formatTargetValue } = await import("./dynamicThreshold.js");
+  assert.equal(formatTargetValue(0.00000000119175), "0.00000000119175");
+  assert.equal(formatTargetValue(0.0000000016065), "0.0000000016065");
+  assert.equal(formatTargetValue(0.8), "0.8");
+  assert.equal(formatTargetValue(1.2895), "1.2895");
+  assert.equal(formatTargetValue(43000), "43,000");
+});
