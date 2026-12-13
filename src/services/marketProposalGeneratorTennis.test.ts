@@ -47,7 +47,8 @@ test("format_line is only for tennis total games, and the line must be in the qu
   assert.throws(() => generator.parseGenerationTemplates(JSON.stringify([{ ...games, sport: "football" }])), /sport/);
 });
 
-test("tennis markets get the 6-hour validator window", () => {
+test("tennis markets wait 1 hour after the vote", () => {
   assert.equal(isSportsSource("livetennisapi"), true);
-  assert.equal(challengePeriodSecondsFor("livetennisapi"), LONG_SPORTS_CHALLENGE_PERIOD_SECONDS);
+  assert.equal(challengePeriodSecondsFor("livetennisapi"), 3600);
+  assert.ok(LONG_SPORTS_CHALLENGE_PERIOD_SECONDS > 3600);
 });

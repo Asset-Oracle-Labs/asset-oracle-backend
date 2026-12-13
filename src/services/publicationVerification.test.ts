@@ -80,43 +80,25 @@ test("accepts the 1-hour trial period for markets published during it", () => {
   assert.equal(verifyPublicationEvidence({ ...validEvidence, marketChallengePeriod: 3600 }), null);
 });
 
-test("sports markets get a 4-hour window, everything else 3 hours", async () => {
-  const { challengePeriodSecondsFor } = await import("./publicationVerification.js");
-  assert.equal(challengePeriodSecondsFor("football-data"), 14400);
-  assert.equal(challengePeriodSecondsFor(" API-NBA "), 14400);
-  assert.equal(challengePeriodSecondsFor("coingecko"), 10800);
-  assert.equal(challengePeriodSecondsFor("bls"), 10800);
-  assert.equal(challengePeriodSecondsFor(undefined), 10800);
+test("every new market waits 1 hour after the validators' result, day or night (owner, 13 Dec 2026)", async () => {
+  const { challengePeriodSecondsFor, SETTLE_WAIT_SECONDS } = await import("./publicationVerification.js");
+  assert.equal(SETTLE_WAIT_SECONDS, 3600);
+  for (const source of ["football-data", " API-NBA ", "coingecko", "bls", "fred", "open-meteo", "api-american-football", "livetennisapi", undefined]) {
+    assert.equal(challengePeriodSecondsFor(source), 3600);
+    assert.equal(challengePeriodSecondsFor(source, Date.parse("2026-11-22T23:30:00Z") / 1000), 3600);
+  }
 });
 
 test("accepts a published sports market with the 4-hour period", () => {
   assert.equal(verifyPublicationEvidence({ ...validEvidence, marketChallengePeriod: 14400 }), null);
 });
 
-test("night rule: a voting deadline after 22:00 or before 11:00 Lagos time moves to 11:00", async () => {
-  const { challengePeriodSecondsFor, isAcceptedChallengePeriod, isNightDeadline } = await import("./publicationVerification.js");
-  // Lagos is UTC+1. Times below are UTC.
+test("markets made before the change keep their accepted periods; the night check still reads the clock", async () => {
+  const { isAcceptedChallengePeriod, isNightDeadline } = await import("./publicationVerification.js");
   const at = (iso: string) => Date.parse(iso) / 1000;
-  // Daily crypto market: closes 19:00 Lagos, deadline 22:00 exactly: unchanged.
-  assert.equal(challengePeriodSecondsFor("coingecko", at("2026-11-22T18:00:00Z")), 10800);
   assert.equal(isNightDeadline(at("2026-11-22T21:00:00Z")), false);
-  // Football kicking off 21:00 Lagos closes 20:50: deadline 00:50 moves to 11:00 the next day.
-  const football = challengePeriodSecondsFor("football-data", at("2026-11-22T19:50:00Z"));
-  assert.equal(at("2026-11-22T19:50:00Z") + football, at("2026-11-23T10:00:00Z"));
-  // NBA tipping off 01:30 Lagos closes 01:25: deadline 05:25 moves to 11:00 the same morning.
-  const nba = challengePeriodSecondsFor("api-nba", at("2026-11-23T00:25:00Z"));
-  assert.equal(at("2026-11-23T00:25:00Z") + nba, at("2026-11-23T10:00:00Z"));
-  // Exchange rates close 00:30 Lagos: deadline 03:30 moves to 11:00.
-  assert.equal(at("2026-11-22T23:30:00Z") + challengePeriodSecondsFor("exchangerate", at("2026-11-22T23:30:00Z")), at("2026-11-23T10:00:00Z"));
-  // A deadline at 11:00 or later in the day is not touched.
-  assert.equal(challengePeriodSecondsFor("coingecko", at("2026-11-23T07:00:00Z")), 10800);
-  // Accepted on-chain: normal periods, or any period ending at 11:00 Lagos within 18 hours.
-  assert.equal(isAcceptedChallengePeriod(football, at("2026-11-22T19:50:00Z")), true);
-  assert.equal(isAcceptedChallengePeriod(nba, at("2026-11-23T00:25:00Z")), true);
-  assert.equal(isAcceptedChallengePeriod(football + 60, at("2026-11-22T19:50:00Z")), false);
-  // Longer than any night-rule period (37 hours), even though it ends at 11:00 Lagos.
-  assert.equal(isAcceptedChallengePeriod(38 * 3600, at("2026-11-21T20:00:00Z")), false);
-  // FRED markets: 24 hours.
-  assert.equal(isAcceptedChallengePeriod(86400, null), true);
+  assert.equal(isNightDeadline(at("2026-11-23T00:50:00Z")), true);
+  assert.equal(isAcceptedChallengePeriod(3600, null), true);
   assert.equal(isAcceptedChallengePeriod(14400, null), true);
+  assert.equal(isAcceptedChallengePeriod(at("2026-11-23T10:00:00Z") - at("2026-11-22T19:50:00Z"), at("2026-11-22T19:50:00Z")), true);
 });
