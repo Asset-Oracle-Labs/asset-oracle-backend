@@ -86,7 +86,8 @@ test("every template in the live config is valid", () => {
   // "Unchanged" markets start from the exact value and are refunded when nothing moved.
   const unchanged = live.filter((template) => template.refundIfUnchanged);
   assert.ok(unchanged.length > 0);
-  assert.ok(unchanged.every((template) => template.targetOffsetPercent === 0 && template.targetRounding === undefined));
+  assert.ok(unchanged.every((template) => template.targetRounding === undefined
+    && (template.targetOffsetPercent === 0 || (template.targetValue === 0 && /_change_24h_pct$/.test(template.metric)))));
   // No fixed Ondo line any more.
   assert.ok(!live.some((template) => template.id === "ondo-finance-protocol-tvl-above-3b"));
 });

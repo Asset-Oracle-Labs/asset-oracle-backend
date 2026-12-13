@@ -20,15 +20,15 @@ test("the repository's AssetClaw templates parse: volume, trades, Genesis sales 
   const raw = readFileSync("config/market-generation-templates.json", "utf8");
   const templates = generator.parseGenerationTemplates(raw);
   const ids = new Set(templates.map((template) => template.id));
-  for (const id of ["shalom-volume-up", "shalom-trades-up", "wnt-volume-up", "wnt-trades-up", "assetclaw-genesis-sales-any-7d",
-    "assetclaw-genesis-sales-5-7d", "assetchain-discovered-median-price-up-5", "assetchain-discovered-median-price-down-5"]) {
+  for (const id of ["shalom-volume-up", "shalom-trades-up", "wnt-volume-up", "wnt-trades-up", "assetclaw-genesis-sales-any-24h",
+    "assetclaw-genesis-sales-5-7d", "assetchain-discovered-median-price-higher", "shalom-median-price-higher", "wnt-median-price-higher"]) {
     assert.ok(ids.has(id), id);
   }
 });
 
 test("discovery: verified, safe, deep-enough tokens without their own template, deepest first", () => {
   const raw = readFileSync("config/market-generation-templates.json", "utf8");
-  const template = generator.parseGenerationTemplates(raw).find((item) => item.id === "assetchain-discovered-median-price-up-5")!;
+  const template = generator.parseGenerationTemplates(raw).find((item) => item.id === "assetchain-discovered-median-price-higher")!;
   const shalom = "0xf20f989caf263c513f9183b4fed88f14fc04c8db";
   const tokens = [
     token(shalom, "SHALOM", 90_000),                                        // has its own template
@@ -44,7 +44,7 @@ test("discovery: verified, safe, deep-enough tokens without their own template, 
   const made = generator.expandDiscoveryTemplate(template, tokens, new Set([shalom]), 1000);
   // Milestone 3: every token that passes the safety check, up to 20.
   assert.deepEqual(made.map((item) => item.query.tokenSymbol), ["BBB", "AAA", "GGG", "HHH"]);
-  assert.equal(made[0].id, `assetchain-discovered-median-price-up-5:0x${"b".repeat(40)}`);
+  assert.equal(made[0].id, `assetchain-discovered-median-price-higher:0x${"b".repeat(40)}`);
   assert.match(made[0].question, /^Will BBB's median price/);
   assert.equal(made[0].query.tokenAddress, `0x${"b".repeat(40)}`);
   assert.equal("discover" in made[0], false);
@@ -53,34 +53,23 @@ test("discovery: verified, safe, deep-enough tokens without their own template, 
 
 test("discovered markets count as current templates; others do not", () => {
   const keys = parseTemplateKeys(readFileSync("config/market-generation-templates.json", "utf8"));
-  assert.equal(isCurrentTemplateId(`assetchain-discovered-median-price-up-5:0x${"b".repeat(40)}`, keys), true);
+  assert.equal(isCurrentTemplateId(`assetchain-discovered-median-price-higher:0x${"b".repeat(40)}`, keys), true);
   assert.equal(isCurrentTemplateId(`shalom-volume-up:0x${"b".repeat(40)}`, keys), false);
   assert.equal(isCurrentTemplateId("shalom-volume-up", keys), true);
 });
 
-test("one AssetClaw market at a time: all wait while one is open", () => {
-  const due = [
-    { template: { id: "btc-up", sourceId: "coingecko" } },
-    { template: { id: "shalom-median-price-up-5", sourceId: "assetclaw" } },
-    { template: { id: "shalom-volume-up", sourceId: " AssetClaw " } },
-  ];
-  const plan = generator.planAssetClawTurn(due, true, new Map());
-  assert.deepEqual(plan.run.map((item) => item.template.id), ["btc-up"]);
-  assert.equal(plan.waiting, 2);
-});
-
-test("one AssetClaw market at a time: when none is open they take turns, longest-waiting first", () => {
-  const due = [
-    { template: { id: "shalom-median-price-up-5", sourceId: "assetclaw" } },
-    { template: { id: "btc-up", sourceId: "coingecko" } },
-    { template: { id: "shalom-volume-up", sourceId: "assetclaw" } },
-    { template: { id: "wnt-trades-up", sourceId: "assetclaw" } },
-    { template: { id: "assetclaw-genesis-sales-any-7d", sourceId: "assetclaw" } },
-  ];
-  const lastMade = new Map([["shalom-median-price-up-5", 3_000], ["shalom-volume-up", 1_000], ["wnt-trades-up", 2_000]]);
-  const plan = generator.planAssetClawTurn(due, false, lastMade);
-  // Other markets first; then never-made, then the oldest; the run opens only the first that succeeds.
-  assert.deepEqual(plan.run.map((item) => item.template.id),
-    ["btc-up", "assetclaw-genesis-sales-any-7d", "shalom-volume-up", "wnt-trades-up", "shalom-median-price-up-5"]);
-  assert.equal(plan.waiting, 0);
+test("AssetClaw types run on their own clocks: 24-hour types daily, the 7-day type weekly, merged price markets", () => {
+  const raw = readFileSync("config/market-generation-templates.json", "utf8");
+  const templates = generator.parseGenerationTemplates(raw).filter((template) => template.sourceId === "assetclaw");
+  const byId = new Map(templates.map((template) => [template.id, template]));
+  assert.equal(byId.get("assetclaw-genesis-sales-any-24h")!.closeAfterMinutes, 1440);
+  assert.equal(byId.get("assetclaw-genesis-sales-any-24h")!.metric, "nft_sales_24h");
+  assert.equal(byId.get("assetclaw-genesis-sales-5-7d")!.closeAfterMinutes, 10080);
+  for (const id of ["shalom-median-price-higher", "wnt-median-price-higher"]) {
+    const template = byId.get(id)!;
+    assert.equal(template.targetValue, 0);
+    assert.equal(template.refundIfUnchanged, true);
+  }
+  assert.ok(!templates.some((template) => /median-price-(up|down)-5/.test(template.id)));
+  assert.ok(templates.filter((template) => !template.discover).every((template) => template.alwaysGenerate === true));
 });
