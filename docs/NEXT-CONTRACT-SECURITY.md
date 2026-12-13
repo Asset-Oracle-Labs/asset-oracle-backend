@@ -12,6 +12,8 @@ owner function has been called. Each change needs its own tests and a fresh revi
 | D9 | Markets V6 | Dispute bond that grows with the market; own-stake minimum to dispute |
 | D10 | Proposal fee escrow | Tie each proposal ID to the wallet that pays for it |
 | D11 | Markets V6 | Owner can cancel only before closing time |
+| S1 | Markets V6 | Refuse position transfers to a wallet with a pending validator replacement |
+| S2 | Markets V6 | Minimum stake for position transfers that add a participant |
 
 ## D2: a slow dispute becomes a free refund (High)
 
@@ -85,6 +87,30 @@ time. The bot closes markets within minutes, so the window is short.
 
 Change: in `cancelMarket`, also require `block.timestamp < market.closeTime`. After that, a market can only end
 through Verify or the existing 30-day safety refund.
+
+## S1: gifted positions can stop an incoming validator from voting (Low, SolidityScan review 13 Dec 2026)
+
+Today: `transferPosition` refuses current validators only. A seat replacement is announced 48 hours ahead
+(`announceValidatorReplacement`), so the new wallet is public. Anyone holding a position can move a tiny part of it to
+that wallet in open markets; once seated, Verify refuses that validator's vote there (`ValidatorHasPosition`). Four
+seats remain and three matching votes are still needed. Related to D6.
+
+Change: in `transferPosition`, also refuse `to` when it is a pending validator on Verify (`pendingValidator`), and
+refuse `to == address(this)` or the exchange. Tests: transfer to a pending validator reverts; the vote still works
+after seating.
+
+Off-chain now (PR #572): while a seat change is pending, the bot checks the incoming wallet for positions in markets
+that may still need votes and alerts the admin group.
+
+## S2: dust transfers grow the payout list (Low, SolidityScan review 13 Dec 2026)
+
+Today: each `transferPosition` to a new wallet adds a participant, however small (below the market's minimum stake).
+Payout batches cost the bot more gas and the dust sweep waits for every listed wallet. The sender pays about the same
+gas per wallet. Related to D9.
+
+Change: a transfer that adds a new participant must move at least `marketMinimumStake[marketId]`, and must leave at
+least that much behind unless the whole side moves. Tests: small transfer to a new wallet reverts; full exit and
+transfers between existing participants still work.
 
 ## Not contract changes
 
