@@ -52,14 +52,14 @@ jobs:
         run: |
           if [ "$ENABLED" = "true" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; echo "Backups are off for ${{ matrix.network }}."; fi
 
-      - name: Install the PostgreSQL 17 client
+      - name: Install the PostgreSQL 18 client (it can copy databases on 17 and 18)
         if: steps.gate.outputs.run == 'true'
         run: |
           sudo install -d /usr/share/postgresql-common/pgdg
           sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
           sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql-client-17
+          sudo apt-get install -y -qq postgresql-client-18
 
       - name: Dump, encrypt and check the backup
         if: steps.gate.outputs.run == 'true'
@@ -72,9 +72,9 @@ jobs:
           umask 077
           stamp=$(date -u +%Y-%m-%d)
           file="asset-oracle-${{ matrix.network }}-${stamp}.dump"
-          /usr/lib/postgresql/17/bin/pg_dump --format=custom --no-owner --no-privileges --dbname="$DATABASE_URL" --file="$file"
+          /usr/lib/postgresql/18/bin/pg_dump --format=custom --no-owner --no-privileges --dbname="$DATABASE_URL" --file="$file"
           # The check: the dump must open and list its tables before it is kept.
-          tables=$(/usr/lib/postgresql/17/bin/pg_restore --list "$file" | grep -c " TABLE " || true)
+          tables=$(/usr/lib/postgresql/18/bin/pg_restore --list "$file" | grep -c " TABLE " || true)
           if [ "$tables" -lt 5 ]; then echo "The backup lists only $tables tables; something is wrong."; exit 1; fi
           printf '%s' "$PASSPHRASE" | gpg --batch --yes --quiet --pinentry-mode loopback --passphrase-fd 0 --symmetric --cipher-algo AES256 --output "$file.gpg" "$file"
           shred -u "$file"

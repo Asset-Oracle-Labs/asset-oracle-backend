@@ -34,7 +34,8 @@ What to do if the server, the database or a key is lost. Keep this file current;
    2. Decrypt it with the passphrase from your password manager:
       `gpg --decrypt asset-oracle-<network>-<date>.dump.gpg > backup.dump`
    3. Create a new empty Postgres database on Render and copy its connection string.
-   4. Restore: `pg_restore --no-owner --no-privileges --dbname="<new connection string>" backup.dump`
+   4. Restore with `pg_restore` version 18 or newer (backups are made with the PostgreSQL 18 tools):
+      `pg_restore --no-owner --no-privileges --dbname="<new connection string>" backup.dump`
    5. In Render → Environment, set `DATABASE_URL` to the new database and redeploy.
 3. Anything after the backup (new proposals, validator notes) may need redoing. On-chain stakes and results are not
    affected; the stats indexer rebuilds its numbers from the chain.
