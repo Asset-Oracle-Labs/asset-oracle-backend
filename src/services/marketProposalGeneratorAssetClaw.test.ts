@@ -16,14 +16,16 @@ const token = (address: string, symbol: string, liquidityUsd: number, extra: Rec
   address, symbol, liquidityUsd, mainPool: `0x${"9".repeat(40)}`, verified: true, safetyLevel: "high", ...extra,
 });
 
-test("the repository's AssetClaw templates parse: volume, trades, Genesis sales and discovery", () => {
+test("the repository's AssetClaw templates parse: volume, trades, the three Genesis markets and discovery", () => {
   const raw = readFileSync("config/market-generation-templates.json", "utf8");
   const templates = generator.parseGenerationTemplates(raw);
   const ids = new Set(templates.map((template) => template.id));
-  for (const id of ["shalom-volume-up", "shalom-trades-up", "wnt-volume-up", "wnt-trades-up", "assetclaw-genesis-sales-any-24h",
-    "assetclaw-genesis-sales-5-7d", "assetchain-discovered-median-price-higher", "shalom-median-price-higher", "wnt-median-price-higher"]) {
+  for (const id of ["shalom-volume-up", "shalom-trades-up", "wnt-volume-up", "wnt-trades-up", "assetclaw-genesis-mints-5-7d",
+    "assetclaw-chain-pulse-30-24h", "assetclaw-whale-trade-500-24h", "assetchain-discovered-median-price-higher", "shalom-median-price-higher", "wnt-median-price-higher"]) {
     assert.ok(ids.has(id), id);
   }
+  // Owner, 14 Dec 2026: the Genesis sales markets could be gamed by people holding back; they are gone.
+  assert.ok(!ids.has("assetclaw-genesis-sales-any-24h") && !ids.has("assetclaw-genesis-sales-5-7d"));
 });
 
 test("discovery: verified, safe, deep-enough tokens without their own template, deepest first", () => {
@@ -62,9 +64,12 @@ test("AssetClaw types run on their own clocks: 24-hour types daily, the 7-day ty
   const raw = readFileSync("config/market-generation-templates.json", "utf8");
   const templates = generator.parseGenerationTemplates(raw).filter((template) => template.sourceId === "assetclaw");
   const byId = new Map(templates.map((template) => [template.id, template]));
-  assert.equal(byId.get("assetclaw-genesis-sales-any-24h")!.closeAfterMinutes, 1440);
-  assert.equal(byId.get("assetclaw-genesis-sales-any-24h")!.metric, "nft_sales_24h");
-  assert.equal(byId.get("assetclaw-genesis-sales-5-7d")!.closeAfterMinutes, 10080);
+  const mints = byId.get("assetclaw-genesis-mints-5-7d")!;
+  assert.deepEqual([mints.metric, mints.comparison, mints.targetValue, mints.closeAfterMinutes], ["nft_mints_7d", "AT_LEAST", 5, 10080]);
+  const pulse = byId.get("assetclaw-chain-pulse-30-24h")!;
+  assert.deepEqual([pulse.metric, pulse.comparison, pulse.targetValue, pulse.closeAfterMinutes], ["chain_pulse", "AT_LEAST", 30, 1440]);
+  const whales = byId.get("assetclaw-whale-trade-500-24h")!;
+  assert.deepEqual([whales.metric, whales.comparison, whales.targetValue, whales.closeAfterMinutes], ["whale_trades_24h", "ABOVE", 0, 1440]);
   for (const id of ["shalom-median-price-higher", "wnt-median-price-higher"]) {
     const template = byId.get(id)!;
     assert.equal(template.targetValue, 0);

@@ -38,8 +38,23 @@ export const ASSETCLAW_LIVE_METRICS = ["price_usd", "volume_24h_usd", "liquidity
 /** Metrics read from the token's main pool candles: the pool is pinned into the market when it is created. */
 export const ASSETCLAW_POOL_METRICS = ["median_price_change_24h_pct", "volume_change_24h_pct", "trades_change_24h_pct"] as const;
 /** Metrics on an NFT collection (query.tokenAddress = the collection's contract). */
-export const ASSETCLAW_NFT_METRICS = ["nft_sales_7d", "nft_sales_24h"] as const;
-export const ASSETCLAW_METRICS = [...ASSETCLAW_POOL_METRICS, ...ASSETCLAW_NFT_METRICS, ...ASSETCLAW_LIVE_METRICS] as const;
+export const ASSETCLAW_NFT_METRICS = ["nft_sales_7d", "nft_sales_24h", "nft_mints_7d"] as const;
+/**
+ * Chain-wide figures that need no token: AssetClaw's Asset Chain Pulse (0–100, from GET /chain) and the count of trades
+ * of $500 or more over 24 hours (GET /whales). Their markets still carry the Genesis 625 collection as tokenAddress, so
+ * the three Genesis markets travel together; the address is not used to read them.
+ */
+export const ASSETCLAW_CHAIN_METRICS = ["chain_pulse", "whale_trades_24h"] as const;
+export const ASSETCLAW_METRICS = [...ASSETCLAW_POOL_METRICS, ...ASSETCLAW_NFT_METRICS, ...ASSETCLAW_CHAIN_METRICS, ...ASSETCLAW_LIVE_METRICS] as const;
+/** The AssetClaw Genesis 625 collection, and the number of Claws there will ever be. */
+export const GENESIS_625_COLLECTION = "0x518673e084a25c0d2a186794f4da0f87543ac0e2";
+export const GENESIS_625_SUPPLY = 625;
+/** The whale markets count trades of at least this many US dollars. */
+export const WHALE_MIN_USD = 500;
+/** A live Pulse read counts for the closing time only when it is taken within this long after it. */
+export const PULSE_LIVE_TOLERANCE_MS = 20 * 60_000;
+/** A Pulse history point counts for the closing time only when it is at most this long before it. */
+export const PULSE_HISTORY_TOLERANCE_MS = 60 * 60_000;
 export type AssetClawMetric = typeof ASSETCLAW_METRICS[number];
 
 /** t = candle open time (ms), c = close (price1Per0), v = USD traded in the candle, n = number of trades. */
@@ -436,6 +451,128 @@ export function nftSalesInWindow(sales: readonly NftSale[], windowEndMs: number,
   return sales.filter((sale) => sale.ts >= start && sale.ts < windowEndMs);
 }
 
+/** Pure: the rows of an activity page, or null when the body is not a list AssetClaw is known to send. */
+function activityRows(data: unknown): unknown[] | null {
+  if (Array.isArray(data)) return data;
+  if (!data || typeof data !== "object") return null;
+  const body = data as Record<string, unknown>;
+  for (const field of ["activity", "items"]) if (Array.isArray(body[field])) return body[field] as unknown[];
+  return null;
+}
+
+export type NftMint = { ts: number; tokenId: string; txHash: string };
+
+/**
+ * Pure: the mints in one page of GET /nfts/{collection}/activity. Null when the page is not a list we know, so an
+ * unexpected body is never read as "no mints".
+ */
+export function parseNftMints(data: unknown): { mints: NftMint[]; oldestMs: number | null; rows: number } | null {
+  const rows = activityRows(data);
+  if (!rows) return null;
+  const mints: NftMint[] = [];
+  let oldest: number | null = null;
+  for (const raw of rows) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = raw as Record<string, unknown>;
+    const ts = toMs(row.ts);
+    if (ts === null) continue;
+    oldest = oldest === null ? ts : Math.min(oldest, ts);
+    if (row.kind !== "mint") continue;
+    mints.push({ ts, tokenId: String(row.tokenId ?? ""), txHash: String(row.txHash ?? "") });
+  }
+  return { mints, oldestMs: oldest, rows: rows.length };
+}
+
+export type PulseReading = { score: number; label: string | null; history: { t: number; score: number }[] };
+
+const pulseScore = (value: unknown): number | null => {
+  const n = num(value);
+  return n !== null && n >= 0 && n <= 100 ? n : null;
+};
+
+/**
+ * Pure: AssetClaw's Asset Chain Pulse from GET /chain. The guide documents a 0–100 score with its history but not the
+ * exact fields, so the common shapes are accepted: pulse as a number, or an object with score/value/pulse/current and
+ * label/status, and history rows as objects (t/ts/time/timestamp/at, score/value/pulse/v) or [time, score] pairs.
+ * Null when no score can be read.
+ */
+export function parseChainPulse(data: unknown): PulseReading | null {
+  if (!data || typeof data !== "object") return null;
+  const body = data as Record<string, unknown>;
+  const raw = body.pulse;
+  const pulse = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+  const score = pulse
+    ? pulseScore(pulse.score ?? pulse.value ?? pulse.pulse ?? pulse.current ?? pulse.now)
+    : pulseScore(raw);
+  if (score === null) return null;
+  const labelValue = pulse ? (pulse.label ?? pulse.status ?? pulse.mood ?? pulse.state) : (body.pulseLabel ?? null);
+  const historyRows = Array.isArray(pulse?.history) ? pulse!.history as unknown[]
+    : Array.isArray(body.pulseHistory) ? body.pulseHistory as unknown[] : [];
+  const history: { t: number; score: number }[] = [];
+  for (const row of historyRows) {
+    if (Array.isArray(row)) {
+      const t = toMs(row[0]);
+      const value = pulseScore(row[1]);
+      if (t !== null && value !== null) history.push({ t, score: value });
+      continue;
+    }
+    if (!row || typeof row !== "object") continue;
+    const item = row as Record<string, unknown>;
+    const t = toMs(item.t ?? item.ts ?? item.time ?? item.timestamp ?? item.at);
+    const value = pulseScore(item.score ?? item.value ?? item.pulse ?? item.v);
+    if (t !== null && value !== null) history.push({ t, score: value });
+  }
+  history.sort((a, b) => a.t - b.t);
+  return { score, label: typeof labelValue === "string" && labelValue.trim() ? labelValue.trim() : null, history };
+}
+
+/**
+ * Pure: the Pulse at the closing time. The candidates are the latest history point at most an hour before it, and the
+ * live score when it was read at most 20 minutes after it; the one nearer the closing time wins. Null when neither.
+ */
+export function pulseAt(reading: PulseReading, observationMs: number, readMs: number): { score: number; at: number; source: "history" | "live" } | null {
+  const candidates: { score: number; at: number; source: "history" | "live" }[] = [];
+  const point = [...reading.history].reverse().find((item) => item.t <= observationMs && item.t >= observationMs - PULSE_HISTORY_TOLERANCE_MS);
+  if (point) candidates.push({ score: point.score, at: point.t, source: "history" });
+  if (readMs >= observationMs && readMs - observationMs <= PULSE_LIVE_TOLERANCE_MS) candidates.push({ score: reading.score, at: readMs, source: "live" });
+  candidates.sort((a, b) => Math.abs(a.at - observationMs) - Math.abs(b.at - observationMs));
+  return candidates[0] ?? null;
+}
+
+export type WhaleTrade = { ts: number; usd: number; side: string | null; symbol: string | null; quoteSymbol: string | null; pool: string | null; txHash: string | null };
+
+/**
+ * Pure: the trades from GET /whales (largest trades over the last 7 days). Null when the body holds no list we know, so
+ * an unexpected body is never read as "no trades".
+ */
+export function parseWhales(data: unknown): { trades: WhaleTrade[]; delayedMinutes: number; oldestMs: number | null; rows: number } | null {
+  let rows: unknown[] | null = Array.isArray(data) ? data : null;
+  const body = !Array.isArray(data) && data && typeof data === "object" ? data as Record<string, unknown> : {};
+  if (!rows) for (const field of ["trades", "whales", "items", "data"]) if (Array.isArray(body[field])) { rows = body[field] as unknown[]; break; }
+  if (!rows) return null;
+  const trades: WhaleTrade[] = [];
+  let oldest: number | null = null;
+  for (const raw of rows) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = raw as Record<string, unknown>;
+    const ts = toMs(row.ts ?? row.time ?? row.timestamp);
+    const usd = num(row.usd ?? row.usdValue ?? row.valueUsd);
+    if (ts === null || usd === null) continue;
+    oldest = oldest === null ? ts : Math.min(oldest, ts);
+    const token = row.token && typeof row.token === "object" ? row.token as Record<string, unknown> : {};
+    const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
+    trades.push({ ts, usd, side: text(row.side), symbol: text(token.symbol), quoteSymbol: text(row.quoteSymbol), pool: text(row.pool), txHash: text(row.txHash) });
+  }
+  trades.sort((a, b) => b.ts - a.ts);
+  return { trades, delayedMinutes: Math.max(0, num(body.delayedMinutes) ?? 0), oldestMs: oldest, rows: rows.length };
+}
+
+/** Pure: trades of at least minUsd in [windowEnd − windowMs, windowEnd). */
+export function whaleTradesInWindow(trades: readonly WhaleTrade[], windowEndMs: number, minUsd = WHALE_MIN_USD, windowMs = DAY_MS): WhaleTrade[] {
+  const start = windowEndMs - windowMs;
+  return trades.filter((trade) => trade.usd >= minUsd && trade.ts >= start && trade.ts < windowEndMs);
+}
+
 /** Pure: the fields we use from an hourly snapshot (GET /tokens/{address}?at=), or null. */
 export function parseSnapshotAt(data: unknown): { values: Record<typeof ASSETCLAW_LIVE_METRICS[number], number | null>; ageSeconds: number | null; hour: string | null; block: number | null } | null {
   const row = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
@@ -518,6 +655,79 @@ export async function assetClawEvidence(input: {
         [`sales_volume_${label}_usd`]: Number(inWindow.reduce((sum, sale) => sum + (sale.paidUsd ?? 0), 0).toFixed(2)),
         sales: inWindow.map((sale) => ({ ts: new Date(sale.ts).toISOString(), tokenId: sale.tokenId, txHash: sale.txHash, paidUsd: sale.paidUsd })),
         window_start: new Date(input.observationMs - windowMs).toISOString(), window_end: new Date(input.observationMs).toISOString(),
+        credit, assetclaw_signatures: [page.signature].filter(Boolean),
+      },
+    };
+  }
+  if (metric === "nft_mints_7d") {
+    const windowMs = 7 * DAY_MS;
+    if (Date.now() < input.observationMs) throw new Error("The 7-day window has not ended yet.");
+    const page = await getJson(`/nfts/${token}/activity?limit=100`);
+    const parsed = parseNftMints(page.body);
+    if (!parsed) throw new Error("AssetClaw's NFT activity came back in a shape we do not know; the mints cannot be counted.");
+    if (parsed.rows >= 100 && (parsed.oldestMs === null || parsed.oldestMs > input.observationMs - windowMs)) {
+      throw new Error("More than 100 NFT moves since the window started; the mints cannot all be counted from one page.");
+    }
+    const start = input.observationMs - windowMs;
+    const inWindow = parsed.mints.filter((mint) => mint.ts >= start && mint.ts < input.observationMs);
+    return {
+      provider: "assetclaw",
+      sourceUrl: page.sourceUrl,
+      retrievedAt: page.retrievedAt,
+      contentHash: createHash("sha256").update(page.text).digest("hex"),
+      data: {
+        collection: token, nft_mints_7d: inWindow.length,
+        mints: inWindow.map((mint) => ({ ts: new Date(mint.ts).toISOString(), tokenId: mint.tokenId, txHash: mint.txHash })),
+        window_start: new Date(start).toISOString(), window_end: new Date(input.observationMs).toISOString(),
+        credit, assetclaw_signatures: [page.signature].filter(Boolean),
+      },
+    };
+  }
+  if (metric === "chain_pulse") {
+    if (Date.now() < input.observationMs) throw new Error("The market has not closed yet.");
+    const chain = await getJson("/chain");
+    const reading = parseChainPulse(chain.body);
+    if (!reading) throw new Error("AssetClaw's chain figures carried no Pulse score we can read.");
+    const at = pulseAt(reading, input.observationMs, Date.parse(chain.retrievedAt));
+    if (!at) throw new Error("No Pulse reading within an hour before the closing time, and the live score was read too late to count.");
+    return {
+      provider: "assetclaw",
+      sourceUrl: chain.sourceUrl,
+      retrievedAt: chain.retrievedAt,
+      contentHash: createHash("sha256").update(chain.text).digest("hex"),
+      data: {
+        chain_pulse: at.score, pulse_label: at.source === "live" ? reading.label : null, pulse_time: new Date(at.at).toISOString(),
+        pulse_source: at.source, observation_time: new Date(input.observationMs).toISOString(),
+        credit, assetclaw_signatures: [chain.signature].filter(Boolean),
+      },
+    };
+  }
+  if (metric === "whale_trades_24h") {
+    if (Date.now() < input.observationMs) throw new Error("The 24-hour window has not ended yet.");
+    // AssetClaw keeps 7 days of whale trades: a window that has started to fall out of them cannot be counted.
+    if (Date.now() - (input.observationMs - DAY_MS) > 7 * DAY_MS - HOUR_MS) throw new Error("The window is older than AssetClaw's 7 days of whale trades.");
+    const page = await getJson(`/whales?min=${WHALE_MIN_USD}&limit=100`);
+    const parsed = parseWhales(page.body);
+    if (!parsed) throw new Error("AssetClaw's whale trades came back in a shape we do not know; they cannot be counted.");
+    // A delayed feed (the free plan is 10 minutes behind) is complete for the window only once the delay has passed.
+    if (Date.parse(page.retrievedAt) - parsed.delayedMinutes * 60_000 < input.observationMs) {
+      throw new Error(`AssetClaw's whale trades are ${parsed.delayedMinutes} minutes behind; the window is not complete yet.`);
+    }
+    if (parsed.rows >= 100 && (parsed.oldestMs === null || parsed.oldestMs > input.observationMs - DAY_MS)) {
+      throw new Error("More than 100 whale trades since the window started; they cannot all be counted from one page.");
+    }
+    const inWindow = whaleTradesInWindow(parsed.trades, input.observationMs);
+    return {
+      provider: "assetclaw",
+      sourceUrl: page.sourceUrl,
+      retrievedAt: page.retrievedAt,
+      contentHash: createHash("sha256").update(page.text).digest("hex"),
+      data: {
+        whale_trades_24h: inWindow.length, min_usd: WHALE_MIN_USD,
+        largest_trade_usd: inWindow.length ? Math.max(...inWindow.map((trade) => trade.usd)) : null,
+        trades: inWindow.map((trade) => ({ ts: new Date(trade.ts).toISOString(), usd: trade.usd, side: trade.side, symbol: trade.symbol, quoteSymbol: trade.quoteSymbol, pool: trade.pool, txHash: trade.txHash })),
+        delayed_minutes: parsed.delayedMinutes,
+        window_start: new Date(input.observationMs - DAY_MS).toISOString(), window_end: new Date(input.observationMs).toISOString(),
         credit, assetclaw_signatures: [page.signature].filter(Boolean),
       },
     };
@@ -723,4 +933,45 @@ export function fetchAssetClawPlan(): Promise<AssetClawPlan | null> {
   });
   planCache = { at: Date.now(), value };
   return value;
+}
+
+/**
+ * What the blue Genesis card shows from the moment a Genesis market is listed (never used to resolve it): Claws minted
+ * so far for the mint market, the Pulse now for the Pulse market, the latest trade of $500 or more for the whale market.
+ */
+export type GenesisCardSnapshot =
+  | { kind: "mints"; minted: number | null; supply: number; lastMintAt: string | null; at: string }
+  | { kind: "pulse"; score: number; label: string | null; at: string }
+  | { kind: "whales"; lastUsd: number | null; lastSide: string | null; lastSymbol: string | null; lastAt: string | null; count7d: number; at: string };
+
+/** Pure: the minted count from mint rows, as the highest numbered Claw minted (Claws are minted in order). */
+export function mintedSoFar(mints: readonly NftMint[]): number | null {
+  const ids = mints.map((mint) => Number(mint.tokenId)).filter((id) => Number.isInteger(id) && id > 0 && id <= GENESIS_625_SUPPLY);
+  return ids.length ? Math.max(...ids) : null;
+}
+
+export async function fetchGenesisCardSnapshot(metric: string, nowMs: number): Promise<GenesisCardSnapshot | null> {
+  const at = new Date(nowMs).toISOString();
+  if (metric === "nft_mints_7d") {
+    const page = await getJson(`/nfts/${GENESIS_625_COLLECTION}/activity?limit=100`);
+    const parsed = parseNftMints(page.body);
+    if (!parsed) return null;
+    const last = parsed.mints.reduce<number | null>((max, mint) => (max === null || mint.ts > max ? mint.ts : max), null);
+    return { kind: "mints", minted: mintedSoFar(parsed.mints), supply: GENESIS_625_SUPPLY, lastMintAt: last === null ? null : new Date(last).toISOString(), at };
+  }
+  if (metric === "chain_pulse") {
+    const reading = parseChainPulse((await getJson("/chain")).body);
+    return reading ? { kind: "pulse", score: reading.score, label: reading.label, at } : null;
+  }
+  if (metric === "whale_trades_24h") {
+    const parsed = parseWhales((await getJson(`/whales?min=${WHALE_MIN_USD}&limit=100`)).body);
+    if (!parsed) return null;
+    const big = parsed.trades.filter((trade) => trade.usd >= WHALE_MIN_USD);
+    const last = big[0] ?? null;
+    return {
+      kind: "whales", lastUsd: last?.usd ?? null, lastSide: last?.side ?? null, lastSymbol: last?.symbol ?? null,
+      lastAt: last ? new Date(last.ts).toISOString() : null, count7d: big.length, at,
+    };
+  }
+  return null;
 }
