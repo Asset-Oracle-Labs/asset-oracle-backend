@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { minuteUsdPoints } from "./assetClaw.js";
+import { parseCandles, trendFromHistory } from "./assetClaw.js";
 import { liveSeries } from "./assetClawLive.js";
 
 const M = 60_000;
@@ -24,10 +24,15 @@ test("steps before the first known price take that price, and no price means no 
   assert.equal(liveSeries([{ t: NOW + M, usd: 1 }], NOW), null); // future points are ignored
 });
 
-test("1-minute pool candles become US dollar prices at each minute's close", () => {
-  // token1 of the pool: prices invert. Latest pool price 1/0.5 = 2 units, worth $4, so $2 per unit.
-  const points = minuteUsdPoints([{ t: NOW - 3 * M, c: 1 }, { t: NOW - 2 * M, c: 0.5 }], false, 4, NOW);
-  assert.deepEqual(points, [{ t: NOW - 2 * M, usd: 2 }, { t: NOW - M, usd: 4 }]);
-  assert.deepEqual(minuteUsdPoints([], true, 4, NOW), []);
-  assert.deepEqual(minuteUsdPoints([{ t: NOW - M, c: 1 }], true, null, NOW), []);
+test("AssetClaw's US dollar token candles (ISO start times, prices in dollars) parse and chart", () => {
+  // The shape in AssetClaw's integration outline (14 Dec 2026): getJson hands over the data list.
+  const candles = parseCandles([
+    { t: "2026-12-14T18:00:00.000Z", o: 0.0000424, h: 0.0000437, l: 0.0000424, c: 0.0000424, volUsd: 6.61, trades: 1, quoteUsd: 0.001485 },
+    { t: "2026-12-14T19:00:00.000Z", o: 0.0000424, h: 0.0000437, l: 0.0000424, c: 0.0000437, volUsd: 6.83, trades: 1, quoteUsd: 0.001485 },
+  ]);
+  assert.deepEqual(candles.map((candle) => candle.c), [0.0000424, 0.0000437]);
+  assert.equal(candles[0].t, Date.UTC(2026, 11, 14, 18));
+  const chart = trendFromHistory(candles.map((candle) => ({ t: candle.t, priceUsd: candle.c })), NOW, 0.0000437)!;
+  assert.equal(chart.trend.length, 2); // the hours before the first candle are left out
+  assert.equal(chart.trend[chart.trend.length - 1], 0.0000437);
 });
