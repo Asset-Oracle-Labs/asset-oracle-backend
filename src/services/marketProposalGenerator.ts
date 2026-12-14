@@ -1023,11 +1023,13 @@ export async function generateNextMarketCandidate(): Promise<{
   const enabledCategories = [...new Set(templates.map((template) => template.category))];
   const { category, result } = await generateWithinNextCategory(async (category, client) => {
     // MARKET_GENERATION_DAILY_PER_GROUP: each group's templates are rotated by day and capped (see generationLimit.ts).
-    // Milestone 3: at most MARKET_GENERATION_DAILY_PER_CATEGORY (default 7) new daily markets per category a day; sports,
-    // weekly, monthly, yearly and release markets keep their own calendar (see generationLimit.ts). The older per-group
-    // quota (MARKET_GENERATION_DAILY_PER_GROUP) applies only when the per-category limit is switched off with "0".
+    // Owner, 14 December 2026: every configured market opens. A daily limit applies only when
+    // MARKET_GENERATION_DAILY_PER_CATEGORY is set to a number (sports, weekly, monthly, yearly and release markets are
+    // never limited). The older per-group quota (MARKET_GENERATION_DAILY_PER_GROUP) applies only when
+    // MARKET_GENERATION_DAILY_PER_GROUP_ENABLED=true as well, so a leftover setting no longer holds markets back.
     const perCategory = dailyPerCategoryLimit();
-    const perGroup = perCategory ? null : dailyPerGroupLimit();
+    const perGroup = perCategory || process.env.MARKET_GENERATION_DAILY_PER_GROUP_ENABLED?.trim().toLowerCase() !== "true"
+      ? null : dailyPerGroupLimit();
     const inCategory = templates.filter((template) => template.category === category);
     const selected = perCategory ? planDailyTemplates(inCategory, lagosDayIndex(), perCategory)
       : perGroup ? rotateTemplatesForDay(inCategory, lagosDayIndex(), perGroup) : inCategory;

@@ -6,7 +6,9 @@ import { assetKeyOf, categoryQuotaFor, dailyPerCategoryLimit, isDailyTemplate, p
 const all = JSON.parse(readFileSync("config/market-generation-templates.json", "utf8")) as PlanTemplate[];
 
 test("the daily limit is 7 per category unless set; 0 switches it off", () => {
-  assert.equal(dailyPerCategoryLimit({}), 7);
+  assert.equal(dailyPerCategoryLimit({}), null);
+  assert.equal(dailyPerCategoryLimit({ MARKET_GENERATION_DAILY_PER_CATEGORY: "" }), null);
+  assert.equal(dailyPerCategoryLimit({ MARKET_GENERATION_DAILY_PER_CATEGORY: "7" }), 7);
   assert.equal(dailyPerCategoryLimit({ MARKET_GENERATION_DAILY_PER_CATEGORY: "10" }), 10);
   assert.equal(dailyPerCategoryLimit({ MARKET_GENERATION_DAILY_PER_CATEGORY: "0" }), null);
 });

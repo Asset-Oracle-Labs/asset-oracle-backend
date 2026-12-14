@@ -113,7 +113,7 @@ export const CREATED_TODAY_LAGOS_SQL =
 
 /**
  * Milestone 3 (owner's decision, 4 December 2026): at most MARKET_GENERATION_DAILY_PER_CATEGORY new *daily* markets per
- * category each Lagos day (default 7; "0" switches the limit off). Only daily markets share it: sports, weekly, monthly
+ * category each Lagos day when the setting is a number (unset or "0": no limit). Only daily markets share it: sports, weekly, monthly
  * and yearly markets, and markets on official releases, open on their own calendar and never wait for a slot.
  *
  * Inside a category:
@@ -122,7 +122,8 @@ export const CREATED_TODAY_LAGOS_SQL =
  * - the other slots rotate through the category's assets, one question per asset per day (Bitcoin gets "above" or
  *   "below", never both), so every asset gets its turn.
  */
-export const DEFAULT_DAILY_PER_CATEGORY = 7;
+// Owner, 14 December 2026: no limit unless the setting asks for one, so every configured market opens.
+export const DEFAULT_DAILY_PER_CATEGORY: number | null = null;
 
 export function dailyPerCategoryLimit(env: NodeJS.ProcessEnv = process.env): number | null {
   const raw = env.MARKET_GENERATION_DAILY_PER_CATEGORY?.trim();
