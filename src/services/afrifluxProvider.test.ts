@@ -51,20 +51,54 @@ test("a day settles only once AfriFlux marks it complete", () => {
   assert.throws(() => completeDay(points, "2026-12-10"), /no figure/);
 });
 
-test("mainnet: two markets a day for each of the 10 chosen products, Regional, outside the daily rotation; none on testnet", () => {
+test("weekly only (owner, 14 Dec 2026): one head-to-head and one app's own week, both Regional; the same on testnet", () => {
   const mainnet = parseGenerationTemplates(repositoryConfigJson("config/market-generation-templates.json", "mainnet")!);
   const afriflux = mainnet.filter((template) => template.sourceId === "afriflux");
-  assert.equal(afriflux.length, 20);
-  const venues = new Set(afriflux.map((template) => String(template.query.venue)));
-  assert.deepEqual([...venues].sort(), ["Azza", "Busha", "Flutterwave", "HyperFX", "Luno", "Monica", "Quidax", "Raenest", "Roqqu", "Spenda"]);
+  assert.deepEqual(afriflux.map((template) => template.id).sort(), ["afriflux-monica-vs-quidax-week", "afriflux-spenda-money-in-week"]);
   for (const template of afriflux) {
     assert.equal(template.category, "Regional");
-    assert.equal(template.targetMode, "percent_from_spot");
-    assert.equal(template.targetValue, undefined, "never a fixed line");
+    assert.equal(template.window, "week");
+    assert.equal(template.closeAfterMinutes, 10080);
+    assert.equal(template.resolveAfterMinutes, 10560, "settles at 07:30 UTC, after AfriFlux finishes the last day");
     assert.equal(isDailyTemplate(template), false);
+    assert.notEqual(template.metric, "wallets");
   }
+  const race = afriflux.find((template) => template.metric === "inflow_lead")!;
+  assert.equal(race.targetValue, 0);
+  assert.equal(race.comparison, "ABOVE");
+  assert.equal(race.query.versusVenue, "Quidax");
+  const single = afriflux.find((template) => template.metric === "inflow_usd")!;
+  assert.equal(single.targetMode, "percent_from_spot");
+  assert.equal(single.targetValue, undefined, "never a fixed line");
+  // A week's dates come from the window, never from "tomorrow".
+  assert.ok(String(single.query.startDate) < String(single.query.endDate));
   const testnet = parseGenerationTemplates(repositoryConfigJson("config/market-generation-templates.json", "testnet", process.cwd(), {})!);
   assert.equal(testnet.filter((template) => template.sourceId === "afriflux").length, afriflux.length);
+});
+
+test("a daily AfriFlux template, wallets, or a head-to-head against itself is refused", () => {
+  const base = { category: "Regional", question: "Will Spenda take in more than ${{targetValue}} this week?", description: "Resolved from AfriFlux's measured stablecoin deposits into Spenda over the week.", sourceId: "afriflux", comparison: "ABOVE", currency: "USD", closeAfterMinutes: 10080, resolveAfterMinutes: 10560 };
+  const parse = (extra: Record<string, unknown>) => parseGenerationTemplates(JSON.stringify([{ id: "afriflux-test", ...base, ...extra }]));
+  assert.equal(parse({ metric: "inflow_usd", targetMode: "percent_from_spot", targetOffsetPercent: 0, query: { venue: "Spenda" }, window: "week" }).length, 1);
+  assert.throws(() => parse({ metric: "inflow_usd", targetMode: "percent_from_spot", targetOffsetPercent: 0, query: { venue: "Spenda" }, dateOffsetDays: 1, closeAtUtc: "23:30", closeAfterMinutes: 1080, resolveAfterMinutes: 2640 }));
+  assert.throws(() => parse({ metric: "inflow_usd", targetMode: "percent_from_spot", targetOffsetPercent: 0, query: { venue: "Spenda" }, window: "month" }));
+  assert.throws(() => parse({ metric: "wallets", targetMode: "percent_from_spot", targetOffsetPercent: 0, query: { venue: "Spenda" }, window: "week" }));
+  assert.throws(() => parse({ metric: "inflow_lead", targetValue: 0, query: { venue: "Spenda", versusVenue: "spenda" }, window: "week" }));
+});
+
+test("a week's total counts only when AfriFlux has finished every day", async () => {
+  const { periodTotal, daysBetween, allDaysComplete, lastPublishedDay } = await import("./afrifluxProvider.js");
+  assert.deepEqual(daysBetween("2026-12-30", "2027-01-02"), ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
+  const days = daysBetween("2026-12-01", "2026-12-07");
+  const points = parseFlowPoints({ data: { points: days.map((period) => ({ period, complete: true, inflow_usd: 100_000, wallets: 300 })) } });
+  assert.equal(allDaysComplete(points, "2026-12-01", "2026-12-07"), true);
+  assert.equal(periodTotal(points, "inflow_usd", "2026-12-01", "2026-12-07"), 700_000);
+  assert.equal(periodTotal(points, "inflow_usd", "2026-12-01", "2026-12-08"), null, "a missing day");
+  const partial = parseFlowPoints({ data: { points: days.map((period, index) => ({ period, complete: index < 6, inflow_usd: 100_000, wallets: 300 })) } });
+  assert.equal(periodTotal(partial, "inflow_usd", "2026-12-01", "2026-12-07"), null, "an unfinished day");
+  // AfriFlux finishes a day at about 05:36 UTC: before 06:00 the latest week ends the day before yesterday.
+  assert.equal(lastPublishedDay("2026-12-14", Date.parse("2026-12-14T05:00:00Z")), "2026-12-12");
+  assert.equal(lastPublishedDay("2026-12-14", Date.parse("2026-12-14T06:30:00Z")), "2026-12-13");
 });
 
 test("small products get no market, since one player could move their figure (deep audit D1)", async () => {

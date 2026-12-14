@@ -2,13 +2,14 @@ import { createHash } from "node:crypto";
 import type { DataSourceResult } from "./dataProviders.js";
 
 /**
- * AfriFlux (owner-approved, 8 Dec 2026): daily stablecoin money flows for African apps and exchanges, from
- * GET /v1/venues/{slug}/flows?grain=daily. Mainnet Regional markets, two a day per product:
- * - "inflow_usd": money customers deposited that UTC day, in US dollars;
- * - "wallets": wallets that deposited that day.
- * Nothing is hard-coded: a product is found by its name in AfriFlux's venue list, and each market's line is the
- * product's own average of its last 7 complete days, moved by the template's targetOffsetPercent.
- * A day settles only once AfriFlux marks it complete; until then the reading throws and the market is retried.
+ * AfriFlux (owner-approved, 8 Dec 2026): stablecoin money flows for African apps and exchanges, from
+ * GET /v1/venues/{slug}/flows?grain=daily (1 credit a call). "inflow_usd" is money customers deposited, in US dollars;
+ * "wallets" is the wallets that deposited.
+ * Weekly only (owner, 14 Dec 2026): the free credits have to last about 3 months, so the markets are weekly, one app's
+ * week against its own week before or two apps' weeks against each other, and every read is kept to a minimum: one
+ * call per app to open a market, one per app to settle it, and a failed or unfinished read is not repeated for a while.
+ * Nothing is hard-coded: a product is found by its name in AfriFlux's venue list (a free call).
+ * A period settles only once AfriFlux marks every day in it complete; until then the reading throws and is retried.
  * The key (AFRIFLUX_API_KEY) goes in a header and never appears in a stored source link.
  */
 
@@ -109,11 +110,49 @@ export function parseFlowPoints(body: unknown): AfrifluxPoint[] {
   });
 }
 
-async function dailyFlows(slug: string, from: string, to: string) {
+type FlowsRead = { fetched: { text: string; sourceUrl: string; retrievedAt: string }; points: AfrifluxPoint[] };
+
+/** A finished read is reused this long (inside the 15-minute limit on evidence age), so a settlement and its check share one call. */
+const FINISHED_READ_REUSE_MS = 10 * 60_000;
+/** An unfinished period or a failed call is not asked for again before this, so a late day costs a few credits, not dozens. */
+const RETRY_AFTER_MS = 30 * 60_000;
+const flowsReads = new Map<string, { until: number; read: Promise<FlowsRead> }>();
+
+/** Pure: every day from `from` to `to`, inclusive. */
+export function daysBetween(from: string, to: string): string[] {
+  const days: string[] = [];
+  for (let day = from; day <= to && days.length < 400; day = addDays(day, 1)) days.push(day);
+  return days;
+}
+
+/** Pure: true when AfriFlux has a complete figure for every day from `from` to `to`. */
+export function allDaysComplete(points: readonly AfrifluxPoint[], from: string, to: string): boolean {
+  return daysBetween(from, to).every((day) => points.some((point) => point.period === day && point.complete));
+}
+
+/** Daily flows for one app over a few days. Each call costs a credit, so a read is shared and a failure is not repeated at once. */
+async function dailyFlows(slug: string, from: string, to: string, nowMs = Date.now()): Promise<FlowsRead> {
   if (!/^[a-z0-9-]{1,60}$/.test(slug)) throw new Error("Invalid AfriFlux venue slug.");
   if (!DAY.test(from) || !DAY.test(to)) throw new Error("Invalid AfriFlux date.");
-  const fetched = await afrifluxGet(`/venues/${slug}/flows`, { grain: "daily", from, to });
-  return { fetched, points: parseFlowPoints(JSON.parse(fetched.text)) };
+  for (const [key, entry] of flowsReads) if (entry.until <= nowMs) flowsReads.delete(key);
+  const key = `${slug}|${from}|${to}`;
+  const cached = flowsReads.get(key);
+  if (cached) return cached.read;
+  const read = afrifluxGet(`/venues/${slug}/flows`, { grain: "daily", from, to })
+    .then((fetched) => ({ fetched, points: parseFlowPoints(JSON.parse(fetched.text)) }));
+  const entry = { until: nowMs + RETRY_AFTER_MS, read };
+  flowsReads.set(key, entry);
+  read.then(
+    (result) => { if (allDaysComplete(result.points, from, to)) entry.until = nowMs + FINISHED_READ_REUSE_MS; },
+    () => undefined,
+  );
+  return read;
+}
+
+/** Test hook: forget every shared read. */
+export function clearAfrifluxReads(): void {
+  flowsReads.clear();
+  venueCache = null;
 }
 
 function addDays(day: string, offset: number): string {
@@ -175,19 +214,86 @@ export function bigEnoughForMarket(points: readonly AfrifluxPoint[], beforeDay: 
   return inflow !== null && wallets !== null && inflow >= minimum.inflowUsd && wallets >= minimum.wallets;
 }
 
+/** Pure: the total of `metric` from `from` to `to`, or null unless AfriFlux has a complete figure for every one of those days. */
+export function periodTotal(points: readonly AfrifluxPoint[], metric: "inflow_usd", from: string, to: string): number | null {
+  if (!allDaysComplete(points, from, to)) return null;
+  let total = 0;
+  for (const day of daysBetween(from, to)) {
+    const value = points.find((point) => point.period === day)?.[metric];
+    if (typeof value !== "number") return null;
+    total += value;
+  }
+  return total;
+}
+
 /**
- * The generator's line for a product's market about `day` (tomorrow): its own last 7 complete days. Null when the
- * product is too small for a market (deep audit D1).
+ * Pure: the last day AfriFlux has published by `nowMs` for a week opening on `startDate`. AfriFlux finishes a day at
+ * about 05:36 UTC the next morning, and the generator also runs at 05:00 and 05:30 UTC, so before 06:00 UTC the week
+ * used ends the day before yesterday. Reading an unfinished day would spend a credit for nothing.
  */
-export async function afrifluxRecentLine(venue: string, metric: AfrifluxMetric, day: string, offsetPercent = 0, env: NodeJS.ProcessEnv = process.env): Promise<number | null> {
+export function lastPublishedDay(startDate: string, nowMs: number): string {
+  return nowMs >= Date.parse(`${startDate}T06:00:00Z`) ? addDays(startDate, -1) : addDays(startDate, -2);
+}
+
+/** A size check that failed is not paid for again in the same run (the next try would get the same answer). */
+const SIZE_FAIL_MEMORY_MS = 20 * 3600_000;
+const failedSizeChecks = new Map<string, number>();
+
+type WeekBefore = { slug: string; ok: boolean; total: number | null };
+
+/**
+ * One app's 7 complete days before `startDate` (one credit): whether it is big enough for a market (deep audit D1:
+ * averages of at least AFRIFLUX_MIN_DAILY_INFLOW_USD a day and AFRIFLUX_MIN_DAILY_WALLETS wallets a day) and its total
+ * money in. The log says plainly which it was: too few finished days, or too small.
+ */
+async function weekBefore(venue: string, startDate: string, env: NodeJS.ProcessEnv, nowMs: number): Promise<WeekBefore | null> {
   const slug = await afrifluxVenueSlug(venue);
-  if (!slug) return null;
-  const { points } = await dailyFlows(slug, addDays(day, -10), addDays(day, -1));
-  if (!bigEnoughForMarket(points, day, afrifluxMinimumSize(env))) {
-    console.log(`AfriFlux: ${venue} is below the minimum size for a market (deep audit D1); no market this run.`);
+  if (!slug) {
+    console.log(`AfriFlux: ${venue} is not in AfriFlux's venue list; no market this run.`);
     return null;
   }
-  return lineFromPoints(points, metric, day, offsetPercent);
+  const memoKey = `${slug}|${startDate}`;
+  const failedAt = failedSizeChecks.get(memoKey);
+  if (failedAt !== undefined && nowMs - failedAt < SIZE_FAIL_MEMORY_MS) return { slug, ok: false, total: null };
+  const to = lastPublishedDay(startDate, nowMs);
+  const from = addDays(to, -(LINE_DAYS - 1));
+  const { points } = await dailyFlows(slug, from, to, nowMs);
+  const total = periodTotal(points, "inflow_usd", from, to);
+  if (total === null) {
+    console.log(`AfriFlux: ${venue} has no complete figures for all of ${from} to ${to} yet; no market this run.`);
+    failedSizeChecks.set(memoKey, nowMs);
+    return { slug, ok: false, total: null };
+  }
+  if (!bigEnoughForMarket(points, addDays(to, 1), afrifluxMinimumSize(env))) {
+    console.log(`AfriFlux: ${venue} is below the minimum size for a market (deep audit D1); no market this run.`);
+    failedSizeChecks.set(memoKey, nowMs);
+    return { slug, ok: false, total };
+  }
+  return { slug, ok: true, total };
+}
+
+/**
+ * The line of a weekly market on one app (opening `startDate`): its own money in over the latest 7 published days,
+ * moved by `offsetPercent`, then rounded. Null when the app is too small or AfriFlux has not finished those days.
+ */
+export async function afrifluxWeekLine(venue: string, startDate: string, offsetPercent = 0, env: NodeJS.ProcessEnv = process.env, nowMs = Date.now()): Promise<number | null> {
+  const before = await weekBefore(venue, startDate, env, nowMs);
+  if (!before?.ok || before.total === null) return null;
+  const line = roundLine("inflow_usd", before.total * (1 + offsetPercent / 100));
+  return line > 0 ? line : null;
+}
+
+/** Whether both apps of a head-to-head weekly market are big enough for it (one credit each). */
+export async function afrifluxPairBigEnough(venue: string, versusVenue: string, startDate: string, env: NodeJS.ProcessEnv = process.env, nowMs = Date.now()): Promise<boolean> {
+  const first = await weekBefore(venue, startDate, env, nowMs);
+  if (!first?.ok) return false;
+  const second = await weekBefore(versusVenue, startDate, env, nowMs);
+  return second?.ok === true;
+}
+
+/** Test hook: forget size checks that failed. */
+export function clearAfrifluxSizeChecks(): void {
+  failedSizeChecks.clear();
 }
 
 /** Pure: the settled point for `day`; throws until AfriFlux marks the day complete. */
@@ -212,5 +318,38 @@ export async function afrifluxDayEvidence(venue: string, day: string): Promise<D
     retrievedAt: fetched.retrievedAt,
     contentHash: createHash("sha256").update(fetched.text).digest("hex"),
     data: { venue, slug, day, inflow_usd: point.inflow_usd, wallets: point.wallets, complete: true },
+  };
+}
+
+/**
+ * Evidence: one app's money in over a whole period (a weekly market), and for a head-to-head market the other app's too
+ * and the first app's lead. Throws until AfriFlux marks every day of the period complete. data.inflow_usd and
+ * data.inflow_lead are the metrics.
+ */
+export async function afrifluxPeriodEvidence(venue: string, startDate: string, endDate: string, versusVenue?: string): Promise<DataSourceResult<{
+  venue: string; slug: string; startDate: string; endDate: string; inflow_usd: number; complete: true;
+  versusVenue?: string; versus_inflow_usd?: number; inflow_lead?: number;
+}>> {
+  const read = async (name: string) => {
+    const slug = await afrifluxVenueSlug(name);
+    if (!slug) throw new Error(`AfriFlux does not track ${name}.`);
+    const { fetched, points } = await dailyFlows(slug, startDate, endDate);
+    const total = periodTotal(points, "inflow_usd", startDate, endDate);
+    if (total === null) throw new Error(`AfriFlux has not finished every day from ${startDate} to ${endDate} for ${name} yet.`);
+    return { slug, fetched, total };
+  };
+  const main = await read(venue);
+  const versus = versusVenue ? await read(versusVenue) : null;
+  const hash = createHash("sha256").update(main.fetched.text);
+  if (versus) hash.update(versus.fetched.text);
+  return {
+    provider: "afriflux",
+    sourceUrl: main.fetched.sourceUrl,
+    retrievedAt: versus && versus.fetched.retrievedAt < main.fetched.retrievedAt ? versus.fetched.retrievedAt : main.fetched.retrievedAt,
+    contentHash: hash.digest("hex"),
+    data: {
+      venue, slug: main.slug, startDate, endDate, inflow_usd: main.total, complete: true,
+      ...(versus ? { versusVenue, versus_inflow_usd: versus.total, inflow_lead: main.total - versus.total } : {}),
+    },
   };
 }

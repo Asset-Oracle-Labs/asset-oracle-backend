@@ -1,4 +1,4 @@
-import { AFRIFLUX_METRICS, afrifluxKey, afrifluxRecentLine, type AfrifluxMetric } from "./afrifluxProvider.js";
+import { afrifluxKey, afrifluxPairBigEnough, afrifluxWeekLine } from "./afrifluxProvider.js";
 import { categoryQuotaFor, dailyPerCategoryLimit, dailyPerGroupLimit, groupQuotaFor, isDailyTemplate, lagosDayIndex, oppositeTwins, planDailyTemplates, rotateTemplatesForDay, UNLIMITED_PER_CATEGORY } from "./generationLimit.js";
 import {
   ASSETCLAW_POOL_METRICS, assetClawTokenEligible, fetchAssetClawListingSnapshot, fetchAssetClawTokenInfo, fetchAssetClawTokenList,
@@ -73,12 +73,17 @@ export const NFL_MAX_RESOLUTION_DELAY_MINUTES = LONG_SPORTS_MAX_RESOLUTION_DELAY
  */
 export const WEATHER_MAX_RESOLUTION_DELAY_MINUTES = 1590;
 const WEATHER_SOURCE = "open-meteo";
-/** AfriFlux (mainnet Regional, 8 Dec 2026): a product's money in or wallets on one UTC day, set up like weather. */
+/**
+ * AfriFlux (Regional): weekly only (owner, 14 Dec 2026), so the free credits last. An app's money in this week against
+ * its own week before ("inflow_usd", percent_from_spot), or two apps against each other ("inflow_lead", a fixed 0 and
+ * query.versusVenue).
+ */
 const AFRIFLUX_SOURCE = "afriflux";
+const AFRIFLUX_TEMPLATE_METRICS = ["inflow_usd", "inflow_lead"];
 /** Markets about one whole UTC day (tomorrow): close at 23:30 the night before, read after the day ends. */
-const DAY_SOURCES = new Set([WEATHER_SOURCE, AFRIFLUX_SOURCE]);
+const DAY_SOURCES = new Set([WEATHER_SOURCE]);
 /** Sources whose markets count something over a period (week, month or year). */
-const WINDOW_SOURCES = new Set(["usgs", "nasa-firms", "wikipedia"]);
+const WINDOW_SOURCES = new Set(["usgs", "nasa-firms", "wikipedia", AFRIFLUX_SOURCE]);
 /** Sources whose price can settle a month-end or year-end market (read at the close). */
 const PERIOD_PRICE_SOURCES = new Set(["coingecko", "exchangerate", "rwapipe"]);
 const NFL_SOURCE = "api-american-football";
@@ -280,7 +285,10 @@ const generationTemplateSchema = z.object({
     context.addIssue({ code: "custom", path: ["window"], message: "window is for USGS, NASA FIRMS and Wikipedia templates, and for month or year price markets (CoinGecko, ExchangeRate-API, RWA Pipe) with percent_from_spot." });
   }
   if (windowSource && template.window === undefined) {
-    context.addIssue({ code: "custom", path: ["window"], message: "USGS, NASA FIRMS and Wikipedia templates need a window (week, month or year)." });
+    context.addIssue({ code: "custom", path: ["window"], message: "USGS, NASA FIRMS, Wikipedia and AfriFlux templates need a window (week, month or year)." });
+  }
+  if (template.sourceId.trim().toLowerCase() === AFRIFLUX_SOURCE && template.window !== undefined && template.window !== "week") {
+    context.addIssue({ code: "custom", path: ["window"], message: "AfriFlux markets are weekly (owner, 14 Dec 2026: the free credits have to last)." });
   }
   if (template.sourceId.trim().toLowerCase() === "nasa-firms" && template.window !== undefined && template.window !== "week") {
     context.addIssue({ code: "custom", path: ["window"], message: "NASA FIRMS markets are weekly (the API reads at most 10 days)." });
@@ -342,15 +350,20 @@ const generationTemplateSchema = z.object({
   }
   const isWeather = DAY_SOURCES.has(templateSource);
   if (!isSports && !isWeather && template.dateOffsetDays !== undefined) {
-    context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "dateOffsetDays is only valid for Sports, weather (Open-Meteo) and AfriFlux templates." });
+    context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "dateOffsetDays is only valid for Sports and weather (Open-Meteo) templates." });
   }
   if (isWeather && (template.dateOffsetDays !== 1 || template.closeAtUtc !== "23:30" || !template.question.includes("{{weatherDate}}"))) {
-    context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "Weather and AfriFlux templates are about tomorrow: dateOffsetDays 1, closeAtUtc 23:30 and {{weatherDate}} in the question." });
+    context.addIssue({ code: "custom", path: ["dateOffsetDays"], message: "Weather templates are about tomorrow: dateOffsetDays 1, closeAtUtc 23:30 and {{weatherDate}} in the question." });
   }
   if (templateSource === AFRIFLUX_SOURCE) {
-    if (!(AFRIFLUX_METRICS as readonly string[]).includes(template.metric.trim()) || typeof template.query.venue !== "string"
-        || template.targetMode !== "percent_from_spot" || template.category !== "Regional") {
-      context.addIssue({ code: "custom", path: ["query", "venue"], message: "An AfriFlux template is Regional, names query.venue, uses inflow_usd or wallets, and percent_from_spot." });
+    const metric = template.metric.trim();
+    const versus = (template.query as { versusVenue?: unknown }).versusVenue;
+    const single = metric === "inflow_usd" && template.targetMode === "percent_from_spot" && versus === undefined;
+    const headToHead = metric === "inflow_lead" && (template.targetMode === undefined || template.targetMode === "fixed")
+      && template.targetValue === 0 && template.comparison === "ABOVE" && typeof versus === "string" && versus.trim() !== ""
+      && versus.trim().toLowerCase() !== String(template.query.venue ?? "").trim().toLowerCase();
+    if (!AFRIFLUX_TEMPLATE_METRICS.includes(metric) || typeof template.query.venue !== "string" || template.category !== "Regional" || !(single || headToHead)) {
+      context.addIssue({ code: "custom", path: ["query", "venue"], message: "An AfriFlux template is Regional and names query.venue: inflow_usd with percent_from_spot, or inflow_lead with a fixed 0, ABOVE and another app in query.versusVenue." });
     }
   }
   if (isFixture) {
@@ -486,7 +499,7 @@ function supportsDynamicTarget(template: { sourceId: string; metric: string; que
   if (source === "exchangerate") return typeof template.query.base === "string" && typeof template.query.quote === "string";
   // Open-Meteo kinds: the line is the place's recent average. Count markets: the line is the previous period's count.
   if (source === WEATHER_SOURCE) return typeof template.query.kind === "string";
-  if (source === AFRIFLUX_SOURCE) return typeof template.query.venue === "string" && (AFRIFLUX_METRICS as readonly string[]).includes(metric);
+  if (source === AFRIFLUX_SOURCE) return typeof template.query.venue === "string" && metric === "inflow_usd";
   if (source === "usgs" || source === "nasa-firms") return metric === "count";
   if (source === "wikipedia") return metric === "views" && typeof template.query.article === "string";
   if (source === "coinmarketcap-rwa") {
@@ -1248,10 +1261,9 @@ export async function generateNextMarketCandidate(): Promise<{
         if (source === WEATHER_SOURCE && typeof template.query.kind === "string") {
           value = await openMeteoRecentLine(template.query.kind as OpenMeteoKind, Number(template.query.latitude), Number(template.query.longitude), now);
         } else if (source === AFRIFLUX_SOURCE) {
-          // The product's own last 7 complete days, moved by the template's percentage (never a fixed number).
+          // The app's own money in over the 7 complete days before the week, moved by the template's percentage.
           if (!afrifluxKey()) continue;
-          value = await afrifluxRecentLine(String(template.query.venue), template.metric.trim() as AfrifluxMetric,
-            String(template.query.startDate), template.targetOffsetPercent ?? 0);
+          value = await afrifluxWeekLine(String(template.query.venue), String(template.query.startDate), template.targetOffsetPercent ?? 0);
           if (value === null || value <= 0) continue;
         } else if (WINDOW_SOURCES.has(source)) {
           const previous = previousPeriod({ startDate: String(template.query.startDate), endDate: String(template.query.endDate) });
@@ -1388,6 +1400,20 @@ export async function generateNextMarketCandidate(): Promise<{
           ...(extras?.trend ? { trend: extras.trend } : {}),
         };
         proposalTemplate = { ...template, query: { ...template.query, snapshot } as GenerationTemplate["query"] };
+      }
+      // AfriFlux head-to-head (fixed line of 0): both apps must be big enough this week (deep audit D1), one credit each.
+      if (template.sourceId.trim().toLowerCase() === AFRIFLUX_SOURCE && typeof template.query.versusVenue === "string") {
+        let bigEnough = false;
+        try {
+          bigEnough = afrifluxKey() !== "" && await afrifluxPairBigEnough(String(template.query.venue), template.query.versusVenue, String(template.query.startDate));
+        } catch (error) {
+          console.error(`Could not read AfriFlux for ${template.id}:`, error instanceof Error ? error.message : "Unknown error");
+        }
+        if (!bigEnough) {
+          console.log(`No current value for template ${template.id} (${template.sourceId}); skipped this run.`);
+          priceUnavailable++;
+          continue;
+        }
       }
       if (isAssetClawMedianTemplate(template)) {
         const pool = assetClawPools.get(String(template.query.tokenAddress ?? "").toLowerCase());
