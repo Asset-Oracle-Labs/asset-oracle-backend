@@ -51,10 +51,10 @@ test("a day settles only once AfriFlux marks it complete", () => {
   assert.throws(() => completeDay(points, "2026-12-10"), /no figure/);
 });
 
-test("weekly only (owner, 14 Dec 2026): one head-to-head and one app's own week, both Regional; the same on testnet", () => {
+test("weekly only (owner, 14 Dec 2026): one head-to-head and four apps' own weeks, all Regional; the same on testnet", () => {
   const mainnet = parseGenerationTemplates(repositoryConfigJson("config/market-generation-templates.json", "mainnet")!);
   const afriflux = mainnet.filter((template) => template.sourceId === "afriflux");
-  assert.deepEqual(afriflux.map((template) => template.id).sort(), ["afriflux-monica-vs-quidax-week", "afriflux-spenda-money-in-week"]);
+  assert.deepEqual(afriflux.map((template) => template.id).sort(), ["afriflux-busha-money-in-week", "afriflux-grey-finance-money-in-week", "afriflux-monica-vs-quidax-week", "afriflux-obiex-money-in-week", "afriflux-spenda-money-in-week"]);
   for (const template of afriflux) {
     assert.equal(template.category, "Regional");
     assert.equal(template.window, "week");
@@ -67,11 +67,16 @@ test("weekly only (owner, 14 Dec 2026): one head-to-head and one app's own week,
   assert.equal(race.targetValue, 0);
   assert.equal(race.comparison, "ABOVE");
   assert.equal(race.query.versusVenue, "Quidax");
-  const single = afriflux.find((template) => template.metric === "inflow_usd")!;
-  assert.equal(single.targetMode, "percent_from_spot");
-  assert.equal(single.targetValue, undefined, "never a fixed line");
-  // A week's dates come from the window, never from "tomorrow".
-  assert.ok(String(single.query.startDate) < String(single.query.endDate));
+  const singles = afriflux.filter((template) => template.metric === "inflow_usd");
+  assert.deepEqual(singles.map((template) => template.query.venue).sort(), ["Busha", "Grey Finance", "Obiex", "Spenda"]);
+  for (const single of singles) {
+    assert.equal(single.targetMode, "percent_from_spot");
+    assert.equal(single.targetValue, undefined, "never a fixed line");
+    assert.equal(single.query.versusVenue, undefined);
+    assert.ok(single.question.includes(String(single.query.venue)), "the question names the app it is about");
+    // A week's dates come from the window, never from "tomorrow".
+    assert.ok(String(single.query.startDate) < String(single.query.endDate));
+  }
   const testnet = parseGenerationTemplates(repositoryConfigJson("config/market-generation-templates.json", "testnet", process.cwd(), {})!);
   assert.equal(testnet.filter((template) => template.sourceId === "afriflux").length, afriflux.length);
 });
