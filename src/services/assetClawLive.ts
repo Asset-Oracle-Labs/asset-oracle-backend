@@ -1,18 +1,17 @@
-import { fetchAssetClawMinuteCandles, fetchAssetClawToken, fetchAssetClawTokenIsToken0, minuteUsdPoints } from "./assetClaw.js";
+import { fetchAssetClawToken, fetchAssetClawUsdCandles } from "./assetClaw.js";
 
 /**
  * Owner's request (14 Dec 2026): AssetClaw token cards (SHALOM, WNT…) get a live chart like the crypto cards, changing
  * every 30 seconds rather than every hour. AssetClaw has no price stream, so the server reads the token's US dollar
  * price at most once every 30 seconds per token, and only while a card asks for it. Each reading is kept for two
- * hours. The hour before the server started watching comes from the main pool's 1-minute trades (read again every
- * 10 minutes). A token that did not trade keeps its last price, so its line moves only with the dollar price of the
+ * hours. The hour before the server started watching comes from AssetClaw's 1-minute US dollar candles for the token
+ * (read again every 10 minutes). A token that did not trade keeps its last price, so its line moves only with the dollar price of the
  * token it is paired with.
  */
 export const LIVE_STEP_MS = 30_000;
 const WINDOW_MS = 60 * 60_000;
 const KEEP_MS = 2 * WINDOW_MS;
 const SEED_EVERY_MS = 10 * 60_000;
-const POOL_EVERY_MS = 6 * 60 * 60_000;
 
 export type LiveChart = { trend: number[]; change: number | null; stepSeconds: number; updatedAt: string };
 type Point = { t: number; usd: number };
@@ -44,7 +43,6 @@ type Watch = {
   seed: Point[];
   seededAt: number;
   polledAt: number;
-  pool: { address: string; tokenIsToken0: boolean; at: number } | null;
   pending: Promise<void> | null;
 };
 const watches = new Map<string, Watch>();
@@ -55,16 +53,13 @@ async function poll(token: string, watch: Watch, now: number): Promise<void> {
   if (!(priceUsd !== null && priceUsd > 0)) throw new Error(`AssetClaw has no US dollar price for token ${token}.`);
   watch.samples.push({ t: now, usd: priceUsd });
   watch.samples = watch.samples.filter((point) => now - point.t <= KEEP_MS);
-  if (now - watch.seededAt < SEED_EVERY_MS || !reading.mainPool) return;
+  if (now - watch.seededAt < SEED_EVERY_MS) return;
   watch.seededAt = now;
   try {
-    if (!watch.pool || watch.pool.address !== reading.mainPool || now - watch.pool.at > POOL_EVERY_MS) {
-      watch.pool = { address: reading.mainPool, tokenIsToken0: await fetchAssetClawTokenIsToken0(token, reading.mainPool), at: now };
-    }
-    const candles = await fetchAssetClawMinuteCandles(watch.pool.address, now - WINDOW_MS - 2 * 60_000);
-    watch.seed = minuteUsdPoints(candles, watch.pool.tokenIsToken0, priceUsd, now);
+    const candles = await fetchAssetClawUsdCandles(token, "1m", now - WINDOW_MS - 2 * 60_000, 200);
+    watch.seed = candles.map((candle) => ({ t: Math.min(candle.t + 60_000, now), usd: candle.c })).filter((point) => point.usd > 0);
   } catch (error) {
-    console.warn(`Live chart: AssetClaw 1-minute trades for ${token} failed:`, error instanceof Error ? error.message : "Unknown error");
+    console.warn(`Live chart: AssetClaw 1-minute candles for ${token} failed:`, error instanceof Error ? error.message : "Unknown error");
   }
 }
 
@@ -72,7 +67,7 @@ async function poll(token: string, watch: Watch, now: number): Promise<void> {
 export async function getAssetClawLiveChart(token: string, now = Date.now()): Promise<LiveChart | null> {
   let watch = watches.get(token);
   if (!watch) {
-    watch = { samples: [], seed: [], seededAt: 0, polledAt: 0, pool: null, pending: null };
+    watch = { samples: [], seed: [], seededAt: 0, polledAt: 0, pending: null };
     watches.set(token, watch);
   }
   if (!watch.pending && now - watch.polledAt >= LIVE_STEP_MS) {

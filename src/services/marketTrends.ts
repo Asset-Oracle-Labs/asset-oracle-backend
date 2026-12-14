@@ -1,4 +1,4 @@
-import { fetchAssetClawHistoryTrend, fetchAssetClawMainPools, fetchAssetClawTrend } from "./assetClaw.js";
+import { fetchAssetClawHistoryTrend, fetchAssetClawMainPools, fetchAssetClawTrend, fetchAssetClawUsdCandleTrend } from "./assetClaw.js";
 import { loadCurrentTemplateKeys } from "./currentTemplates.js";
 
 /**
@@ -110,10 +110,16 @@ function allowedAssetClawTokens(): Promise<Set<string>> {
 }
 
 /**
- * AssetClaw's hourly price snapshots first (US dollars, any listed token, thin pools included); the token's main pool
- * candles when there is no history.
+ * AssetClaw's own US dollar chart for the token first (its integration outline, 14 Dec 2026); then its hourly price
+ * snapshots; then the main pool's candles.
  */
 async function assetClawTrend(token: string): Promise<Trend | null> {
+  try {
+    const fromCandles = await fetchAssetClawUsdCandleTrend(token, Date.now());
+    if (fromCandles) return fromCandles;
+  } catch (error) {
+    console.warn(`Card chart: AssetClaw dollar candles for ${token} failed, trying its price history:`, error instanceof Error ? error.message : "Unknown error");
+  }
   try {
     const fromHistory = await fetchAssetClawHistoryTrend(token, Date.now());
     if (fromHistory) return fromHistory;
