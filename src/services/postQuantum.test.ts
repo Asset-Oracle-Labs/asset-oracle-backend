@@ -10,7 +10,7 @@ test("OpenSSL 3.5 and newer offer hybrid post-quantum TLS; older versions do not
   assert.equal(opensslOffersHybridPqTls("3.0.13+quic"), false);
   assert.equal(opensslOffersHybridPqTls("3.4.1"), false);
   assert.equal(opensslOffersHybridPqTls(""), false);
-  assert.equal(opensslOffersHybridPqTls(undefined), false);
+  assert.equal(opensslOffersHybridPqTls("unknown"), false);
 });
 
 test("the start-up line says plainly whether post-quantum TLS is ready", () => {
