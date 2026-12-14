@@ -9,6 +9,8 @@ const {
   generateWithinNextCategory,
   createMarketCandidateHash,
   saveMarketCandidate,
+  isQuestionAlreadyOpen,
+  normalizedQuestion,
 } = await import("./marketGenerationStore.js");
 
 if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
@@ -74,6 +76,7 @@ test("candidate persistence inserts using a stable unique hash", async () => {
   let capturedSql = "";
   let capturedValues: unknown[] = [];
   db.query = async (sql, values = []) => {
+    if (sql.includes("SELECT 1 FROM market_generation_candidates c")) return { rows: [], rowCount: 0 };
     capturedSql = sql;
     capturedValues = values;
     return {
@@ -107,6 +110,7 @@ test("a group quota stops a template once its group or its own share is used up 
   let counts = { group_count: 4, template_count: 0 };
   const inserts: string[] = [];
   db.query = async (sql, values = []) => {
+    if (sql.includes("SELECT 1 FROM market_generation_candidates c")) return { rows: [], rowCount: 0 };
     if (sql.includes("COUNT(*)")) {
       assert.deepEqual(values[0], quota.groupTemplateIds);
       assert.equal(values[1], "btc-usd-threshold");
@@ -131,6 +135,31 @@ test("without a quota no count is made", async () => {
   db.query = async (sql) => { statements.push(sql); return { rows: [], rowCount: 0 }; };
   await saveMarketCandidate({ templateId: "btc-usd-threshold", proposal, closeAfterMinutes: 60, resolveAfterMinutes: 120 });
   assert.equal(statements.filter((sql) => sql.includes("COUNT(*)")).length, 0);
+});
+
+test("a question already open is not saved again, even from another template", async () => {
+  const statements: { sql: string; values: unknown[] }[] = [];
+  db.query = async (sql, values = []) => {
+    statements.push({ sql, values });
+    if (sql.includes("SELECT 1 FROM market_generation_candidates c")) return { rows: [{ "?column?": 1 }], rowCount: 1 };
+    throw new Error("must not insert");
+  };
+  const spaced = { ...proposal, question: "  Will  Bitcoin trade above 100000 USD? " };
+  const result = await saveMarketCandidate({ templateId: "another-template", proposal: spaced, closeAfterMinutes: 60, resolveAfterMinutes: 120 });
+  assert.deepEqual(result, { candidate: null, inserted: false });
+  assert.equal(statements.length, 1);
+  assert.equal(statements[0].values[0], "will bitcoin trade above 100000 usd?");
+  assert.match(statements[0].sql, /status <> 'EXPIRED'/);
+  assert.match(statements[0].sql, /market_proposals/);
+  assert.match(statements[0].sql, /"closesAt" > NOW\(\)/);
+});
+
+test("the open-question check ignores markets left on an older contract", async () => {
+  let values: unknown[] = [];
+  db.query = async (_sql, params = []) => { values = params; return { rows: [], rowCount: 0 }; };
+  assert.equal(await isQuestionAlreadyOpen("Q?", undefined, "0x6647685320A72415A0DD101C6E80B28854C445F9"), false);
+  assert.equal(values[1], "0x6647685320a72415a0dd101c6e80b28854c445f9");
+  assert.equal(normalizedQuestion("  A\n  b  C? "), "a b c?");
 });
 
 test("category cursor advances only after the candidate batch succeeds", async () => {

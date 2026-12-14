@@ -141,6 +141,10 @@ export async function saveMarketCandidate(
       return { candidate: null, inserted: false, limited: true };
     }
   }
+  // Owner, 14 Dec 2026: no repetition. Two templates can word the same question (a weekly "+4%" range and a "+5%"
+  // threshold both rounded to 1,550 USD), and their hashes differ, so the hash alone let both go live. Skip a
+  // candidate whose question is already open, as a candidate or as a market on the current contract.
+  if (await isQuestionAlreadyOpen(input.proposal.question, queryExecutor)) return { candidate: null, inserted: false };
   const hash = createMarketCandidateHash(input.proposal, {
     closeAfterMinutes: input.closeAfterMinutes,
     resolveAfterMinutes: input.resolveAfterMinutes,
@@ -157,6 +161,40 @@ export async function saveMarketCandidate(
   );
   if (!result.rows[0]) return { candidate: null, inserted: false };
   return { candidate: mapCandidate(result.rows[0]), inserted: true };
+}
+
+/** The question as compared for repetition: trimmed, spaces collapsed, lower case. */
+export function normalizedQuestion(question: string): string {
+  return question.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * True when a market with this question is still open: a candidate that has not expired and has not closed, or a
+ * market waiting or approved that has not closed, on the current contract (or not yet published). A market left on
+ * an older contract does not count, so the old-contract re-make (releaseOldContractCandidates) still works.
+ */
+export async function isQuestionAlreadyOpen(
+  question: string,
+  executor?: CandidateQueryExecutor,
+  current = CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS,
+): Promise<boolean> {
+  const queryExecutor = executor ?? database as unknown as CandidateQueryExecutor;
+  const manager = current?.trim().toLowerCase() ?? "";
+  const result = await queryExecutor.query(
+    `SELECT 1 FROM market_generation_candidates c
+      WHERE c.status <> 'EXPIRED'
+        AND lower(regexp_replace(btrim(c.proposal->>'question'), '\\s+', ' ', 'g')) = $1
+        AND (c.proposal->>'closesAt' IS NULL OR (c.proposal->>'closesAt')::timestamptz > NOW())
+     UNION ALL
+     SELECT 1 FROM market_proposals p
+      WHERE p.status IN ('PENDING_APPROVAL', 'APPROVED')
+        AND lower(regexp_replace(btrim(p.question), '\\s+', ' ', 'g')) = $1
+        AND p."closesAt" > NOW()
+        AND (p.onchain_manager_address IS NULL OR $2 = '' OR lower(p.onchain_manager_address) = $2)
+     LIMIT 1`,
+    [normalizedQuestion(question), /^0x[0-9a-f]{40}$/.test(manager) ? manager : ""],
+  );
+  return (result.rowCount ?? result.rows.length) > 0;
 }
 
 /**
