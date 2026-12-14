@@ -51,6 +51,27 @@ export function minLiquidityUsd(env: NodeJS.ProcessEnv = process.env): number {
   return Number.isFinite(value) && value >= 0 ? value : 1000;
 }
 
+/** The AssetClaw partner tokens SHALOM and WNT. */
+export const ASSETCLAW_PARTNER_TOKENS: ReadonlySet<string> = new Set([
+  "0xf20f989caf263c513f9183b4fed88f14fc04c8db", // SHALOM
+  "0xec6943bb984aed25ec96986898721a7f8ab6212e", // WNT
+]);
+
+export function isAssetClawPartnerToken(tokenAddress: string): boolean {
+  return ASSETCLAW_PARTNER_TOKENS.has(tokenAddress.trim().toLowerCase());
+}
+
+/**
+ * The pool minimum for one token. SHALOM and WNT need $500 (owner, 14 Dec 2026); ASSETCLAW_PARTNER_MIN_LIQUIDITY_USD
+ * changes it. Every other token keeps minLiquidityUsd(). A lower general minimum (or 0, off) also applies to the partners.
+ */
+export function minLiquidityUsdFor(tokenAddress: string, env: NodeJS.ProcessEnv = process.env): number {
+  const general = minLiquidityUsd(env);
+  if (!isAssetClawPartnerToken(tokenAddress)) return general;
+  const value = Number(env.ASSETCLAW_PARTNER_MIN_LIQUIDITY_USD?.trim() || 500);
+  return Math.min(general, Number.isFinite(value) && value >= 0 ? value : 500);
+}
+
 /** Where and with which key to reach AssetClaw (for the price stream, which can't go through getJson). */
 export function assetClawConnection(): { baseUrl: string; key: string } {
   return { baseUrl: BASE_URL, key: requireKey() };
@@ -160,7 +181,8 @@ export function assetClawTokenEligible(token: AssetClawToken, minimumUsd: number
   if (token.hidden) return { ok: false, reason: "hidden on AssetClaw (spam or lookalike)" };
   if (token.revoked) return { ok: false, reason: "verification removed by AssetClaw" };
   if (token.safetyLevel === "low") return { ok: false, reason: "AssetClaw safety level low" };
-  if (token.thinLiquidity) return { ok: false, reason: "thin liquidity (AssetClaw)" };
+  // The partner tokens go by our own dollar minimum ($500), not AssetClaw's thin-pool flag, which uses its own line.
+  if (token.thinLiquidity && !isAssetClawPartnerToken(token.address)) return { ok: false, reason: "thin liquidity (AssetClaw)" };
   if (minimumUsd > 0 && (token.liquidity_usd === null || token.liquidity_usd < minimumUsd)) {
     return { ok: false, reason: `liquidity ${token.liquidity_usd === null ? "unknown" : `$${Math.round(token.liquidity_usd)}`} below $${minimumUsd}` };
   }
@@ -459,7 +481,7 @@ export async function assetClawEvidence(input: {
     const depthSnapshot = depth ? parseSnapshotAt(depth.body) : null;
     const liquidityAtObservation = depthSnapshot && depthSnapshot.ageSeconds !== null && depthSnapshot.ageSeconds <= 2 * 3_600
       ? depthSnapshot.values.liquidity_usd : null;
-    const minimum = minLiquidityUsd();
+    const minimum = minLiquidityUsdFor(token);
     if (liquidityAtObservation !== null && minimum > 0 && liquidityAtObservation < minimum) {
       throw new Error(`The pool held only $${Math.round(liquidityAtObservation)} at the observation time (minimum $${minimum}); too thin to settle automatically.`);
     }

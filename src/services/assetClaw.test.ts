@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { hourlyUsdTrend, listingSnapshotFromCandles, medianChangePercent, medianPrice24h, parseAssetClawToken, parseCandles, parseTokenHistory, trendFromHistory } from "./assetClaw.js";
+import { assetClawTokenEligible, hourlyUsdTrend, listingSnapshotFromCandles, medianChangePercent, medianPrice24h, minLiquidityUsdFor, parseAssetClawToken, parseCandles, parseTokenHistory, trendFromHistory } from "./assetClaw.js";
 
 const H = 3_600_000;
 const T = Date.UTC(2026, 11, 3, 10, 0); // observation time
@@ -112,4 +112,19 @@ test("the history chart carries prices through missing hours and ends on the liv
   // Nothing in the last 8 days: no chart.
   assert.equal(trendFromHistory([{ t: T - 10 * 24 * H, priceUsd: 1 }], T, 1), null);
   assert.equal(trendFromHistory([], T, 1), null);
+});
+
+test("SHALOM and WNT need $500 of pool, other tokens the general minimum; AssetClaw's thin flag skips only the others", () => {
+  const shalom = "0xf20f989caf263c513f9183b4fed88f14fc04c8db";
+  const wnt = "0xec6943bb984aed25ec96986898721a7f8ab6212e";
+  const other = "0x" + "b".repeat(40);
+  assert.equal(minLiquidityUsdFor(shalom, {}), 500);
+  assert.equal(minLiquidityUsdFor(wnt.toUpperCase().replace("0X", "0x"), {}), 500);
+  assert.equal(minLiquidityUsdFor(other, {}), 1000);
+  assert.equal(minLiquidityUsdFor(wnt, { ASSETCLAW_PARTNER_MIN_LIQUIDITY_USD: "700" }), 700);
+  assert.equal(minLiquidityUsdFor(wnt, { ASSETCLAW_MIN_LIQUIDITY_USD: "0" }), 0); // the guard turned off covers everyone
+  const token = (address: string, liquidityUsd: number) => parseAssetClawToken({ address, mainPool: "0x" + "a".repeat(40), thinLiquidity: true, liquidityUsd });
+  assert.deepEqual(assetClawTokenEligible(token(wnt, 660), minLiquidityUsdFor(wnt, {})), { ok: true });
+  assert.equal(assetClawTokenEligible(token(wnt, 450), minLiquidityUsdFor(wnt, {})).ok, false);
+  assert.equal(assetClawTokenEligible(token(other, 5000), minLiquidityUsdFor(other, {})).ok, false); // AssetClaw flags it thin
 });

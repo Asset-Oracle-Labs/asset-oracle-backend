@@ -2,7 +2,7 @@ import { afrifluxKey, afrifluxPairBigEnough, afrifluxWeekLine } from "./afriflux
 import { categoryQuotaFor, dailyPerCategoryLimit, dailyPerGroupLimit, groupQuotaFor, isDailyTemplate, lagosDayIndex, oppositeTwins, planDailyTemplates, rotateTemplatesForDay, UNLIMITED_PER_CATEGORY } from "./generationLimit.js";
 import {
   ASSETCLAW_POOL_METRICS, assetClawTokenEligible, fetchAssetClawListingSnapshot, fetchAssetClawTokenInfo, fetchAssetClawTokenList,
-  minLiquidityUsd, type AssetClawListingSnapshot, type AssetClawToken,
+  minLiquidityUsd, minLiquidityUsdFor, type AssetClawListingSnapshot, type AssetClawToken,
 } from "./assetClaw.js";
 import { z } from "zod";
 import { NETWORK } from "../config/network.js";
@@ -1339,12 +1339,12 @@ export async function generateNextMarketCandidate(): Promise<{
     const assetClawTokens = pending.map(({ template }) => template).filter(isAssetClawMedianTemplate)
       .map((template) => String(template.query.tokenAddress ?? "").toLowerCase());
     // Thin-pool guard: no new market on a token AssetClaw flags (thin, hidden, revoked, low safety) or whose pools hold
-    // less than ASSETCLAW_MIN_LIQUIDITY_USD ($1,000 by default): a thin pool can be pushed at the settlement minute.
+    // less than ASSETCLAW_MIN_LIQUIDITY_USD ($1,000 by default; $500 for SHALOM and WNT): a thin pool can be pushed at
+    // the settlement minute.
     const assetClawInfo = assetClawTokens.length > 0 ? await fetchAssetClawTokenInfo(assetClawTokens) : new Map<string, AssetClawToken>();
-    const minimumLiquidity = minLiquidityUsd();
     const assetClawPools = new Map<string, string>();
     for (const [address, token] of assetClawInfo) {
-      const check = assetClawTokenEligible(token, minimumLiquidity);
+      const check = assetClawTokenEligible(token, minLiquidityUsdFor(address));
       if (check.ok && token.mainPool) assetClawPools.set(address, token.mainPool);
       else if (!check.ok) console.log(`AssetClaw token ${token.symbol ?? address} skipped by the thin-pool guard: ${check.reason}.`);
     }
