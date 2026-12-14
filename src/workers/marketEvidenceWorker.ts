@@ -40,7 +40,17 @@ const CATEGORY_RETRY_ENV: Record<string, string> = {
 // CoinGecko's Demo plan allows about 10,000 calls a month, so crypto retries are spaced wider.
 const CATEGORY_DEFAULT_RETRY_MINUTES: Record<string, number> = { "Digital Assets": 15 };
 
-function retryMinutesFor(category: string): number {
+/**
+ * AfriFlux charges a credit per read (two for a head-to-head), and its free credits have to last (owner, 14 Dec 2026):
+ * a market whose days are not finished yet is tried again after an hour, not every 5 minutes.
+ */
+const SOURCE_MIN_RETRY_MINUTES: Record<string, number> = { afriflux: 60 };
+
+function retryMinutesFor(category: string, provider = ""): number {
+  return Math.max(SOURCE_MIN_RETRY_MINUTES[provider] ?? 0, categoryRetryMinutes(category));
+}
+
+function categoryRetryMinutes(category: string): number {
   const key = CATEGORY_RETRY_ENV[category];
   const configured = key ? Number(process.env[key]) : NaN;
   const fallback = CATEGORY_DEFAULT_RETRY_MINUTES[category] ?? DEFAULT_RETRY_MINUTES;
@@ -94,7 +104,7 @@ async function main(): Promise<void> {
       const provider = proposal.resolutionRule.sourceId.trim().toLowerCase();
       // A market that was tried and failed stays "not ready" until its retry time comes.
       const latestAttempt = await getLatestMarketEvidenceAttemptAt(proposal.id, provider);
-      if (latestAttempt && Date.now() - Date.parse(latestAttempt) < retryMinutesFor(proposal.category) * 60_000) {
+      if (latestAttempt && Date.now() - Date.parse(latestAttempt) < retryMinutesFor(proposal.category, provider) * 60_000) {
         waiting++;
         continue;
       }

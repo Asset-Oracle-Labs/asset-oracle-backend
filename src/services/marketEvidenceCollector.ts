@@ -12,7 +12,7 @@ import {
 import { defiLlamaCoinPriceAt, defiLlamaCoingeckoPriceAt, defiLlamaRwaOverview, dexscreenerBestPair } from "./rwaDataProviders.js";
 import { isPointUsdPrice, pricesAgree, type Comparison } from "./priceSecondSource.js";
 import { exchangeRateLatest, frankfurterCovers, frankfurterRate, ratesAgree } from "./exchangeRateProvider.js";
-import { afrifluxDayEvidence } from "./afrifluxProvider.js";
+import { afrifluxDayEvidence, afrifluxPeriodEvidence } from "./afrifluxProvider.js";
 import { firmsCount, openMeteoDayEvidence, usgsCount, wikipediaViews, type OpenMeteoKind } from "./regionalProviders.js";
 import { footballDataMatch } from "./footballDataProvider.js";
 import { nbaGame } from "./nbaProvider.js";
@@ -241,8 +241,11 @@ export async function fetchRuleEvidence(input: {
       break;
     case "afriflux":
       if (!query.venue || !query.startDate) throw new Error("AfriFlux evidence requires query.venue and query.startDate.");
-      // Throws until AfriFlux marks the day complete, so the market is retried rather than settled on a partial day.
-      result = await afrifluxDayEvidence(query.venue, query.startDate);
+      // Throws until AfriFlux marks every day complete, so the market is retried rather than settled on a partial day.
+      // Weekly markets (and head-to-heads) read their whole period; older one-day markets read their one day.
+      result = (query.endDate && query.endDate !== query.startDate) || query.versusVenue
+        ? await afrifluxPeriodEvidence(query.venue, query.startDate, query.endDate ?? query.startDate, query.versusVenue)
+        : await afrifluxDayEvidence(query.venue, query.startDate);
       break;
     case "usgs":
       if (!query.startDate || !query.endDate || query.minMagnitude === undefined) {

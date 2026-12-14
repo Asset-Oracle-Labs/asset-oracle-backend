@@ -30,7 +30,8 @@ export function evidenceWindowEndsAt(proposal: EvidenceCandidate, env: NodeJS.Pr
 }
 
 /**
- * Sources whose markets close before the day they measure (tomorrow's weather, air or sea; an app's flows tomorrow).
+ * Sources whose figure is final only some hours after the period ends (tomorrow's weather, air or sea; an app's
+ * stablecoin flows, which AfriFlux finishes at about 05:36 UTC the next morning).
  * Their figure is final only at the market's result time, so evidence is collected from then on, never at close: an
  * earlier reading is a forecast or a part day (owner, 13 Dec 2026).
  */
