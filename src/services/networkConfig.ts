@@ -27,11 +27,11 @@ export function mergeConfigLists(shared: unknown[], extras: unknown[]): unknown[
 }
 
 /**
- * MAINNET_MARKETS_ON_TESTNET=true: testnet also loads the mainnet extras, so the owner can preview mainnet's full market
- * set on testnet (owner, 13 Dec 2026). Remove the setting to go back.
+ * Testnet loads the mainnet extras too, so it carries the full market set (owner, 14 Dec 2026: "all of these markets
+ * should be available on testnet"). MAINNET_MARKETS_ON_TESTNET=false goes back to the shared list only.
  */
 export function mainnetMarketsOnTestnet(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.MAINNET_MARKETS_ON_TESTNET?.trim().toLowerCase() === "true";
+  return env.MAINNET_MARKETS_ON_TESTNET?.trim().toLowerCase() !== "false";
 }
 
 function readArray(file: string): unknown[] {

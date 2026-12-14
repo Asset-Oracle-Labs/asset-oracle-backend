@@ -5,8 +5,10 @@ import { assetKeyOf, categoryQuotaFor, dailyPerCategoryLimit, isDailyTemplate, p
 
 const all = JSON.parse(readFileSync("config/market-generation-templates.json", "utf8")) as PlanTemplate[];
 
-test("the daily limit is 7 per category unless set; 0 switches it off", () => {
-  assert.equal(dailyPerCategoryLimit({}), 7);
+test("there is no daily limit unless set; a number sets one, 0 switches it off", () => {
+  assert.equal(dailyPerCategoryLimit({}), null);
+  assert.equal(dailyPerCategoryLimit({ MARKET_GENERATION_DAILY_PER_CATEGORY: "" }), null);
+  assert.equal(dailyPerCategoryLimit({ MARKET_GENERATION_DAILY_PER_CATEGORY: "7" }), 7);
   assert.equal(dailyPerCategoryLimit({ MARKET_GENERATION_DAILY_PER_CATEGORY: "10" }), 10);
   assert.equal(dailyPerCategoryLimit({ MARKET_GENERATION_DAILY_PER_CATEGORY: "0" }), null);
 });
@@ -47,4 +49,17 @@ test("the category quota counts every daily template of the category, one market
   const quota = categoryQuotaFor("a", [{ id: "a", category: "RWA", sourceId: "x" }, { id: "b", category: "RWA", sourceId: "x" }], 7)!;
   assert.deepEqual(quota, { groupTemplateIds: ["a", "b"], groupLimit: 7, templateLimit: 1 });
   assert.equal(categoryQuotaFor("z", [], 7), undefined);
+});
+
+test("with no daily limit every asset still gets one question a day, so opposites never open together", async () => {
+  const { UNLIMITED_PER_CATEGORY } = await import("./generationLimit.js");
+  const t = (id: string, coinId: string, comparison: string): PlanTemplate => ({
+    id, category: "Digital Assets", sourceId: "coingecko", metric: "price", comparison, closeAfterMinutes: 1440, query: { coinId },
+  } as PlanTemplate);
+  const templates = [t("btc-up", "bitcoin", "ABOVE"), t("btc-down", "bitcoin", "BELOW"), t("eth-up", "ethereum", "ABOVE"), t("eth-down", "ethereum", "BELOW")];
+  for (const day of [0, 1]) {
+    const plan = planDailyTemplates(templates, day, UNLIMITED_PER_CATEGORY);
+    assert.equal(plan.length, 2);
+    assert.equal(new Set(plan.map((template) => (template.query as { coinId: string }).coinId)).size, 2);
+  }
 });

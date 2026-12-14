@@ -28,7 +28,7 @@ export function parseTemplateKeys(raw: string): TemplateKey[] {
 /** Null when no template list is available (then nothing is blocked, as before). */
 export function loadCurrentTemplateKeys(cwd = process.cwd(), env: NodeJS.ProcessEnv = process.env, network: NetworkName = NETWORK.name): TemplateKey[] | null {
   try {
-    const raw = repositoryConfigJson(TEMPLATES_FILE, network, cwd) ?? env.MARKET_GENERATION_TEMPLATES_JSON?.trim();
+    const raw = repositoryConfigJson(TEMPLATES_FILE, network, cwd, env) ?? env.MARKET_GENERATION_TEMPLATES_JSON?.trim();
     if (!raw) return null;
     const keys = parseTemplateKeys(raw);
     return keys.length ? keys : null;

@@ -22,9 +22,10 @@ test("extras are added, an extra with the same id replaces the shared entry, and
   assert.deepEqual(merged, [{ id: "a", v: 1 }, { event: "x" }, { id: "b", v: 2 }, { id: "c", v: 1 }]);
 });
 
-test("testnet keeps exactly today's templates; mainnet gets them all plus the extras", () => {
-  assert.equal(loadCurrentTemplateKeys(process.cwd(), {}, "testnet")?.length, shared.length);
+test("mainnet gets the shared templates plus the extras, and testnet gets the same unless switched back", () => {
+  assert.equal(loadCurrentTemplateKeys(process.cwd(), { MAINNET_MARKETS_ON_TESTNET: "false" }, "testnet")?.length, shared.length);
   const mainnet = loadCurrentTemplateKeys(process.cwd(), {}, "mainnet") ?? [];
+  assert.equal(loadCurrentTemplateKeys(process.cwd(), {}, "testnet")?.length, mainnet.length);
   assert.equal(mainnet.length, shared.length - removed.length + extras.length);
   assert.equal(new Set(mainnet.map((t) => t.id)).size, mainnet.length, "template ids are unique");
   for (const id of removed) assert.ok(!mainnet.some((t) => t.id === id), `${id} is taken out on mainnet`);
@@ -43,7 +44,7 @@ test("every release-based extra names an event the calendar knows", () => {
   }
 });
 
-test("mainnet release dates are valid, on official sites, and testnet's calendar is unchanged", () => {
+test("mainnet release dates are valid, on official sites, and testnet carries them too", () => {
   const extraDates = parseReleaseCalendar(readFileSync("config/release-calendar.mainnet-extra.json", "utf8"));
   assert.ok(extraDates.length > 0);
   for (const entry of extraDates) {
@@ -52,8 +53,9 @@ test("mainnet release dates are valid, on official sites, and testnet's calendar
   }
   const testnet = loadReleaseCalendar(process.cwd(), "testnet");
   const mainnet = loadReleaseCalendar(process.cwd(), "mainnet");
-  assert.equal(testnet.length, JSON.parse(readFileSync("config/release-calendar.json", "utf8")).length);
-  assert.equal(mainnet.length, testnet.length + extraDates.length);
+  const shared = JSON.parse(readFileSync("config/release-calendar.json", "utf8")).length;
+  assert.equal(mainnet.length, shared + extraDates.length);
+  assert.equal(testnet.length, mainnet.length);
 });
 
 test("weather markets are about tomorrow, close at 23:30 UTC and get a 1-hour wait after the vote", async () => {
@@ -69,11 +71,11 @@ test("weather markets are about tomorrow, close at 23:30 UTC and get a 1-hour wa
   assert.equal(challengePeriodSecondsFor("open-meteo", Date.UTC(2026, 11, 4, 23, 30) / 1000), 3600);
 });
 
-test("MAINNET_MARKETS_ON_TESTNET=true lets testnet preview mainnet's market set", () => {
-  const plain = JSON.parse(repositoryConfigJson(TEMPLATES_FILE, "testnet", process.cwd(), {})!) as { id: string }[];
-  const preview = JSON.parse(repositoryConfigJson(TEMPLATES_FILE, "testnet", process.cwd(), { MAINNET_MARKETS_ON_TESTNET: "true" })!) as { id: string }[];
+test("testnet carries mainnet's full market set unless MAINNET_MARKETS_ON_TESTNET=false", () => {
+  const testnet = JSON.parse(repositoryConfigJson(TEMPLATES_FILE, "testnet", process.cwd(), {})!) as { id: string }[];
+  const plain = JSON.parse(repositoryConfigJson(TEMPLATES_FILE, "testnet", process.cwd(), { MAINNET_MARKETS_ON_TESTNET: "false" })!) as { id: string }[];
   const mainnet = JSON.parse(repositoryConfigJson(TEMPLATES_FILE, "mainnet", process.cwd(), {})!) as { id: string }[];
+  assert.ok(testnet.some((template) => template.id.startsWith("afriflux-")));
+  assert.equal(testnet.length, mainnet.length);
   assert.ok(!plain.some((template) => template.id.startsWith("afriflux-")));
-  assert.ok(preview.some((template) => template.id.startsWith("afriflux-")));
-  assert.equal(preview.length, mainnet.length);
 });

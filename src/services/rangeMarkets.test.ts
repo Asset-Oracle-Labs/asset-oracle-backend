@@ -38,10 +38,13 @@ test("mainnet: range markets for the 11 tokens, five price levels each, weekly",
   }
 });
 
-test("testnet gets no range markets", () => {
-  const raw = repositoryConfigJson("config/market-generation-templates.json", "testnet");
+test("testnet gets the range markets too, unless MAINNET_MARKETS_ON_TESTNET=false", () => {
+  const isRange = (t: { query: Record<string, unknown> }) => String(t.query.groupKey ?? "").startsWith("range:");
+  const raw = repositoryConfigJson("config/market-generation-templates.json", "testnet", process.cwd(), {});
   assert.ok(raw);
-  assert.equal(parseGenerationTemplates(raw).filter((t) => String(t.query.groupKey ?? "").startsWith("range:")).length, 0);
+  assert.ok(parseGenerationTemplates(raw).filter(isRange).length > 0);
+  const plain = repositoryConfigJson("config/market-generation-templates.json", "testnet", process.cwd(), { MAINNET_MARKETS_ON_TESTNET: "false" });
+  assert.equal(parseGenerationTemplates(plain!).filter(isRange).length, 0);
 });
 
 test("a weekly currency range closes at 23:30 UTC on its seventh day and resolves just after midnight", () => {
