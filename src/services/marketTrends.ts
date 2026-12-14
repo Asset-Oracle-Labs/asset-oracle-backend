@@ -147,6 +147,11 @@ export function parseTrendRequest(query: Record<string, unknown>): TrendRequest 
   return null;
 }
 
+/** Whether the card endpoints may read this AssetClaw token (one our own markets use). */
+export async function isAllowedAssetClawToken(token: string): Promise<boolean> {
+  return (await allowedAssetClawTokens()).has(token.toLowerCase());
+}
+
 export async function getMarketTrend(request: TrendRequest): Promise<Trend | null> {
   if (request.source === "assetclaw" && !(await allowedAssetClawTokens()).has(request.token)) {
     console.warn(`Card chart: AssetClaw token ${request.token} is not in the current market templates.`);

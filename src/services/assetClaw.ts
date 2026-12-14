@@ -647,3 +647,43 @@ export async function fetchAssetClawListingSnapshot(tokenAddress: string, poolAd
   const candles = await getJson(`/pairs/${pool}/candles?interval=1h&limit=2000&from=${from}`);
   return listingSnapshotFromCandles(parseCandles(candles.body), nowMs, token0 === token, reading.price_usd);
 }
+
+/** Whether the token is token0 of the pool (AssetClaw prices are token1 per token0). Throws if the pool doesn't trade it. */
+export async function fetchAssetClawTokenIsToken0(tokenAddress: string, poolAddress: string): Promise<boolean> {
+  const token = checkAddress(tokenAddress, "token");
+  const pool = checkAddress(poolAddress, "pool");
+  const pair = await getJson(`/pairs/${pool}`);
+  const pairRow = (pair.body && typeof pair.body === "object" ? pair.body : {}) as Record<string, unknown>;
+  const token0 = String(pairRow.token0 ?? "").toLowerCase();
+  const token1 = String(pairRow.token1 ?? "").toLowerCase();
+  if (token0 !== token && token1 !== token) throw new Error(`Pool ${pool} does not trade token ${token}.`);
+  return token0 === token;
+}
+
+/** A pool's 1-minute candles from a time on (AssetClaw keeps them for recent days). */
+export async function fetchAssetClawMinuteCandles(poolAddress: string, fromMs: number): Promise<Candle[]> {
+  const pool = checkAddress(poolAddress, "pool");
+  const candles = await getJson(`/pairs/${pool}/candles?interval=1m&limit=200&from=${Math.floor(fromMs / 1000)}`);
+  return parseCandles(candles.body);
+}
+
+/**
+ * Pure: US dollar prices from a pool's 1-minute candles, each at the minute's close. Pool prices are in the pool's own
+ * units, so they are turned into US dollars with the token's live USD price (ratio to the latest pool price). Empty
+ * without a USD price or a trade.
+ */
+export function minuteUsdPoints(
+  candles: readonly Candle[],
+  tokenIsToken0: boolean,
+  priceUsd: number | null,
+  nowMs: number,
+): { t: number; usd: number }[] {
+  if (priceUsd === null || !(priceUsd > 0) || candles.length === 0) return [];
+  const toToken = (c: number) => (tokenIsToken0 ? c : 1 / c);
+  const latest = toToken(candles[candles.length - 1].c);
+  if (!(latest > 0)) return [];
+  const usdPerUnit = priceUsd / latest;
+  return candles
+    .map((candle) => ({ t: Math.min(candle.t + 60_000, nowMs), usd: Number((toToken(candle.c) * usdPerUnit).toPrecision(6)) }))
+    .filter((point) => point.usd > 0);
+}
