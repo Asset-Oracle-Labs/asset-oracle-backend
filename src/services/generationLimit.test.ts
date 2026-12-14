@@ -24,9 +24,10 @@ test("templates fall into the ten groups the site shows", () => {
   ]);
   assert.equal(groups.get("Digital Assets:major"), 12); // 10 daily + Bitcoin and Ethereum year-end
   assert.equal(groups.get("Digital Assets:stablecoin"), 10);
-  // 16 + SHALOM and WNT median higher-or-lower (2) + SHALOM and WNT volume and trades (4) + Genesis 625 sales (2)
+  // 16 + SHALOM and WNT median higher-or-lower (2) + SHALOM and WNT volume and trades (4)
+  // + the Genesis mint, Asset Chain Pulse and whale trade markets (3)
   // + the discovered-token template (1, expanded per token at generation time).
-  assert.equal(groups.get("Digital Assets:regional"), 25);
+  assert.equal(groups.get("Digital Assets:regional"), 26);
   assert.equal(quotaGroupOf({ id: "x", category: "Digital Assets", sourceId: "coingecko", query: { coinId: "xend-finance" } }), "Digital Assets:regional");
   assert.equal(quotaGroupOf({ id: "x", category: "Sports", sourceId: "livetennisapi" }), "Sports:tennis");
 });

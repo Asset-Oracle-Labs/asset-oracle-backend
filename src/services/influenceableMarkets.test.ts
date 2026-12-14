@@ -9,6 +9,9 @@ test("markets on numbers a player can move are recognised (deep audit D1)", () =
   assert.equal(influenceKind({ sourceId: "assetclaw", metric: "volume_change_24h_pct" }), "own-trading");
   assert.equal(influenceKind({ sourceId: "assetclaw", metric: "trades_change_24h_pct" }), "own-trading");
   assert.equal(influenceKind({ sourceId: "assetclaw", metric: "nft_sales_7d" }), "own-trading");
+  assert.equal(influenceKind({ sourceId: "assetclaw", metric: "nft_mints_7d" }), "own-trading");
+  assert.equal(influenceKind({ sourceId: "assetclaw", metric: "chain_pulse" }), "own-trading");
+  assert.equal(influenceKind({ sourceId: "assetclaw", metric: "whale_trades_24h" }), "own-trading");
   assert.equal(influenceKind({ sourceId: "assetclaw", metric: "median_price_change_24h_pct" }), "thin-price");
   assert.equal(influenceKind({ sourceId: "assetchain", metric: "price_usd" }), "thin-price");
   assert.equal(influenceKind({ sourceId: "assetchain", metric: "volume_24h_usd" }), "own-trading");

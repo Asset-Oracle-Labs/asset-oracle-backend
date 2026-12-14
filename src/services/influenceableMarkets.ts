@@ -4,8 +4,8 @@
  * "can be influenced" label and low stake caps, kept well below what moving the number would pay.
  *
  * - AfriFlux money in and wallets: depositing your own stablecoins, or depositing from many wallets, moves the figure.
- * - AssetClaw (Asset Chain tokens and NFTs): trading with yourself moves volume, trades and sales; buying or selling
- *   into a thin pool moves the price.
+ * - AssetClaw (Asset Chain tokens and NFTs): trading or minting yourself moves volume, trades, sales, mints and the
+ *   chain Pulse; buying or selling into a thin pool moves the price.
  * - Asset Chain token pool readings (price, volume, market cap) and token transfer counts: a thin pool or cheap
  *   transfers move them.
  * - Wikipedia page views: traffic bots can add views.
@@ -37,7 +37,8 @@ const NOTES: Record<InfluenceKind, string> = {
 
 const ASSET_CHAIN_POOL_PRICE_METRICS = new Set(["price_usd", "market_cap_usd"]);
 const ASSET_CHAIN_POOL_ACTIVITY_METRICS = new Set(["volume_24h_usd"]);
-const ASSETCLAW_ACTIVITY_METRICS = /volume|trades|sales|txns|holders/i;
+// Mints, the chain Pulse and whale trades move with on-chain activity a player can make themselves.
+const ASSETCLAW_ACTIVITY_METRICS = /volume|trades|sales|txns|holders|mints|pulse/i;
 
 /** Pure: how a player could move this market's deciding number, or null when they can't (within reason). */
 export function influenceKind(rule: { sourceId?: unknown; metric?: unknown } | null | undefined): InfluenceKind | null {

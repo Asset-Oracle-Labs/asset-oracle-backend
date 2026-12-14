@@ -1,7 +1,7 @@
 import { afrifluxKey, afrifluxPairBigEnough, afrifluxWeekLine } from "./afrifluxProvider.js";
 import { categoryQuotaFor, dailyPerCategoryLimit, dailyPerGroupLimit, groupQuotaFor, isDailyTemplate, lagosDayIndex, oppositeTwins, planDailyTemplates, rotateTemplatesForDay, UNLIMITED_PER_CATEGORY } from "./generationLimit.js";
 import {
-  ASSETCLAW_POOL_METRICS, assetClawTokenEligible, fetchAssetClawListingSnapshot, fetchAssetClawTokenInfo, fetchAssetClawTokenList,
+  ASSETCLAW_POOL_METRICS, assetClawTokenEligible, fetchAssetClawListingSnapshot, fetchGenesisCardSnapshot, fetchAssetClawTokenInfo, fetchAssetClawTokenList,
   minLiquidityUsd, minLiquidityUsdFor, type AssetClawListingSnapshot, type AssetClawToken,
 } from "./assetClaw.js";
 import { z } from "zod";
@@ -530,6 +530,9 @@ function isDynamicTemplate(template: Pick<GenerationTemplate, "targetMode">): bo
 function isAssetClawMedianTemplate(template: Pick<GenerationTemplate, "sourceId" | "metric">): boolean {
   return template.sourceId.trim().toLowerCase() === "assetclaw" && (ASSETCLAW_POOL_METRICS as readonly string[]).includes(template.metric.trim());
 }
+
+/** The metrics of the three AssetClaw Genesis markets, which share the blue Genesis card. */
+const GENESIS_CARD_METRICS = ["nft_mints_7d", "chain_pulse", "whale_trades_24h"] as const;
 
 /** Every AssetClaw template: pool markets, NFT sales markets and discovered tokens. */
 function isAssetClawTemplate(template: Pick<GenerationTemplate, "sourceId">): boolean {
@@ -1430,6 +1433,15 @@ export async function generateNextMarketCandidate(): Promise<{
           ...proposalTemplate,
           query: { ...proposalTemplate.query, poolAddress: pool, ...(snapshot ? { snapshot } : {}) } as GenerationTemplate["query"],
         };
+      }
+      // The three Genesis markets (mints, Pulse, whale trades): what the blue card shows at listing. Context only; a
+      // failed read still lists the market, and the card then shows the question without figures.
+      if (isAssetClawTemplate(template) && (GENESIS_CARD_METRICS as readonly string[]).includes(template.metric.trim())) {
+        const genesisCard = await fetchGenesisCardSnapshot(template.metric.trim(), now).catch((error) => {
+          console.log(`No Genesis card snapshot for ${template.id}:`, error instanceof Error ? error.message : "Unknown error");
+          return null;
+        });
+        if (genesisCard) proposalTemplate = { ...proposalTemplate, query: { ...proposalTemplate.query, genesisCard } as GenerationTemplate["query"] };
       }
       const proposal = marketProposalSchema.safeParse(buildProposalInput(proposalTemplate, times, target));
       if (!proposal.success) {
