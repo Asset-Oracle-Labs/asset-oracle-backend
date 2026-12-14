@@ -53,7 +53,8 @@ import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOrac
 import { listAcceptedFootballTeamIdentity } from "../services/marketEvidenceStore.js";
 import { getMarketAssetIdentity } from "../services/marketAssetIdentity.js";
 import { evidencePayloadForRecord } from "../services/marketResolutionVerification.js";
-import { getMarketTrend, parseTrendRequest } from "../services/marketTrends.js";
+import { getMarketTrend, isAllowedAssetClawToken, parseTrendRequest } from "../services/marketTrends.js";
+import { getAssetClawLiveChart } from "../services/assetClawLive.js";
 import { getMarketOfTheDay } from "../services/marketOfTheDay.js";
 import { oddsHistory } from "../services/crowdOdds.js";
 import { getMarketActivity } from "../services/marketActivity.js";
@@ -570,6 +571,24 @@ marketsRouter.get("/public/trend", async (req, res, next) => {
     const trend = await getMarketTrend(request);
     res.set("Cache-Control", trend ? "public, max-age=600" : "public, max-age=120");
     return res.json(trend ?? { trend: null, change24h: null });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Owner's request (14 Dec 2026): an AssetClaw token card's live chart, one price every 30 seconds over the last hour,
+// like the crypto cards. Only tokens our own AssetClaw markets use. The server reads AssetClaw at most every 30 seconds.
+marketsRouter.get("/public/live", async (req, res, next) => {
+  try {
+    const request = parseTrendRequest(req.query as Record<string, unknown>);
+    if (!request || request.source !== "assetclaw") return res.status(400).json({ error: "Unknown chart." });
+    if (!(await isAllowedAssetClawToken(request.token))) {
+      res.set("Cache-Control", "public, max-age=120");
+      return res.json({ trend: null, change: null });
+    }
+    const chart = await getAssetClawLiveChart(request.token);
+    res.set("Cache-Control", chart ? "public, max-age=15" : "public, max-age=60");
+    return res.json(chart ?? { trend: null, change: null });
   } catch (error) {
     return next(error);
   }
