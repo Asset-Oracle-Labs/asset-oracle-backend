@@ -63,8 +63,8 @@ test("mainnet: two markets a day for each of the 10 chosen products, Regional, o
     assert.equal(template.targetValue, undefined, "never a fixed line");
     assert.equal(isDailyTemplate(template), false);
   }
-  const testnet = parseGenerationTemplates(repositoryConfigJson("config/market-generation-templates.json", "testnet")!);
-  assert.equal(testnet.filter((template) => template.sourceId === "afriflux").length, 0);
+  const testnet = parseGenerationTemplates(repositoryConfigJson("config/market-generation-templates.json", "testnet", process.cwd(), {})!);
+  assert.equal(testnet.filter((template) => template.sourceId === "afriflux").length, afriflux.length);
 });
 
 test("small products get no market, since one player could move their figure (deep audit D1)", async () => {

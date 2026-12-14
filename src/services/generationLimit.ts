@@ -167,6 +167,9 @@ export function assetKeyOf(template: QuotaTemplate & { metric?: string }): strin
  * are the day's markets; the rest are back-ups when a value cannot be read (the saving step counts what opened).
  * Non-daily templates are returned unchanged, after the daily ones.
  */
+/** planDailyTemplates with no daily limit: every asset still gets one question a day, so opposites never open together. */
+export const UNLIMITED_PER_CATEGORY = 10_000;
+
 export function planDailyTemplates<T extends PlanTemplate>(templates: readonly T[], day: number, perCategory: number): T[] {
   const daily = templates.filter(isDailyTemplate);
   const rest = templates.filter((template) => !isDailyTemplate(template));

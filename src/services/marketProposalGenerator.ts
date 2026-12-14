@@ -1,5 +1,5 @@
 import { AFRIFLUX_METRICS, afrifluxKey, afrifluxRecentLine, type AfrifluxMetric } from "./afrifluxProvider.js";
-import { categoryQuotaFor, dailyPerCategoryLimit, dailyPerGroupLimit, groupQuotaFor, isDailyTemplate, lagosDayIndex, planDailyTemplates, rotateTemplatesForDay } from "./generationLimit.js";
+import { categoryQuotaFor, dailyPerCategoryLimit, dailyPerGroupLimit, groupQuotaFor, isDailyTemplate, lagosDayIndex, planDailyTemplates, rotateTemplatesForDay, UNLIMITED_PER_CATEGORY } from "./generationLimit.js";
 import {
   ASSETCLAW_POOL_METRICS, assetClawTokenEligible, fetchAssetClawListingSnapshot, fetchAssetClawTokenInfo, fetchAssetClawTokenList,
   minLiquidityUsd, type AssetClawListingSnapshot, type AssetClawToken,
@@ -1031,8 +1031,11 @@ export async function generateNextMarketCandidate(): Promise<{
     const perGroup = perCategory || process.env.MARKET_GENERATION_DAILY_PER_GROUP_ENABLED?.trim().toLowerCase() !== "true"
       ? null : dailyPerGroupLimit();
     const inCategory = templates.filter((template) => template.category === category);
+    // With no limit, every daily market still gets one question per asset a day (Bitcoin "above" or "below", never
+    // both), so two markets on the same asset never contradict each other.
     const selected = perCategory ? planDailyTemplates(inCategory, lagosDayIndex(), perCategory)
-      : perGroup ? rotateTemplatesForDay(inCategory, lagosDayIndex(), perGroup) : inCategory;
+      : perGroup ? rotateTemplatesForDay(inCategory, lagosDayIndex(), perGroup)
+      : planDailyTemplates(inCategory, lagosDayIndex(), UNLIMITED_PER_CATEGORY);
     if (selected.length === 0) {
       throw new Error(`No approved generation templates are configured for ${category}.`);
     }
