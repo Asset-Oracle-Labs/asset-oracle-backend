@@ -43,10 +43,12 @@ test("replaces every placeholder in a text", () => {
   );
 });
 
-test("tiny token prices are written in full, never as 0", async () => {
+test("tiny token prices are never 0: 3+ zeros after the point in short notation", async () => {
   const { formatTargetValue } = await import("./dynamicThreshold.js");
-  assert.equal(formatTargetValue(0.00000000119175), "0.00000000119175");
-  assert.equal(formatTargetValue(0.0000000016065), "0.0000000016065");
+  assert.equal(formatTargetValue(0.00000000119175), "0.₈119175");
+  assert.equal(formatTargetValue(0.0000000016065), "0.₈16065");
+  assert.equal(formatTargetValue(0.0002), "0.₃2");
+  assert.equal(formatTargetValue(0.002), "0.002");
   assert.equal(formatTargetValue(0.8), "0.8");
   assert.equal(formatTargetValue(1.2895), "1.2895");
   assert.equal(formatTargetValue(43000), "43,000");

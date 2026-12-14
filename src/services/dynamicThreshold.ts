@@ -30,7 +30,24 @@ export function computeDynamicTarget(spotPrice: number, offsetPercent: number, r
  * The target as written in a question. Values under 1 keep their 6 significant digits, so a tiny token price such
  * as 0.00000000119175 is written in full instead of being rounded to "0" (OciCat and Giant Token, 13 Dec 2026).
  */
+const SUBSCRIPT_DIGITS = ["₀", "₁", "₂", "₃", "₄", "₅", "₆", "₇", "₈", "₉"];
+
+/**
+ * Short notation for tiny numbers (owner, 14 Dec 2026): 3 or more zeros straight after the decimal point are counted and
+ * the count is written small, 0.0000000016065 → 0.₈16065. The digits after the zeros are kept; the rule keeps the full
+ * number.
+ */
+export function shortTinyNumber(plain: string): string {
+  const match = /^(-?)0\.(0+)(\d+)$/.exec(plain);
+  if (!match || match[2].length < 3) return plain;
+  const count = String(match[2].length).split("").map((digit) => SUBSCRIPT_DIGITS[Number(digit)]).join("");
+  return `${match[1]}0.${count}${match[3]}`;
+}
+
 export function formatTargetValue(value: number): string {
+  if (value !== 0 && Math.abs(value) < 0.001) {
+    return shortTinyNumber(new Intl.NumberFormat("en-US", { maximumSignificantDigits: 6, useGrouping: false }).format(value));
+  }
   if (value !== 0 && Math.abs(value) < 1) {
     return new Intl.NumberFormat("en-US", { maximumSignificantDigits: 6 }).format(value);
   }
