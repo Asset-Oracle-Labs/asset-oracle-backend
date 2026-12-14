@@ -67,6 +67,13 @@ export function messageForJson(message: VerifyResultMessage) {
   return { ...message, proposedAt: message.proposedAt.toString(), finalizedAt: message.finalizedAt.toString() };
 }
 
+/**
+ * The signature scheme of a Verify result, published with every signature so partners can switch schemes without
+ * guessing. Today: EIP-712 typed data signed with secp256k1 ECDSA. A quantum-safe scheme (for example ML-DSA) will be
+ * added next to it, with its own name, before ECDSA is retired (docs/POST-QUANTUM-READINESS.md, runbook step 7).
+ */
+export const VERIFY_SIGNATURE_SCHEME = "eip712-secp256k1" as const;
+
 // ------------------------------------------------------------------ callbacks
 
 /** One partner's callback secret: HMAC of its wallet under the master secret, so nothing extra is stored. */

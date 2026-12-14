@@ -1,6 +1,6 @@
 import { privateKeyToAccount } from "viem/accounts";
 import { NETWORK } from "../config/network.js";
-import { VERIFY_RESULT_TYPES, messageForJson, verifyDomain, verifyResultMessage } from "./verifyAttestation.js";
+import { VERIFY_RESULT_TYPES, VERIFY_SIGNATURE_SCHEME, messageForJson, verifyDomain, verifyResultMessage } from "./verifyAttestation.js";
 
 /**
  * The Verify signing key (VERIFY_SIGNER_PRIVATE_KEY). It signs results only: it holds no funds and never sends a
@@ -26,6 +26,7 @@ export function verifySignerInfo(chainId = NETWORK.chainId) {
   const signer = verifySigner();
   return {
     signer: signer?.address ?? null,
+    scheme: VERIFY_SIGNATURE_SCHEME,
     domain: verifyDomain(chainId),
     primaryType: "VerifyResult" as const,
     types: VERIFY_RESULT_TYPES,
@@ -34,6 +35,7 @@ export function verifySignerInfo(chainId = NETWORK.chainId) {
 
 export type VerifyAttestation = {
   signer: `0x${string}`;
+  scheme: typeof VERIFY_SIGNATURE_SCHEME;
   domain: ReturnType<typeof verifyDomain>;
   primaryType: "VerifyResult";
   message: ReturnType<typeof messageForJson>;
@@ -47,5 +49,5 @@ export async function attestVerifyResult(row: Parameters<typeof verifyResultMess
   if (!signer || !message) return null;
   const domain = verifyDomain(Number(row.chain_id));
   const signature = await signer.signTypedData({ domain, types: VERIFY_RESULT_TYPES, primaryType: "VerifyResult", message });
-  return { signer: signer.address, domain, primaryType: "VerifyResult", message: messageForJson(message), signature };
+  return { signer: signer.address, scheme: VERIFY_SIGNATURE_SCHEME, domain, primaryType: "VerifyResult", message: messageForJson(message), signature };
 }

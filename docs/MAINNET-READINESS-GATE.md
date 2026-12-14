@@ -77,7 +77,8 @@ fresh with new wallets. Upgrades agreed after the SolidityScan review (1 Dec 202
 
 See docs/POST-QUANTUM-READINESS.md for the full inventory and the migration runbook.
 
-- [x] Owner and treasury held in multi-signature wallets (owner's setup), so signers can be swapped later.
+- [x] Owner and treasury held in MPCVault (2-of-3 approvals). On-chain each is one ECDSA address, so the quantum-safe move is a two-step ownership transfer, not a signer swap (runbook step 1).
+- [x] Backend requires Node.js 22.20.0+ (OpenSSL 3.5), so its outgoing TLS offers hybrid X25519MLKEM768; the API logs `Post-quantum TLS: ready` at start-up.
 - [x] Symmetric secrets at 256 bits: wallet sessions, nonces, partner API keys (raised to 32 bytes), backups (AES-256).
 - [ ] Cloudflare: confirm visitors get hybrid X25519MLKEM768, and check the Cloudflare-to-Render connection.
 - [ ] `BACKUP_PASSPHRASE` is long and random (32+ characters).

@@ -61,6 +61,7 @@ import { NETWORK, assertNetworkReady, getAllowedOrigins } from "./config/network
 import { loadFeeTokenDecimals } from "./services/feeToken.js";
 import { trustProxySetting } from "./services/clientOrigin.js";
 import { scanPlatformFees } from "./services/platformFees.js";
+import { postQuantumTlsLine } from "./services/postQuantum.js";
 
 process.on("unhandledRejection", (reason) => {
   console.error("Unhandled promise rejection:", reason);
@@ -298,6 +299,7 @@ async function startServer(): Promise<void> {
 
 const server = app.listen(PORT, "0.0.0.0", () => {
   console.log(`Asset Oracle API port ${PORT} bound; initialization is running (${NETWORK.label}, chain ${NETWORK.chainId}).`);
+  console.log(postQuantumTlsLine());
 });
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;
