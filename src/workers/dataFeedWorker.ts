@@ -14,6 +14,8 @@ import { fetchRuleEvidence, type RuleEvidence } from "../services/marketEvidence
 import { extractMetricValue } from "../services/marketEvidenceMetrics.js";
 import { safeReason } from "../services/evidenceAttempts.js";
 import type { MarketProposalInput } from "../services/marketValidation.js";
+import { imfDataMapper } from "../services/dataProviders.js";
+import { imfYearDated } from "../services/economicsData.js";
 
 /**
  * Asset Oracle Data worker. Each run reads every feed that is due (see dataFeeds.ts for the timing) with the same
@@ -41,8 +43,25 @@ async function readMonthlyFeed(feed: DataFeed): Promise<DataReading> {
   };
 }
 
+/**
+ * An IMF outlook feed: this year's World Economic Outlook figure (a projection until the year is over). The IMF is not
+ * a market provider, so it is read here directly instead of through the market evidence readers, which refused it.
+ */
+async function readImfYearFeed(feed: DataFeed, nowMs = Date.now()): Promise<DataReading> {
+  const indicator = String(feed.query.indicator ?? "");
+  const country = String(feed.query.country ?? "");
+  const reading = await imfDataMapper(indicator, country);
+  const dated = imfYearDated(reading.data, indicator, country, new Date(nowMs).getUTCFullYear());
+  if (!dated) throw new Error("The IMF answered but gave no figure for this year.");
+  return {
+    feedId: feed.id, value: dated.value, unit: feed.unit, provider: reading.provider, sourceUrl: reading.sourceUrl,
+    observedAt: dated.observedAt, retrievedAt: reading.retrievedAt, contentHash: reading.contentHash,
+  };
+}
+
 async function readFeed(feed: DataFeed, observationTime: string, cache: Map<string, RuleEvidence>): Promise<DataReading> {
   if (feed.monthly) return readMonthlyFeed(feed);
+  if (feed.reader === "imf-year") return readImfYearFeed(feed);
   const key = readingKey(feed);
   let reading = cache.get(key);
   if (!reading) {
