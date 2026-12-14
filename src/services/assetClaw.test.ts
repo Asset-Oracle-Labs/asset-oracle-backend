@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { hourlyUsdTrend, listingSnapshotFromCandles, medianChangePercent, medianPrice24h, parseAssetClawToken, parseCandles } from "./assetClaw.js";
+import { hourlyUsdTrend, listingSnapshotFromCandles, medianChangePercent, medianPrice24h, parseAssetClawToken, parseCandles, parseTokenHistory, trendFromHistory } from "./assetClaw.js";
 
 const H = 3_600_000;
 const T = Date.UTC(2026, 11, 3, 10, 0); // observation time
@@ -81,4 +81,35 @@ test("the card chart works for thin tokens: hourly prices in dollars, carried th
 test("no trades at all gives no chart (never a made-up flat line); no price gives nothing", () => {
   assert.equal(hourlyUsdTrend([], T, true, 0.123456789), null);
   assert.equal(hourlyUsdTrend([{ t: T - H, c: 1 }], T, true, null), null);
+});
+
+test("candles also parse from ISO times, other field names and array rows", () => {
+  const iso = (ms: number) => new Date(ms).toISOString();
+  assert.deepEqual(parseCandles([{ t: iso(T), c: 2, volUsd: 5, trades: 1 }, { time: iso(T - H), close: "1.5" }]), [
+    { t: T - H, c: 1.5 }, { t: T, c: 2, v: 5, n: 1 },
+  ]);
+  assert.deepEqual(parseCandles({ items: [[T / 1000, 1, 1, 1, 4, 10, 2]] }), [{ t: T, c: 4, v: 10, n: 2 }]);
+  assert.deepEqual(parseCandles({ pool: "0x1", interval: "1h", list: [{ ts: T, c: 3 }] }), [{ t: T, c: 3 }]);
+});
+
+test("token history parses hourly US dollar snapshots, oldest first", () => {
+  const rows = [
+    { hour: new Date(T).toISOString(), priceUsd: 2 },
+    { snapshot: { takenAt: new Date(T - H).toISOString(), priceUsd: "1.5" } },
+    { hour: new Date(T - 2 * H).toISOString(), priceUsd: null },
+  ];
+  assert.deepEqual(parseTokenHistory(rows), [{ t: T - H, priceUsd: 1.5 }, { t: T, priceUsd: 2 }]);
+  assert.deepEqual(parseTokenHistory({ history: rows }), parseTokenHistory(rows));
+});
+
+test("the history chart carries prices through missing hours and ends on the live price", () => {
+  const points = [{ t: T - 30 * H, priceUsd: 1 }, { t: T - 6 * H, priceUsd: 1.2 }];
+  const result = trendFromHistory(points, T, 1.25)!;
+  assert.equal(result.trend.length, 24);
+  assert.equal(result.trend[0], 1);
+  assert.equal(result.trend[result.trend.length - 1], 1.25);
+  assert.equal(result.change24h, 25);
+  // Nothing in the last 8 days: no chart.
+  assert.equal(trendFromHistory([{ t: T - 10 * 24 * H, priceUsd: 1 }], T, 1), null);
+  assert.equal(trendFromHistory([], T, 1), null);
 });

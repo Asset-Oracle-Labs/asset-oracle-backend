@@ -223,22 +223,95 @@ export async function fetchAssetClawMainPools(tokenAddresses: readonly string[])
   return pools;
 }
 
-/** Pure: hourly candles from GET /pairs/{pool}/candles (t in seconds or ms, c = close). */
+/** Pure: a time in ms from unix seconds, unix ms or an ISO date (AssetClaw gives times as ISO 8601). */
+export function toMs(value: unknown): number | null {
+  if (typeof value === "string" && value.trim() !== "" && !/^-?\d+(\.\d+)?$/.test(value.trim())) {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  const n = num(value);
+  if (n === null) return null;
+  return n < 1e12 ? n * 1000 : n; // seconds → ms
+}
+
+/** Pure: the rows of a list response, whether the data is the list itself or a field of it (candles, history…). */
+function listRows(data: unknown, fields: readonly string[]): unknown[] {
+  if (Array.isArray(data)) return data;
+  if (!data || typeof data !== "object") return [];
+  const body = data as Record<string, unknown>;
+  for (const field of fields) if (Array.isArray(body[field])) return body[field] as unknown[];
+  const lists = Object.values(body).filter(Array.isArray);
+  return lists.length === 1 ? lists[0] as unknown[] : [];
+}
+
+/**
+ * Pure: hourly candles from GET /pairs/{pool}/candles (c = close). The time may be unix seconds, unix ms or ISO, and a
+ * row may be an object (t/time/ts/timestamp, c/close) or an array [t, o, h, l, c, volUsd, trades].
+ */
 export function parseCandles(data: unknown): Candle[] {
-  const rows = Array.isArray(data) ? data : (data && typeof data === "object" && Array.isArray((data as { candles?: unknown }).candles) ? (data as { candles: unknown[] }).candles : []);
+  const rows = listRows(data, ["candles", "items", "rows", "data"]);
   const candles: Candle[] = [];
   for (const raw of rows) {
-    if (!raw || typeof raw !== "object") continue;
-    const row = raw as Record<string, unknown>;
-    let t = num(row.t);
-    const c = num(row.c);
+    let t: number | null; let c: number | null; let v: number | null; let n: number | null;
+    if (Array.isArray(raw)) {
+      t = toMs(raw[0]); c = num(raw[4]); v = num(raw[5]); n = num(raw[6]);
+    } else if (raw && typeof raw === "object") {
+      const row = raw as Record<string, unknown>;
+      t = toMs(row.t ?? row.time ?? row.ts ?? row.timestamp ?? row.openTime ?? row.start);
+      c = num(row.c ?? row.close);
+      v = num(row.volUsd ?? row.volumeUsd ?? row.volume);
+      n = num(row.trades ?? row.txns ?? row.count);
+    } else continue;
     if (t === null || c === null || c <= 0) continue;
-    if (t < 1e12) t *= 1000; // seconds → ms
-    const v = num(row.volUsd);
-    const n = num(row.trades);
     candles.push({ t, c, ...(v !== null && v >= 0 ? { v } : {}), ...(n !== null && n >= 0 ? { n } : {}) });
   }
+  if (rows.length > 0 && candles.length === 0) {
+    // Shown in the server log, so a change in AssetClaw's candle format has a visible reason.
+    const first = rows[0];
+    const shape = Array.isArray(first) ? `array of ${first.length}` : first && typeof first === "object" ? Object.keys(first).join(",") : typeof first;
+    console.warn(`AssetClaw candles: ${rows.length} rows but none could be read (first row: ${shape}).`);
+  }
   return candles.sort((a, b) => a.t - b.t);
+}
+
+/** Pure: hourly US dollar prices from GET /tokens/{address}/history (hour or takenAt, priceUsd), oldest first. */
+export function parseTokenHistory(data: unknown): { t: number; priceUsd: number }[] {
+  const points: { t: number; priceUsd: number }[] = [];
+  for (const raw of listRows(data, ["history", "snapshots", "rows", "items", "data"])) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const row = raw as Record<string, unknown>;
+    const inner = row.snapshot && typeof row.snapshot === "object" ? row.snapshot as Record<string, unknown> : row;
+    const t = toMs(inner.hour ?? inner.takenAt ?? inner.at ?? inner.t);
+    const priceUsd = num(inner.priceUsd);
+    if (t === null || priceUsd === null || !(priceUsd > 0)) continue;
+    points.push({ t, priceUsd });
+  }
+  return points.sort((a, b) => a.t - b.t);
+}
+
+/**
+ * Pure: the card chart from AssetClaw's hourly snapshots of the token's US dollar price: one price per hour over the
+ * last day, carrying the last snapshot through missing hours (and from before the day, up to MAX_PRICE_AGE_MS). The
+ * latest price ends the line, so the chart's last point is the price the card shows as "Now". Null with fewer than
+ * two points.
+ */
+export function trendFromHistory(
+  points: readonly { t: number; priceUsd: number }[],
+  nowMs: number,
+  latestPriceUsd: number | null,
+): { trend: number[]; change24h: number | null } | null {
+  const inWindow = points.filter((point) => point.t < nowMs && point.t >= nowMs - DAY_MS - MAX_PRICE_AGE_MS);
+  const trend: number[] = [];
+  let index = 0;
+  let last: number | null = null;
+  for (let hourEnd = nowMs - DAY_MS + HOUR_MS; hourEnd <= nowMs; hourEnd += HOUR_MS) {
+    while (index < inWindow.length && inWindow[index].t < hourEnd) { last = inWindow[index].priceUsd; index++; }
+    if (last !== null) trend.push(Number(last.toPrecision(6)));
+  }
+  if (latestPriceUsd !== null && latestPriceUsd > 0 && trend.length > 0) trend[trend.length - 1] = Number(latestPriceUsd.toPrecision(6));
+  if (trend.length < 2) return null;
+  const change = trend[0] > 0 ? ((trend[trend.length - 1] - trend[0]) / trend[0]) * 100 : null;
+  return { trend, change24h: change === null ? null : Number(change.toFixed(2)) };
 }
 
 /**
@@ -530,6 +603,20 @@ export function hourlyUsdTrend(
   if (trend.length < 2) return null;
   const change = trend[0] > 0 ? ((trend[trend.length - 1] - trend[0]) / trend[0]) * 100 : null;
   return { trend, change24h: change === null ? null : Number(change.toFixed(2)) };
+}
+
+/**
+ * The card chart for a token from AssetClaw's hourly snapshots of its US dollar price, read live. Works for any listed
+ * token with history, thinly traded ones included; the last point is the token's live price. Null without history.
+ */
+export async function fetchAssetClawHistoryTrend(tokenAddress: string, nowMs: number): Promise<{ trend: number[]; change24h: number | null } | null> {
+  const token = checkAddress(tokenAddress, "token");
+  const from = Math.floor((nowMs - DAY_MS - MAX_PRICE_AGE_MS) / 1000);
+  const [{ token: reading }, history] = await Promise.all([
+    fetchAssetClawToken(token),
+    getJson(`/tokens/${token}/history?from=${from}&limit=2000`),
+  ]);
+  return trendFromHistory(parseTokenHistory(history.body), nowMs, reading.price_usd);
 }
 
 /** The card chart for a token's pinned pool, read live from AssetClaw. Throws with the reason when it cannot. */
