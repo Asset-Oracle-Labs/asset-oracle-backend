@@ -22,9 +22,10 @@ test("extras are added, an extra with the same id replaces the shared entry, and
   assert.deepEqual(merged, [{ id: "a", v: 1 }, { event: "x" }, { id: "b", v: 2 }, { id: "c", v: 1 }]);
 });
 
-test("testnet keeps exactly today's templates; mainnet gets them all plus the extras", () => {
-  assert.equal(loadCurrentTemplateKeys(process.cwd(), {}, "testnet")?.length, shared.length);
+test("mainnet gets the shared templates plus the extras, and testnet gets the same unless switched back", () => {
+  assert.equal(loadCurrentTemplateKeys(process.cwd(), { MAINNET_MARKETS_ON_TESTNET: "false" }, "testnet")?.length, shared.length);
   const mainnet = loadCurrentTemplateKeys(process.cwd(), {}, "mainnet") ?? [];
+  assert.equal(loadCurrentTemplateKeys(process.cwd(), {}, "testnet")?.length, mainnet.length);
   assert.equal(mainnet.length, shared.length - removed.length + extras.length);
   assert.equal(new Set(mainnet.map((t) => t.id)).size, mainnet.length, "template ids are unique");
   for (const id of removed) assert.ok(!mainnet.some((t) => t.id === id), `${id} is taken out on mainnet`);
