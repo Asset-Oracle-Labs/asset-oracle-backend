@@ -1,5 +1,5 @@
 import { AFRIFLUX_METRICS, afrifluxKey, afrifluxRecentLine, type AfrifluxMetric } from "./afrifluxProvider.js";
-import { categoryQuotaFor, dailyPerCategoryLimit, dailyPerGroupLimit, groupQuotaFor, isDailyTemplate, lagosDayIndex, planDailyTemplates, rotateTemplatesForDay, UNLIMITED_PER_CATEGORY } from "./generationLimit.js";
+import { categoryQuotaFor, dailyPerCategoryLimit, dailyPerGroupLimit, groupQuotaFor, isDailyTemplate, lagosDayIndex, oppositeTwins, planDailyTemplates, rotateTemplatesForDay, UNLIMITED_PER_CATEGORY } from "./generationLimit.js";
 import {
   ASSETCLAW_POOL_METRICS, assetClawTokenEligible, fetchAssetClawListingSnapshot, fetchAssetClawTokenInfo, fetchAssetClawTokenList,
   minLiquidityUsd, type AssetClawListingSnapshot, type AssetClawToken,
@@ -1075,19 +1075,31 @@ export async function generateNextMarketCandidate(): Promise<{
     // A price-relative template that already has a live candidate needs no price lookup.
     // Checking first means the retries scheduled through the morning cost nothing once the day's batch exists.
     const hashByTemplate = new Map<string, string>();
+    const identityHash = (template: GenerationTemplate) => createDynamicCandidateHash({
+      category: template.category,
+      dynamicKey: dynamicKeyFor(template),
+      closeAfterMinutes: template.closeAfterMinutes,
+      resolveAfterMinutes: template.resolveAfterMinutes,
+    });
     for (const { template } of due) {
       if (!hasTemplateIdentity(template)) continue;
-      hashByTemplate.set(template.id, createDynamicCandidateHash({
-        category: template.category,
-        dynamicKey: dynamicKeyFor(template),
-        closeAfterMinutes: template.closeAfterMinutes,
-        resolveAfterMinutes: template.resolveAfterMinutes,
-      }));
+      hashByTemplate.set(template.id, identityHash(template));
     }
-    const activeHashes = await findActiveCandidateHashes([...hashByTemplate.values()], client);
+    // Owner, 14 Dec 2026: no contradictions. A market whose exact opposite is still open waits until that one closes.
+    const twins = oppositeTwins(inCategory);
+    const twinHashes = new Map<string, string[]>();
+    for (const { template } of due) {
+      const opposite = (twins.get(template.id) ?? []).filter(hasTemplateIdentity);
+      if (opposite.length > 0) twinHashes.set(template.id, opposite.map(identityHash));
+    }
+    const activeHashes = await findActiveCandidateHashes([...new Set([...hashByTemplate.values(), ...[...twinHashes.values()].flat()])], client);
     const notActive = due.filter(({ template }) => {
       const hash = hashByTemplate.get(template.id);
       if (hash !== undefined && activeHashes.has(hash)) {
+        duplicates++;
+        return false;
+      }
+      if ((twinHashes.get(template.id) ?? []).some((twinHash) => activeHashes.has(twinHash))) {
         duplicates++;
         return false;
       }

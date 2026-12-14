@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { assetKeyOf, categoryQuotaFor, dailyPerCategoryLimit, isDailyTemplate, planDailyTemplates, type PlanTemplate } from "./generationLimit.js";
+import { assetKeyOf, categoryQuotaFor, dailyPerCategoryLimit, isDailyTemplate, oppositeTwins, planDailyTemplates, UNLIMITED_PER_CATEGORY, type PlanTemplate } from "./generationLimit.js";
 
 const all = JSON.parse(readFileSync("config/market-generation-templates.json", "utf8")) as PlanTemplate[];
 
@@ -51,8 +51,7 @@ test("the category quota counts every daily template of the category, one market
   assert.equal(categoryQuotaFor("z", [], 7), undefined);
 });
 
-test("with no daily limit every asset still gets one question a day, so opposites never open together", async () => {
-  const { UNLIMITED_PER_CATEGORY } = await import("./generationLimit.js");
+test("with no daily limit every asset still gets one question a day, so opposites never open together", () => {
   const t = (id: string, coinId: string, comparison: string): PlanTemplate => ({
     id, category: "Digital Assets", sourceId: "coingecko", metric: "price", comparison, closeAfterMinutes: 1440, query: { coinId },
   } as PlanTemplate);
@@ -61,5 +60,23 @@ test("with no daily limit every asset still gets one question a day, so opposite
     const plan = planDailyTemplates(templates, day, UNLIMITED_PER_CATEGORY);
     assert.equal(plan.length, 2);
     assert.equal(new Set(plan.map((template) => (template.query as { coinId: string }).coinId)).size, 2);
+  }
+});
+
+test("longer markets that ask exact opposites never open together", () => {
+  const twins = oppositeTwins(all);
+  assert.deepEqual(twins.get("rwapipe-usdy-yield-7d-up")?.map((template) => template.id), ["rwapipe-usdy-yield-7d-down"]);
+  assert.deepEqual(twins.get("rwapipe-buidl-total-value-7d-down")?.map((template) => template.id), ["rwapipe-buidl-total-value-7d-up"]);
+  // Lines apart (+5% and -5%) and range ladders can both be "no", so they are not opposites.
+  for (const id of ["btc-week-above-plus-5", "btc-week-below-minus-5", "range-btc-week-plus-4", "ondo-tvl-7d-above-2"]) {
+    assert.equal(twins.has(id), false, id);
+  }
+  const rwa = all.filter((template) => template.category === "RWA");
+  for (const day of [20000, 20001]) {
+    const ids = new Set(planDailyTemplates(rwa, day, UNLIMITED_PER_CATEGORY).map((template) => template.id));
+    for (const pair of ["buidl-total-value", "benji-total-value", "usyc-yield", "usdy-yield", "usdy-total-value"]) {
+      const both = [`rwapipe-${pair}-7d-up`, `rwapipe-${pair}-7d-down`].filter((id) => ids.has(id));
+      assert.equal(both.length, 1, `${pair}: one of the two on day ${day}`);
+    }
   }
 });
