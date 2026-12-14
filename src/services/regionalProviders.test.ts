@@ -2,7 +2,8 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import test, { after, before } from "node:test";
 import {
-  addDays, countFirmsRows, lineFromRecent, openMeteoDailyValues, openMeteoUrl, parseUsgsCount, sumPageViews, usgsCountUrl, wikipediaUrl,
+  addDays, countFirmsRows, firmsChunks, limitReason, lineFromRecent, openMeteoDailyValues, openMeteoFallbackUrl, openMeteoUrl,
+  parseUsgsCount, sumPageViews, usgsCountUrl, wikipediaUrl,
 } from "./regionalProviders.js";
 
 let generator: typeof import("./marketProposalGenerator.js");
@@ -26,6 +27,26 @@ test("Open-Meteo: daily values, hourly air quality averaged per complete day, an
   const paid = openMeteoUrl("wave_height", { OPEN_METEO_API_KEY: "k123" });
   assert.equal(paid.host, "customer-marine-api.open-meteo.com");
   assert.equal(paid.searchParams.get("apikey"), "k123");
+});
+
+test("Open-Meteo: city heat and rain fall back to the historical-forecast host; a 429 says which limit it hit", () => {
+  assert.equal(openMeteoFallbackUrl("temperature_max", {})?.host, "historical-forecast-api.open-meteo.com");
+  assert.equal(openMeteoFallbackUrl("precipitation", {})?.pathname, "/v1/forecast");
+  const paid = openMeteoFallbackUrl("precipitation", { OPEN_METEO_API_KEY: "k123" });
+  assert.equal(paid?.host, "customer-historical-forecast-api.open-meteo.com");
+  assert.equal(paid?.searchParams.get("apikey"), "k123");
+  assert.equal(openMeteoFallbackUrl("pm2_5", {}), null);
+  assert.equal(openMeteoFallbackUrl("wave_height", {}), null);
+  assert.equal(limitReason('{"error":true,"reason":"Hourly API request limit exceeded. Please try again in the next hour."}'),
+    "Hourly API request limit exceeded. Please try again in the next hour.");
+  assert.equal(limitReason("Too Many Requests"), "");
+});
+
+test("FIRMS: a week is read as 5 days and then 2, never more than 5 per request", () => {
+  assert.deepEqual(firmsChunks("2026-12-07", 7), [{ start: "2026-12-07", days: 5 }, { start: "2026-12-12", days: 2 }]);
+  assert.deepEqual(firmsChunks("2026-12-30", 5), [{ start: "2026-12-30", days: 5 }]);
+  assert.deepEqual(firmsChunks("2026-12-01", 10), [{ start: "2026-12-01", days: 5 }, { start: "2026-12-06", days: 5 }]);
+  assert.deepEqual(firmsChunks("2026-12-28", 1), [{ start: "2026-12-28", days: 1 }]);
 });
 
 test("lines come from recent values, rounded, never hard-coded", () => {

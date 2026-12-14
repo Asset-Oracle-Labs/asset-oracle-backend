@@ -47,7 +47,11 @@ async function getText(provider: string, url: URL, redact: string[] = []): Promi
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
     const response = await fetch(url, { headers: { accept: "application/json, text/csv", "user-agent": USER_AGENT }, signal: controller.signal });
-    if (!response.ok) throw new Error(`${provider} returned HTTP ${response.status}.`);
+    if (!response.ok) {
+      // A rate limit says which limit it hit (minute, hour or day), so the log shows whether waiting helps.
+      const reason = response.status === 429 ? limitReason(await response.text().catch(() => "")) : "";
+      throw new Error(`${provider} returned HTTP ${response.status}${reason ? ` (${reason})` : ""}.`);
+    }
     const text = await response.text();
     if (Buffer.byteLength(text, "utf8") > MAX_BYTES) throw new Error(`${provider} response exceeded the size limit.`);
     let sourceUrl = url.toString();
@@ -61,6 +65,18 @@ async function getText(provider: string, url: URL, redact: string[] = []): Promi
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Pure: the short reason a provider gives for a rate limit (Open-Meteo answers {"error":true,"reason":"..."}). */
+export function limitReason(body: string): string {
+  let reason = "";
+  try {
+    const parsed = JSON.parse(body) as { reason?: unknown };
+    if (typeof parsed?.reason === "string") reason = parsed.reason;
+  } catch {
+    reason = "";
+  }
+  return reason.replace(/[^\x20-\x7E]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
 }
 
 function asResult<T>(provider: string, fetched: { text: string; sourceUrl: string; retrievedAt: string }, data: T): DataSourceResult<T> {
@@ -85,6 +101,53 @@ export function openMeteoUrl(kind: OpenMeteoKind, env: NodeJS.ProcessEnv = proce
   const url = new URL(`https://${key ? "customer-" : ""}${base}`);
   if (key) url.searchParams.set("apikey", key);
   return url;
+}
+
+/**
+ * The fallback host for city heat and rain: Open-Meteo's historical-forecast API serves the same forecast models' past
+ * days from its own host, so when the forecast host turns a call away with HTTP 429 (shared free limit) the line and
+ * the evidence still come from Open-Meteo. Other kinds already have their own hosts and no fallback.
+ */
+export function openMeteoFallbackUrl(kind: OpenMeteoKind, env: NodeJS.ProcessEnv = process.env): URL | null {
+  if (kind !== "temperature_max" && kind !== "precipitation") return null;
+  const key = env.OPEN_METEO_API_KEY?.trim();
+  const url = new URL(`https://${key ? "customer-" : ""}historical-forecast-api.open-meteo.com/v1/forecast`);
+  if (key) url.searchParams.set("apikey", key);
+  return url;
+}
+
+/** After a 429 from the forecast host, go straight to the fallback for a while instead of asking again for each city. */
+const FORECAST_COOLDOWN_MS = 10 * 60_000;
+let forecastLimitedUntil = 0;
+
+function isRateLimited(error: unknown): boolean {
+  return error instanceof Error && /HTTP 429\b/.test(error.message);
+}
+
+/**
+ * One Open-Meteo request for a kind over [start, end] (UTC days). City heat and rain fall back to the
+ * historical-forecast host when the forecast host is rate limited.
+ */
+async function fetchOpenMeteoDays(kind: OpenMeteoKind, latitude: number, longitude: number, start: string, end: string, nowMs = Date.now()) {
+  const build = (base: URL) => {
+    base.searchParams.set("latitude", String(latitude));
+    base.searchParams.set("longitude", String(longitude));
+    base.searchParams.set("start_date", start);
+    base.searchParams.set("end_date", end);
+    setKindParams(base, kind);
+    return base;
+  };
+  const redact = [process.env.OPEN_METEO_API_KEY?.trim() ?? ""];
+  const fallback = openMeteoFallbackUrl(kind);
+  if (fallback && nowMs < forecastLimitedUntil) return getText("open-meteo", build(fallback), redact);
+  try {
+    return await getText("open-meteo", build(openMeteoUrl(kind)), redact);
+  } catch (error) {
+    if (!fallback || !isRateLimited(error)) throw error;
+    forecastLimitedUntil = nowMs + FORECAST_COOLDOWN_MS;
+    console.warn(`Open-Meteo forecast host is rate limited (${error instanceof Error ? error.message : "HTTP 429"}); using the historical-forecast host.`);
+    return getText("open-meteo", build(fallback), redact);
+  }
 }
 
 function setKindParams(url: URL, kind: OpenMeteoKind): void {
@@ -139,15 +202,21 @@ export function lineFromRecent(values: number[], kind: OpenMeteoKind): number | 
 /** The current line for one place: the average of the last days before today, rounded. Null when unreadable. */
 export async function openMeteoRecentLine(kind: OpenMeteoKind, latitude: number, longitude: number, nowMs = Date.now()): Promise<number | null> {
   checkCoordinates(latitude, longitude);
-  const url = openMeteoUrl(kind);
-  url.searchParams.set("latitude", String(latitude));
-  url.searchParams.set("longitude", String(longitude));
-  url.searchParams.set("past_days", String(LINE_DAYS[kind]));
-  url.searchParams.set("forecast_days", "1");
-  setKindParams(url, kind);
+  const today = new Date(nowMs).toISOString().slice(0, 10);
   try {
-    const fetched = await getText("open-meteo", url);
-    const today = new Date(nowMs).toISOString().slice(0, 10);
+    let fetched: { text: string };
+    if (openMeteoFallbackUrl(kind)) {
+      // City heat and rain: the last LINE_DAYS complete days by date, so the fallback host can serve them too.
+      fetched = await fetchOpenMeteoDays(kind, latitude, longitude, addDays(today, -LINE_DAYS[kind]), addDays(today, -1), nowMs);
+    } else {
+      const url = openMeteoUrl(kind);
+      url.searchParams.set("latitude", String(latitude));
+      url.searchParams.set("longitude", String(longitude));
+      url.searchParams.set("past_days", String(LINE_DAYS[kind]));
+      url.searchParams.set("forecast_days", "1");
+      setKindParams(url, kind);
+      fetched = await getText("open-meteo", url);
+    }
     const values = openMeteoDailyValues(JSON.parse(fetched.text), kind).filter((item) => item.day < today).map((item) => item.value);
     return lineFromRecent(values, kind);
   } catch (error) {
@@ -163,13 +232,7 @@ export async function openMeteoRecentLine(kind: OpenMeteoKind, latitude: number,
 export async function openMeteoDayEvidence(kind: OpenMeteoKind, latitude: number, longitude: number, day: string): Promise<DataSourceResult<Record<string, unknown>>> {
   checkCoordinates(latitude, longitude);
   if (!DAY.test(day)) throw new Error("Invalid Open-Meteo day.");
-  const url = openMeteoUrl(kind);
-  url.searchParams.set("latitude", String(latitude));
-  url.searchParams.set("longitude", String(longitude));
-  url.searchParams.set("start_date", day);
-  url.searchParams.set("end_date", day);
-  setKindParams(url, kind);
-  const fetched = await getText("open-meteo", url, [process.env.OPEN_METEO_API_KEY?.trim() ?? ""]);
+  const fetched = await fetchOpenMeteoDays(kind, latitude, longitude, day, day);
   const value = openMeteoDailyValues(JSON.parse(fetched.text), kind).find((item) => item.day === day)?.value;
   if (value === undefined) throw new Error(`Open-Meteo has no complete ${kind} value for ${day} yet.`);
   const field = OPEN_METEO_KIND_METRIC[kind].split(".")[1];
@@ -226,6 +289,17 @@ export function countFirmsRows(csv: string): number {
   return lines.length - 1;
 }
 
+export const FIRMS_MAX_DAYS_PER_REQUEST = 5;
+
+/** Pure: consecutive requests of at most 5 days that cover `days` days from `start`. */
+export function firmsChunks(start: string, days: number): Array<{ start: string; days: number }> {
+  const chunks: Array<{ start: string; days: number }> = [];
+  for (let offset = 0; offset < days; offset += FIRMS_MAX_DAYS_PER_REQUEST) {
+    chunks.push({ start: addDays(start, offset), days: Math.min(FIRMS_MAX_DAYS_PER_REQUEST, days - offset) });
+  }
+  return chunks;
+}
+
 /** Fire detections (VIIRS, near real time) in a country over `days` days starting on `start` (at most 10). */
 export async function firmsCount(countryIso3: string, start: string, days: number): Promise<DataSourceResult<{ count: number; country: string; start: string; days: number }>> {
   const key = firmsMapKey();
@@ -233,9 +307,18 @@ export async function firmsCount(countryIso3: string, start: string, days: numbe
   if (!/^[A-Z]{3}$/.test(countryIso3) || !DAY.test(start) || !Number.isInteger(days) || days < 1 || days > 10) {
     throw new Error("Invalid NASA FIRMS query.");
   }
-  const url = new URL(`https://firms.modaps.eosdis.nasa.gov/api/country/csv/${key}/VIIRS_SNPP_NRT/${countryIso3}/${days}/${start}`);
-  const fetched = await getText("nasa-firms", url, [key]);
-  return asResult("nasa-firms", fetched, { count: countFirmsRows(fetched.text), country: countryIso3, start, days });
+  // FIRMS answers at most 5 days per request (HTTP 400 for more), so a week is read as 5 days and then 2.
+  let count = 0;
+  const texts: string[] = [];
+  let first: { text: string; sourceUrl: string; retrievedAt: string } | null = null;
+  for (const chunk of firmsChunks(start, days)) {
+    const url = new URL(`https://firms.modaps.eosdis.nasa.gov/api/country/csv/${key}/VIIRS_SNPP_NRT/${countryIso3}/${chunk.days}/${chunk.start}`);
+    const fetched = await getText("nasa-firms", url, [key]);
+    count += countFirmsRows(fetched.text);
+    texts.push(fetched.text);
+    first ??= fetched;
+  }
+  return asResult("nasa-firms", { ...first!, text: texts.join("\n") }, { count, country: countryIso3, start, days });
 }
 
 // ---------------------------------------------------------------- Wikipedia page views
