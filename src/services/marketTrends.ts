@@ -153,6 +153,11 @@ export function parseTrendRequest(query: Record<string, unknown>): TrendRequest 
   return null;
 }
 
+/** The AssetClaw tokens our own markets use (the live price stream follows these). */
+export async function listAllowedAssetClawTokens(): Promise<string[]> {
+  return [...(await allowedAssetClawTokens())];
+}
+
 /** Whether the card endpoints may read this AssetClaw token (one our own markets use). */
 export async function isAllowedAssetClawToken(token: string): Promise<boolean> {
   return (await allowedAssetClawTokens()).has(token.toLowerCase());

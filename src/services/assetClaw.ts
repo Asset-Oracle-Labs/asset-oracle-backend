@@ -51,6 +51,11 @@ export function minLiquidityUsd(env: NodeJS.ProcessEnv = process.env): number {
   return Number.isFinite(value) && value >= 0 ? value : 1000;
 }
 
+/** Where and with which key to reach AssetClaw (for the price stream, which can't go through getJson). */
+export function assetClawConnection(): { baseUrl: string; key: string } {
+  return { baseUrl: BASE_URL, key: requireKey() };
+}
+
 function requireKey(): string {
   const key = process.env.ASSETCLAW_API_KEY?.trim();
   if (!key) throw new Error("ASSETCLAW_API_KEY is not set.");
@@ -653,7 +658,7 @@ export async function fetchAssetClawListingSnapshot(tokenAddress: string, poolAd
  * the right way round and converted to dollars at each moment through the quote token's stablecoin pool). Candles exist
  * only for periods with trades; c is the close in US dollars.
  */
-export async function fetchAssetClawUsdCandles(tokenAddress: string, interval: "1m" | "5m" | "1h", fromMs: number, limit = 2000): Promise<Candle[]> {
+export async function fetchAssetClawUsdCandles(tokenAddress: string, interval: "15s" | "30s" | "1m" | "5m" | "1h", fromMs: number, limit = 2000): Promise<Candle[]> {
   const token = checkAddress(tokenAddress, "token");
   const { body } = await getJson(`/tokens/${token}/candles?interval=${interval}&limit=${Math.max(1, Math.min(2000, Math.trunc(limit)))}&from=${Math.floor(fromMs / 1000)}`);
   return parseCandles(body);
@@ -670,4 +675,30 @@ export async function fetchAssetClawUsdCandleTrend(tokenAddress: string, nowMs: 
     fetchAssetClawUsdCandles(token, "1h", nowMs - DAY_MS - MAX_PRICE_AGE_MS),
   ]);
   return trendFromHistory(candles.map((candle) => ({ t: candle.t, priceUsd: candle.c })), nowMs, reading.price_usd);
+}
+
+export type AssetClawPlan = { plan: string | null; planId: string | null; perMin: number | null; perDay: number | null };
+
+/** Pure: our key's plan and limits from GET /me. The key itself, the wallet and usage are left out. */
+export function parseAssetClawPlan(data: unknown): AssetClawPlan {
+  const row = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  return {
+    plan: typeof row.plan === "string" ? row.plan.slice(0, 60) : null,
+    planId: typeof row.planId === "string" ? row.planId.slice(0, 40) : null,
+    perMin: num(row.perMin),
+    perDay: num(row.perDay),
+  };
+}
+
+let planCache: { at: number; value: Promise<AssetClawPlan | null> } | null = null;
+
+/** Our AssetClaw key's plan and limits, cached for 5 minutes. Null when AssetClaw can't be asked. */
+export function fetchAssetClawPlan(): Promise<AssetClawPlan | null> {
+  if (planCache && Date.now() - planCache.at < 5 * 60_000) return planCache.value;
+  const value = getJson("/me").then(({ body }) => parseAssetClawPlan(body)).catch((error) => {
+    console.warn("AssetClaw plan:", error instanceof Error ? error.message : "Unknown error");
+    return null;
+  });
+  planCache = { at: Date.now(), value };
+  return value;
 }

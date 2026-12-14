@@ -53,8 +53,10 @@ import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOrac
 import { listAcceptedFootballTeamIdentity } from "../services/marketEvidenceStore.js";
 import { getMarketAssetIdentity } from "../services/marketAssetIdentity.js";
 import { evidencePayloadForRecord } from "../services/marketResolutionVerification.js";
-import { getMarketTrend, isAllowedAssetClawToken, parseTrendRequest } from "../services/marketTrends.js";
-import { getAssetClawLiveChart } from "../services/assetClawLive.js";
+import { getMarketTrend, isAllowedAssetClawToken, listAllowedAssetClawTokens, parseTrendRequest } from "../services/marketTrends.js";
+import { followAssetClawPrices, getAssetClawLiveChart } from "../services/assetClawLive.js";
+import { fetchAssetClawPlan } from "../services/assetClaw.js";
+import { assetClawStreamHealthy } from "../services/assetClawStream.js";
 import { getMarketOfTheDay } from "../services/marketOfTheDay.js";
 import { oddsHistory } from "../services/crowdOdds.js";
 import { getMarketActivity } from "../services/marketActivity.js";
@@ -577,7 +579,8 @@ marketsRouter.get("/public/trend", async (req, res, next) => {
 });
 
 // Owner's request (14 Dec 2026): an AssetClaw token card's live chart, one price every 30 seconds over the last hour,
-// like the crypto cards. Only tokens our own AssetClaw markets use. The server reads AssetClaw at most every 30 seconds.
+// like the crypto cards. Only tokens our own AssetClaw markets use. Prices come from AssetClaw's live stream, or are
+// read at most every 30 seconds when the stream is down.
 marketsRouter.get("/public/live", async (req, res, next) => {
   try {
     const request = parseTrendRequest(req.query as Record<string, unknown>);
@@ -586,9 +589,22 @@ marketsRouter.get("/public/live", async (req, res, next) => {
       res.set("Cache-Control", "public, max-age=120");
       return res.json({ trend: null, change: null });
     }
+    // One open AssetClaw price stream for all our tokens, opened when a card first asks.
+    followAssetClawPrices(await listAllowedAssetClawTokens());
     const chart = await getAssetClawLiveChart(request.token);
     res.set("Cache-Control", chart ? "public, max-age=15" : "public, max-age=60");
     return res.json(chart ?? { trend: null, change: null });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Owner's request (14 Dec 2026): our AssetClaw key's plan and limits (never the key), and whether the price stream is open.
+marketsRouter.get("/public/assetclaw-plan", async (_req, res, next) => {
+  try {
+    const plan = await fetchAssetClawPlan();
+    res.set("Cache-Control", "public, max-age=300");
+    return res.json({ ...(plan ?? { plan: null, planId: null, perMin: null, perDay: null }), priceStreamOpen: assetClawStreamHealthy() });
   } catch (error) {
     return next(error);
   }
