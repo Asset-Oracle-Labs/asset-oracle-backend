@@ -140,7 +140,42 @@ export type PlanTemplate = QuotaTemplate & {
   release?: unknown;
   fixtures?: unknown;
   closeAtUtc?: string;
+  metric?: string;
+  targetMode?: string;
+  targetOffsetPercent?: number;
 };
+
+/**
+ * Owner, 14 December 2026: markets must not contradict. Two longer markets (a week or more) on the same figure, period
+ * and line, one asking ABOVE and one BELOW the value now (e.g. "USDY's yield higher in 7 days?" and "lower in 7
+ * days?"), are exact opposites. They share this key; any other template gets null. Lines apart (+5% and -5%) and
+ * range ladders are not opposites, since both can be "no".
+ */
+export function oppositeKeyOf(template: PlanTemplate): string | null {
+  if (isDailyTemplate(template) || template.window !== undefined || template.release !== undefined || template.fixtures !== undefined) return null;
+  if ((template.targetOffsetPercent ?? 0) !== 0) return null;
+  const comparison = String(template.comparison ?? "").toUpperCase();
+  if (comparison !== "ABOVE" && comparison !== "BELOW") return null;
+  return [template.category, template.sourceId.trim().toLowerCase(), JSON.stringify(template.query ?? {}), template.metric ?? "",
+    template.closeAfterMinutes, template.targetMode ?? ""].join("~");
+}
+
+/** Pure: each template's exact opposites in the list (see oppositeKeyOf), by id. Templates with none are left out. */
+export function oppositeTwins<T extends PlanTemplate>(templates: readonly T[]): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const template of templates) {
+    const key = oppositeKeyOf(template);
+    if (key === null) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(template);
+  }
+  const twins = new Map<string, T[]>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    for (const template of group) twins.set(template.id, group.filter((other) => other.id !== template.id));
+  }
+  return twins;
+}
 
 /** True for a market that opens and closes within a day (the ones the daily limit applies to). */
 export function isDailyTemplate(template: PlanTemplate): boolean {
@@ -195,7 +230,18 @@ export function planDailyTemplates<T extends PlanTemplate>(templates: readonly T
     const rotated = [...assets.slice(start), ...assets.slice(0, start)];
     out.push(...rotated.map(pickOne));
   }
-  return [...out, ...rest];
+  // Longer markets that are exact opposites: only the day's pick is tried (the generator also skips it while its
+  // opposite is still open), so "higher in 7 days" and "lower in 7 days" never run together.
+  const seen = new Set<string>();
+  const restPlanned: T[] = [];
+  for (const template of rest) {
+    const key = oppositeKeyOf(template);
+    if (key === null) { restPlanned.push(template); continue; }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    restPlanned.push(pickOne(rest.filter((other) => oppositeKeyOf(other) === key)));
+  }
+  return [...out, ...restPlanned];
 }
 
 /** Today's quota for a daily template: its whole category's daily templates count together, one market each. */
