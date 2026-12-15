@@ -261,3 +261,21 @@ test("manual validator-decided proposals support all standard market categories"
     assert.equal(manualMarketProposalSchema.safeParse(proposal).success, true, category);
   }
 });
+
+test("an AssetClaw Genesis market keeps its card snapshot through the schema", () => {
+  const base = validProposal();
+  const genesisCard = { kind: "pulse", score: 42, label: "Active", at: new Date().toISOString() };
+  const parsed = marketProposalSchema.safeParse({
+    ...base,
+    question: "Will AssetClaw's Asset Chain Pulse be 30 or higher when this market closes in 24 hours?",
+    resolutionRule: {
+      ...base.resolutionRule,
+      sourceId: "assetclaw",
+      metric: "chain_pulse",
+      targetValue: 30,
+      query: { chain: "assetchain", tokenAddress: "0x518673e084a25c0d2a186794f4da0f87543ac0e2", tokenSymbol: "CLAW", genesisCard },
+    },
+  });
+  assert.equal(parsed.success, true, parsed.success ? "" : JSON.stringify(parsed.error.issues));
+  if (parsed.success) assert.deepEqual(parsed.data.resolutionRule.query?.genesisCard, genesisCard);
+});
