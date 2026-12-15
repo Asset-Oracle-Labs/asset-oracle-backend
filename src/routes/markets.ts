@@ -551,6 +551,39 @@ marketsRouter.post("/automated/:id/decision/session", async (req, res, next) => 
 // A market that is settled or cancelled never changes again, so its status is read once per process.
 const FINAL_LIFECYCLE_CACHE = new Map<string, string>();
 
+/**
+ * The public market list, shared by every visitor (15 Dec 2026: users on slower connections saw the app hang while
+ * each visit re-read hundreds of markets from the chain). A list younger than PUBLIC_LIST_FRESH_MS is served as is; an
+ * older one (up to PUBLIC_LIST_STALE_MS) is served at once while one refresh runs in the background; visitors arriving
+ * during a refresh wait for that same refresh instead of starting their own.
+ */
+const PUBLIC_LIST_FRESH_MS = 20_000;
+const PUBLIC_LIST_STALE_MS = 5 * 60_000;
+type PublicList = { status: number; body: unknown };
+const publicListCache = new Map<string, { at: number; value: PublicList }>();
+const publicListInFlight = new Map<string, Promise<PublicList>>();
+
+export function publicListAction(cachedAt: number | null, now: number): "fresh" | "stale" | "build" {
+  if (cachedAt === null) return "build";
+  const age = now - cachedAt;
+  if (age < PUBLIC_LIST_FRESH_MS) return "fresh";
+  if (age < PUBLIC_LIST_STALE_MS) return "stale";
+  return "build";
+}
+
+function refreshPublicList(key: string, build: () => Promise<PublicList>): Promise<PublicList> {
+  const running = publicListInFlight.get(key);
+  if (running) return running;
+  const work = build()
+    .then((value) => {
+      if (value.status === 200) publicListCache.set(key, { at: Date.now(), value });
+      return value;
+    })
+    .finally(() => publicListInFlight.delete(key));
+  publicListInFlight.set(key, work);
+  return work;
+}
+
 /** Runs `work` over `items` with at most `limit` at a time, keeping the order of the results. */
 async function mapWithConcurrency<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length);
@@ -767,6 +800,22 @@ marketsRouter.get("/onchain/:id/odds-history", async (req, res, next) => {
 
 marketsRouter.get("/public", async (req, res, next) => {
   try {
+    const key = `public:${String(req.query.chainId ?? "")}`;
+    const cached = publicListCache.get(key) ?? null;
+    const action = publicListAction(cached?.at ?? null, Date.now());
+    if (action !== "build" && cached) {
+      if (action === "stale") void refreshPublicList(key, buildPublicList).catch(() => undefined);
+      res.set("Cache-Control", "public, max-age=15");
+      return res.status(cached.value.status).json(cached.value.body);
+    }
+    const built = await refreshPublicList(key, buildPublicList);
+    if (built.status === 200) res.set("Cache-Control", "public, max-age=15");
+    return res.status(built.status).json(built.body);
+  } catch (error) {
+    return next(error);
+  }
+
+  async function buildPublicList(): Promise<PublicList> {
     // Omitted chainId preserves the existing single-network catalogue. Explicit selection is
     // resolved only through the server registry and uses chain-scoped publication rows.
     const publicationChain = resolveMarketPublicationChain({
@@ -778,7 +827,7 @@ marketsRouter.get("/public", async (req, res, next) => {
       chains: EVM_CHAINS,
     });
     if (!publicationChain) {
-      return res.status(400).json({ error: "Unsupported or unconfigured mainnet chainId.", code: "UNSUPPORTED_CHAIN" });
+      return { status: 400, body: { error: "Unsupported or unconfigured mainnet chainId.", code: "UNSUPPORTED_CHAIN" } };
     }
     // Every published market (up to the store's safety ceiling). On-chain reads stay light: a market
     // in a final state is read once and remembered, and the rest are read 10 at a time.
@@ -790,7 +839,7 @@ marketsRouter.get("/public", async (req, res, next) => {
       : createPublicClient({ transport: http(publicationChain.rpcUrls[0]) });
     const chainId = await client.getChainId();
     if (chainId !== publicationChain.chainId) {
-      return res.status(503).json({ error: `Configured RPC does not report chainId ${publicationChain.chainId}.` });
+      return { status: 503, body: { error: `Configured RPC does not report chainId ${publicationChain.chainId}.` } };
     }
 
     const lifecycleNames = ["OPEN", "CLOSED", "DISPUTED", "SETTLED", "REFUNDABLE", "CANCELLED", "ARBITRATION"] as const;
@@ -829,7 +878,8 @@ marketsRouter.get("/public", async (req, res, next) => {
           args: [BigInt(market.onchainMarketId)],
         });
         const status = lifecycleNames[Number(onchain.status)] ?? "UNKNOWN";
-        if (status === "SETTLED" || status === "CANCELLED") FINAL_LIFECYCLE_CACHE.set(finalKey, status);
+        // Settled, cancelled and refundable markets never change status again, so each is read once.
+        if (status === "SETTLED" || status === "CANCELLED" || status === "REFUNDABLE") FINAL_LIFECYCLE_CACHE.set(finalKey, status);
         return {
           ...market,
           onchainLifecycleStatus: status,
@@ -841,14 +891,15 @@ marketsRouter.get("/public", async (req, res, next) => {
       }
     });
 
-    return res.status(200).json({
-      ...(publicationChain.source === "registry" ? { chainId: publicationChain.chainId } : {}),
-      // Deep audit D1: markets whose number a player can move carry a label and low stake caps.
-      markets: marketsWithLifecycle.map((market) => ({ ...market, influence: marketInfluence(market.resolutionRule) })),
-      count: marketsWithLifecycle.length,
-    });
-  } catch (error) {
-    return next(error);
+    return {
+      status: 200,
+      body: {
+        ...(publicationChain.source === "registry" ? { chainId: publicationChain.chainId } : {}),
+        // Deep audit D1: markets whose number a player can move carry a label and low stake caps.
+        markets: marketsWithLifecycle.map((market) => ({ ...market, influence: marketInfluence(market.resolutionRule) })),
+        count: marketsWithLifecycle.length,
+      },
+    };
   }
 });
 
