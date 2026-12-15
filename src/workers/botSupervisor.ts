@@ -1,3 +1,5 @@
+// Must stay the first import: it sets the supervisor's database pool size before the pool is created.
+import "./supervisorDatabaseLimits.js";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { BOT_JOBS, BOT_SETUP_PROBLEMS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, runTimes, type BotJob, type TimedJob } from "./botSchedule.js";

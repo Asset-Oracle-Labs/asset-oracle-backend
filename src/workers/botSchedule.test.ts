@@ -131,3 +131,14 @@ test("one chain's incomplete settings skip only that chain's job instead of stop
   assert.equal(broken.problems[0].reason, "EVM_CHAIN_AUTOMATION_KEYS_JSON is not valid JSON.");
   assert.ok(!broken.problems.some((problem) => problem.reason.includes("0xsecret")));
 });
+
+test("each job gets a small database pool that gives idle connections back quickly", () => {
+  // The service's DB_POOL_MAX (meant for the API) doesn't apply to the jobs: they share the pooler's 15 clients.
+  const env = jobEnvironment(job("quick-rounds"), { DB_POOL_MAX: "10", DB_IDLE_TIMEOUT_MS: "10000" });
+  assert.equal(env.DB_POOL_MAX, "3");
+  assert.equal(env.DB_IDLE_TIMEOUT_MS, "1000");
+  assert.equal(jobEnvironment(job("lifecycle"), { BOT_JOB_DB_POOL_MAX: "4" }).DB_POOL_MAX, "4");
+  // A job holds one connection for its lock for the whole run, so it never gets fewer than 2.
+  assert.equal(jobEnvironment(job("evidence"), { BOT_JOB_DB_POOL_MAX: "1" }).DB_POOL_MAX, "2");
+  for (const item of [...BOT_JOBS, ...TIMED_JOBS]) assert.equal(jobEnvironment(item, {}).DB_POOL_MAX, "3");
+});

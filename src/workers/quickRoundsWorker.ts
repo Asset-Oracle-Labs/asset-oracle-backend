@@ -6,7 +6,7 @@ import { NETWORK, getRpcUrl } from "../config/network.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
 import { dueBoundaries, guardReference, MAX_MOVE_BPS, priceJumpTooLarge, configuredQuickAssets, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, ROUND_SECONDS, sourceName, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
 import { adminCard } from "../services/adminMessages.js";
-import { checkRecordedPrices, rememberOwnPrices } from "../services/quickRoundsPriceWatch.js";
+import { checkRecordedPrices, rememberOwnPrices, sendWithoutSavedNote } from "../services/quickRoundsPriceWatch.js";
 
 /**
  * Quick Rounds bot (5-minute up/down on Bitcoin, Ethereum, gold, Solana and BNB: one contract per asset, one operator
@@ -147,7 +147,15 @@ async function runAsset(
   if (ready.length === 0) return;
 
   // Remembered before sending, so the watch above never mistakes the bot's own prices for someone else's.
-  await rememberOwnPrices(contract, ready);
+  if (!await rememberOwnPrices(contract, ready)) {
+    const times = ready.map((item) => item.time);
+    const list = times.map((time) => new Date(time * 1000).toISOString().slice(11, 16)).join(", ");
+    if (!sendWithoutSavedNote(times, now)) {
+      // The next run (about 30 seconds later) tries again; the contract accepts a price for 30 minutes.
+      throw new Error(`held back the ${list} UTC price(s) because the database didn't take the bot's note of them; trying again on the next run.`);
+    }
+    console.warn(`Quick Rounds ${asset}: sending the ${list} UTC price(s) without a database note, because a boundary is close to being refunded. The note is kept on this server for the check.`);
+  }
   const hash = await walletClient.writeContract({
     account: walletClient.account!,
     chain: walletClient.chain,

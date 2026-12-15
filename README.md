@@ -68,7 +68,8 @@ Tables are created automatically on startup. Key settings:
 | --- | --- |
 | `NETWORK` | `testnet` (default) or `mainnet`. Picks testnet/mainnet policy. Additional mainnet EVM deployments use the `CUSTOM_CHAIN_*` settings below. See [Networks](#networks). |
 | `TESTNET_FEE_TOKEN_ADDRESS` | Testnet only: our Asset Oracle Test USDC (tUSDC). Empty keeps Asset Chain's test USDC. Ignored on mainnet. See [docs/TEST-USDC.md](docs/TEST-USDC.md). |
-| `DATABASE_URL` | Postgres connection string (required). Use a separate database per network. |
+| `DATABASE_URL` | Postgres connection string (required). Use a separate database per network. On Supabase, use the session pooler (port 5432), not the transaction pooler: the bot's jobs hold advisory locks for a whole run. |
+| `DB_POOL_MAX`, `DB_IDLE_TIMEOUT_MS`, `DB_FULL_RETRY_MS` | The API's connection pool (default 5 connections, idle ones closed after 10 s, a full pooler retried for 15 s). The bot's jobs have their own smaller pools: see [docs/BOT_SERVICE.md](docs/BOT_SERVICE.md#database-connections). |
 | `FRONTEND_URL`, `PUBLIC_SITE_URL` | Extra CORS origins (comma-separated) and the site address used in alert links. |
 | `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` + `ASSET_ORACLE_NEW_CONTRACT_VERIFIED=true` | Required on every deployment; exact active manager address. No source-code fallback. |
 | `ADMIN_WALLET_ADDRESS`, `AUTOMATION_WALLET_ADDRESS` | The owner wallet and the bot's public address. |

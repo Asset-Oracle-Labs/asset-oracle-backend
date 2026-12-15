@@ -2,6 +2,7 @@
 import { NETWORK } from "../config/network.js";
 import { EVM_CHAINS } from "../config/chainRegistry.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
+import { botJobIdleTimeoutMs, botJobPoolMax } from "../config/databaseLimits.js";
 
 export type BotJob = {
   name: string;
@@ -291,5 +292,10 @@ export function jobEnvironment(job: { env: Record<string, string>; chainEnv?: Re
     else merged[key] = value;
   }
   merged.DATABASE_SSL_REJECT_UNAUTHORIZED ??= "true";
+  // Every job is its own process with its own pool, and they share the database's connection limit with the API and
+  // with each other (15 clients on the Supabase pooler), so a job's pool is small and gives idle connections back
+  // quickly. The service's own DB_POOL_MAX is for the API and doesn't apply here. See config/databaseLimits.ts.
+  merged.DB_POOL_MAX = String(botJobPoolMax(env));
+  merged.DB_IDLE_TIMEOUT_MS = String(botJobIdleTimeoutMs(env));
   return merged;
 }

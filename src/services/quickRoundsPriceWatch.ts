@@ -1,3 +1,6 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { database } from "../config/database.js";
 import { adminCard } from "./adminMessages.js";
 import { notifyOnce } from "./telegramNotifier.js";
@@ -97,21 +100,119 @@ function ensureTables(): Promise<void> {
 }
 
 /**
- * Remember the prices the bot is about to send, before it sends them, so they are never mistaken for someone else's.
- * Never throws: if the database is down the bot still records its prices (rounds must not be refunded over this).
+ * Incident 15 Dec 2026: the database refused a connection (pooler full) at the moment the bot noted its BTC price, the
+ * bot sent the price anyway, and the next run reported the bot's own transaction as someone else's. Now the note is
+ * retried, a note that still can't be saved is kept in a small file on this server (read by the check below), and the
+ * worker holds the price back for a later run unless its boundary is close to being refunded.
  */
-export async function rememberOwnPrices(contract: string, prices: ReadonlyArray<{ time: number; price: bigint }>): Promise<void> {
-  if (prices.length === 0) return;
+
+/** Waits between tries when the note can't be saved: about 4 seconds in all. */
+const REMEMBER_RETRY_DELAYS_MS = [1_000, 3_000] as const;
+/**
+ * A price whose note couldn't be saved is still sent once its boundary is this old, so rounds are not refunded over a
+ * database outage (the contract refunds a boundary at 30 minutes; the admins are told about a missing price at 15).
+ */
+export const SEND_UNSAVED_AFTER_SECONDS = 20 * 60;
+
+type PendingOwnPrice = { contract: string; boundary: number; price: string; savedAt: number };
+
+/** The file that keeps notes the database didn't take. Same server and container as the next run. */
+export function pendingOwnPricesFile(env: NodeJS.ProcessEnv = process.env): string {
+  return env.QUICK_ROUNDS_PENDING_FILE?.trim() || join(tmpdir(), "asset-oracle-quick-rounds-own-prices.json");
+}
+
+/** Notes kept in the file, newest 48 hours only. A missing or unreadable file reads as none. */
+export function readPendingOwnPrices(file: string = pendingOwnPricesFile(), nowMs: number = Date.now()): PendingOwnPrice[] {
   try {
-    await ensureTables();
-    await database.query(
-      `INSERT INTO quick_round_own_prices (contract, boundary, price)
-       SELECT $1, unnest($2::bigint[]), unnest($3::numeric[]) ON CONFLICT DO NOTHING`,
-      [contract.toLowerCase(), prices.map((item) => String(item.time)), prices.map((item) => item.price.toString())],
-    );
-  } catch (error) {
-    console.warn("Could not remember the bot's own Quick Rounds prices:", error instanceof Error ? error.message : "unknown error");
+    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is PendingOwnPrice =>
+      !!item && typeof item === "object"
+      && typeof item.contract === "string" && Number.isSafeInteger(item.boundary)
+      && typeof item.price === "string" && /^\d{1,78}$/.test(item.price)
+      && typeof item.savedAt === "number" && nowMs - item.savedAt < KEEP_HOURS * 3_600_000);
+  } catch {
+    return [];
   }
+}
+
+function writePendingOwnPrices(file: string, items: readonly PendingOwnPrice[]): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const temporary = `${file}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify(items), { mode: 0o600 });
+  renameSync(temporary, file);
+}
+
+/** Adds notes to the file. Never throws. */
+export function addPendingOwnPrices(
+  contract: string, prices: ReadonlyArray<{ time: number; price: bigint }>, file: string = pendingOwnPricesFile(), nowMs: number = Date.now(),
+): boolean {
+  try {
+    const key = contract.toLowerCase();
+    const items = readPendingOwnPrices(file, nowMs);
+    for (const { time, price } of prices) {
+      if (!items.some((item) => item.contract === key && item.boundary === time && item.price === price.toString())) {
+        items.push({ contract: key, boundary: time, price: price.toString(), savedAt: nowMs });
+      }
+    }
+    writePendingOwnPrices(file, items);
+    return true;
+  } catch (error) {
+    console.warn("Could not keep the bot's own Quick Rounds prices on this server either:", error instanceof Error ? error.message : "unknown error");
+    return false;
+  }
+}
+
+function removePendingOwnPrices(contract: string, file: string, nowMs: number): void {
+  try {
+    const key = contract.toLowerCase();
+    const items = readPendingOwnPrices(file, nowMs);
+    const left = items.filter((item) => item.contract !== key);
+    if (left.length !== items.length) writePendingOwnPrices(file, left);
+  } catch {
+    // The notes stay in the file and are tried again on the next run; they are harmless duplicates.
+  }
+}
+
+/** Pure: whether prices whose note couldn't be saved should still be sent now (a boundary is close to its refund). */
+export function sendWithoutSavedNote(times: readonly number[], nowSeconds: number): boolean {
+  return times.some((time) => nowSeconds - time >= SEND_UNSAVED_AFTER_SECONDS);
+}
+
+async function saveOwnPrices(contract: string, prices: ReadonlyArray<{ time: number; price: bigint }>): Promise<void> {
+  await ensureTables();
+  await database.query(
+    `INSERT INTO quick_round_own_prices (contract, boundary, price)
+     SELECT $1, unnest($2::bigint[]), unnest($3::numeric[]) ON CONFLICT DO NOTHING`,
+    [contract.toLowerCase(), prices.map((item) => String(item.time)), prices.map((item) => item.price.toString())],
+  );
+}
+
+/**
+ * Remember the prices the bot is about to send, before it sends them, so they are never mistaken for someone else's.
+ * Tries three times. Returns false when the database still didn't take them; they are then kept in a file on this
+ * server instead, which the check below also reads. Never throws.
+ */
+export async function rememberOwnPrices(
+  contract: string,
+  prices: ReadonlyArray<{ time: number; price: bigint }>,
+  options: { sleep?: (ms: number) => Promise<void>; file?: string } = {},
+): Promise<boolean> {
+  if (prices.length === 0) return true;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= REMEMBER_RETRY_DELAYS_MS.length; attempt++) {
+    if (attempt > 0) await sleep(REMEMBER_RETRY_DELAYS_MS[attempt - 1]!);
+    try {
+      await saveOwnPrices(contract, prices);
+      return true;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  console.warn("Could not remember the bot's own Quick Rounds prices:", lastError instanceof Error ? lastError.message : "unknown error");
+  addPendingOwnPrices(contract, prices, options.file ?? pendingOwnPricesFile());
+  return false;
 }
 
 /**
@@ -127,12 +228,26 @@ export async function checkRecordedPrices(input: {
   readReference?: (time: number, asset: QuickAsset) => Promise<bigint>;
   /** Reads an on-chain price (0 when blank), to tell whether the contract's 5% check was skipped. */
   readPrice?: (time: number) => Promise<bigint>;
+  /** The file with notes the database didn't take (tests use their own). */
+  pendingFile?: string;
 }): Promise<void> {
   const contract = input.contract.toLowerCase();
   const readReference = input.readReference
     ?? (async (time: number, asset: QuickAsset) => (await readMedianQuickPrice(time, () => undefined, asset)).price);
+  const pendingFile = input.pendingFile ?? pendingOwnPricesFile();
   try {
     await ensureTables();
+    // Notes an earlier run kept on this server because the database didn't take them: save them now, and count them
+    // as the bot's own below either way.
+    const pending = readPendingOwnPrices(pendingFile).filter((item) => item.contract === contract);
+    if (pending.length > 0) {
+      try {
+        await saveOwnPrices(contract, pending.map((item) => ({ time: item.boundary, price: BigInt(item.price) })));
+        removePendingOwnPrices(contract, pendingFile, Date.now());
+      } catch {
+        // Still in the file; tried again on the next run.
+      }
+    }
     // The first run starts the watch: prices recorded before then (by the bot's earlier version) are not judged.
     await database.query(
       "INSERT INTO quick_round_watch_start (contract, started_at) VALUES ($1, $2) ON CONFLICT DO NOTHING",
@@ -156,6 +271,11 @@ export async function checkRecordedPrices(input: {
       const list = ownByTime.get(Number(row.boundary)) ?? [];
       list.push(BigInt(row.price));
       ownByTime.set(Number(row.boundary), list);
+    }
+    for (const item of pending) {
+      const list = ownByTime.get(item.boundary) ?? [];
+      list.push(BigInt(item.price));
+      ownByTime.set(item.boundary, list);
     }
     for (const time of times) {
       if (checked.has(time)) continue;
