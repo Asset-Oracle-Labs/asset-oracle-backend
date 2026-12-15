@@ -103,6 +103,22 @@ const resolutionRuleSchema = z.object({
       change24h: z.number().finite().optional(),
       trend: z.array(z.number().finite()).min(2).max(48).optional(),
     }).optional(),
+    // AssetClaw Genesis markets: what the blue card shows at listing. Display only; never used to resolve the market.
+    // Without this field the schema dropped the snapshot, so the first Genesis markets (15 Dec 2026) had none.
+    genesisCard: z.object({
+      kind: z.enum(["mints", "pulse", "whales"]),
+      at: z.string().datetime({ offset: true }),
+      minted: z.number().int().min(0).nullable().optional(),
+      supply: z.number().int().positive().optional(),
+      lastMintAt: z.string().datetime({ offset: true }).nullable().optional(),
+      score: z.number().finite().min(0).max(100).optional(),
+      label: z.string().trim().max(40).nullable().optional(),
+      lastUsd: z.number().finite().min(0).nullable().optional(),
+      lastSide: z.string().trim().max(12).nullable().optional(),
+      lastSymbol: z.string().trim().max(20).nullable().optional(),
+      lastAt: z.string().datetime({ offset: true }).nullable().optional(),
+      count7d: z.number().int().min(0).optional(),
+    }).optional(),
   }).optional(),
 });
 
