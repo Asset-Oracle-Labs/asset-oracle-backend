@@ -103,6 +103,32 @@ group); every other job keeps running. Before, one bad entry stopped the whole b
 The web service must **not** have `AUTOMATION_PRIVATE_KEY` or `QUICK_ROUNDS_OPERATOR_PRIVATE_KEY`: nothing there uses
 them, and every extra copy of a key is one more place it can leak.
 
+## Database connections
+
+The API, the bot supervisor and every bot job are separate processes, each with its own small connection pool, and all
+of them share the database's connection limit. On Supabase that limit is the pooler's `pool_size` (15 clients on the
+testnet project) in **session mode**. Keep `DATABASE_URL` on the session pooler (port 5432 on `pooler.supabase.com`):
+the jobs hold session-level advisory locks for a whole run, and the transaction pooler (port 6543) can't keep them.
+
+| Process | Most connections | Idle connection closed after | Setting |
+| --- | --- | --- | --- |
+| API (web service) | 5 | 10 s | `DB_POOL_MAX`, `DB_IDLE_TIMEOUT_MS` |
+| Bot supervisor | 2 | 2 s | `BOT_SUPERVISOR_DB_POOL_MAX` |
+| Each bot job | 3 (never below 2) | 1 s | `BOT_JOB_DB_POOL_MAX`, `BOT_JOB_DB_IDLE_TIMEOUT_MS` |
+
+When the pooler is still full ("max clients reached"), a process waits and tries again for up to 15 seconds
+(`DB_FULL_RETRY_MS`, `0` turns it off) instead of failing at once; only the connection step is retried, so no query runs
+twice. The service's `DB_POOL_MAX` sizes only the API; the jobs always use `BOT_JOB_DB_POOL_MAX` (until 15 Dec 2026
+every process allowed 10 and kept idle connections for 10 s, which filled the testnet pooler several times a day).
+
+**Quick Rounds and a busy database.** The bot notes each price it is about to record, so its check never mistakes the
+bot's own price for one sent outside it. The note is tried three times over about 4 seconds. If the database still
+doesn't take it, the note is kept in a file on the server (`QUICK_ROUNDS_PENDING_FILE`, default in the system temp
+folder), the price is held back, and the next run (about 30 seconds later) tries again. Once a boundary is 20 minutes
+old the price is sent anyway, so rounds are not refunded over a database outage; the check reads the file too.
+(Incident 15 Dec 2026: the note failed, the bot sent its BTC price anyway, and the next run reported the bot's own
+transaction as the operator key being used outside the bot.)
+
 ## Quick Rounds safety limits
 
 - The bot refuses a price more than **5%** away from the price 5 minutes earlier (a bad reading). The admins are

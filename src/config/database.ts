@@ -1,4 +1,5 @@
 import pg from "pg";
+import { poolSettings, retryWhilePoolerFull } from "./databaseLimits.js";
 
 const { Pool } = pg;
 
@@ -23,14 +24,41 @@ if (sslDisabled && /\.(com|net|org|io|tech|co|dev|xyz|cloud)(:|\/|$)/i.test(new 
   throw new Error("DATABASE_SSL=disable is only for a private internal database host (for example Render's internal URL).");
 }
 
-export const database = new Pool({
+const settings = poolSettings(process.env);
+
+/**
+ * A pool that waits and tries again when the connection pooler is full (Supabase session mode admits only
+ * `pool_size` clients), instead of failing the query at once. Only the connection step is retried, so no query runs
+ * twice. pool.query() goes through connect(), so it is covered too.
+ */
+class RetryingPool extends Pool {
+  override connect(): Promise<pg.PoolClient>;
+  override connect(callback: (err: Error | undefined, client: pg.PoolClient | undefined, done: (release?: any) => void) => void): void;
+  override connect(
+    callback?: (err: Error | undefined, client: pg.PoolClient | undefined, done: (release?: any) => void) => void,
+  ): Promise<pg.PoolClient> | void {
+    const connecting = retryWhilePoolerFull(() => super.connect(), {
+      budgetMs: settings.fullRetryMs,
+      stopped: () => (this as unknown as { ending?: boolean }).ending === true,
+    });
+    if (!callback) return connecting;
+    connecting.then(
+      (client) => callback(undefined, client, (release?: any) => client.release(release)),
+      (error: Error) => callback(error, undefined, () => undefined),
+    );
+  }
+}
+
+export const database = new RetryingPool({
   connectionString: process.env.DATABASE_URL,
   ssl: sslDisabled ? false : {
     rejectUnauthorized,
     ...(ca ? { ca } : {}),
   },
-  max: Math.min(10, Math.max(1, Number(process.env.DB_POOL_MAX) || 10)),
-  idleTimeoutMillis: 10000,
+  // Every process (the API, the bot supervisor, each bot job) has its own pool, and they all share the database's
+  // connection limit: keep each one small. See databaseLimits.ts.
+  max: settings.max,
+  idleTimeoutMillis: settings.idleTimeoutMillis,
   // Allow time for a suspended Neon Free compute to resume before failing a request.
   connectionTimeoutMillis: Math.min(60000, Math.max(1000, Number(process.env.DB_CONNECTION_TIMEOUT_MS) || 20000)),
   // Prevent an individual SQL statement from holding a pooled connection indefinitely.
