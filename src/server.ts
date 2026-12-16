@@ -34,6 +34,7 @@ import statsRouter from "./routes/stats.js";
 import dataSourcesRouter from "./routes/dataSources.js";
 import telegramRouter from "./routes/telegram.js";
 import { developerRouter } from "./apiServer.js";
+import { compressResponses } from "./middleware/compressResponses.js";
 import { developerApiHosts, isDeveloperApiHost } from "./services/developerHost.js";
 import { createMcpRouter, sendIcon } from "./routes/mcp.js";
 import { MCP_ICON_PNG_48 } from "./mcp/icon.js";
@@ -90,6 +91,8 @@ let startupReady = false;
 const allowedFrontendOrigins = getAllowedOrigins();
 
 app.disable("x-powered-by");
+// Compress JSON and text responses (gzip/brotli) to cut bandwidth; see middleware/compressResponses.ts.
+app.use(compressResponses());
 // Proxies in front of the app (TRUST_PROXY; default 1, Render). See services/clientOrigin.ts.
 app.set("trust proxy", trustProxySetting());
 app.use(helmet({ crossOriginResourcePolicy: false }));
