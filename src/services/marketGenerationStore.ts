@@ -8,7 +8,7 @@ import { CREATED_TODAY_LAGOS_SQL, type GroupQuota } from "./generationLimit.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 
 /** A candidate whose market closes within this many minutes no longer blocks the next market of its type. */
-export const RELEASE_BEFORE_CLOSE_MINUTES = 30;
+export const RELEASE_BEFORE_CLOSE_MINUTES = 180;
 
 export type MarketCandidate = {
   id: string;
@@ -102,7 +102,10 @@ export async function generateWithinNextCategory<T>(
     // template produced a single market forever.
     // A 24-hour market closes 24 hours after the run that made it, so the next day's run comes a few seconds before
     // it closes. Found 15 Dec 2026: that made every daily type open only every other day. A candidate whose market
-    // closes within the next 30 minutes is released too, so a daily type opens every day at its run.
+    // closes within the next three hours is released too, so a daily type opens every day and a weekly type every
+    // week at its run. Three hours, not 30 minutes (16 Dec 2026): the runs take turns by category between 05:00 and
+    // 07:30 UTC, so a category's run moves 30 minutes earlier each day and comes up to an hour earlier a week later.
+    // Match markets need six hours' lead, so none of them is released early enough to be proposed twice.
     await client.query(`UPDATE market_generation_candidates SET status='EXPIRED' WHERE status IN ('PENDING_REVIEW', 'PROMOTED', 'DISMISSED') AND proposal->>'closesAt' IS NOT NULL AND (proposal->>'closesAt')::timestamptz <= NOW() + INTERVAL '${RELEASE_BEFORE_CLOSE_MINUTES} minutes'`);
     await releaseOldContractCandidates(client);
     const category = selected.category;
