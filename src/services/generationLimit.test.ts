@@ -20,7 +20,7 @@ test("templates fall into the ten groups the site shows", () => {
   for (const template of templates) groups.set(quotaGroupOf(template), (groups.get(quotaGroupOf(template)) ?? 0) + 1);
   assert.deepEqual([...groups.keys()].sort(), [
     "Digital Assets:major", "Digital Assets:regional", "Digital Assets:stablecoin", "Economics", "RWA", "Regional", "Regional:weather",
-    "Sports:american-football", "Sports:basketball", "Sports:football", "Sports:tennis",
+    "Sports:american-football", "Sports:basketball", "Sports:cricket", "Sports:football", "Sports:formula-1", "Sports:mma", "Sports:rugby", "Sports:tennis",
   ]);
   assert.equal(groups.get("Digital Assets:major"), 12); // 10 daily + Bitcoin and Ethereum year-end
   assert.equal(groups.get("Digital Assets:stablecoin"), 10);

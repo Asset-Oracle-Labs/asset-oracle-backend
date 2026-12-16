@@ -45,6 +45,10 @@ const SPORT_BY_SOURCE: Record<string, string> = {
   "api-nba": "basketball",
   "api-american-football": "american-football",
   "livetennisapi": "tennis",
+  "api-mma": "mma",
+  "api-rugby": "rugby",
+  "cricketdata": "cricket",
+  "jolpica-f1": "formula-1",
 };
 
 export function dailyPerGroupLimit(env: NodeJS.ProcessEnv = process.env): number | null {

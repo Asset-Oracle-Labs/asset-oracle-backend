@@ -18,6 +18,10 @@ import { footballDataMatch } from "./footballDataProvider.js";
 import { nbaGame } from "./nbaProvider.js";
 import { nflGame } from "./nflProvider.js";
 import { tennisMatch } from "./tennisProvider.js";
+import { mmaFight } from "./mmaFights.js";
+import { rugbyGame } from "./rugbyGames.js";
+import { cricketMatchInfo } from "./cricketMatches.js";
+import { f1RaceResults } from "./formulaOne.js";
 import { assetChainTokenEvidence } from "./assetChainTokens.js";
 import { cmcCoinQuoteEvidence, cmcRwaQuoteEvidence } from "./coinmarketcapRwa.js";
 import { rwaPipeFundEvidence } from "./rwaPipe.js";
@@ -125,6 +129,22 @@ export async function fetchRuleEvidence(input: {
     case "livetennisapi":
       if (!query.matchId) throw new Error("Tennis evidence requires query.matchId.");
       result = await tennisMatch(query.matchId);
+      break;
+    case "api-mma":
+      if (!query.matchId) throw new Error("UFC evidence requires query.matchId.");
+      result = await mmaFight(query.matchId);
+      break;
+    case "api-rugby":
+      if (!query.matchId) throw new Error("Rugby evidence requires query.matchId.");
+      result = await rugbyGame(query.matchId);
+      break;
+    case "cricketdata":
+      if (!query.externalId) throw new Error("Cricket evidence requires query.externalId.");
+      result = await cricketMatchInfo(query.externalId);
+      break;
+    case "jolpica-f1":
+      if (!query.season || !query.round) throw new Error("Formula 1 evidence requires query.season and query.round.");
+      result = await f1RaceResults(query.season, query.round);
       break;
     case "coinmarketcap-rwa":
       // Both check that the quote is fresh for the observation time; a stale or late quote is refused.
@@ -297,7 +317,7 @@ export async function fetchRuleEvidence(input: {
     }
   }
 
-  const normalizedValue = extractMetricValue(selected, result.data, rule.metric);
+  const normalizedValue = extractMetricValue(selected, result.data, rule.metric, (query ?? {}) as Record<string, unknown>);
   // Second source (Frankfurter, ECB rates) for the pairs it covers: a disagreement goes to validators, never settles.
   if (selected === "exchangerate" && normalizedValue !== null) {
     const reading = result.data as { base_code?: unknown; quote_code?: unknown; rate?: unknown; provider_last_update?: unknown };
@@ -340,6 +360,9 @@ export async function fetchRuleEvidence(input: {
   }
   if (selected === "livetennisapi" && normalizedValue === null) {
     throw new Error("The tennis match has no settled result for this market yet (not finished, walkover, retirement for a games or sets market, or cancelled); no evidence was recorded.");
+  }
+  if ((selected === "api-mma" || selected === "api-rugby" || selected === "cricketdata" || selected === "jolpica-f1") && normalizedValue === null) {
+    throw new Error("The event has no final result for this market yet (not finished, postponed or cancelled); no evidence was recorded.");
   }
   if (selected === "api-american-football" && normalizedValue === null) {
     throw new Error("The NFL game has no final result yet (not finished, postponed or cancelled); no evidence was recorded.");

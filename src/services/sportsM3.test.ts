@@ -70,13 +70,13 @@ test("NBA and NFL card metrics", () => {
   assert.equal(nflMetricValue({ response: [nfl] }, "home_lead_ht") ?? nflMetricValue(nfl, "home_lead_ht"), 0, "level at half-time is NO");
 });
 
-test("every sports template passes; tennis is switched off until paid", () => {
+test("every sports template passes; tennis runs on the free plan (owner, 16 Dec 2026)", () => {
   const all = JSON.parse(readFileSync("config/market-generation-templates.json", "utf8")) as Array<Record<string, unknown>>;
   const sports = all.filter((template) => template.category === "Sports");
   assert.equal(generator.parseGenerationTemplates(JSON.stringify(sports)).length, sports.length);
   assert.equal(sports.filter((template) => template.sourceId === "football-data").length, 7);
   assert.ok(sports.every((template) => template.targetValue !== 2.5), "no fixed goals line");
-  assert.deepEqual([...generator.PAID_LATER_SOURCES], ["livetennisapi"]);
+  assert.deepEqual([...generator.PAID_LATER_SOURCES], []);
 });
 
 test("validator load: at most 8 football matches, 4 NBA games and 2 NFL games a day (owner's decision, option A)", () => {
