@@ -87,7 +87,7 @@ test("every template in the live config is valid", () => {
   const unchanged = live.filter((template) => template.refundIfUnchanged);
   assert.ok(unchanged.length > 0);
   assert.ok(unchanged.every((template) => template.targetRounding === undefined
-    && (template.targetOffsetPercent === 0 || (template.targetValue === 0 && /_change_24h_pct$/.test(template.metric)))));
+    && (template.targetOffsetPercent === 0 || (template.targetValue === 0 && (/_change_24h_pct$/.test(template.metric) || ["ht_margin", "winner_margin", "winner_side"].includes(template.metric))))));
   // No fixed Ondo line any more.
   assert.ok(!live.some((template) => template.id === "ondo-finance-protocol-tvl-above-3b"));
 });

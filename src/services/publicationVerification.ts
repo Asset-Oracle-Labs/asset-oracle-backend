@@ -33,8 +33,9 @@ export function isFredSource(sourceId: string | null | undefined): boolean {
   return FRED_SOURCES.has(String(sourceId ?? "").trim().toLowerCase());
 }
 
-const SPORTS_SOURCES = new Set(["football-data", "api-nba", "api-football", "api-american-football", "livetennisapi"]);
-const LONG_SPORTS_SOURCES = new Set(["api-american-football", "livetennisapi"]);
+const SPORTS_SOURCES = new Set(["football-data", "api-nba", "api-football", "api-american-football", "livetennisapi", "api-mma", "api-rugby", "cricketdata", "jolpica-f1"]);
+// UFC cards, T20 cricket and Formula 1 races run long or publish results later: the long sports window (16 Dec 2026).
+const LONG_SPORTS_SOURCES = new Set(["api-american-football", "livetennisapi", "api-mma", "cricketdata", "jolpica-f1"]);
 
 export function isSportsSource(sourceId: string | null | undefined): boolean {
   return SPORTS_SOURCES.has(String(sourceId ?? "").trim().toLowerCase());

@@ -11,7 +11,7 @@
 import { utcDayKey, type FootballTeam } from "./footballDataMatches.js";
 import { safeNbaLogoUrl } from "./nbaGames.js";
 
-export const NFL_GAME_METRICS = ["home_win", "away_win", "total_points", "home_points", "away_points", "home_lead_ht", "away_lead_ht"] as const;
+export const NFL_GAME_METRICS = ["home_win", "away_win", "total_points", "home_points", "away_points", "home_lead_ht", "away_lead_ht", "ht_margin"] as const;
 
 /** Statuses of a finished game (API-Sports): Finished, and After Overtime. */
 const FINISHED = new Set(["FT", "AOT"]);
@@ -123,7 +123,8 @@ export function nflMetricValue(raw: unknown, metric: string): number | null {
     case "home_points": return home;
     case "away_points": return away;
     case "home_lead_ht":
-    case "away_lead_ht": {
+    case "away_lead_ht":
+    case "ht_margin": {
       const firstHalf = (side: unknown) => {
         const record = asRecord(side);
         const q1 = record?.quarter_1, q2 = record?.quarter_2;
@@ -131,6 +132,8 @@ export function nflMetricValue(raw: unknown, metric: string): number | null {
       };
       const h = firstHalf(scores?.home), a = firstHalf(scores?.away);
       if (h === null || a === null) return null;
+      // ht_margin: home minus away at half-time ("Who will lead at half-time?"; level is refunded).
+      if (metric === "ht_margin") return h - a;
       return metric === "home_lead_ht" ? (h > a ? 1 : 0) : (a > h ? 1 : 0);
     }
     default: return null;
@@ -224,4 +227,28 @@ export function nflPointsLine(metric: string, home: NflTeamForm | undefined, awa
     case "away_points": return check(awayExpected, 10, 40);
     default: return null;
   }
+}
+
+/**
+ * Every team's scoring per game from stored final results (the data worker's NFL results), keyed by full team
+ * name. Used when the standings request is refused on the free plan. Teams with too few games are left out.
+ */
+export function nflFormsFromResults(results: Array<{ homeTeam: string; awayTeam: string; homeScore: number; awayScore: number }>): Map<string, NflTeamForm> {
+  const totals = new Map<string, { games: number; scored: number; allowed: number }>();
+  const add = (team: string, scored: number, allowed: number) => {
+    const entry = totals.get(team) ?? { games: 0, scored: 0, allowed: 0 };
+    entry.games++; entry.scored += scored; entry.allowed += allowed;
+    totals.set(team, entry);
+  };
+  for (const result of results) {
+    if (!result.homeTeam || !result.awayTeam || !Number.isFinite(result.homeScore) || !Number.isFinite(result.awayScore)) continue;
+    add(result.homeTeam, result.homeScore, result.awayScore);
+    add(result.awayTeam, result.awayScore, result.homeScore);
+  }
+  const forms = new Map<string, NflTeamForm>();
+  for (const [team, entry] of totals) {
+    if (entry.games < MIN_NFL_GAMES_FOR_LINE) continue;
+    forms.set(team, { scoredPerGame: entry.scored / entry.games, allowedPerGame: entry.allowed / entry.games });
+  }
+  return forms;
 }

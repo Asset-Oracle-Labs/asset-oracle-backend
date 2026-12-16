@@ -1,4 +1,4 @@
-type CandidateQueryExecutor = {
+export type CandidateQueryExecutor = {
   query: (sql: string, values?: unknown[]) => Promise<{ rows: any[]; rowCount?: number | null }>;
 };
 

@@ -6,6 +6,10 @@ import { FOOTBALL_MATCH_METRICS, footballDataMetricValue } from "./footballDataM
 import { NBA_GAME_METRICS, nbaMetricValue } from "./nbaGames.js";
 import { NFL_GAME_METRICS, nflMetricValue } from "./nflGames.js";
 import { TENNIS_MATCH_METRICS, tennisMetricValue } from "./tennisMatches.js";
+import { MMA_FIGHT_METRICS, mmaMetricValue } from "./mmaFights.js";
+import { RUGBY_GAME_METRICS, rugbyMetricValue } from "./rugbyGames.js";
+import { CRICKET_MATCH_METRICS, cricketMetricValue } from "./cricketMatches.js";
+import { F1_METRICS, f1MetricValue } from "./formulaOne.js";
 
 const FORBIDDEN_PATH_PARTS = new Set(["__proto__", "prototype", "constructor"]);
 
@@ -61,6 +65,11 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
     "api-american-football": [...NFL_GAME_METRICS],
     // Live Tennis API: one completed singles match (winner, total games, deciding set).
     livetennisapi: [...TENNIS_MATCH_METRICS],
+    // Sports added 16 Dec 2026: UFC fights and rugby games (API-Sports), T20 cricket (CricketData.org), Formula 1 (Jolpica).
+    "api-mma": [...MMA_FIGHT_METRICS],
+    "api-rugby": [...RUGBY_GAME_METRICS],
+    cricketdata: [...CRICKET_MATCH_METRICS],
+    "jolpica-f1": [...F1_METRICS],
     // CoinMarketCap RWA: one tokenized asset's latest quote, prepared by the CoinMarketCap RWA provider.
     "coinmarketcap-rwa": [...CMC_RWA_METRICS, ...CMC_COIN_METRICS],
     // RWA Pipe: one treasury fund across its chains (24-hour value change, total value, yield).
@@ -97,7 +106,7 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
  * Aliases are retained for existing approved markets while new proposals use
  * the explicit provider response path.
  */
-export function extractMetricValue(provider: string, data: unknown, metric: string): unknown | null {
+export function extractMetricValue(provider: string, data: unknown, metric: string, query: Record<string, unknown> = {}): unknown | null {
   if (provider === "coingecko" && metric === "BTC/USD") {
     return objectValue(data, "market_data.current_price.usd");
   }
@@ -117,6 +126,10 @@ export function extractMetricValue(provider: string, data: unknown, metric: stri
   if (provider === "api-nba") return nbaMetricValue(data, metric);
   if (provider === "api-american-football") return nflMetricValue(data, metric);
   if (provider === "livetennisapi") return tennisMetricValue(data, metric);
+  if (provider === "api-mma") return mmaMetricValue(data, metric);
+  if (provider === "api-rugby") return rugbyMetricValue(data, metric);
+  if (provider === "cricketdata") return cricketMetricValue(data, metric);
+  if (provider === "jolpica-f1") return f1MetricValue(data, metric, query);
   if (provider === "api-football" && metric === "response.length") {
     const response = objectValue(data, "response");
     return Array.isArray(response) ? response.length : null;

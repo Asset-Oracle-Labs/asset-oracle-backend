@@ -62,6 +62,13 @@ const resolutionRuleSchema = z.object({
     // The picture a person attached to a non-sports proposal. Shown on the card, never used to resolve the market.
     image: z.string().max(30_000).refine((value) => safeUploadedImage(value) !== null, "The image must be a small PNG, JPEG or WebP picture.").optional(),
     competition: z.string().trim().min(1).max(80).optional(),
+    // Cricket (CricketData.org): the provider's own match ID (a UUID); matchId is a number made from it.
+    externalId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/).optional(),
+    // Formula 1 (Jolpica): the race (season and round) and the driver or constructors the market is about.
+    round: z.number().int().min(1).max(40).optional(),
+    driverId: z.string().regex(/^[a-z0-9_]{1,60}$/).optional(),
+    constructorId: z.string().regex(/^[a-z0-9_]{1,60}$/).optional(),
+    versusConstructorId: z.string().regex(/^[a-z0-9_]{1,60}$/).optional(),
     // CoinMarketCap RWA markets: the asset's CoinMarketCap RWA slug, such as "tesla".
     rwaSlug: z.string().regex(/^[a-z0-9-]{1,100}$/).optional(),
     // Asset Chain pool markets: the Uniswap V3 pool the token trades in, and the CoinGecko id of the pool's other token
@@ -130,7 +137,7 @@ const marketProposalShape = z.object({
   question: z.string().trim().min(15, "The question must contain at least 15 characters").max(240, "The question cannot exceed 240 characters"),
   description: z.string().trim().min(20, "Provide at least 20 characters of description").max(2000, "The description cannot exceed 2000 characters"),
   category: z.enum(["Digital Assets", "Sports", "Economics", "RWA", "Regional"]),
-  sport: z.enum(["football", "basketball", "tennis", "american-football"]).optional(),
+  sport: z.enum(["football", "basketball", "tennis", "american-football", "cricket", "mma", "rugby", "formula-1"]).optional(),
   closesAt: z.string().datetime({ offset: true, message: "Use a valid ISO 8601 closing date with timezone" }),
   resolvesAt: z.string().datetime({ offset: true, message: "Use a valid ISO 8601 resolution date with timezone" }),
   resolutionRule: resolutionRuleSchema,
@@ -140,7 +147,7 @@ type MarketProposalShape = z.infer<typeof marketProposalShape>;
 
 function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, options: { allowHumanValidation: boolean }) {
   if (market.category === "Sports" && !market.sport) {
-    context.addIssue({ code: "custom", path: ["sport"], message: "Choose football, basketball, tennis or American football (NFL) for a sports market." });
+    context.addIssue({ code: "custom", path: ["sport"], message: "Choose football, basketball, tennis, American football (NFL), cricket, MMA, rugby or Formula 1 for a sports market." });
   }
   if (market.category !== "Sports" && market.sport) {
     context.addIssue({ code: "custom", path: ["sport"], message: "Sport can only be set for Sports markets." });
@@ -186,6 +193,10 @@ function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, opt
     "api-nba": ["matchId"],
     "api-american-football": ["matchId"],
     livetennisapi: ["matchId"],
+    "api-mma": ["matchId"],
+    "api-rugby": ["matchId"],
+    cricketdata: ["matchId", "externalId"],
+    "jolpica-f1": market.resolutionRule.metric.trim() === "constructor_ahead" ? ["season", "round", "constructorId", "versusConstructorId"] : ["season", "round", "driverId"],
     // Tokenized stocks use the RWA slug; treasury funds listed as coins use the coin slug.
     "coinmarketcap-rwa": market.resolutionRule.metric.trim() === "market_cap" ? ["cmcSlug"] : ["rwaSlug"],
     rwapipe: ["fundSymbol"],
