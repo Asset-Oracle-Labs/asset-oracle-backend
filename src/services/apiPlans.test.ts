@@ -7,9 +7,9 @@ import {
 const MAINNET = plansFor("mainnet");
 const TESTNET = plansFor("testnet");
 
-test("mainnet plans: Free, Starter $15, Builder $49, Pro $199 with their limits", () => {
+test("mainnet plans: Free, Starter $15, Builder $49, Pro $249 with their limits", () => {
   assert.deepEqual(Object.values(MAINNET).map((p) => [p.name, p.monthlyPrice, p.dailyLimit, p.perMinute]), [
-    ["free", 0, 1_000, 30], ["starter", 15, 10_000, 120], ["builder", 49, 50_000, 300], ["pro", 199, 250_000, 1_200],
+    ["free", 0, 1_000, 30], ["starter", 15, 10_000, 120], ["builder", 49, 50_000, 300], ["pro", 249, 250_000, 1_200],
   ]);
   // Every plan allows more per day than per minute, and each step up gives more.
   for (const p of Object.values(MAINNET)) assert.ok(p.dailyLimit > p.perMinute);
@@ -19,14 +19,14 @@ test("mainnet plans: Free, Starter $15, Builder $49, Pro $199 with their limits"
 test("testnet keeps the roomier free plan it always had", () => {
   assert.equal(TESTNET.free.dailyLimit, 5_000);
   assert.equal(TESTNET.free.perMinute, 60);
-  assert.equal(TESTNET.pro.monthlyPrice, 199);
+  assert.equal(TESTNET.pro.monthlyPrice, 249);
 });
 
 test("prices are exact; 12 months cost 10", () => {
   const at = Date.UTC(2027, 0, 1);
   assert.equal(priceAtomic("starter", 1, 6, at, MAINNET, null), 15_000_000n);
   assert.equal(priceAtomic("builder", 3, 6, at, MAINNET, null), 147_000_000n);
-  assert.equal(priceAtomic("pro", 12, 18, at, MAINNET, null), 1_990n * 10n ** 18n);
+  assert.equal(priceAtomic("pro", 12, 18, at, MAINNET, null), 2_490n * 10n ** 18n);
   assert.equal(chargedPeriods(12), 10);
   assert.equal(chargedPeriods(6), 6);
   assert.throws(() => priceAtomic("builder", 2, 6, at, MAINNET, null), /1, 3, 6 or 12/);
@@ -40,7 +40,7 @@ test("the launch offer discounts Starter and Builder only, and only while it run
   assert.equal(formatCents(750), "7.50");
   assert.equal(priceAtomic("starter", 1, 6, until, MAINNET, offer), 7_500_000n);
   assert.equal(priceCents("builder", 12, until - 1, MAINNET, offer), 24_500);
-  assert.equal(priceCents("pro", 1, until - 1, MAINNET, offer), 19_900);
+  assert.equal(priceCents("pro", 1, until - 1, MAINNET, offer), 24_900);
   assert.equal(priceCents("starter", 1, until + 1, MAINNET, offer), 1_500);
   assert.equal(formatCents(1_500), "15");
 });

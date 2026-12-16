@@ -27,7 +27,19 @@ export type ToolContext = {
   /** Whether prepare tools also return raw unsigned transactions (MCP_RAW_TRANSACTIONS). */
   rawTransactions: boolean;
   now: number;
+  /** The API key the agent connected with, if any, and its address (for the tools that show credits). */
+  caller?: { apiKey: string | null; ip: string };
 };
+
+/**
+ * Whether a tools/call may run, decided after its arguments are checked. allow: false returns `result` as the tool's
+ * result instead (payment required, or a bad key). refund is called when the tool then fails, so a failed call costs
+ * nothing; meta is added to the result's _meta (what the call cost).
+ */
+export type ChargeDecision =
+  | { allow: true; refund?: () => Promise<void>; meta?: Record<string, unknown> }
+  | { allow: false; result: Record<string, unknown> };
+export type ChargeHook = (tool: McpTool) => Promise<ChargeDecision>;
 
 export type McpTool = {
   name: string;
@@ -111,6 +123,7 @@ export async function handleMcpMessage(
   info: ServerInfo,
   context: ToolContext,
   log: (text: string, error: unknown) => void = (text, error) => console.error(text, error instanceof Error ? error.message : error),
+  charge?: ChargeHook,
 ): Promise<JsonRpcResponse | null> {
   if (!isRecord(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
     const id = isRecord(message) && validId(message.id) ? message.id : null;
@@ -146,9 +159,22 @@ export async function handleMcpMessage(
       if (!tool) return rpcError(id, RPC_ERROR.INVALID_PARAMS, `Unknown tool: ${name || "(none)"}.`);
       const parsed = tool.input.safeParse(isRecord(params.arguments) ? params.arguments : {});
       if (!parsed.success) return { jsonrpc: "2.0", id, result: toolFailure(`Invalid arguments. ${issuesText(parsed.error)}`) };
+      let decision: ChargeDecision = { allow: true };
+      if (charge) {
+        try {
+          decision = await charge(tool);
+        } catch (error) {
+          log(`MCP charge for ${tool.name} failed:`, error);
+          return { jsonrpc: "2.0", id, result: toolFailure("Asset Oracle could not answer just now. Try again in a minute.") };
+        }
+      }
+      if (!decision.allow) return { jsonrpc: "2.0", id, result: decision.result };
       try {
-        return { jsonrpc: "2.0", id, result: toolResult(await tool.run(parsed.data as Record<string, unknown>, context)) };
+        const result: Record<string, unknown> = toolResult(await tool.run(parsed.data as Record<string, unknown>, context));
+        if (decision.meta) result._meta = decision.meta;
+        return { jsonrpc: "2.0", id, result };
       } catch (error) {
+        if (decision.refund) await decision.refund().catch((refundError) => log(`MCP refund for ${tool.name} failed:`, refundError));
         if (error instanceof ToolError) return { jsonrpc: "2.0", id, result: toolFailure(error.message) };
         log(`MCP tool ${tool.name} failed:`, error);
         return { jsonrpc: "2.0", id, result: toolFailure("Asset Oracle could not answer just now. Try again in a minute.") };

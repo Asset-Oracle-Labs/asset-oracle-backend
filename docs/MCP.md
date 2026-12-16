@@ -15,8 +15,9 @@ Testnet address: `https://api-testnet.assetoracleapp.xyz/mcp` (the same path als
   own daily limit or break) and return a `signLink` to the normal site page with the fields filled in and `via=agent`.
   The person opens it, the site runs its usual checks (country, responsible play, balance, network, approval) and they
   confirm in their own wallet. The server never holds a key and never sends a transaction.
-- **Costs** are exactly what a person pays on the site: the stake or bet, the contracts' own fees and gas, from the
-  person's wallet. Reads are free, limited per conversation.
+- **Costs** of actions are exactly what a person pays on the site: the stake or bet, the contracts' own fees and gas,
+  from the person's wallet. The basic tools are free; the richer read tools cost a small amount per call (see
+  [Paying per request](#paying-per-request)).
 - **Out of scope for agents:** owner, admin, validator, market-maker, proposal and payment tools.
 
 ## Tools
@@ -60,6 +61,44 @@ Testnet address: `https://api-testnet.assetoracleapp.xyz/mcp` (the same path als
 | `prepare_play_limit` | Set or remove a daily stake limit, take a break or self-exclude. |
 | `prepare_telegram_alerts` | Mainnet: connect Telegram for personal alerts. |
 | `prepare_test_funds` | Testnet only: where to claim free test USDC. |
+| `list_data_feeds` | The Asset Oracle Data feeds and their IDs. |
+| `get_data_feed` | A feed's latest value with its source, freshness and signature, and up to 30 days of history. |
+| `get_credits` | What each tool costs, the free calls left today and the key's credit balance. |
+| `prepare_buy_credits` | A link to the Developers page with a credit pack chosen, for the person to pay in their own wallet. |
+
+## Paying per request
+
+Agents pay for the richer read tools per call (owner's decision, 16 Dec 2026). Live on testnet; off on mainnet until
+`MCP_PAYMENTS_ENABLED=true` is set there.
+
+| Tier | Price a call | Tools |
+| --- | --- | --- |
+| Free | 0 | `get_platform_info`, `list_markets`, `get_market`, `get_wallet_positions`, `get_proposal_fee`, `get_referral_link`, `get_credits`, `list_data_feeds`, every `prepare_*` tool |
+| Light | 0.001 USDT | `get_quick_rounds`, `list_range_markets`, `get_release_calendar`, `get_comments`, `get_weekly_competition`, `get_points`, `get_practice` |
+| Standard | 0.005 USDT | `get_order_book`, `get_parlays`, `get_leaderboard`, `get_predictor_stats` |
+| Premium | 0.01 USDT | `get_track_record`, `get_data_feed` |
+
+A paid call is covered, in this order, by:
+
+1. **An API plan key** (Starter and up): the call counts against the plan's daily requests. One key covers both the
+   developer API and the agent.
+2. **Free calls:** 100 a day (`MCP_FREE_PAID_CALLS_PER_DAY`), per key owner's wallet, or per address for agents
+   connected without a key. AI apps share addresses, so agents without a key run out sooner: a free key fixes that.
+3. **Prepaid credits** of the wallet that owns the key. Packs of 1, 5, 25 or 100 USDT, sent from that wallet to the
+   Treasury on the network's own chain, then confirmed on the Developers page (or `POST /keys/credits`). Credits don't
+   expire. `GET /credits` lists packs and prices.
+
+Otherwise the tool answers "payment required". MCP clients treat an HTTP 402 as a broken connection, so this follows
+the x402 convention for MCP: a normal tool result (`isError`, HTTP 200) whose `structuredContent` has
+`x402Version: 1`, `error: "payment_required"`, the price and an `accepts` entry with the Treasury, token, network and
+pack amounts (scheme `prepaid-credits`, because USDT has no signed-transfer standard for x402's `exact` scheme). A
+paid call that fails is not charged. Each paid result carries what it cost in `_meta["xyz.assetoracleapp/charge"]`.
+
+**Connecting with a key:** send it as `X-API-Key`, as `Authorization: Bearer ao_...`, or as `?key=ao_...` on the
+connector address (for apps that can't set headers; the key then sits in the app's settings, so revoke it if shared).
+
+On mainnet, `get_data_feed` and `list_data_feeds` leave out the feeds whose licence doesn't allow resale (CoinGecko,
+ExchangeRate, CoinMarketCap), the same as the developer API, until those licences are paid for.
 
 ### Chains
 
@@ -74,10 +113,14 @@ On mainnet, `get_wallet_positions`, `prepare_stake`, `prepare_claim`, the positi
 | `MCP_RAW_TRANSACTIONS` | off | Also return unsigned transactions. Leave off: the site's country and play checks only run when the person signs on the site, and the server sees the AI provider's address, not the person's. |
 | `MCP_PER_IP_PER_MINUTE` | 300 | Requests per minute from one address. Each conversation gets 120 a minute. |
 | `MCP_GLOBAL_PER_MINUTE` | 10000 | Cap on all MCP requests per minute per instance, checked after the other limits so turned-away requests don't use it up. `off` removes it. |
+| `MCP_PAYMENTS_ENABLED` | on for testnet, off for mainnet | Charge for the paid read tools. Off: every tool is free, as before. |
+| `MCP_FREE_PAID_CALLS_PER_DAY` | 100 | Free paid calls a day per key owner (or per address without a key). |
+| `AGENT_CREDITS_ENABLED` | on for testnet, off for mainnet | Sell credit packs (`POST /keys/credits`). Needs the Treasury address. |
 
 ## Connecting
 
-- **Claude:** Settings > Connectors > Add custom connector, URL above, no authentication.
+- **Claude:** Settings > Connectors > Add custom connector, URL above, no authentication. To use a key, add
+  `?key=ao_...` to the URL.
 - **ChatGPT:** Developer mode > create a connector with the URL above, authentication "No authentication".
 - **Other clients:** any MCP client that supports Streamable HTTP.
 
@@ -101,5 +144,4 @@ requests."
 ## Later
 
 - Wallet sign-in (OAuth with a wallet signature) so an agent can read "my" positions without being told the address.
-- Paid access for heavy agent use, reusing the developer API plans, if wanted.
 - Prepared actions on BNB Chain and Base markets (the site's links need to carry the chain).

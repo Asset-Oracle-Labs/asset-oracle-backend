@@ -39,6 +39,7 @@ import { createMcpRouter, sendIcon } from "./routes/mcp.js";
 import { MCP_ICON_PNG_48 } from "./mcp/icon.js";
 import { API_PLANS } from "./services/apiPlans.js";
 import { initializeApiKeyStore } from "./services/apiKeys.js";
+import { initializeAgentCreditStore } from "./services/agentCredits.js";
 import { initializeVerifyStore } from "./services/verifyStore.js";
 import { initializeDataFeedStore } from "./services/dataFeedStore.js";
 import { initializeTelegramLinkStore } from "./services/telegramLinks.js";
@@ -253,6 +254,7 @@ async function startServer(): Promise<void> {
     await initializePaidSubmissionStore();
     await initializeTelegramLinkStore();
     await initializeApiKeyStore();
+    await initializeAgentCreditStore();
     await initializeVerifyStore();
     await initializeDataFeedStore();
     await initializeShareCardStore();

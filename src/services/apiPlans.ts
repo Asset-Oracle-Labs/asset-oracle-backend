@@ -5,7 +5,8 @@ import { NETWORK, type NetworkName } from "../config/network.js";
  * network's stablecoin (USDT on mainnet), sent from the developer's own wallet to the Treasury, and checked on-chain
  * before the plan is switched on. Each payment buys whole 30-day periods; paying again extends the current period.
  *
- * Mainnet sells four self-serve plans (Free, Starter, Builder, Pro); Enterprise is arranged by contact. The free plan
+ * Mainnet sells four self-serve plans (Free, Starter, Builder, Pro); Enterprise is arranged by contact, from
+ * ENTERPRISE_FROM_MONTHLY a month. The free plan
  * gets live data except crowd odds (1 hour behind) and Verified African Indicators (24 hours behind), and 7 days of
  * history. Testnet has no paid plans, so its free plan keeps full access and the larger testnet limits.
  *
@@ -31,7 +32,7 @@ const MAINNET_PLANS: Readonly<Record<ApiPlanName, ApiPlan>> = {
   free: { name: "free", label: "Free", monthlyPrice: 0, dailyLimit: 1_000, perMinute: 30, maxKeysPerWallet: 3 },
   starter: { name: "starter", label: "Starter", monthlyPrice: 15, dailyLimit: 10_000, perMinute: 120, maxKeysPerWallet: 5 },
   builder: { name: "builder", label: "Builder", monthlyPrice: 49, dailyLimit: 50_000, perMinute: 300, maxKeysPerWallet: 10 },
-  pro: { name: "pro", label: "Pro", monthlyPrice: 199, dailyLimit: 250_000, perMinute: 1_200, maxKeysPerWallet: 25 },
+  pro: { name: "pro", label: "Pro", monthlyPrice: 249, dailyLimit: 250_000, perMinute: 1_200, maxKeysPerWallet: 25 },
 };
 
 /** Testnet: nothing is sold, so the free plan keeps the roomier limits it always had. */
@@ -59,6 +60,9 @@ export const API_PLANS: Readonly<Record<ApiPlanName, ApiPlan>> = plansFor(NETWOR
 export function planAccess(plan: ApiPlanName, network: NetworkName = NETWORK.name): PlanAccess {
   return network === "mainnet" ? MAINNET_ACCESS[plan] ?? MAINNET_ACCESS.free : FULL_ACCESS;
 }
+
+/** Enterprise (republish rights, bulk history, custom feeds) starts at this many tokens a month (owner, 16 Dec 2026). */
+export const ENTERPRISE_FROM_MONTHLY = 499;
 
 export const PAID_PLAN_NAMES = ["starter", "builder", "pro"] as const;
 export const ALLOWED_MONTHS = [1, 3, 6, 12] as const;
