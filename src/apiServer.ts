@@ -1,10 +1,10 @@
 import express from "express";
 import { createMcpRouter, sendIcon } from "./routes/mcp.js";
 import { MCP_ICON_PNG_48 } from "./mcp/icon.js";
-import { isThinMarketFeed, type DataFeed } from "./services/dataFeedCatalog.js";
 import { apiDataFeeds, findApiDataFeed } from "./services/dataApiAccess.js";
-import { DATA_FORMAT, feedQuality, parseHistoryRange } from "./services/dataFeeds.js";
-import { dataHistory, initializeDataFeedStore, latestDataValues, sportResult, sportResultsOn, type StoredDataValue, type StoredSportResult } from "./services/dataFeedStore.js";
+import { DATA_FORMAT, parseHistoryRange } from "./services/dataFeeds.js";
+import { cachedLatestDataValues, publicFeed, publicReading } from "./services/dataFeedPublic.js";
+import { dataHistory, initializeDataFeedStore, sportResult, sportResultsOn, type StoredSportResult } from "./services/dataFeedStore.js";
 import { SPORTS, parseResultDate, type Sport } from "./services/dataSportsResults.js";
 import cors from "cors";
 import helmet from "helmet";
@@ -32,8 +32,10 @@ import { initializeMarketResolutionVerificationStore } from "./services/marketRe
 import { bearerToken, initializeWalletAuth, createWalletNonce, createWalletSession, readWalletSession, verifyWalletSession, verifyWalletSignature, revokeWalletSession } from "./services/walletAuth.js";
 import { resolveVerifyChain } from "./services/verifyChain.js";
 import { FREE_PLAN, createApiKey, getApiKeyDetails, getWalletPlan, initializeApiKeyStore, listApiKeys, recordPlanPayment, revokeApiKey, API_TERMS_URL, API_TERMS_VERSION } from "./services/apiKeys.js";
-import { ALLOWED_MONTHS, API_PLANS, LAUNCH_OFFER_PLANS, PAID_PLAN_NAMES, YEARLY_PAID_MONTHS, clampFrom, formatCents, isPaidPlan, launchOffer, planAccess, priceAtomic, priceCents, type ApiPlan, type PlanAccess } from "./services/apiPlans.js";
+import { ALLOWED_MONTHS, API_PLANS, ENTERPRISE_FROM_MONTHLY, LAUNCH_OFFER_PLANS, PAID_PLAN_NAMES, YEARLY_PAID_MONTHS, clampFrom, formatCents, isPaidPlan, launchOffer, planAccess, priceAtomic, priceCents, type ApiPlan, type PlanAccess } from "./services/apiPlans.js";
 import { getPaidSubmissionConfig } from "./services/paidSubmissionConfig.js";
+import { CREDIT_PACKS, MICRO_PER_TOKEN, agentCreditsEnabled, creditBalance, formatMicro, freeCallsUsed, initializeAgentCreditStore, isCreditPack, packAtomic, recordCreditPayment } from "./services/agentCredits.js";
+import { TIER_MICRO, TOOL_TIERS, freePaidCallsPerDay, mcpPaymentsEnabled } from "./mcp/payments.js";
 import { getFeeTokenDecimals } from "./services/feeToken.js";
 import { verifyErc20SubmissionPayment } from "./services/verifyErc20SubmissionPayment.js";
 import type { SubmissionQuote } from "./services/paidSubmissionQuote.js";
@@ -195,7 +197,7 @@ developerRouter.get("/plans", (_req, res) => {
     })),
     yearly: { months: 12, charged: YEARLY_PAID_MONTHS, note: "12 months cost 10: two months free." },
     launchOffer: offer && now <= offer.until ? { percent: offer.percent, until: new Date(offer.until).toISOString(), plans: LAUNCH_OFFER_PLANS } : null,
-    enterprise: { label: "Enterprise", contact: "support@assetoracleapp.xyz", note: "Bulk history, the right to republish our data, and custom feeds. Priced per agreement." },
+    enterprise: { label: "Enterprise", contact: "support@assetoracleapp.xyz", note: `Bulk history, the right to republish our data, and custom feeds. From ${ENTERPRISE_FROM_MONTHLY} ${NETWORK.feeToken.symbol} a month, priced per agreement.`, fromMonthly: ENTERPRISE_FROM_MONTHLY },
     note: "Prices are per 30 days in the token shown. Buying the same plan again extends it; switching plans starts a new period now.",
   });
 });
@@ -268,6 +270,90 @@ developerRouter.post("/keys/plan", keyAuth, walletSession, async (req, res, next
     return res.status(201).json({ plan: API_PLANS[body.data.plan], planExpiresAt: saved.expiresAt });
   } catch (e) { return next(e); }
 });
+// ---- Agent credits: prepaid balance for the MCP connector's paid tools (see mcp/payments.ts) ----
+/** Credits are sold when switched on (AGENT_CREDITS_ENABLED; default on for testnet) and the Treasury and token are known. */
+function agentCreditsConfig() {
+  const config = getPaidSubmissionConfig();
+  const decimals = getFeeTokenDecimals();
+  const reasons: string[] = [];
+  if (!agentCreditsEnabled()) reasons.push("Agent credits are not switched on.");
+  if (!config.treasuryAddress) reasons.push("The Treasury address is not configured.");
+  if (decimals === null) reasons.push(`${NETWORK.feeToken.symbol} decimals have not been read on-chain yet.`);
+  return { enabled: reasons.length === 0, reasons, treasury: config.treasuryAddress, decimals, rpcUrl: config.rpcUrl };
+}
+
+developerRouter.get("/credits", (_req, res) => {
+  const config = agentCreditsConfig();
+  const symbol = NETWORK.feeToken.symbol;
+  res.json({
+    enabled: config.enabled,
+    paymentsOn: mcpPaymentsEnabled(),
+    network: NETWORK.label,
+    chainId: NETWORK.chainId,
+    token: { symbol, address: NETWORK.feeToken.address, decimals: config.decimals },
+    treasury: config.enabled ? config.treasury : null,
+    packs: CREDIT_PACKS.map((pack) => ({ amount: String(pack), amountAtomic: config.decimals === null ? null : packAtomic(pack, config.decimals).toString() })),
+    prices: Object.fromEntries((["light", "standard", "premium"] as const).map((tier) => [tier, {
+      amount: formatMicro(TIER_MICRO[tier]),
+      tools: Object.entries(TOOL_TIERS).filter(([, value]) => value === tier).map(([name]) => name),
+    }])),
+    freeCallsPerDay: freePaidCallsPerDay(),
+    note: "Credits pay for the AI connector's paid tools, from the wallet behind the agent's API key. A key on a paid plan covers them within the plan's daily requests. Credits don't expire and aren't refunded.",
+  });
+});
+
+developerRouter.get("/keys/credits", keyAuth, walletSession, async (_req, res, next) => {
+  try {
+    const balance = await creditBalance(res.locals.wallet);
+    const perDay = freePaidCallsPerDay();
+    const used = await freeCallsUsed(`w:${res.locals.wallet}`);
+    res.json({ balance: formatMicro(balance), symbol: NETWORK.feeToken.symbol, freeCallsPerDay: perDay, freeCallsLeftToday: Math.max(0, perDay - used) });
+  } catch (e) { next(e); }
+});
+
+developerRouter.post("/keys/credits", keyAuth, walletSession, async (req, res, next) => {
+  try {
+    const config = agentCreditsConfig();
+    if (!config.enabled || !config.treasury || config.decimals === null) {
+      return res.status(503).json({ error: "Agent credits are not available yet.", reasons: config.reasons });
+    }
+    const body = z.object({ pack: z.number(), txHash: z.string().regex(/^0x[0-9a-fA-F]{64}$/) }).safeParse(req.body);
+    if (!body.success || !isCreditPack(body.data.pack)) {
+      return res.status(400).json({ error: `Choose a pack (${CREDIT_PACKS.join(", ")} ${NETWORK.feeToken.symbol}) and give the payment transaction hash.` });
+    }
+    const now = Date.now();
+    let verified;
+    try {
+      // Same checks as a plan: success, sent by this wallet, an exact Transfer of the pack to the Treasury, confirmations.
+      verified = await verifyErc20SubmissionPayment({
+        rpcUrl: config.rpcUrl,
+        expectedChainId: NETWORK.chainId,
+        minimumConfirmations: Math.max(1, Number(process.env.API_PLAN_MIN_CONFIRMATIONS) || 3),
+        transactionHash: body.data.txHash,
+        authenticatedWallet: res.locals.wallet,
+        treasuryAddress: config.treasury,
+        quote: {
+          tokenAddress: NETWORK.feeToken.address as `0x${string}`, tokenDecimals: config.decimals,
+          amountAtomic: packAtomic(body.data.pack, config.decimals).toString(), expiresAtMs: now,
+        } as unknown as SubmissionQuote,
+      });
+      const client = createPublicClient({ transport: viemHttp(config.rpcUrl) });
+      const block = await client.getBlock({ blockNumber: verified.blockNumber });
+      if (now - Number(block.timestamp) * 1000 > PLAN_PAYMENT_MAX_AGE_MS) {
+        return res.status(400).json({ error: "That payment is more than 24 hours old. Send a new payment for these credits." });
+      }
+    } catch (error) {
+      return res.status(400).json({ error: error instanceof Error ? error.message : "The payment could not be verified." });
+    }
+    const saved = await recordCreditPayment({
+      wallet: res.locals.wallet, chainId: NETWORK.chainId, txHash: verified.transactionHash,
+      tokenAddress: verified.tokenAddress, amountAtomic: verified.amountAtomic, creditedMicro: BigInt(body.data.pack) * MICRO_PER_TOKEN,
+    });
+    if ("duplicate" in saved) return res.status(409).json({ error: "This payment has already been used." });
+    return res.status(201).json({ added: String(body.data.pack), balance: formatMicro(saved.balanceMicro), symbol: NETWORK.feeToken.symbol });
+  } catch (e) { return next(e); }
+});
+
 developerRouter.post("/keys", keyAuth, walletSession, async (req, res, next) => {
   try {
     const label = typeof req.body?.label === "string" ? req.body.label.trim() : "";
@@ -492,33 +578,6 @@ v1.get("/markets/:id/result", async (req, res, next) => {
 });
 
 // ---- Asset Oracle Data: the feeds and their readings ----
-function publicFeed(feed: DataFeed, latest: StoredDataValue | undefined) {
-  return {
-    id: feed.id, name: feed.name, group: feed.group, unit: feed.unit, provider: feed.sourceId,
-    latest: latest ? publicReading(latest) : null,
-    quality: feedQuality(feed, latest, Date.now(), { thinMarket: isThinMarketFeed(feed) }),
-  };
-}
-function publicReading(value: StoredDataValue) {
-  return {
-    value: value.value, unit: value.unit, observedAt: value.observedAt, retrievedAt: value.retrievedAt,
-    provider: value.provider, sourceUrl: value.sourceUrl, contentHash: value.contentHash,
-    fingerprint: value.fingerprint, payload: value.payload,
-  };
-}
-
-/** The latest value of every feed changes at most every few minutes: one read serves every request for 15 seconds. */
-let latestCache: { expiresAt: number; value: Promise<Awaited<ReturnType<typeof latestDataValues>>> } | null = null;
-function cachedLatestDataValues() {
-  const now = Date.now();
-  if (!latestCache || latestCache.expiresAt <= now) {
-    const value = latestDataValues();
-    latestCache = { expiresAt: now + 15_000, value };
-    value.catch(() => { latestCache = null; });
-  }
-  return latestCache.value;
-}
-
 v1.get("/data/feeds", async (req, res, next) => {
   try {
     const group = typeof req.query.group === "string" ? req.query.group.trim().toLowerCase() : "";
@@ -636,6 +695,7 @@ async function start(): Promise<void> {
   await initializeMarketResolutionVerificationStore();
   await initializeWalletAuth();
   await initializeApiKeyStore();
+  await initializeAgentCreditStore();
   await initializeVerifyStore();
   await initializeDataFeedStore();
   const port = Number(process.env.PORT) || 3000;

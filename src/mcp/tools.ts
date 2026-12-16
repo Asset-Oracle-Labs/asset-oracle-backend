@@ -26,6 +26,7 @@ import { MORE_READ_TOOLS } from "./readTools.js";
 import { TRADE_TOOLS } from "./tradeTools.js";
 import { PROPOSAL_TOOLS } from "./proposalTools.js";
 import { ACCOUNT_TOOLS } from "./accountTools.js";
+import { CREDIT_TOOLS, DATA_TOOLS } from "./creditTools.js";
 
 /**
  * The Asset Oracle tools an AI agent can use. Read tools need no wallet. Prepare tools never send anything: they
@@ -434,6 +435,8 @@ export function mcpTools(network: string = NETWORK.name): readonly McpTool[] {
   return [
     getPlatformInfo, listMarkets, getMarket, getWalletPositions, getQuickRounds, getTrackRecordTool, getReleaseCalendar,
     ...MORE_READ_TOOLS,
+    ...DATA_TOOLS,
+    ...CREDIT_TOOLS,
     prepareStake, prepareClaim, prepareQuickRoundBet, prepareQuickRoundClaim,
     ...TRADE_TOOLS,
     ...PROPOSAL_TOOLS,

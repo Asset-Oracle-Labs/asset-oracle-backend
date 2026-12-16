@@ -166,22 +166,25 @@ export function isWellFormedApiKey(key: string): boolean {
  */
 const KEY_CACHE_MS = 30_000;
 const KEY_CACHE_MAX = 10_000;
-const keyCache = new Map<string, { expiresAt: number; id: string | null; plan: ApiPlan }>();
+const keyCache = new Map<string, { expiresAt: number; id: string | null; wallet: string | null; plan: ApiPlan }>();
 
 /** Forget a key's cached lookup at once (used when a key is revoked or a plan is bought). */
 export function forgetCachedApiKeys(): void {
   keyCache.clear();
 }
 
-async function lookUpKey(hash: string): Promise<{ id: string | null; plan: ApiPlan }> {
+async function lookUpKey(hash: string): Promise<{ id: string | null; wallet: string | null; plan: ApiPlan }> {
   const now = Date.now();
   const cached = keyCache.get(hash);
   if (cached && cached.expiresAt > now) return cached;
   const k = await database.query(
-    `SELECT k.id, (SELECT p.plan FROM api_plan_payments p WHERE p.wallet_address = k.wallet_address AND p.expires_at > NOW()
+    `SELECT k.id, k.wallet_address, (SELECT p.plan FROM api_plan_payments p WHERE p.wallet_address = k.wallet_address AND p.expires_at > NOW()
                    ORDER BY p.expires_at DESC LIMIT 1) AS plan
        FROM api_keys k WHERE k.key_hash=$1 AND k.revoked_at IS NULL`, [hash]);
-  const entry = { expiresAt: now + KEY_CACHE_MS, id: k.rows[0] ? String(k.rows[0].id) : null, plan: planOrFree(k.rows[0]?.plan) };
+  const entry = {
+    expiresAt: now + KEY_CACHE_MS, id: k.rows[0] ? String(k.rows[0].id) : null,
+    wallet: k.rows[0]?.wallet_address ? String(k.rows[0].wallet_address).toLowerCase() : null, plan: planOrFree(k.rows[0]?.plan),
+  };
   if (keyCache.size >= KEY_CACHE_MAX) {
     for (const [key, value] of keyCache) if (value.expiresAt <= now) keyCache.delete(key);
     if (keyCache.size >= KEY_CACHE_MAX) keyCache.clear();
@@ -210,4 +213,14 @@ export async function useApiKey(key: string, options: { minuteCount?: number } =
   const used = Number(u.rows[0].requests);
   if (used > plan.dailyLimit) return { ok: false, reason: "limit", plan };
   return { ok: true, keyId: id, used, limit: plan.dailyLimit, plan };
+}
+
+/**
+ * The wallet and plan behind an active key, without counting a request (the MCP connector counts only the calls it
+ * charges for). null for a malformed, unknown or revoked key.
+ */
+export async function apiKeyOwner(key: string): Promise<{ keyId: string; wallet: string; plan: ApiPlan } | null> {
+  if (!isWellFormedApiKey(key)) return null;
+  const { id, wallet, plan } = await lookUpKey(hashApiKey(key));
+  return id && wallet ? { keyId: id, wallet, plan } : null;
 }

@@ -19,7 +19,7 @@ const keyed = { security: [{ ApiKey: [] }, { BearerKey: [] }] };
 const idParam = { name: "id", in: "path", required: true, schema: { type: "string", pattern: "^[1-9][0-9]{0,77}$" }, description: "On-chain market ID." };
 
 export const OPENAPI_PUBLIC_PATHS = [
-  "/v1", "/plans", "/v1/me", "/v1/markets", "/v1/markets/{id}", "/v1/markets/{id}/result",
+  "/v1", "/plans", "/credits", "/v1/me", "/v1/markets", "/v1/markets/{id}", "/v1/markets/{id}/result",
   "/v1/markets/{id}/odds/history", "/v1/outcomes", "/v1/calendar", "/v1/data/indicators",
   "/v1/data/feeds", "/v1/data/feeds/{id}", "/v1/data/feeds/{id}/history",
   "/v1/data/sports/{sport}/results", "/v1/data/sports/{sport}/results/{matchId}",
@@ -48,7 +48,8 @@ export function openApiDocument(serverUrls: readonly string[] = ["https://api-te
     ],
     paths: {
       "/v1": { get: { tags: ["Account"], summary: "Service information", description: "Version, network, plan limits and the endpoint list. No key needed.", responses: { "200": json({ type: "object" }) } } },
-      "/plans": { get: { tags: ["Account"], summary: "Plans and prices", description: "Plans (Free, Starter, Builder, Pro), their limits, what each can see (history window, delays), the exact price for 1, 3, 6 and 12 months (12 cost 10), any launch offer, the payment token and whether paid plans are on. Enterprise is by contact. No key needed.", responses: { "200": json({ type: "object" }) } } },
+      "/plans": { get: { tags: ["Account"], summary: "Plans and prices", description: "Plans (Free, Starter, Builder, Pro), their limits, what each can see (history window, delays), the exact price for 1, 3, 6 and 12 months (12 cost 10), any launch offer, the payment token and whether paid plans are on. Enterprise starts at 499 a month and is priced per agreement. No key needed.", responses: { "200": json({ type: "object" }) } } },
+      "/credits": { get: { tags: ["Account"], summary: "Agent credits", description: "Prepaid credits for the AI connector's (MCP) paid tools: the packs and the exact amount to send for each, the price of each tool tier per call, the free calls every agent gets a day, the Treasury and the token. Buy a pack by sending it from your key's wallet to the Treasury, then POST /keys/credits with the pack and transaction hash (wallet session needed). No key needed to read this.", responses: { "200": json({ type: "object" }) } } },
       "/v1/me": { get: { ...keyed, tags: ["Account"], summary: "Your key, plan and today's usage", responses: { "200": json(ref("Me")), ...errors } } },
       "/v1/markets": {
         get: {
