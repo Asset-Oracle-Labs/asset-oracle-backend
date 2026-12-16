@@ -28,15 +28,15 @@ import { viemChainReader } from "./assetChainTokens.js";
 import { footballDataMatchesBetween } from "./footballDataProvider.js";
 import { nbaGamesOnDate, nbaTeamSeasonStats } from "./nbaProvider.js";
 import { nbaSeasonFor, nbaTeamLine, parseNbaGame, parseTeamPointsPerGame, selectFeaturedGames, totalPointsLine, type NbaGame } from "./nbaGames.js";
-import { nflSeasonGames, nflStandings } from "./nflProvider.js";
-import { nflPointsLine, nflSeasonFor, parseNflGame, parseNflStandings, selectFeaturedNflGames, type NflGame, type NflTeamForm } from "./nflGames.js";
+import { nflGamesOnDate, nflStandings } from "./nflProvider.js";
+import { nflFormsFromResults, nflPointsLine, nflSeasonFor, parseNflGame, parseNflStandings, selectFeaturedNflGames, type NflGame, type NflTeamForm } from "./nflGames.js";
 import { TENNIS_PAGE_LIMIT, tennisUpcomingMatches } from "./tennisProvider.js";
 import { loadReleaseCalendar, mergeReleaseCalendars, nextRelease, type OfficialRelease } from "./officialReleaseCalendar.js";
 import { listApprovedReleaseEntries } from "./releaseCalendarStore.js";
 import { listScheduledReleaseEntries } from "./releaseSchedules.js";
 import { FRED_CHALLENGE_PERIOD_SECONDS } from "./publicationVerification.js";
 import { parseTennisMatch, selectFeaturedTennisMatches, tennisGamesLine, type TennisMatch } from "./tennisMatches.js";
-import { findActiveMatches } from "./footballCandidateStore.js";
+import { findActiveMatches, type CandidateQueryExecutor } from "./footballCandidateStore.js";
 import {
   FOOTBALL_DATA_COMPETITION_CODES,
   goalsLine,
@@ -908,26 +908,31 @@ async function loadNbaGames(now: number, lookaheadHours: number): Promise<NbaGam
 }
 
 /**
- * Every NFL game in the seasons the look-ahead touches: one API-Sports request per season (normally one). Returns
- * null when no season could be read.
+ * Every NFL game over the look-ahead: one API-Sports request per date (normally 2 or 3), like NBA. The free plan
+ * refuses whole-season requests for the current season but answers by date (owner, 16 Dec 2026). Null when no
+ * date could be read.
  */
 async function loadNflGames(now: number, lookaheadHours: number): Promise<NflGame[] | null> {
-  const seasons = [...new Set([nflSeasonFor(now), nflSeasonFor(now + lookaheadHours * 3_600_000)])];
+  const dates: string[] = [];
+  for (let day = utcDayKey(now); day <= utcDayKey(now + lookaheadHours * 3_600_000);
+    day = utcDayKey(Date.parse(`${day}T00:00:00.000Z`) + 86_400_000)) {
+    dates.push(day);
+  }
   const games = new Map<number, NflGame>();
   let failures = 0;
-  for (const season of seasons) {
+  for (const date of dates) {
     try {
-      const response = await nflSeasonGames(season);
+      const response = await nflGamesOnDate(date);
       for (const item of response.data.response ?? []) {
         const game = parseNflGame(item);
         if (game) games.set(game.id, game);
       }
     } catch (error) {
       failures++;
-      console.error(`Could not read NFL games for season ${season}:`, error instanceof Error ? error.message : "Unknown error");
+      console.error(`Could not read NFL games for ${date}:`, error instanceof Error ? error.message : "Unknown error");
     }
   }
-  return failures === seasons.length ? null : [...games.values()];
+  return failures === dates.length ? null : [...games.values()];
 }
 
 /**
@@ -959,16 +964,37 @@ async function loadTennisMatches(now: number, lookaheadHours: number): Promise<T
   return failures === 2 ? null : [...matches.values()];
 }
 
-/** All teams' scoring for a season, read once per run (one request). Empty when the standings cannot be read. */
-async function nflForms(season: number, cache: Map<number, Promise<Map<number, NflTeamForm>>>): Promise<Map<number, NflTeamForm>> {
+/**
+ * All teams' scoring for a season, read once per run, keyed by API-Sports team ID and by full team name. The
+ * standings request comes first; when the plan refuses it (or it is empty), the season's NFL results that the data
+ * worker already stored are used instead, so the points lines still work on the free plan.
+ */
+async function nflForms(season: number, cache: Map<number, Promise<Map<number | string, NflTeamForm>>>, client: CandidateQueryExecutor): Promise<Map<number | string, NflTeamForm>> {
   let pending = cache.get(season);
   if (!pending) {
-    pending = nflStandings(season)
-      .then((response) => parseNflStandings(response.data))
-      .catch((error) => {
+    pending = (async () => {
+      const forms = new Map<number | string, NflTeamForm>();
+      try {
+        for (const [id, form] of parseNflStandings((await nflStandings(season)).data)) forms.set(id, form);
+      } catch (error) {
         console.error(`Could not read NFL standings for season ${season}:`, error instanceof Error ? error.message : "Unknown error");
-        return new Map<number, NflTeamForm>();
-      });
+      }
+      if (forms.size > 0) return forms;
+      try {
+        // The NFL regular season starts in September of the season year.
+        const rows = await client.query(
+          `SELECT home_team, away_team, home_score, away_score FROM data_sport_results
+           WHERE network = $1 AND sport = 'nfl' AND kickoff >= $2`,
+          [NETWORK.name, `${season}-08-01T00:00:00Z`],
+        );
+        for (const [name, form] of nflFormsFromResults(rows.rows.map((row: Record<string, unknown>) => ({
+          homeTeam: String(row.home_team), awayTeam: String(row.away_team), homeScore: Number(row.home_score), awayScore: Number(row.away_score),
+        })))) forms.set(name, form);
+      } catch (error) {
+        console.error("Could not read stored NFL results:", error instanceof Error ? error.message : "Unknown error");
+      }
+      return forms;
+    })();
     cache.set(season, pending);
   }
   return pending;
@@ -1469,7 +1495,7 @@ export async function generateNextMarketCandidate(): Promise<{
     const gameCache = new Map<string, NbaGame[] | null>();
     const nflGameCache = new Map<string, NflGame[] | null>();
     const tennisCache = new Map<string, TennisMatch[] | null>();
-    const nflFormCache = new Map<number, Promise<Map<number, NflTeamForm>>>();
+    const nflFormCache = new Map<number, Promise<Map<number | string, NflTeamForm>>>();
     const teamPointsCache = new Map<string, Promise<number | null>>();
     // Football: the last 30 days of results in the template's competitions, read once per run for the goals lines.
     let recentFootball: { byTeam: Map<string, number[]>; average: number | null } | null | undefined;
@@ -1618,10 +1644,10 @@ export async function generateNextMarketCandidate(): Promise<{
         } else if (template.targetMode === "team_average" && isNfl) {
           // NFL points line from both teams' season scoring (one standings request per run). No line, no market.
           const game = match as NflGame;
-          const forms = await nflForms(nflSeasonFor(Date.parse(game.kickoff)), nflFormCache);
-          const line = game.homeId && game.awayId
-            ? nflPointsLine(template.metric.trim(), forms.get(game.homeId), forms.get(game.awayId))
-            : null;
+          const forms = await nflForms(nflSeasonFor(Date.parse(game.kickoff)), nflFormCache, client);
+          const homeForm = (game.homeId ? forms.get(game.homeId) : undefined) ?? forms.get(game.home.fullName);
+          const awayForm = (game.awayId ? forms.get(game.awayId) : undefined) ?? forms.get(game.away.fullName);
+          const line = nflPointsLine(template.metric.trim(), homeForm, awayForm);
           if (line === null) {
             priceUnavailable++;
             continue;

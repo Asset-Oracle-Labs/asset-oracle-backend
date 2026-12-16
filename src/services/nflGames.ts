@@ -225,3 +225,27 @@ export function nflPointsLine(metric: string, home: NflTeamForm | undefined, awa
     default: return null;
   }
 }
+
+/**
+ * Every team's scoring per game from stored final results (the data worker's NFL results), keyed by full team
+ * name. Used when the standings request is refused on the free plan. Teams with too few games are left out.
+ */
+export function nflFormsFromResults(results: Array<{ homeTeam: string; awayTeam: string; homeScore: number; awayScore: number }>): Map<string, NflTeamForm> {
+  const totals = new Map<string, { games: number; scored: number; allowed: number }>();
+  const add = (team: string, scored: number, allowed: number) => {
+    const entry = totals.get(team) ?? { games: 0, scored: 0, allowed: 0 };
+    entry.games++; entry.scored += scored; entry.allowed += allowed;
+    totals.set(team, entry);
+  };
+  for (const result of results) {
+    if (!result.homeTeam || !result.awayTeam || !Number.isFinite(result.homeScore) || !Number.isFinite(result.awayScore)) continue;
+    add(result.homeTeam, result.homeScore, result.awayScore);
+    add(result.awayTeam, result.awayScore, result.homeScore);
+  }
+  const forms = new Map<string, NflTeamForm>();
+  for (const [team, entry] of totals) {
+    if (entry.games < MIN_NFL_GAMES_FOR_LINE) continue;
+    forms.set(team, { scoredPerGame: entry.scored / entry.games, allowedPerGame: entry.allowed / entry.games });
+  }
+  return forms;
+}
