@@ -104,9 +104,9 @@ export async function recordPlanPayment(input: {
   }
 }
 
-/** Current API Terms of Use version (docs.assetoracleapp.xyz/api-terms). A new key must be created under it. */
+/** Current API Terms of Use version (docs.assetoracleapp.xyz/developers/api-terms). A new key must be created under it. */
 export const API_TERMS_VERSION = "v1";
-export const API_TERMS_URL = "https://docs.assetoracleapp.xyz/api-terms";
+export const API_TERMS_URL = "https://docs.assetoracleapp.xyz/developers/api-terms";
 
 export async function createApiKey(wallet: string, label: string): Promise<{ key: string; record: ApiKeyRecord } | null> {
   const owner = wallet.toLowerCase();

@@ -36,10 +36,10 @@ export function openApiDocument(serverUrls: readonly string[] = ["https://api-te
         "Markets), and checked data feeds (Asset Oracle Data). Every value carries its provider, source link, times and a " +
         "fingerprint. Send your key in the X-API-Key header. Rate limits: RateLimit-* headers per minute, " +
         "X-RateLimit-Daily-* per UTC day; HTTP 429 with Retry-After when over.",
-      termsOfService: "https://docs.assetoracleapp.xyz/api-terms",
+      termsOfService: "https://docs.assetoracleapp.xyz/developers/api-terms",
       contact: { name: "Asset Oracle", email: "support@assetoracleapp.xyz", url: "https://assetoracleapp.xyz/developers" },
     },
-    externalDocs: { description: "Guides and reference", url: "https://docs.assetoracleapp.xyz/developer-api" },
+    externalDocs: { description: "Guides and reference", url: "https://docs.assetoracleapp.xyz/developers/developer-api" },
     servers: serverUrls.map((url) => ({ url, description: url.includes("testnet") ? "Testnet (free)" : "Mainnet" })),
     tags: [
       { name: "Account", description: "Your key, plan and usage" },

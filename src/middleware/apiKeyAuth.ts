@@ -5,7 +5,7 @@ import { API_PLANS } from "../services/apiPlans.js";
 type Entry = { count: number; resetAt: number };
 const MAX_PER_MINUTE = Math.max(...Object.values(API_PLANS).map((plan) => plan.perMinute));
 const MAX_TRACKED_KEYS = 5000;
-export const API_DOCS_URL = "https://docs.assetoracleapp.xyz/api-reference";
+export const API_DOCS_URL = "https://docs.assetoracleapp.xyz/developers/api-reference";
 
 /** Every error from the key check has the same shape: { error, code, docs }. */
 function fail(res: Parameters<RequestHandler>[1], status: number, code: string, error: string) {
