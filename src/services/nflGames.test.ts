@@ -132,3 +132,21 @@ test("standings give each team's scoring per game; points lines on the half poin
   assert.equal(nflPointsLine("total_points", forms.get(15), undefined), null);
   assert.equal(nflPointsLine("home_win", forms.get(15), forms.get(7)), null);
 });
+
+test("ht_margin: home minus away after two quarters (owner, 16 Dec 2026); level is 0, so the market is refunded", async () => {
+  const { nflMetricValue, nflFormsFromResults } = await import("./nflGames.js");
+  const game = (h1: number, h2: number, a1: number, a2: number) => ({
+    game: { status: { short: "FT" } },
+    scores: { home: { quarter_1: h1, quarter_2: h2, total: 30 }, away: { quarter_1: a1, quarter_2: a2, total: 20 } },
+  });
+  assert.equal(nflMetricValue(game(7, 7, 3, 0), "ht_margin"), 11);
+  assert.equal(nflMetricValue(game(0, 3, 7, 3), "ht_margin"), -7);
+  assert.equal(nflMetricValue(game(7, 0, 0, 7), "ht_margin"), 0);
+  const forms = nflFormsFromResults([
+    { homeTeam: "A", awayTeam: "B", homeScore: 24, awayScore: 17 },
+    { homeTeam: "B", awayTeam: "A", homeScore: 20, awayScore: 10 },
+    { homeTeam: "A", awayTeam: "C", homeScore: 30, awayScore: 27 },
+  ]);
+  assert.deepEqual(forms.get("A"), { scoredPerGame: (24 + 10 + 30) / 3, allowedPerGame: (17 + 20 + 27) / 3 });
+  assert.equal(forms.has("B"), false);
+});

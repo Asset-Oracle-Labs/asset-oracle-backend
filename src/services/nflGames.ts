@@ -11,7 +11,7 @@
 import { utcDayKey, type FootballTeam } from "./footballDataMatches.js";
 import { safeNbaLogoUrl } from "./nbaGames.js";
 
-export const NFL_GAME_METRICS = ["home_win", "away_win", "total_points", "home_points", "away_points", "home_lead_ht", "away_lead_ht"] as const;
+export const NFL_GAME_METRICS = ["home_win", "away_win", "total_points", "home_points", "away_points", "home_lead_ht", "away_lead_ht", "ht_margin"] as const;
 
 /** Statuses of a finished game (API-Sports): Finished, and After Overtime. */
 const FINISHED = new Set(["FT", "AOT"]);
@@ -123,7 +123,8 @@ export function nflMetricValue(raw: unknown, metric: string): number | null {
     case "home_points": return home;
     case "away_points": return away;
     case "home_lead_ht":
-    case "away_lead_ht": {
+    case "away_lead_ht":
+    case "ht_margin": {
       const firstHalf = (side: unknown) => {
         const record = asRecord(side);
         const q1 = record?.quarter_1, q2 = record?.quarter_2;
@@ -131,6 +132,8 @@ export function nflMetricValue(raw: unknown, metric: string): number | null {
       };
       const h = firstHalf(scores?.home), a = firstHalf(scores?.away);
       if (h === null || a === null) return null;
+      // ht_margin: home minus away at half-time ("Who will lead at half-time?"; level is refunded).
+      if (metric === "ht_margin") return h - a;
       return metric === "home_lead_ht" ? (h > a ? 1 : 0) : (a > h ? 1 : 0);
     }
     default: return null;

@@ -421,7 +421,8 @@ const generationTemplateSchema = z.object({
   }
   // "Higher or lower" on a change in percent (owner, 13 Dec 2026): a fixed line of 0 on a *_change_24h_pct metric, and a
   // change of exactly 0 is refunded.
-  const changeAtZero = (template.targetMode === undefined || template.targetMode === "fixed") && template.targetValue === 0 && /_change_24h_pct$/.test(template.metric);
+  // "Who will lead at half-time?" (owner, 16 Dec 2026): a fixed 0 on ht_margin, and level at half-time is refunded.
+  const changeAtZero = (template.targetMode === undefined || template.targetMode === "fixed") && template.targetValue === 0 && (/_change_24h_pct$/.test(template.metric) || template.metric === "ht_margin");
   if (template.refundIfUnchanged && ((!changeAtZero && (template.targetMode !== "percent_from_spot" || (template.targetOffsetPercent ?? 0) !== 0)) ||
       template.targetRounding !== undefined || (template.comparison !== "ABOVE" && template.comparison !== "BELOW"))) {
     context.addIssue({ code: "custom", path: ["refundIfUnchanged"], message: "refundIfUnchanged needs percent_from_spot with targetOffsetPercent 0 (or a fixed 0 on a *_change_24h_pct metric), no targetRounding, and ABOVE or BELOW." });
