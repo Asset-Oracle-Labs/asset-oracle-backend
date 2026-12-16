@@ -44,6 +44,7 @@ import verifyRouter from "./routes/verify.js";
 import { openApiDocument } from "./openapi.js";
 import { initializeVerifyStore } from "./services/verifyStore.js";
 import { trustProxySetting } from "./services/clientOrigin.js";
+import { compressResponses } from "./middleware/compressResponses.js";
 
 /**
  * Asset Oracle developer API (v1). Read-only: published markets, their results and the evidence behind
@@ -58,6 +59,7 @@ export const app = express();
  */
 export const developerRouter = express.Router();
 app.disable("x-powered-by");
+app.use(compressResponses());
 // Proxies in front of the app (TRUST_PROXY; default 1, Render). See services/clientOrigin.ts.
 app.set("trust proxy", trustProxySetting());
 app.use(helmet());
