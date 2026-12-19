@@ -1,11 +1,9 @@
-import { randomUUID } from "node:crypto";
 import { database } from "../config/database.js";
 import type { OfficialRelease } from "./officialReleaseCalendar.js";
 
 /**
- * Release dates submitted on the site (by Regional creators, or the owner). A submission waits for the owner wallet's
- * approval; only APPROVED entries join the release calendar the market generator reads, next to
- * config/release-calendar.json.
+ * Release dates added before 5 Dec 2026 through the site's former Release dates screen. Only APPROVED entries join the
+ * release calendar the market generator reads, next to config/release-calendar.json. Nothing adds new entries now.
  */
 export type ReleaseSubmissionStatus = "PENDING" | "APPROVED" | "REJECTED";
 

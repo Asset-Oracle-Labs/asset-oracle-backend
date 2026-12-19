@@ -1,12 +1,11 @@
-import { randomUUID } from "node:crypto";
 import { database } from "../config/database.js";
 import type { OfficialRelease } from "./officialReleaseCalendar.js";
 
 /**
  * Repeating release schedules: "every Friday at 17:00" or "every month on the 14th at 10:00" (Lagos time), for official
- * figures published on a fixed rhythm (CBN reserves, NGX weekly close, Kenya's monthly fuel review, ...). A Regional
- * creator (or the owner) submits a schedule once with the publisher's page; the owner approves it once; the generator
- * then sees one release per occurrence, as if each date had been submitted and approved. The owner can stop it.
+ * figures published on a fixed rhythm (CBN reserves, NGX weekly close, Kenya's monthly fuel review, ...). Schedules were
+ * added before 5 Dec 2026 through the site's former Release dates screen; the generator sees one release per occurrence
+ * of each APPROVED schedule. Nothing adds or changes schedules now.
  */
 export type ScheduleKind = "WEEKLY" | "MONTHLY";
 export type ScheduleStatus = "PENDING" | "APPROVED" | "REJECTED" | "STOPPED";
