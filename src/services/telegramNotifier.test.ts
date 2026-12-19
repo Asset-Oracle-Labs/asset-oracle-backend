@@ -220,13 +220,12 @@ test("a channel post goes out as a picture with buttons, and as text with the sa
   }
 });
 
-test("testnet sends only today's biggest question and the market of the day", () => {
+test("testnet sends only the market of the day", () => {
   const { scheduledPostOn } = notifierExtras;
-  assert.equal(scheduledPostOn("biggest-question", "testnet"), true);
   assert.equal(scheduledPostOn("market-of-the-day", "testnet"), true);
   assert.equal(scheduledPostOn("recap", "testnet"), false);
   assert.equal(scheduledPostOn("winners", "testnet"), false);
-  for (const post of ["biggest-question", "market-of-the-day", "recap", "winners"] as const) assert.equal(scheduledPostOn(post, "mainnet"), true);
+  for (const post of ["market-of-the-day", "recap", "winners"] as const) assert.equal(scheduledPostOn(post, "mainnet"), true);
 });
 
 test("testnet's main channel follows TELEGRAM_CHANNEL_CHAT_ID, and off stops it", () => {

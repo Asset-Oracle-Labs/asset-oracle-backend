@@ -1,7 +1,7 @@
 // Sends a SAMPLE of the main channel's posts (picture cards with buttons) and the team group's evening recap to the
 // TEAM group only, so the team can check the layout before users see it. Sample data, clearly marked SAMPLE.
 // Usage (GitHub workflow "Telegram post sample"): TOKEN=… CHAT=… SITE=… POSTS=motd|all npx tsx scripts/social-sample.ts
-import { biggestQuestionPost, channelCardSvg, marketOfTheDayPost, weeklyWinnersPost, type ChannelPost } from "../src/services/channelPosts.js";
+import { channelCardSvg, marketOfTheDayPost, weeklyWinnersPost, type ChannelPost } from "../src/services/channelPosts.js";
 import { recapPostText } from "../src/services/engagementRules.js";
 import { renderCardPng } from "../src/services/postCards.js";
 import { replyMarkup } from "../src/services/telegramMessage.js";
@@ -17,12 +17,6 @@ const motd = marketOfTheDayPost(
   { id: "12", question: "Will Bitcoin close above $100,000 on Monday?", category: "Digital Assets", yesPercent: 64, people: 128, pool: 3420, closesAt: hours(9) },
   site, "USDT", now,
 );
-const morning = biggestQuestionPost([
-  { id: "13", question: "Arsenal vs Chelsea: will Arsenal win?", category: "Sports", yesPercent: 55, people: 212, pool: 5180, closesAt: hours(8) },
-  { id: "12", question: "Will Bitcoin close above $100,000 on Monday?", category: "Digital Assets", yesPercent: 64, people: 128, pool: 3420, closesAt: hours(9) },
-  { id: "14", question: "Will gold close above $2,700 on Friday?", category: "Economics", yesPercent: 41, people: 76, pool: 1950, closesAt: hours(30) },
-  { id: "15", question: "Will Lagos reach 33°C on Sunday?", category: "Regional", yesPercent: 71, people: 34, pool: 620, closesAt: hours(40) },
-], site, "USDT", now);
 const winners = weeklyWinnersPost("2026-12-07", [
   { wallet: "0x12ab34cd56ef7890a1b2c3d4e5f60718293a4b5c", wins: 9, settled: 11 },
   { wallet: "0x9f8e7d6c5b4a39281706f5e4d3c2b1a098765432", wins: 8, settled: 10 },
@@ -60,7 +54,6 @@ async function main() {
   if (!TOKEN || !CHAT) throw new Error("Telegram secrets missing");
   if (which === "motd" || which === "all") await sendCard(CHAT, motd);
   if (which === "all") {
-    if (morning) await sendCard(CHAT, morning);
     if (winners) await sendCard(CHAT, winners);
     if (recap) await telegram("sendMessage", JSON.stringify({ chat_id: CHAT, text: `${SAMPLE}\n\n${recap}`, parse_mode: "HTML", disable_web_page_preview: true }));
   }

@@ -2,7 +2,7 @@ import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
 import { lagosNow } from "./opsReports.js";
 import { notifyOnce, notifyPostOnce, resetMenuButton, scheduledPostOn, telegramConfigured } from "./telegramNotifier.js";
-import { biggestQuestionPost, channelCardSvg, marketOfTheDayPost, weeklyWinnersPost, type ChannelMarket, type ChannelPost } from "./channelPosts.js";
+import { channelCardSvg, marketOfTheDayPost, weeklyWinnersPost, type ChannelMarket, type ChannelPost } from "./channelPosts.js";
 import { renderCardPng } from "./postCards.js";
 import { watchClosingPost, watchOddsPost, watchSettledPost } from "./personalAlertText.js";
 import { linkedChats, sendPersonalAlertOnce, telegramAlertsAvailable } from "./telegramLinks.js";
@@ -13,8 +13,8 @@ import { getMarketOfTheDay } from "./marketOfTheDay.js";
 /**
  * Milestone 5 bot jobs, run from the lifecycle worker on every pass. Each one is guarded so it sends at most once
  * (per day, per week or per market) and never throws: engagement must never get in the way of settling markets.
- *  - The Asset Oracle main channel (owner, 13 Dec 2026): "Today's biggest question" in the morning and the market of
- *    the day, each as a picture card with buttons (channelPosts.ts, postCards.ts).
+ *  - The Asset Oracle main channel: the market of the day, as a picture card with buttons (channelPosts.ts,
+ *    postCards.ts). The daily "Today's biggest question" post was stopped for good (owner, 19 Dec 2026).
  *  - The evening results recap to the team group (TELEGRAM_TEAM_CHAT_ID, once called the social group).
  *  - Weekly competition: on Monday morning last week's top 10 (with flags) goes to the admin group for the owner to
  *    check; the winners go to the main channel only once the owner approves them (deep audit D3). Prizes are paid by hand.
@@ -66,15 +66,6 @@ export function sendChannelPost(key: string, post: ChannelPost, audience: "chann
   return notifyPostOnce(key, post, async () => renderCardPng(channelCardSvg(post)), audience);
 }
 
-/** The markets for "Today's biggest question": open, closing within 48 hours, most predictors first. */
-export function biggestQuestionMarkets(markets: readonly StakedMarket[], now: number, token: PostToken): ChannelMarket[] {
-  return markets
-    .filter((market) => market.outcome === null && new Date(market.closes_at).getTime() > now && new Date(market.closes_at).getTime() < now + 48 * 3_600_000)
-    .sort((a, b) => b.people - a.people || new Date(a.closes_at).getTime() - new Date(b.closes_at).getTime())
-    .slice(0, 5)
-    .map((market) => channelMarket(market, token));
-}
-
 /** Today's market of the day as a channel post, with its crowd figures where the market is on chain. */
 export async function marketOfTheDayChannelPost(now: number, token: PostToken, markets?: Map<string, StakedMarket>): Promise<ChannelPost | null> {
   const motd = await getMarketOfTheDay(now).catch(() => null);
@@ -96,10 +87,6 @@ export async function sendChannelAndTeamPosts(now = Date.now(), env: NodeJS.Proc
   const site = siteUrl();
   const byId = await marketsWithStakes();
   const markets = [...byId.values()];
-  if (channel && clock.hour >= hourFrom(env.SOCIAL_MORNING_HOUR_LAGOS, 9)) {
-    const post = biggestQuestionPost(biggestQuestionMarkets(markets, now, token), site, token.symbol, now);
-    if (post) await sendChannelPost(`channel-morning:${clock.date}`, post);
-  }
   // Market of the day goes to the main channel (never the admin group), once a day from 08:00 Lagos.
   if (channel && clock.hour >= hourFrom(env.SOCIAL_MOTD_HOUR_LAGOS, 8)) {
     const post = await marketOfTheDayChannelPost(now, token, byId);
