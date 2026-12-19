@@ -33,7 +33,7 @@ offers ownership of Markets V6, Verify and the exchange to the owner wallet. The
    (the fresh mainnet deployer's key, the same on Asset Chain mainnet; never the testnet deployer's).
 2. Put BNB for gas in: the mainnet deployer `0x0C00…95aD` (about 0.05 BNB for the deploy), the Markets bot
    `0x0d48…1353`, and each of the five validators.
-3. Confirm the owner wallet (MPCVault `0x6b55…dCCf`) can sign on BNB Chain.
+3. Confirm the owner wallet `0x348F…21c6` can sign on BNB Chain.
 
 ## One backend service for every mainnet chain
 
@@ -135,7 +135,7 @@ Base is an additional, isolated mainnet target. Enugu Testnet settings and deplo
 
 1. In GitHub → Settings → Environments, create `base-mainnet-deploy` and add `MAINNET_DEPLOYER_PRIVATE_KEY` for the already-pinned mainnet deployer.
 2. Fund the pinned deployer `0x0C00…95aD` with Base ETH for deployment gas. Fund the automation wallet and five validators with Base ETH if they will submit transactions on Base.
-3. Confirm the MPCVault owner `0x6b55…dCCf` can sign and accept ownership on Base.
+3. Confirm the owner wallet `0x348F…21c6` can sign and accept ownership on Base.
 4. Run `npm run preflight:base` from `contracts`; it is read-only and checks the Base chain, token contract, USDT symbol, six decimals, pinned deployer and ETH balance.
 5. Only after those checks and wallet readiness, manually run the GitHub Actions workflow with `chain=base`, the five validator addresses, and confirmation phrase `deploy-to-base-mainnet-8453`.
 

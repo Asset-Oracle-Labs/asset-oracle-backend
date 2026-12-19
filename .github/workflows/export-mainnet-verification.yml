@@ -30,6 +30,7 @@ jobs:
           const fs = require('fs');
           const path = require('path');
           const { ethers } = require('ethers');
+          // The owner these already-deployed contracts were built with (the MPCVault). Keep it: verification must match the deploy.
           const OWNER = '0x6b55baE548C14Ee48295981348bAcb2b2AC3dCCf';
           const DEPLOYER = '0xa785ceba7db4ec6326d63783a896f15824009b17';
           const TREASURY = '0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77';

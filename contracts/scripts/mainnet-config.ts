@@ -2,14 +2,15 @@
 // run if the environment or chain disagree with anything here.
 //
 // Mainnet wallets, confirmed by the project owner on 18 November 2026 and updated on 2 December 2026:
-// - MPCVault: the owner (2 of 3); the treasury and the validator reward pool are also held there.
+// - Owner: 0x348F…21c6 (owner, 19 Dec 2026; replaced the MPCVault 0x6b55…dCCf). The treasury and the validator reward
+//   pool are still held in the MPCVault.
 // - Deployer: a fresh wallet used only for mainnet (security review, 7 Dec 2026: never reuse the testnet one).
 // - New on 2 December 2026: the Markets bot and the Quick Rounds operator.
 // - Verify validators: the same five as testnet (passed to the deploy as VERIFY_VALIDATOR_WALLETS).
 
 export const MAINNET_CHAIN_ID = 42420n;
-/** MPCVault owner wallet (2-of-3). Also the proposal-fee reviewer and the backend admin wallet. */
-export const MAINNET_OWNER = "0x6b55baE548C14Ee48295981348bAcb2b2AC3dCCf";
+/** Mainnet owner wallet (owner, 19 Dec 2026). Also the proposal-fee reviewer and the backend admin wallet. Never sent scheduled gas. */
+export const MAINNET_OWNER = "0x348F4b8CDd0a1167389315bB36bC338310C521c6";
 export const MAINNET_TREASURY = "0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77";
 export const MAINNET_VALIDATOR_POOL = "0x327c074c13E399186E5B0535Ef57AbCC90fd4CDD";
 /**
@@ -54,10 +55,10 @@ export const MAINNET_DEPLOY_CONFIRMATION = "deploy-to-asset-chain-mainnet-42420"
  */
 export const MAINNET_MINIMUM_PER_SIDE_WHOLE_TOKENS = 5n;
 
-/** Refuse to run until the MPCVault owner address has been pinned above. */
+/** Refuse to run until the mainnet owner address has been pinned above. */
 export function assertOwnerPinned(): void {
   if (/^0x0{40}$/i.test(MAINNET_OWNER)) {
-    throw new Error("MAINNET_OWNER is not set yet: pin the MPCVault owner wallet in contracts/scripts/mainnet-config.ts first.");
+    throw new Error("MAINNET_OWNER is not set yet: pin the mainnet owner wallet in contracts/scripts/mainnet-config.ts first.");
   }
   assertDeployerPinned();
   if (MAINNET_VALIDATORS.some((validator) => validator.toLowerCase() === MAINNET_OWNER.toLowerCase())) {

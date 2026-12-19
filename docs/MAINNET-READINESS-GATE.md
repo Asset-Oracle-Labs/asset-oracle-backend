@@ -35,7 +35,7 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 
 ## Before deployment (owner)
 
-- [x] Pin the mainnet wallets in `contracts/scripts/mainnet-config.ts`: MPCVault owner `0x6b55…dCCf`, deployer `0x0C00…95aD` (fresh; replaced the testnet deployer `0xa785…9b17` on 7 Dec 2026), bot `0x0d48…1353`, Quick Rounds operator `0x9713…32c4` (changed 2 Dec 2026), validator reward pool `0x327c…4CDD` (new); treasury, validators and market makers reused from testnet.
+- [x] Pin the mainnet wallets in `contracts/scripts/mainnet-config.ts`: owner `0x348F…21c6` (was the MPCVault `0x6b55…dCCf` until 19 Dec 2026), deployer `0x0C00…95aD` (fresh; replaced the testnet deployer `0xa785…9b17` on 7 Dec 2026), bot `0x0d48…1353`, Quick Rounds operator `0x9713…32c4` (changed 2 Dec 2026), validator reward pool `0x327c…4CDD` (new); treasury, validators and market makers reused from testnet.
 - [ ] Run the "preflight" choice of the mainnet proposal fee escrow workflow (`deploy-mainnet.yml`) and read the "network gas price" line. If it is above 0, fund the deployer, bot and validators with a little RWA for gas; if it is 0, no RWA is needed. No script requires an RWA balance.
 - [ ] Decide the staking token(s): USDT, USDC or both.
 - [ ] Paid hosting for the backend and bot, a paid database with backups, Sentry, Cloudflare.

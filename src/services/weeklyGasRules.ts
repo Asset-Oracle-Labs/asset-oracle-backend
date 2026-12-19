@@ -21,7 +21,7 @@ export const WEEKLY_GAS_DEFAULTS: Readonly<Record<number, string>> = {
 };
 
 /** The owner wallet. It never gets scheduled gas, even when it is also listed as a validator (owner, 19 Dec 2026). */
-export const OWNER_WALLET = "0x348F4b8CDd0a1167389315bB36bC338310C521c6";
+export const OWNER_WALLET = "0x348F4b8CDd0a1167389315bB36bC338310C521c6"; // same as MAINNET_OWNER in contracts/scripts/mainnet-config.ts
 
 export type GasRole = "bot" | "quick-rounds" | "validator";
 
