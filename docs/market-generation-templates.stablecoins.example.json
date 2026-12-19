@@ -14,8 +14,8 @@
       "coinId": "tether",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 360,
-    "resolveAfterMinutes": 375,
+    "closeAfterMinutes": 1440,
+    "resolveAfterMinutes": 1455,
     "stakingCutoffMinutes": 720
   },
   {
@@ -52,8 +52,8 @@
       "coinId": "usd-coin",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 360,
-    "resolveAfterMinutes": 375,
+    "closeAfterMinutes": 1440,
+    "resolveAfterMinutes": 1455,
     "stakingCutoffMinutes": 720
   },
   {
@@ -90,8 +90,8 @@
       "coinId": "dai",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 360,
-    "resolveAfterMinutes": 375,
+    "closeAfterMinutes": 1440,
+    "resolveAfterMinutes": 1455,
     "stakingCutoffMinutes": 720
   },
   {
@@ -128,8 +128,8 @@
       "coinId": "compliant-naira",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 360,
-    "resolveAfterMinutes": 375,
+    "closeAfterMinutes": 1440,
+    "resolveAfterMinutes": 1455,
     "stakingCutoffMinutes": 720
   },
   {
@@ -166,8 +166,8 @@
       "coinId": "zarp-stablecoin",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 360,
-    "resolveAfterMinutes": 375,
+    "closeAfterMinutes": 1440,
+    "resolveAfterMinutes": 1455,
     "stakingCutoffMinutes": 720
   },
   {
