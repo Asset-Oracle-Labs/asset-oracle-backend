@@ -116,17 +116,8 @@ export function defiLlamaProtocolTvl(slug: string) {
   return getJson("defillama", new URL(`https://api.llama.fi/tvl/${encodeURIComponent(slug)}`));
 }
 
-export function defiLlamaHistoricalChainTvl(chain: string) {
-  if (!/^[a-z0-9 _-]+$/i.test(chain)) throw new Error("Invalid chain name.");
-  return getJson("defillama", new URL(`https://api.llama.fi/v2/historicalChainTvl/${encodeURIComponent(chain)}`));
-}
-
 export function defiLlamaProtocols() {
   return getJson("defillama", new URL("https://api.llama.fi/protocols"));
-}
-
-export function defiLlamaDexOverview() {
-  return getJson("defillama", new URL("https://api.llama.fi/overview/dexs"));
 }
 
 /** Readings needed for a 24-hour average (CoinGecko gives hourly points for ranges over a day). */
@@ -199,23 +190,6 @@ export async function coingeckoHistoricalPrice(
   };
 }
 
-export function coingeckoCoinMarketData(coinId: string, vsCurrency = "usd") {
-  if (!/^[a-z0-9-]{1,100}$/i.test(coinId) || !/^[a-z0-9-]{2,12}$/i.test(vsCurrency)) {
-    throw new Error("Invalid CoinGecko coin ID or quote currency.");
-  }
-  const plan = (process.env.COINGECKO_API_PLAN || "demo").trim().toLowerCase();
-  if (plan !== "demo" && plan !== "pro") throw new Error("COINGECKO_API_PLAN must be demo or pro.");
-  const base = plan === "pro" ? "https://pro-api.coingecko.com/api/v3/coins/" : "https://api.coingecko.com/api/v3/coins/";
-  const url = new URL(encodeURIComponent(coinId), base);
-  url.searchParams.set("localization", "false");
-  url.searchParams.set("tickers", "false");
-  url.searchParams.set("market_data", "true");
-  url.searchParams.set("community_data", "false");
-  url.searchParams.set("developer_data", "false");
-  url.searchParams.set("sparkline", "false");
-  return getJson("coingecko", url, { [plan === "pro" ? "x-cg-pro-api-key" : "x-cg-demo-api-key"]: requiredEnv("COINGECKO_API_KEY") });
-}
-
 export function coingeckoMarkets(vsCurrency = "usd", page = 1, perPage = 100) {
   if (!/^[a-z0-9-]{2,12}$/i.test(vsCurrency) || !Number.isInteger(page) || page < 1 || page > 1000 ||
       !Number.isInteger(perPage) || perPage < 1 || perPage > 250) throw new Error("Invalid CoinGecko market query.");
@@ -231,18 +205,6 @@ export function coingeckoMarkets(vsCurrency = "usd", page = 1, perPage = 100) {
 }
 
 /**
- * Asset Oracle Data: a World Bank indicator's most recent published (non-empty) year for one country. Free, no key.
- * Markets keep using worldBankIndicator (a fixed year or range), so a missing year never settles on an older one.
- */
-export function worldBankLatest(country: string, indicator: string) {
-  if (!/^[A-Z]{2,3}$/i.test(country) || !/^[A-Z0-9._-]+$/i.test(indicator)) throw new Error("Invalid World Bank country or indicator query.");
-  const url = new URL(`https://api.worldbank.org/v2/country/${country.toUpperCase()}/indicator/${encodeURIComponent(indicator)}`);
-  url.searchParams.set("format", "json");
-  url.searchParams.set("mrnev", "1");
-  return getJson("world-bank", url);
-}
-
-/**
  * imf.org's firewall answers HTTP 403 to requests that carry Node's default User-Agent ("node"), so the IMF reader names
  * itself the way a well-behaved crawler does.
  */
@@ -252,18 +214,6 @@ export const IMF_USER_AGENT = "Mozilla/5.0 (compatible; AssetOracle/1.0; +https:
 export function imfDataMapper(indicator: string, country: string) {
   if (!/^[A-Z0-9_]{2,40}$/.test(indicator) || !/^[A-Z]{3}$/.test(country)) throw new Error("Invalid IMF indicator or country.");
   return getJson("imf", new URL(`https://www.imf.org/external/datamapper/api/v1/${indicator}/${country}`), { "user-agent": IMF_USER_AGENT });
-}
-
-/** FRED: the newest few observations of a series (newest first), so a holiday's missing value can be skipped. */
-export function fredRecentObservations(seriesId: string) {
-  if (!/^[a-zA-Z0-9_-]+$/.test(seriesId)) throw new Error("Invalid FRED series ID.");
-  const url = new URL("https://api.stlouisfed.org/fred/series/observations");
-  url.searchParams.set("series_id", seriesId);
-  url.searchParams.set("api_key", requiredEnv("FRED_API_KEY"));
-  url.searchParams.set("file_type", "json");
-  url.searchParams.set("sort_order", "desc");
-  url.searchParams.set("limit", "10");
-  return getJson("fred", url);
 }
 
 export function worldBankIndicator(country: string, indicator: string, dateRange?: string) {
@@ -302,50 +252,6 @@ export function sportmonksFixturesByDate(date: string) {
   // Keep the request read-only; the sports provider allowlist remains disabled.
   url.searchParams.set("include", "participants");
   return getJson("sportmonks", url, { Authorization: requiredEnv("SPORTMONKS_API_TOKEN") });
-}
-
-/** Extract only HTTPS team-logo URLs from known football provider response shapes. */
-export function extractFootballTeamIdentity(data: unknown): Array<{
-  fixtureId: string;
-  home: { name: string; logoUrl: string | null };
-  away: { name: string; logoUrl: string | null };
-}> {
-  const root = data && typeof data === "object" ? data as Record<string, unknown> : {};
-  const sportmonks = Array.isArray(root.data) ? root.data as Record<string, unknown>[] : [];
-  const apiFootballRoot = Array.isArray(root.response) ? root.response as Record<string, unknown>[] : [];
-  const fixtures = sportmonks.length ? sportmonks : apiFootballRoot;
-  const safeLogo = (value: unknown): string | null => {
-    if (typeof value !== "string") return null;
-    try {
-      const url = new URL(value);
-      return url.protocol === "https:" ? url.toString() : null;
-    } catch { return null; }
-  };
-  const output: Array<{ fixtureId: string; home: { name: string; logoUrl: string | null }; away: { name: string; logoUrl: string | null } }> = [];
-  for (const fixture of fixtures) {
-    if (sportmonks.length) {
-      const participants = Array.isArray(fixture.participants) ? fixture.participants as Record<string, unknown>[] : [];
-      const home = participants.find((team) => team.meta && typeof team.meta === "object" && (team.meta as Record<string, unknown>).location === "home");
-      const away = participants.find((team) => team.meta && typeof team.meta === "object" && (team.meta as Record<string, unknown>).location === "away");
-      if (!home || !away || typeof home.name !== "string" || typeof away.name !== "string") continue;
-      output.push({
-        fixtureId: String(fixture.id ?? ""),
-        home: { name: home.name, logoUrl: safeLogo(home.image_path) },
-        away: { name: away.name, logoUrl: safeLogo(away.image_path) },
-      });
-    } else {
-      const teams = fixture.teams && typeof fixture.teams === "object" ? fixture.teams as Record<string, unknown> : {};
-      const home = teams.home && typeof teams.home === "object" ? teams.home as Record<string, unknown> : {};
-      const away = teams.away && typeof teams.away === "object" ? teams.away as Record<string, unknown> : {};
-      if (typeof home.name !== "string" || typeof away.name !== "string") continue;
-      output.push({
-        fixtureId: String((fixture.fixture as Record<string, unknown> | undefined)?.id ?? ""),
-        home: { name: home.name, logoUrl: safeLogo(home.logo) },
-        away: { name: away.name, logoUrl: safeLogo(away.logo) },
-      });
-    }
-  }
-  return output;
 }
 
 export function apiFootballFixtures(date: string, league?: number, season?: number) {

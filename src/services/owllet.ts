@@ -18,7 +18,6 @@ import { getEnabledEvmChains, type EvmChainConfig } from "../config/chainRegistr
 export const OWLLET_CHAIN_IDS: readonly number[] = [56, 8453];
 const DEFAULT_API_URL = "https://core.owlletapp.com";
 export const OWLLET_WIDGET_URL = "https://pay.owlletpay.com/widget";
-export const OWLLET_WIDGET_ORIGIN = "https://pay.owlletpay.com";
 /** Owllet's webhook rule: reject a signature more than 5 minutes away from now. */
 export const WEBHOOK_TOLERANCE_SECONDS = 300;
 /** Sessions a wallet may open per hour (each opens Owllet's widget once). */
@@ -261,8 +260,6 @@ async function defaultNotify(title: string, facts: [string, string][], action: s
   }
 }
 
-const SETTLED_STATUSES = new Set(["completed", "failed", "expired"]);
-
 /** Read the session from Owllet (the source of truth) and store its status, amounts and transaction. */
 export async function refreshOwlletSession(config: OwlletConfig, sessionId: string, options: { fetchImpl?: Fetch; notify?: Notify } = {}): Promise<StoredOwlletSession | null> {
   const stored = await storedSession(sessionId);
@@ -284,8 +281,6 @@ export async function refreshOwlletSession(config: OwlletConfig, sessionId: stri
   }
   return rows[0] ?? null;
 }
-
-export function isSettledStatus(status: string): boolean { return SETTLED_STATUSES.has(status); }
 
 /** Record a webhook event once. Returns false when it was already seen. */
 export async function recordWebhookEvent(eventId: string, eventType: string, sessionId: string | null): Promise<boolean> {
