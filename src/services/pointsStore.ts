@@ -12,8 +12,16 @@ export type PointEventType = "QUALIFIED_PAID_SUBMISSION" | "MARKET_PARTICIPATION
 export const ALL_POINT_EVENT_TYPES = [
   "QUALIFIED_PAID_SUBMISSION", "MARKET_PARTICIPATION", "QUALIFIED_REFERRAL",
   "MARKET_SETTLED", "MARKET_REFUNDED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "HOLDER_BOOST", "QUICK_ROUND", "ADJUSTMENT",
+  "TESTNET_CARRYOVER",
 ] as const;
 const EVENT_TYPE_LIST = ALL_POINT_EVENT_TYPES.map((type) => `'${type}'`).join(", ");
+
+/**
+ * Points that count all-time (and so toward the tier) but never toward a season board: testnet points carried over
+ * to mainnet (services/testnetCarryover.ts), so every mainnet season starts at zero for everyone.
+ */
+export const SEASON_EXCLUDED_TYPES = ["TESTNET_CARRYOVER"] as const;
+const SEASON_EXCLUDED_LIST = SEASON_EXCLUDED_TYPES.map((type) => `'${type}'`).join(", ");
 
 /** Tiers by all-time points; each keeps the perks below it. */
 export const TIERS = [
@@ -150,7 +158,7 @@ export async function getPointsLeaderboard(limit = 100, season?: string): Promis
   const result = await database.query<{ wallet: string; points: string }>(
     `SELECT lower(wallet_address::text) AS wallet, SUM(points)::text AS points
      FROM leaderboard_point_events
-     ${bySeason ? "WHERE to_char(created_at AT TIME ZONE 'Africa/Lagos', 'YYYY-MM') = $2" : ""}
+     ${bySeason ? `WHERE to_char(created_at AT TIME ZONE 'Africa/Lagos', 'YYYY-MM') = $2 AND event_type NOT IN (${SEASON_EXCLUDED_LIST})` : ""}
      GROUP BY lower(wallet_address::text)
      HAVING SUM(points) > 0
      ORDER BY SUM(points) DESC, lower(wallet_address::text) ASC
@@ -178,7 +186,8 @@ export async function getPointsSummary(wallet: string, now = Date.now()): Promis
   }
   const rows = await database.query<{ event_type: string; all_time: string; this_season: string }>(
     `SELECT event_type, SUM(points)::text AS all_time,
-            COALESCE(SUM(points) FILTER (WHERE to_char(created_at AT TIME ZONE 'Africa/Lagos', 'YYYY-MM') = $2), 0)::text AS this_season
+            COALESCE(SUM(points) FILTER (WHERE to_char(created_at AT TIME ZONE 'Africa/Lagos', 'YYYY-MM') = $2
+                                           AND event_type NOT IN (${SEASON_EXCLUDED_LIST})), 0)::text AS this_season
        FROM leaderboard_point_events WHERE lower(wallet_address::text) = $1 GROUP BY event_type`,
     [address, season],
   );
