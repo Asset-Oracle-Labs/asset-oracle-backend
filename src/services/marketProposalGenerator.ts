@@ -19,6 +19,8 @@ import { coinMetricKind, groupByQuoteCurrency, metricQuoteCurrency, quoteCurrenc
 import { fetchDefiLlamaSpots } from "./rwaDataProviders.js";
 import { fetchAssetChainSpots } from "./assetChainTokens.js";
 import { fetchFredSpots } from "./fredSpot.js";
+import { imfDataMapper } from "./dataProviders.js";
+import { imfMarketValue } from "./economicsData.js";
 import { fetchExchangeRateSpots } from "./exchangeRateProvider.js";
 import { CMC_RWA_METRICS, fetchCmcCoinQuotes, fetchCmcRwaQuotes } from "./coinmarketcapRwa.js";
 import { fetchRwaPipeFunds } from "./rwaPipe.js";
@@ -329,7 +331,8 @@ const generationTemplateSchema = z.object({
     z.object({
       calendar: z.literal("official"),
       event: z.string().trim().min(3).max(80),
-      lookaheadDays: z.number().int().min(1).max(31).optional(),
+      // Up to 90 days, so a market on a twice-yearly publication (the IMF's World Economic Outlook) is long-dated.
+      lookaheadDays: z.number().int().min(1).max(90).optional(),
       /** Minutes before the announcement the market closes (default 10). */
       closeBeforeMinutes: z.number().int().min(5).max(180).optional(),
       /** Minutes after the announcement the figure is first read (default 60). FRED can take until the next day. */
@@ -397,14 +400,19 @@ const generationTemplateSchema = z.object({
   }
   const isSports = template.category === "Sports";
   const isFixture = template.fixtures !== undefined;
+  if (template.sourceId.trim().toLowerCase() === "imf" && (template.release?.calendar !== "official" || template.metric.trim() !== "year_value"
+      || typeof template.query.indicator !== "string" || typeof template.query.country !== "string" || !template.question.includes("{{year}}"))) {
+    context.addIssue({ code: "custom", path: ["query"], message: "IMF templates are official-calendar templates on metric year_value with query.indicator and query.country, and the question names {{year}}." });
+  }
   if (template.release !== undefined) {
     const source = template.sourceId.trim().toLowerCase();
-    const allowed = template.release.calendar === "bls" ? ["bls"] : ["fred", "official-release"];
+    const allowed = template.release.calendar === "bls" ? ["bls"] : ["fred", "imf", "official-release"];
     if (!allowed.includes(source)) {
       context.addIssue({ code: "custom", path: ["release"], message: template.release.calendar === "bls"
         ? "Release templates read the BLS source."
-        : "Official-calendar release templates read the FRED source or are validator-decided (official-release)." });
+        : "Official-calendar release templates read the FRED or IMF source or are validator-decided (official-release)." });
     }
+
     if (template.release.calendar === "official") {
       const close = template.release.closeBeforeMinutes ?? 10;
       const observe = template.release.observeAfterMinutes ?? 60;
@@ -601,6 +609,8 @@ function supportsDynamicTarget(template: { sourceId: string; metric: string; que
   }
   // The target is a percentage of the latest raw value, so a FRED unit transformation would mix scales.
   if (source === "fred") return typeof template.query.seriesId === "string" && template.query.units === undefined;
+  // IMF outlook markets: the line is the IMF's current figure for the year the outlook entry is about.
+  if (source === "imf") return metric === "year_value" && typeof template.query.indicator === "string" && typeof template.query.country === "string";
   if (source === "exchangerate") return typeof template.query.base === "string" && typeof template.query.quote === "string";
   // Open-Meteo kinds: the line is the place's recent average. Count markets: the line is the previous period's count.
   if (source === WEATHER_SOURCE) return typeof template.query.kind === "string";
@@ -943,6 +953,11 @@ function buildProposalInput(template: GenerationTemplate, times: MarketTimes, ta
   };
 }
 
+/** The year an IMF outlook entry is about: the year of its observationDate (1 January of that year). */
+export function imfYearOf(entry: Pick<OfficialRelease, "observationDate">): number {
+  return Number(entry.observationDate.slice(0, 4));
+}
+
 /** A made-up match, used only to check that a football template builds a valid market. */
 const SAMPLE_MATCH: Pick<FootballMatch, "home" | "away" | "competitionName" | "kickoff"> = {
   home: { name: "Home FC", fullName: "Home FC", crest: null },
@@ -1042,6 +1057,11 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
         };
     const validationTemplate: GenerationTemplate = template.observeFredDay
       ? { ...template, query: { ...template.query, start: "2026-01-01", end: "2026-01-01" } as GenerationTemplate["query"] }
+      : template.sourceId.trim().toLowerCase() === "imf"
+      ? {
+        ...template, question: template.question.replaceAll("{{year}}", "2027"), description: template.description.replaceAll("{{year}}", "2027"),
+        query: { ...template.query, year: 2027 } as GenerationTemplate["query"],
+      }
       : template.release?.calendar === "official" && template.sourceId.trim().toLowerCase() === "fred"
       ? { ...template, query: { ...template.query, start: "2026-01-01", end: "2026-01-01" } as GenerationTemplate["query"] }
       : template.release
@@ -2150,19 +2170,30 @@ export async function generateNextMarketCandidate(): Promise<{
         due.push({ template, next });
       }
       const isFred = (template: GenerationTemplate) => template.sourceId.trim().toLowerCase() === "fred";
+      const isImf = (template: GenerationTemplate) => template.sourceId.trim().toLowerCase() === "imf";
       const fredDue = due.filter(({ template }) => isFred(template));
       const spots = fredDue.length > 0
         ? await fetchFredSpots(fredDue.map(({ template }) => ({ id: template.id, seriesId: String(template.query.seriesId ?? "") })))
         : new Map<string, number>();
+      // IMF outlook: the line is the IMF's current figure for the entry's year (its observationDate's year).
+      for (const { template, next } of due.filter(({ template }) => isImf(template))) {
+        const indicator = String(template.query.indicator ?? ""), country = String(template.query.country ?? "");
+        try {
+          const value = imfMarketValue((await imfDataMapper(indicator, country)).data, indicator, country, imfYearOf(next));
+          if (value !== null) spots.set(template.id, value);
+        } catch (error) {
+          console.error(`Could not read the IMF figure for ${template.id}:`, error instanceof Error ? error.message : "Unknown error");
+        }
+      }
       for (const { template, next } of due) {
         const release = template.release as { closeBeforeMinutes?: number; observeAfterMinutes?: number };
-        // Validator-decided (official-release): a fixed YES target, no data read; FRED: the newest value is the target.
-        const spot = isFred(template) ? spots.get(template.id) : template.targetValue;
+        // Validator-decided (official-release): a fixed YES target, no data read; FRED and IMF: the current value.
+        const spot = isFred(template) || isImf(template) ? spots.get(template.id) : template.targetValue;
         if (spot === undefined) { priceUnavailable++; continue; }
         const value = isFred(template) && template.targetRounding
           ? Number((Math.round(spot / template.targetRounding) * template.targetRounding).toFixed(4))
           : spot;
-        const fill = (text: string) => applyTargetToText(text.replaceAll("{{period}}", next.period), value);
+        const fill = (text: string) => applyTargetToText(text.replaceAll("{{period}}", next.period).replaceAll("{{year}}", String(imfYearOf(next))), value);
         const observationAt = next.at + (release.observeAfterMinutes ?? 60) * 60_000;
         const times: MarketTimes = {
           closesAt: next.at - (release.closeBeforeMinutes ?? 10) * 60_000,
@@ -2171,7 +2202,9 @@ export async function generateNextMarketCandidate(): Promise<{
         };
         const query = (isFred(template)
           ? { ...template.query, start: next.observationDate, end: next.observationDate }
-          : template.query) as GenerationTemplate["query"];
+          : isImf(template)
+            ? { ...template.query, year: imfYearOf(next) }
+            : template.query) as GenerationTemplate["query"];
         const proposal = marketProposalSchema.safeParse(buildProposalInput({ ...template, query }, times, {
           value, question: fill(template.question), description: `${fill(template.description)} Date source: ${next.source}`.slice(0, 2000),
         }));

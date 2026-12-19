@@ -77,6 +77,8 @@ const resolutionRuleSchema = z.object({
     blsMeasure: z.enum(["yoy_percent", "level", "monthly_change", "mom_percent"]).optional(),
     periodYear: z.number().int().min(2000).max(2100).optional(),
     periodMonth: z.number().int().min(1).max(12).optional(),
+    // IMF outlook markets: the year whose figure the outlook gives (for this year, a projection).
+    year: z.number().int().min(2000).max(2100).optional(),
     poolAddress: z.string().regex(/^0x[0-9a-fA-F]{40}$/).optional(),
     quoteCoinId: z.string().regex(/^[a-z0-9-]{1,100}$/).optional(),
     // CoinMarketCap coin slug (treasury funds listed as coins, such as "hashnote-usyc"); also used for their logos.
@@ -187,6 +189,7 @@ function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, opt
     })(),
     sportmonks: ["date"],
     "api-football": ["date"], fred: ["seriesId"], "world-bank": ["country", "indicator"],
+    imf: ["country", "indicator", "year"],
     exchangerate: ["base", "quote"],
     bls: ["seriesId", "blsMeasure", "periodYear", "periodMonth"],
     "football-data": ["matchId"],
