@@ -2,7 +2,7 @@ import { Router, type Request } from "express";
 import { getAddress, isAddress } from "viem";
 import { z } from "zod";
 import { bearerToken, verifyWalletSession } from "../services/walletAuth.js";
-import { isAdminWallet, isRegionalCreatorWallet } from "../services/adminAuth.js";
+import { VIEW_ONLY_WALLET_ERROR, isAdminWallet, isRegionalCreatorWallet, isViewOnlyWallet } from "../services/adminAuth.js";
 import { cleanComment } from "../services/engagementRules.js";
 import {
   addComment, approveCompetition, competitionReview, getCompetition, listComments, listWatch, moderationQueue, placePracticePick, practiceSummary,
@@ -186,6 +186,7 @@ engagementRouter.get("/practice/:address", async (req, res, next) => {
 
 engagementRouter.post("/practice/pick/session", async (req, res) => {
   const wallet = await signedIn(req, res); if (!wallet) return;
+  if (isViewOnlyWallet(wallet)) return res.status(403).json({ error: VIEW_ONLY_WALLET_ERROR });
   const parsed = z.object({ marketId, yes: z.boolean(), amount: z.number().int() }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Choose a market, a side and an amount." });
   try { return res.json(await placePracticePick(wallet, parsed.data.marketId, parsed.data.yes, parsed.data.amount)); } catch (error) { return fail(res, error, "Could not place your practice pick."); }
@@ -193,6 +194,7 @@ engagementRouter.post("/practice/pick/session", async (req, res) => {
 
 engagementRouter.post("/practice/top-up/session", async (req, res) => {
   const wallet = await signedIn(req, res); if (!wallet) return;
+  if (isViewOnlyWallet(wallet)) return res.status(403).json({ error: VIEW_ONLY_WALLET_ERROR });
   try { return res.json({ balance: await topUpPractice(wallet) }); } catch (error) { return fail(res, error, "Could not top up."); }
 });
 

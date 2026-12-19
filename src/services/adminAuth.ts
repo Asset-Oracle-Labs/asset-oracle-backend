@@ -59,6 +59,17 @@ export function isRegionalCreatorWallet(address: string): boolean {
   return configuredWallets(process.env.REGIONAL_CREATOR_WALLET_ADDRESSES).includes(getAddress(address));
 }
 
+/**
+ * The Support admin wallet may look at markets on the site but never stake, trade, bet or make practice picks. The
+ * site turns those controls off; the server's stake check (routes/responsiblePlay.ts) and practice picks
+ * (routes/engagement.ts) refuse it too. Staking straight against the contracts doesn't pass through here.
+ */
+export const VIEW_ONLY_WALLET_ERROR = "The Support admin wallet can look at markets but can't stake, trade or bet. Use a personal wallet to play.";
+
+export function isViewOnlyWallet(address: string): boolean {
+  return isRegionalCreatorWallet(address) && !isAdminWallet(address);
+}
+
 /** Only the five configured Asset Oracle Verify validators are recognized. Missing or invalid configuration fails closed. */
 export function activeValidatorAddresses(env: NodeJS.ProcessEnv = process.env): readonly string[] {
   return verifyValidators(env);

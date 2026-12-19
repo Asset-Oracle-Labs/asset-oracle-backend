@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 
 const originalDatabaseUrl = process.env.DATABASE_URL;
 process.env.DATABASE_URL ??= "postgres://test:test@127.0.0.1:5432/test";
-const { activeValidatorAddresses, getHumanValidatorNumber, getWalletRoleDetails, isAdminWallet, isMarketCreatorWallet } = await import("./adminAuth.js");
+const { activeValidatorAddresses, getHumanValidatorNumber, getWalletRoleDetails, isAdminWallet, isMarketCreatorWallet, isViewOnlyWallet } = await import("./adminAuth.js");
 if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
 else process.env.DATABASE_URL = originalDatabaseUrl;
 
@@ -100,4 +100,26 @@ test("Support admin wallets open their page but cannot propose free Regional mar
     if (original === undefined) delete process.env.REGIONAL_CREATOR_WALLET_ADDRESSES;
     else process.env.REGIONAL_CREATOR_WALLET_ADDRESSES = original;
   }
+});
+
+test("the Support admin wallet is view-only on markets; the owner and other wallets are not", async () => {
+  const original = process.env.REGIONAL_CREATOR_WALLET_ADDRESSES;
+  const support = "0x00000000000000000000000000000000000000a5";
+  process.env.REGIONAL_CREATOR_WALLET_ADDRESSES = `${support},${admin}`;
+  try {
+    assert.equal(isViewOnlyWallet(support), true);
+    assert.equal(isViewOnlyWallet(support.toUpperCase().replace("0X", "0x")), true);
+    assert.equal(isViewOnlyWallet(admin), false, "the owner keeps its own rules even if listed");
+    assert.equal(isViewOnlyWallet(creatorOne), false);
+    assert.equal(isViewOnlyWallet(outsider), false);
+    assert.equal(isViewOnlyWallet("not-an-address"), false);
+  } finally {
+    if (original === undefined) delete process.env.REGIONAL_CREATOR_WALLET_ADDRESSES;
+    else process.env.REGIONAL_CREATOR_WALLET_ADDRESSES = original;
+  }
+  const { readFileSync } = await import("node:fs");
+  const play = readFileSync(new URL("../routes/responsiblePlay.ts", import.meta.url), "utf8");
+  assert.match(play, /isViewOnlyWallet\(parsed\.data\.address\)\) return res\.json\(\{ allowed: false \}\)/);
+  const engagement = readFileSync(new URL("../routes/engagement.ts", import.meta.url), "utf8");
+  assert.equal(engagement.match(/if \(isViewOnlyWallet\(wallet\)\) return res\.status\(403\)/g)?.length, 2);
 });
