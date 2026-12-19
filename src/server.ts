@@ -33,6 +33,8 @@ import referralsRouter from "./routes/referrals.js";
 import statsRouter from "./routes/stats.js";
 import dataSourcesRouter from "./routes/dataSources.js";
 import telegramRouter from "./routes/telegram.js";
+import owlletRouter, { owlletWebhookHandler } from "./routes/owllet.js";
+import { initializeOwlletStore, logOwlletReadiness } from "./services/owllet.js";
 import { developerRouter } from "./apiServer.js";
 import { compressResponses } from "./middleware/compressResponses.js";
 import { developerApiHosts, isDeveloperApiHost } from "./services/developerHost.js";
@@ -85,6 +87,7 @@ process.on("uncaughtException", (error) => {
 });
 
 const app = express();
+const OWLLET_WEBHOOK_PATH = "/api/owllet/webhook";
 const PORT = Number(process.env.PORT) || 3000;
 let startupReady = false;
 // FRONTEND_URL (comma-separated) plus the selected network's fixed allow-list.
@@ -114,7 +117,9 @@ app.use(cors({
   // (Chrome keeps it at most 2 hours) instead of the default 5 seconds, so each click is one request, not two.
   maxAge: 7200,
 }));
-app.use(express.json({ limit: "100kb" }));
+// Owllet's webhook is signed over the exact body bytes, so it keeps its own raw parser (routes/owllet.ts).
+const jsonParser = express.json({ limit: "100kb" });
+app.use((req, res, next) => (req.path === OWLLET_WEBHOOK_PATH ? next() : jsonParser(req, res, next)));
 
 // Bind the Render web-service port before slow database initialization begins.
 // Requests to API routes receive a clear 503 until startup migrations finish.
@@ -179,6 +184,9 @@ app.use("/api/geo", createRateLimiter({ windowMs: 60_000, max: 30 }));
 app.use("/api/fx", createRateLimiter({ windowMs: 60_000, max: 30 }));
 app.use("/api/telegram", createRateLimiter({ windowMs: 60_000, max: 20, message: "Too many requests. Wait a minute and try again." }));
 app.use("/api/engagement", createRateLimiter({ windowMs: 60_000, max: 60, message: "Too many requests. Wait a minute and try again." }));
+app.use("/api/owllet/config", createRateLimiter({ windowMs: 60_000, max: 60 }));
+app.use("/api/owllet/sessions", createRateLimiter({ windowMs: 60_000, max: 20, message: "Too many requests. Wait a minute and try again." }));
+app.use("/api/owllet/admin", createRateLimiter({ windowMs: 60_000, max: 30 }));
 app.use("/api/support", createRateLimiter({ windowMs: 60_000, max: 60, message: "Too many requests. Wait a minute and try again." }));
 // The home page statistics make several chain reads; every visitor can share one answer for 30 seconds.
 app.use("/api/stats/dashboard", createPublicMarketsCache({ ttlMs: 30_000 }));
@@ -199,6 +207,9 @@ app.use("/api/referrals", referralsRouter);
 app.use("/api/stats", statsRouter);
 app.use("/api/data-sources", dataSourcesRouter);
 app.use("/api/telegram", telegramRouter);
+// Owllet Pay Add money and Cash out (off until OWLLET_ENABLED=true; see services/owllet.ts).
+app.post(OWLLET_WEBHOOK_PATH, ...owlletWebhookHandler);
+app.use("/api/owllet", owlletRouter);
 // Milestone 5: watchlist, comments, stats, leaderboards, weekly competition, practice mode.
 app.use("/api/engagement", engagementRouter);
 app.use("/api/release-calendar", releaseCalendarRouter);
@@ -262,6 +273,8 @@ async function startServer(): Promise<void> {
     await initializeDataFeedStore();
     await initializeShareCardStore();
     await initializeEngagementStore();
+    await initializeOwlletStore();
+    logOwlletReadiness();
 
     try {
       const decimals = await loadFeeTokenDecimals();
