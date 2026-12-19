@@ -8,6 +8,7 @@ import {
   startBreak, visitorBlocked,
 } from "../services/responsiblePlay.js";
 import { visitorCountry } from "../services/clientOrigin.js";
+import { isViewOnlyWallet } from "../services/adminAuth.js";
 
 /**
  * Responsible play (each wallet's own limits and breaks) and the visitor's country check. Settings need the wallet's
@@ -73,6 +74,8 @@ router.post("/check", async (req, res, next) => {
   try {
     const parsed = z.object({ address: addressSchema, amount: z.number().min(0).max(1e12) }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "A wallet address and an amount are required." });
+    // The Support admin wallet only looks at markets: it may not stake, trade or bet.
+    if (isViewOnlyWallet(parsed.data.address)) return res.json({ allowed: false });
     // A visitor from a country the site isn't offered in can't stake, whatever the site shows.
     if (visitorBlocked(visitorCountry(req), blockedCountries())) return res.json({ allowed: false });
     const settings = await getPlaySettings(parsed.data.address);
