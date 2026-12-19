@@ -84,7 +84,6 @@ The deployer key is a GitHub Environment secret (`enugu-testnet-deploy`), never 
 | Deploy mainnet set (Markets V6, Verify, exchange, parlays, results) | Deploys the mainnet set on Asset Chain, BNB Chain or Base and offers ownership to the owner wallet. | `deploy-to-asset-chain-mainnet-42420`, `deploy-to-bnb-mainnet-56`, `deploy-to-base-mainnet-8453` |
 | Deploy Asset Oracle Verify + Markets V5 | Deploys both, sets the five validators, links them, offers ownership to the owner wallet (which then calls `acceptOwnership` on both from the dashboard). Used for testnet (Enugu); mainnet uses the V6 set above. | `deploy-verify-v5` |
 | Deploy Asset Oracle Quick Rounds | Deploys Quick Rounds owned by the owner wallet from the start; checks fee, stakes, 5% limit and 48-hour delay; prints the start block. | `deploy-quick-rounds` |
-| Remote Read-only Verify V5 Enugu Preflight | Read-only check of Verify + V5 settings, roles and fees. Sends nothing. | — |
 | Export V5 / Quick Rounds verification JSON | Builds the explorer verification files (one contract per file). | — |
 | Refresh lockfile (security update) | Updates a vulnerable dependency in the lockfile on a `chore/lockfile-*` branch. | — |
 

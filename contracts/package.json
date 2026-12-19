@@ -10,7 +10,6 @@
     "compile": "hardhat compile",
     "test": "hardhat test",
     "deploy:proposal-escrow:enugu": "hardhat run scripts/deploy-manual-proposal-escrow.ts --network enugu",
-    "preflight:verify-v5:enugu": "hardhat run scripts/preflight-verify-v5-enugu.ts --network enugu",
     "deploy:proposal-escrow:mainnet": "hardhat run scripts/deploy-proposal-escrow-mainnet.ts --network assetchain",
     "deploy:verify-v5:enugu": "hardhat run scripts/deploy-verify-v5.ts --network enugu",
     "deploy:quick-rounds:enugu": "hardhat run scripts/deploy-quick-rounds.ts --network enugu",

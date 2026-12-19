@@ -27,11 +27,8 @@ The bot checks every 10 minutes, so the refund lands between 60 and 70 minutes a
 Closing free proposals works with no setup. Automatic **refunds** need two things, because the refund is an on-chain action by the bot's wallet:
 
 1. **Give the bot's wallet the reviewer role on the escrow contract.** From the owner wallet, call `setReviewer(botWalletAddress, true)` on the `ManualProposalFeeEscrow` contract. The bot's wallet is `AUTOMATION_WALLET_ADDRESS`. The bot only ever calls `rejectAndRefund`. Because the role can also approve a fee, treat the bot key like the other automation secrets.
-2. **Tell the lifecycle workflow where the escrow is.** Add a GitHub variable `ASSET_ORACLE_TESTNET_PAID_SUBMISSION_ESCROW_ADDRESS` (the same address as on Render) and pass it in `testnet-market-lifecycle.yml`:
-
-   ```yaml
-             ASSET_ORACLE_TESTNET_PAID_SUBMISSION_ESCROW_ADDRESS: ${{ vars.ASSET_ORACLE_TESTNET_PAID_SUBMISSION_ESCROW_ADDRESS }}
-   ```
+2. **Tell the bot where the escrow is.** Set `ASSET_ORACLE_TESTNET_PAID_SUBMISSION_ESCROW_ADDRESS` on the bot service
+   (the same address as on the web service).
 
 Without these, an expired paid proposal stays in "changes requested" with editing blocked, the run log says it was not refunded automatically, and a reviewer can reject it from the dashboard, which refunds the fee.
 
