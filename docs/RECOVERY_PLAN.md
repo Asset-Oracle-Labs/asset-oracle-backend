@@ -19,6 +19,12 @@ What to do if the server, the database or a key is lost. Keep this file current;
 2. Telegram: the daily summary arrived every evening, and no 🛑 or ⏰ alert is left unanswered.
 3. Admin → Health: every bot job ran recently; every wallet has more than 7 days of gas.
 
+## Restore test (one press)
+
+GitHub → Actions → **Database restore test** → **Run workflow**, pick the network, press the green button. It
+loads the newest weekly backup into a throwaway database inside GitHub and reports the tables and rows that came back.
+Green means the backup can be restored. The live database is never touched. Run it before launch and once a quarter.
+
 ## The server is down
 
 1. Render → the service → **Logs**. Most outages are a failed deploy: use **Rollback** to the last good deploy.

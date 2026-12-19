@@ -1,0 +1,101 @@
+name: Database restore test
+
+# One-press restore test. Press "Run workflow": it downloads the newest encrypted backup of the chosen network from
+# the private backup repository (made by "Database backup"), decrypts it, loads it into a throwaway empty database
+# that exists only inside this run, and reports how many tables and rows came back. The live database is never
+# touched, and the backup and the throwaway database are deleted when the run ends.
+# It uses the same settings as "Database backup": the BACKUP_PRIVATE_REPO variable and, in the network's GitHub
+# environment, the BACKUP_REPO_TOKEN and BACKUP_PASSPHRASE secrets. See docs/RECOVERY_PLAN.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      network:
+        description: Which network's newest backup to test
+        type: choice
+        options: [mainnet, testnet]
+        default: mainnet
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-restore-test
+  cancel-in-progress: false
+
+jobs:
+  restore-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: asset-oracle-${{ inputs.network }}
+    services:
+      scratch:
+        image: postgres:18
+        env:
+          POSTGRES_USER: restore
+          POSTGRES_PASSWORD: restore
+          POSTGRES_DB: restore_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U restore -d restore_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      SCRATCH_URL: postgresql://restore:restore@localhost:5432/restore_test
+    steps:
+      - name: Check out the restore script
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          sparse-checkout: scripts/restore-test.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Install the PostgreSQL 18 client (backups are made with it)
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-18
+
+      - name: Download the newest backup from the private backup repository
+        env:
+          GH_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
+          TARGET: ${{ vars.BACKUP_PRIVATE_REPO }}
+          NETWORK: ${{ inputs.network }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TARGET:-}" ] || [ -z "${GH_TOKEN:-}" ]; then
+            echo "Set the BACKUP_PRIVATE_REPO variable and the BACKUP_REPO_TOKEN secret (see database-backup.yml)."; exit 1
+          fi
+          tag=$(gh api --paginate "repos/$TARGET/releases?per_page=100" --jq ".[] | select(.tag_name | startswith(\"backup-${NETWORK}-\")) | .tag_name" | sort -r | head -n 1)
+          if [ -z "$tag" ]; then echo "No ${NETWORK} backup found. Run \"Database backup\" first."; exit 1; fi
+          umask 077
+          mkdir -p "$RUNNER_TEMP/restore"
+          gh release download "$tag" --repo "$TARGET" --pattern "*.dump.gpg" --dir "$RUNNER_TEMP/restore"
+          file=$(ls "$RUNNER_TEMP"/restore/*.dump.gpg | head -n 1)
+          echo "BACKUP_GPG=$file" >> "$GITHUB_ENV"
+          echo "BACKUP_TAG=$tag" >> "$GITHUB_ENV"
+
+      - name: Decrypt it
+        env:
+          PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PASSPHRASE:-}" ]; then echo "BACKUP_PASSPHRASE is required."; exit 1; fi
+          umask 077
+          dump="${BACKUP_GPG%.gpg}"
+          printf '%s' "$PASSPHRASE" | gpg --batch --yes --quiet --pinentry-mode loopback --passphrase-fd 0 --decrypt --output "$dump" "$BACKUP_GPG"
+          shred -u "$BACKUP_GPG"
+          echo "BACKUP_DUMP=$dump" >> "$GITHUB_ENV"
+
+      - name: Load it into the throwaway database and count what came back
+        run: |
+          set -uo pipefail
+          { echo "### Restore test: ${{ inputs.network }}"; echo ""; echo "- Backup tested: \`$BACKUP_TAG\`"; } >> "$GITHUB_STEP_SUMMARY"
+          bash scripts/restore-test.sh "$BACKUP_DUMP" "$SCRATCH_URL" "$GITHUB_STEP_SUMMARY"
+          status=$?
+          shred -u "$BACKUP_DUMP"
+          exit $status
+
+      - name: Clean up
+        if: always()
+        run: find "$RUNNER_TEMP/restore" -type f -exec shred -u {} + 2>/dev/null; rm -rf "$RUNNER_TEMP/restore"
