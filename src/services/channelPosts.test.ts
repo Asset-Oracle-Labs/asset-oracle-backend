@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import {
-  biggestQuestionPost, categoryEmoji, channelCardSvg, lagosClock, lagosDayWord, marketOfTheDayPost, motdWhy, tokenAmount, weekLabel,
+  categoryEmoji, channelCardSvg, lagosClock, lagosDayWord, marketOfTheDayPost, motdWhy, prizesByPlace, tokenAmount, weekLabel,
   weeklyWinnersPost, type ChannelMarket,
 } from "./channelPosts.js";
 
@@ -26,25 +26,9 @@ test("Lagos clock and day words", () => {
   assert.equal(categoryEmoji(null), "🔹");
 });
 
-test("today's biggest question: the top market on the card, up to four more in the caption, two buttons", () => {
-  const post = biggestQuestionPost([market("1", { question: "Will <Arsenal> win?" }), market("2", { category: "Economics", yesPercent: 41.4 })], site, "USDT", now)!;
-  assert.match(post.text, /^🔮 <b>Today's biggest question<\/b>\n<b>Will &lt;Arsenal&gt; win\?<\/b>/);
-  assert.match(post.text, /👥 212 predictors {2}· {2}💰 5,180 USDT pool/);
-  assert.match(post.text, /⏰ Closes today at 6:00 PM \(Lagos\)/);
-  assert.match(post.text, /<b>Also on the board today<\/b>\n📈 Question 2\? · 41% YES/);
-  assert.doesNotMatch(post.text, /#AssetOracle|━/);
-  assert.deepEqual(post.buttons, [
-    [{ text: "🔮 Make your prediction", url: `${site}/markets/1` }],
-    [{ text: "📊 All of today's markets", url: `${site}/markets` }],
-  ]);
-  assert.equal(post.card.kind, "question");
-  assert.equal(biggestQuestionPost([], site, "USDT", now), null);
-});
-
-test("a long list is cut so the caption stays under Telegram's limit", () => {
-  const long = "x".repeat(230);
-  const post = biggestQuestionPost([1, 2, 3, 4, 5].map((n) => market(String(n), { question: `${long} ${n}?` })), site, "USDT", now)!;
-  assert.ok(post.text.length <= 1000, String(post.text.length));
+test("the daily biggest-question post is gone for good (owner, 19 Dec 2026)", async () => {
+  const posts = await import("./channelPosts.js");
+  assert.equal("biggestQuestionPost" in posts, false);
 });
 
 test("market of the day: why it was picked, the crowd, and one button; without stakes it asks for the first prediction", () => {
@@ -69,11 +53,27 @@ test("weekly winners: medals, the week in words, prizes and two buttons", () => 
   assert.match(post.text, /🎁 Prizes: 50 USDT/);
   assert.equal(post.buttons?.[0]?.length, 2);
   assert.equal(post.card.kind === "winners" && post.card.spec.rows[0].rate, "82%");
+  assert.equal(post.card.kind === "winners" && post.card.spec.rows[0].prize, null);
+  assert.match(post.card.kind === "winners" ? post.card.spec.foot : "", /^Prizes: 50 USDT · ranked by win rate$/);
   assert.equal(weeklyWinnersPost("2026-12-07", [], null, 5, site), null);
 });
 
+test("weekly winners: prizes written per place go under each place on the card", () => {
+  assert.deepEqual(prizesByPlace("1st 50 USDT, 2nd 30 USDT, 3rd 20 USDT"), ["50 USDT", "30 USDT", "20 USDT"]);
+  assert.deepEqual(prizesByPlace("1st: 100 USDT; 2nd: 50 USDT; 3rd: 25 USDT"), ["100 USDT", "50 USDT", "25 USDT"]);
+  assert.equal(prizesByPlace("100 USDT shared"), null);
+  assert.equal(prizesByPlace(null), null);
+  const wallets = ["0x12ab34cd56ef7890a1b2c3d4e5f60718293a4b5c", "0x9f8e7d6c5b4a39281706f5e4d3c2b1a098765432", "0x0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"];
+  const post = weeklyWinnersPost("2026-12-07", wallets.map((wallet, index) => ({ wallet, wins: 9 - index, settled: 10 })), "1st 50 USDT, 2nd 30 USDT, 3rd 20 USDT", 5, site)!;
+  assert.deepEqual(post.card.kind === "winners" && post.card.spec.rows.map((row) => row.prize), ["50 USDT", "30 USDT", "20 USDT"]);
+  const svg = channelCardSvg(post);
+  assert.match(svg, /PRIZE {2}50 USDT/);
+  assert.match(svg, /1ST PLACE[\s\S]*2ND PLACE[\s\S]*3RD PLACE/);
+  assert.match(svg, /WEEKLY WINNERS/);
+});
+
 test("every card is an SVG of the right size, with the question's text escaped", () => {
-  const svg = channelCardSvg(biggestQuestionPost([market("1", { question: "Is A < B & C?" })], site, "USDT", now)!);
+  const svg = channelCardSvg(marketOfTheDayPost({ question: "Is A < B & C?", reason: "Big match", marketId: "1", category: "Sports", closesAt: "2026-12-14T17:00:00.000Z" }, market("1"), site, "USDT", now));
   assert.match(svg, /^<svg[^>]*viewBox="0 0 1200 675"/);
   assert.match(svg, /A &lt; B &amp; C/);
 });

@@ -3,9 +3,10 @@ import { CARD_COLORS, questionCardSvg, winnersCardSvg, type QuestionCard, type W
 import { button, buttonRows, type TelegramPost } from "./telegramMessage.js";
 
 /**
- * The Asset Oracle main channel's posts (owner, 13 Dec 2026): today's biggest question, market of the day and the
- * weekly winners. Each is a picture card (see postCards.ts) with a short caption and link buttons under it. No
- * hashtags, dividers or network line: the channel is where users are. Pure, so the wording can be tested.
+ * The Asset Oracle main channel's posts (owner, 13 Dec 2026): the market of the day and the weekly winners. The
+ * daily "Today's biggest question" post was stopped for good (owner, 19 Dec 2026). Each is a picture card (see
+ * postCards.ts) with a short caption and link buttons under it. No hashtags, dividers or network line: the channel is
+ * where users are. Pure, so the wording can be tested.
  */
 
 export type ChannelMarket = {
@@ -86,41 +87,6 @@ function cardFoot(market: ChannelMarket, symbol: string, nowMs: number): { leftF
   };
 }
 
-/** Telegram's caption limit, with room for safety. */
-const CAPTION_LIMIT = 1000;
-
-/**
- * Pure: the morning post, "Today's biggest question": the most followed market closing soon on the card, and up to
- * four more in the caption. Null when there is no market to show.
- */
-export function biggestQuestionPost(markets: readonly ChannelMarket[], site: string, symbol: string, nowMs: number): ChannelPost | null {
-  const [top, ...rest] = markets;
-  if (!top) return null;
-  const head = [
-    "🔮 <b>Today's biggest question</b>",
-    `<b>${escapeHtml(top.question)}</b>`,
-    "",
-    ...crowdLines(top, symbol, nowMs),
-  ];
-  const others = rest.slice(0, 4).map((market) => `${categoryEmoji(market.category)} ${escapeHtml(market.question)} · ${Math.round(market.yesPercent)}% YES`);
-  let text = head.join("\n");
-  for (let count = others.length; count > 0; count--) {
-    const withOthers = [...head, "", "<b>Also on the board today</b>", ...others.slice(0, count)].join("\n");
-    if (withOthers.length <= CAPTION_LIMIT) { text = withOthers; break; }
-  }
-  return {
-    text,
-    buttons: buttonRows([button("🔮 Make your prediction", site, `/markets/${top.id}`)], [button("📊 All of today's markets", site, "/markets")]),
-    card: {
-      kind: "question",
-      spec: {
-        label: "TODAY'S BIGGEST QUESTION", accent: CARD_COLORS.cyan, category: top.category, question: top.question,
-        yesPercent: top.people > 0 ? top.yesPercent : null, ...cardFoot(top, symbol, nowMs),
-      },
-    },
-  };
-}
-
 /** Pure: why the market was picked, in a sentence (the picker gives a short reason). */
 export function motdWhy(reason: string): string {
   switch (reason) {
@@ -172,6 +138,21 @@ export function weekLabel(weekKey: string): string {
 
 const shortWallet = (wallet: string) => `${wallet.slice(0, 6)}…${wallet.slice(-4)}`;
 
+/**
+ * Pure: each place's prize when the owner wrote them per place ("1st 50 USDT, 2nd 30 USDT, 3rd 20 USDT", also with
+ * a colon or a dash). Null when the text is not written that way; the card then shows it under the podium.
+ */
+export function prizesByPlace(prizes: string | null): string[] | null {
+  if (!prizes?.trim()) return null;
+  const found: string[] = [];
+  for (const [index, word] of ["1st", "2nd", "3rd"].entries()) {
+    const match = new RegExp(`(?:^|[,;/]|\\s)${word}(?:\\s+place)?\\s*[:=\\-–]?\\s*([^,;/]+?)\\s*(?=[,;/]|$|\\s(?:1st|2nd|3rd)\\b)`, "i").exec(prizes);
+    if (!match) return index === 0 ? null : found;
+    found.push(match[1].trim());
+  }
+  return found;
+}
+
 /** Pure: the weekly winners post (only after the owner approves them). Null when there are no winners. */
 export function weeklyWinnersPost(
   weekKey: string,
@@ -183,6 +164,7 @@ export function weeklyWinnersPost(
   if (!winners.length) return null;
   const medals = ["🥇", "🥈", "🥉"];
   const top = winners.slice(0, 3);
+  const perPlace = prizesByPlace(prizes);
   const text = [
     "🏆 <b>This week's top predictors</b>",
     `<i>${weekLabel(weekKey)}</i>`,
@@ -199,12 +181,15 @@ export function weeklyWinnersPost(
       kind: "winners",
       spec: {
         week: weekLabel(weekKey),
-        rows: top.map((winner) => ({
+        rows: top.map((winner, index) => ({
           wallet: shortWallet(winner.wallet),
           score: `${winner.wins} of ${winner.settled} right`,
           rate: `${Math.round((winner.wins / Math.max(1, winner.settled)) * 100)}%`,
+          prize: perPlace?.[index] ?? null,
         })),
-        foot: `Ranked by win rate · at least ${minimumSettled} settled predictions`,
+        foot: prizes && !perPlace
+          ? `Prizes: ${prizes} · ranked by win rate`
+          : `Ranked by win rate · at least ${minimumSettled} settled predictions`,
       },
     },
   };

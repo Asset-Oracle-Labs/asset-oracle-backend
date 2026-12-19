@@ -13,8 +13,8 @@ const MAX_MESSAGE_LENGTH = 3900;
  *  - "validators": validators must vote or check something (vote tables, manual checks, reminders, disputes, Verify);
  *  - "admin": the owner must act (failures, stuck markets, approvals waiting, low gas);
  *  - "team": the team group (called the social group before 13 Dec 2026): the evening results recap;
- *  - "channel": the Asset Oracle main channel, where users are: today's biggest question, market of the day and the
- *    weekly winners (owner, 13 Dec 2026).
+ *  - "channel": the Asset Oracle main channel, where users are: the market of the day and the weekly winners (owner,
+ *    13 Dec 2026; the daily "Today's biggest question" post was stopped for good on 19 Dec 2026).
  * Validators and admin have their own chats (TELEGRAM_VALIDATORS_CHAT_ID, TELEGRAM_ADMIN_CHAT_ID) and otherwise use
  * TELEGRAM_CHAT_ID, so a single-group setup keeps working. The team group and the channel never fall back to another
  * group. Purely informational messages are not sent at all.
@@ -24,15 +24,15 @@ export type TelegramAudience = "validators" | "admin" | "team" | "channel";
 /** The Asset Oracle main channel (owner, 13 Dec 2026). Mainnet only: testnet posts nothing there unless it is set. */
 export const MAINNET_CHANNEL_CHAT_ID = "-1004396188105";
 
-export type ScheduledPost = "biggest-question" | "market-of-the-day" | "recap" | "winners";
+export type ScheduledPost = "market-of-the-day" | "recap" | "winners";
 
 /**
- * Testnet sends only today's biggest question and the market of the day, to the main channel when
- * TELEGRAM_CHANNEL_CHAT_ID is set there; the evening recap (team group) and the weekly winners (main channel) are
- * mainnet's alone (owner, 13 Dec 2026). Once mainnet is live, TELEGRAM_CHANNEL_CHAT_ID=off stops testnet's two posts.
+ * Testnet sends only the market of the day, to the main channel when TELEGRAM_CHANNEL_CHAT_ID is set there; the
+ * evening recap (team group) and the weekly winners (main channel) are mainnet's alone (owner, 13 Dec 2026). Once
+ * mainnet is live, TELEGRAM_CHANNEL_CHAT_ID=off stops testnet's post.
  */
 export function scheduledPostOn(post: ScheduledPost, network: string = NETWORK.name): boolean {
-  return network === "mainnet" || post === "biggest-question" || post === "market-of-the-day";
+  return network === "mainnet" || post === "market-of-the-day";
 }
 
 export function telegramChatId(audience: TelegramAudience, env: NodeJS.ProcessEnv = process.env, network: string = NETWORK.name): string | null {
