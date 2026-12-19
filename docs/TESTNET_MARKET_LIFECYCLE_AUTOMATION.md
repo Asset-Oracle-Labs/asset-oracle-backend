@@ -16,9 +16,7 @@ It never chooses an outcome, generates validator votes, or bypasses the validato
 
 ## Where it runs
 
-The bot service runs this worker every 60 seconds (`BOT_LIFECYCLE_INTERVAL_SECONDS`). The old GitHub Actions workflow
-(`testnet-market-lifecycle.yml`) has no schedule; use its Run workflow button only if the bot service is down, and
-never while the bot is running.
+The bot service runs this worker every 60 seconds (`BOT_LIFECYCLE_INTERVAL_SECONDS`). Nothing else runs it.
 
 - Use a dedicated bot wallet with minimal funds and only `MARKET_CREATOR_ROLE` and `AUTOMATED_MARKET_CREATOR_ROLE`.
 - Its key (`AUTOMATION_PRIVATE_KEY`) lives only in the bot service's settings.
@@ -45,9 +43,3 @@ The lifecycle worker applies an additive PostgreSQL migration through `initializ
 The migration marker is scoped to chain ID and manager address, so it runs once for each manager configuration. Do not delete attempt or migration records to force a retry; resolve the transaction state first.
 
 This is unaudited testnet automation. Do not configure a mainnet private key or use real funds.
-
-## Read-only preflight
-
-To check the live contracts without sending anything, run **Actions → Remote Read-only Verify V5 Enugu Preflight**
-with the V5 and Verify addresses. It checks the chain, owner, treasury, validator set, USDC settings, fees and both
-bot roles, and prints PASS or FAIL for each.
