@@ -126,42 +126,6 @@ export async function initializeReleaseScheduleStore(): Promise<void> {
   await database.query(`CREATE UNIQUE INDEX IF NOT EXISTS release_schedules_live_idx ON release_schedules (event) WHERE status IN ('PENDING', 'APPROVED')`);
 }
 
-/** `approved`: the owner's own schedule is approved as it is added (no second step). */
-export async function createReleaseSchedule(input: Pick<ReleaseSchedule, "event" | "kind" | "weekday" | "monthDay" | "timeLagos" | "source" | "note" | "submittedBy">, options: { approved?: boolean } = {}): Promise<ReleaseSchedule | "DUPLICATE"> {
-  const approved = options.approved === true;
-  const result = await database.query<Row>(
-    `INSERT INTO release_schedules (id, event, kind, weekday, month_day, time_lagos, source, note, submitted_by, status, decided_at, review_note)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, lower($9), $10, $11, $12)
-     ON CONFLICT (event) WHERE status IN ('PENDING', 'APPROVED') DO NOTHING
-     RETURNING *`,
-    [randomUUID(), input.event, input.kind, input.weekday, input.monthDay, input.timeLagos, input.source, input.note, input.submittedBy,
-      approved ? "APPROVED" : "PENDING", approved ? new Date() : null, approved ? "Added by the owner" : null],
-  );
-  return result.rows[0] ? map(result.rows[0]) : "DUPLICATE";
-}
-
-export async function listReleaseSchedulesBy(wallet: string): Promise<ReleaseSchedule[]> {
-  const result = await database.query<Row>(`SELECT * FROM release_schedules WHERE submitted_by = lower($1) ORDER BY submitted_at DESC LIMIT 100`, [wallet]);
-  return result.rows.map(map);
-}
-
-export async function listReleaseSchedulesForReview(): Promise<ReleaseSchedule[]> {
-  const result = await database.query<Row>(
-    `SELECT * FROM release_schedules ORDER BY (status = 'PENDING') DESC, (status = 'APPROVED') DESC, submitted_at DESC LIMIT 200`,
-  );
-  return result.rows.map(map);
-}
-
-/** The owner: approve or reject a waiting schedule, or stop an approved one. */
-export async function decideReleaseSchedule(id: string, decision: "APPROVED" | "REJECTED" | "STOPPED", note: string | null): Promise<ReleaseSchedule | undefined> {
-  const from = decision === "STOPPED" ? "APPROVED" : "PENDING";
-  const result = await database.query<Row>(
-    `UPDATE release_schedules SET status = $2, decided_at = NOW(), review_note = $3 WHERE id = $1 AND status = $4 RETURNING *`,
-    [id, decision, note, from],
-  );
-  return result.rows[0] ? map(result.rows[0]) : undefined;
-}
-
 type Executor = { query: (sql: string, values?: unknown[]) => Promise<{ rows: any[] }> };
 
 /** Releases from approved schedules, from two days ago to SCHEDULE_HORIZON_DAYS ahead, for the generator. */
