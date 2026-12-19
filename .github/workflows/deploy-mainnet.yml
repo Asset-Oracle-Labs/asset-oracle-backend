@@ -37,7 +37,6 @@ env:
   USDT_TOKEN_ADDRESS: "0x26E490d30e73c36800788DC6d6315946C4BbEa24"
   MAINNET_AUTOMATION_WALLET_ADDRESS: "0x0d48B111C0B5Aa20a54fb1F02Cd7473f3d7E1353"
   VALIDATOR_WALLET_1: "0x3d3724d20d9d5db5a40819869057b37465a0c67d"
-  VALIDATOR_WALLET_2: "0xb94185491c78e7331c5d53e9b0df74970b3c9b8a"
   VALIDATOR_WALLET_3: "0xb23c61d8506d1cfbc27d56834e6d684b8ee24f01"
   MAINNET_MARKET_CREATOR_WALLET_ADDRESSES: ""
   DEPLOYER_ADDRESS: "0xa785ceba7db4ec6326d63783a896f15824009b17"
@@ -68,7 +67,7 @@ jobs:
           gas=$(rpc eth_gasPrice '[]')
           echo "Network gas price: $gas wei"
           if [ "$gas" = "0" ]; then echo "Gas is free: no RWA needed."; else echo "Gas is NOT free: the deployer, bot and validators each need a little RWA."; fi
-          for pair in "deployer:$DEPLOYER_ADDRESS" "bot:$MAINNET_AUTOMATION_WALLET_ADDRESS" "validator 1:$VALIDATOR_WALLET_1" "validator 2:$VALIDATOR_WALLET_2" "validator 3:$VALIDATOR_WALLET_3"; do
+          for pair in "deployer:$DEPLOYER_ADDRESS" "bot:$MAINNET_AUTOMATION_WALLET_ADDRESS" "validator 1:$VALIDATOR_WALLET_1" "validator 3:$VALIDATOR_WALLET_3"; do
             name="${pair%%:*}"; address="${pair##*:}"
             wei=$(rpc eth_getBalance "[\"$address\",\"latest\"]")
             echo "$name $address: $(node -e "console.log(Number(BigInt('$wei'))/1e18)") RWA"

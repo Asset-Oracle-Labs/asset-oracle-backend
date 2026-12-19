@@ -29,9 +29,12 @@ export const MAINNET_QUICK_ROUNDS_OPERATOR = "0x9713d332890aAD0703c80270Efe3BECc
  * and 0x8b8a…9459 is not used on mainnet.
  */
 export const MAINNET_MARKET_CREATORS: readonly string[] = [];
+/**
+ * Validator wallets pinned here. 0xb941…b8a is not a validator: it is only the gas top-up wallet
+ * (GAS_TOPUP_WALLET in src/services/weeklyGasRules.ts; owner, 19 Dec 2026).
+ */
 export const MAINNET_VALIDATORS = [
   "0x3d3724d20d9d5db5a40819869057b37465a0c67d",
-  "0xb94185491c78e7331c5d53e9b0df74970b3c9b8a",
   "0xb23c61d8506d1cfbc27d56834e6d684b8ee24f01",
 ] as const;
 
