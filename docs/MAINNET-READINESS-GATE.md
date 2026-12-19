@@ -7,12 +7,12 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 
 | Topic | Mainnet policy |
 |---|---|
-| Contract | The mainnet set approved on 7 Dec 2026: `AssetOracleMarketManagerV6`, `AssetOracleVerify`, Position Exchange, Parlay and Results (`docs/MAINNET-V6.md`). Markets V5 and Verify are already on Asset Chain mainnet (addresses in `.github/workflows/export-mainnet-verification.yml`); V4 was the plan before V5. The live testnet runs version 3, `AssetOracleMarketManager.sol`, kept byte-for-byte so its bytecode still verifies |
+| Contract | The mainnet set approved on 7 Dec 2026: `AssetOracleMarketManagerV6`, `AssetOracleVerify`, Position Exchange, Parlay and Results (`docs/MAINNET-V6.md`). An earlier Markets V5 and Verify were deployed on Asset Chain mainnet before the V6 set replaced them (addresses kept in `.github/workflows/export-mainnet-verification.yml` so their source still verifies). The live testnet runs Markets V5 with Verify, on Asset Oracle Test USDC since 7 Dec 2026 |
 | Staking token | USDT only (`contracts/scripts/mainnet-config.ts`). USDC/cNGN stay disabled unless the owner decides otherwise before deployment |
-| Owner | A new MPCVault wallet with 2-of-3 approvals, separate from the validators and the treasury |
+| Owner | `0x348F…21c6` for new mainnet deploys (owner's decision, 19 Dec 2026; replaced the MPCVault `0x6b55…dCCf`, which contracts deployed before then were built with), separate from the validators and the treasury. Scheduled gas never goes to the owner wallet |
 | Deployer | `0x0C00…95aD`, a fresh wallet used only for mainnet (pinned 7 Dec 2026 as `MAINNET_DEPLOYER`). The testnet deployer `0xa785…9b17` is retired for mainnet because its key is also used on testnet; the deploy scripts refuse it. Don't fund or use it for mainnet |
 | Bot wallet | A new, dedicated wallet; the bot is off on mainnet until `BOT_ENABLED=true` |
-| Validators | With Verify (V5 and the V6 set), results are decided by **five** validators, **three matching** (`docs/MAINNET-V6.md`). The earlier V4 policy was 3 seats and 2 matching votes. Either way one validator can never decide alone. `MAINNET_VALIDATORS` in `mainnet-config.ts` still lists three wallets; the V6 deploy takes the five as an input |
+| Validators | With Verify (V5 and the V6 set), results are decided by **five** validators, **three matching** (`docs/MAINNET-V6.md`). One validator can never decide alone. The V6 deploy takes the five as an input; `MAINNET_VALIDATORS` in `mainnet-config.ts` only lists older validator wallets that deploy scripts keep out of new roles |
 | Validator replacement | Announced by the owner, applied after 48 hours; rewards follow the wallet that actually voted |
 | Both sides | A market pays out only if YES and NO each have at least **5 USDT** staked (owner-adjustable for new markets). Otherwise it is refunded in full, trading fee included; a market nobody joined just closes |
 | Fees | 1% trading fee (held until the market closes with both sides), 10% settlement fee charged on the winners' profit only, that is on the losing side's pool (a winner always gets the full stake back plus 90% of the profit; changed in December 2026 from 10% of the whole pool capped at the losing pool), 15% of it to the deciding validators |
@@ -29,8 +29,8 @@ source of truth for mainnet policy; `contracts/README.md` and the deploy scripts
 - [x] High/critical dependency gate with reviewed exceptions (AO-06).
 - [x] Preflight compares the deployed bytecode with the compiled source and prints the source commit.
 - [x] Tests for every rule above (`contracts/test/AssetOracleMarketManagerV6.test.ts`, `AssetOracleMainnetExtras.test.ts`).
-- [x] Mainnet audit: 2 matching votes on every market, settlement fee capped at the losing pool, 5 USDT per side.
-- [x] Settlement fee charged on profit only (10% of the losing pool), Markets V5 (December 2026). Needs a V5 redeploy and the external audit.
+- [x] Mainnet audit: no single validator decides a market (now Verify's 3 of 5), 5 USDT per side.
+- [x] Settlement fee charged on profit only (10% of the losing pool), in Markets V5 and V6 (December 2026).
 - [x] Mainnet audit: staking closes before the observation time; the bot alerts when an on-chain result differs from the evidence.
 
 ## Before deployment (owner)
@@ -60,7 +60,7 @@ fresh with new wallets. Upgrades agreed after the SolidityScan review (1 Dec 202
 - [x] **48-hour delay on changing the operator:** `announceOperator` → wait 48 h → `applyOperatorChange` (owner can
       `cancelOperatorChange`). `setOperator` is gone.
 - [x] **Pin the compiler:** `pragma solidity 0.8.28;` (exact).
-- [ ] Owner = MPCVault; a new operator wallet used only for Quick Rounds; mainnet deploy script and workflow (USDT).
+- [ ] Owner = the mainnet owner wallet (`0x348F…21c6` for new deploys); a new operator wallet used only for Quick Rounds; mainnet deploy script and workflow (USDT).
 - [x] Testnet: all bot work runs only on the bot service (`BOT_ENABLED=true`); the backend web service has `BOT_ENABLED=false` and no bot keys.
 - [ ] Mainnet bot settings: do **not** set `MARKET_GENERATION_DAILY_PER_GROUP` (testnet keeps it at 4); mainnet runs every template.
 - [ ] Terms of Service and Privacy Notice reviewed by a lawyer; drop the "Development phase" label and draft notice.
