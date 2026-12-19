@@ -6,7 +6,7 @@ import { saveMarketEvidence, type MarketEvidenceInput, type StoredMarketEvidence
 import type { MarketProposalInput } from "./marketValidation.js";
 import {
   apiFootballFixtures, coingeckoHistoricalPrice, dexscreenerSearch,
-  defiLlamaProtocolTvl, fredObservations, openMeteoHistorical,
+  defiLlamaProtocolTvl, fredObservations, imfDataMapper, openMeteoHistorical,
   sportmonksFixturesByDate, worldBankIndicator, gdeltArticlesInWindow,
 } from "./dataProviders.js";
 import { defiLlamaCoinPriceAt, defiLlamaCoingeckoPriceAt, defiLlamaRwaOverview, dexscreenerBestPair } from "./rwaDataProviders.js";
@@ -205,6 +205,10 @@ export async function fetchRuleEvidence(input: {
       if (!query.base || !query.quote) throw new Error("ExchangeRate-API evidence requires query.base and query.quote.");
       result = await exchangeRateLatest(query.base, query.quote);
       break;
+    case "imf":
+      if (!query.indicator || !query.country || !query.year) throw new Error("IMF evidence requires query.indicator, query.country and query.year.");
+      result = await imfDataMapper(query.indicator, query.country);
+      break;
     case "world-bank":
       if (!query.country || !query.indicator) throw new Error("World Bank evidence requires query.country and query.indicator.");
       result = await worldBankIndicator(query.country, query.indicator, query.dateRange);
@@ -375,6 +379,9 @@ export async function fetchRuleEvidence(input: {
   }
   if (selected === "assetclaw" && normalizedValue === null) {
     throw new Error("AssetClaw has no value for this token and metric (no recent trades in its pool, or no figure); no evidence was recorded.");
+  }
+  if (selected === "imf" && normalizedValue === null) {
+    throw new Error(`The IMF has no ${query.indicator} figure for ${query.country} in ${query.year}; no evidence was recorded.`);
   }
   // A FRED market about one day (query.start and query.end): until FRED has filed a value for that day, record nothing
   // and try again, so it never settles on an empty reply.

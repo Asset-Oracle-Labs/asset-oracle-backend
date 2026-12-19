@@ -10,6 +10,7 @@ import { MMA_FIGHT_METRICS, mmaMetricValue } from "./mmaFights.js";
 import { RUGBY_GAME_METRICS, rugbyMetricValue } from "./rugbyGames.js";
 import { CRICKET_MATCH_METRICS, cricketMetricValue } from "./cricketMatches.js";
 import { F1_METRICS, f1MetricValue } from "./formulaOne.js";
+import { imfMarketValue } from "./economicsData.js";
 
 const FORBIDDEN_PATH_PARTS = new Set(["__proto__", "prototype", "constructor"]);
 
@@ -77,6 +78,8 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
     // AssetClaw Markets (partner): Asset Chain tokens (24-hour median price change, live price, volume, liquidity, holders).
     assetclaw: [...ASSETCLAW_METRICS],
     "world-bank": ["1.0.value"],
+    // IMF World Economic Outlook: one country's figure for query.year, rounded to one decimal.
+    imf: ["year_value"],
     "api-football": ["response.length"],
     sportmonks: ["data.length"],
     "open-meteo": [
@@ -121,6 +124,9 @@ export function extractMetricValue(provider: string, data: unknown, metric: stri
   if (provider === "gdelt" && metric === "articles.length") {
     const relevantArticles = objectValue(data, "relevant_articles");
     return Array.isArray(relevantArticles) ? relevantArticles.length : null;
+  }
+  if (provider === "imf" && metric === "year_value") {
+    return imfMarketValue(data, String(query.indicator ?? ""), String(query.country ?? ""), Number(query.year));
   }
   if (provider === "football-data") return footballDataMetricValue(data, metric);
   if (provider === "api-nba") return nbaMetricValue(data, metric);

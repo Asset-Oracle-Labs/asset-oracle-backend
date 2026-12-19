@@ -10,7 +10,8 @@ export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly st
   // World Bank stays allowed so any market already open on it can still resolve; new templates do not use it.
   // BLS: official US releases (CPI, jobs, PPI), settled on the published figure.
   // official-release: validator-decided markets on official announcements from the release calendar.
-  Economics: ["world-bank", "fred", "exchangerate", "bls", "official-release"],
+  // IMF: World Economic Outlook markets, settled on the outlook published on a date in the release calendar.
+  Economics: ["world-bank", "fred", "exchangerate", "bls", "official-release", "imf"],
   // CoinMarketCap RWA: tokenized stocks, ETFs and treasuries (price, market cap, 24-hour volume).
   // RWA Pipe: tokenized treasury funds (24-hour value change and yield).
   // CoinGecko: tokenized stocks (xStocks) priced like any coin (Milestone 3). CoinMarketCap RWA stays allowed only so

@@ -51,6 +51,15 @@ export function worldBankLatestDated(data: unknown): DatedValue | null {
  * IMF DataMapper: { values: { INDICATOR: { COUNTRY: { "2026": value, ... } } } }. Returns one year's figure (for the
  * current year this is the IMF's projection), dated to 1 January of that year.
  */
+/**
+ * An IMF outlook market's figure: the IMF's value for one year, rounded to one decimal as the IMF publishes it in its
+ * tables. The market's line is set the same way, so an unchanged outlook compares equal (and is refunded).
+ */
+export function imfMarketValue(data: unknown, indicator: string, country: string, year: number): number | null {
+  const dated = imfYearDated(data, indicator, country, year);
+  return dated ? Math.round(dated.value * 10) / 10 : null;
+}
+
 export function imfYearDated(data: unknown, indicator: string, country: string, year: number): DatedValue | null {
   const values = asRecord(asRecord(asRecord(asRecord(data)?.values)?.[indicator])?.[country]);
   const value = values?.[String(year)];
