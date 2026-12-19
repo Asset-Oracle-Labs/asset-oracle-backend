@@ -61,7 +61,7 @@ const getPlatformInfo: McpTool = {
       network: NETWORK.name,
       label: NETWORK.label,
       site: context.siteUrl,
-      summary: "Prediction markets with on-chain settlement. People stake on YES or NO; winners split the pool after a verified result. Quick Rounds are five-minute UP or DOWN rounds on an asset's price.",
+      summary: "Prediction markets with on-chain settlement. People stake on YES or NO; winners split the pool once the validators' result is final (Quick Rounds: from the prices Asset Oracle's bot records). The contracts have not had an independent audit, and play limits and stake caps apply on Asset Oracle's site and this connector only. Quick Rounds are five-minute UP or DOWN rounds on an asset's price.",
       settlementToken: { symbol: NETWORK.feeToken.symbol, address: NETWORK.feeToken.address, decimals: fee },
       chains: getEnabledEvmChains().map(chainForAgents),
       actionsChainId: NETWORK.chainId,
@@ -299,8 +299,8 @@ const prepareStake: McpTool = {
         const room = influenceRoom(influence, walletTokens, marketTokens);
         if (stakeUnits > room) {
           throw new ToolError(room <= 0
-            ? `Market ${marketId} is full. ${influence.note} So each wallet may stake at most ${influence.maxStakePerWallet} ${fee.symbol} and the whole market at most ${influence.maxPool} ${fee.symbol}.`
-            : `On market ${marketId} this stake can be at most ${room} ${fee.symbol}. ${influence.note} So each wallet may stake at most ${influence.maxStakePerWallet} ${fee.symbol} and the whole market at most ${influence.maxPool} ${fee.symbol}.`);
+            ? `Market ${marketId} is full on Asset Oracle. ${influence.note} So Asset Oracle's site and this connector let each wallet stake at most ${influence.maxStakePerWallet} ${fee.symbol} and the whole market at most ${influence.maxPool} ${fee.symbol}. The contract doesn't enforce this yet.`
+            : `On market ${marketId} this stake can be at most ${room} ${fee.symbol}. ${influence.note} So Asset Oracle's site and this connector let each wallet stake at most ${influence.maxStakePerWallet} ${fee.symbol} and the whole market at most ${influence.maxPool} ${fee.symbol}. The contract doesn't enforce this yet.`);
         }
       }
       if (chainCaps) {

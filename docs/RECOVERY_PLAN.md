@@ -22,7 +22,7 @@ What to do if the server, the database or a key is lost. Keep this file current;
 ## The server is down
 
 1. Render → the service → **Logs**. Most outages are a failed deploy: use **Rollback** to the last good deploy.
-2. If Render itself is down, wait; the contracts keep every stake safe and nothing is lost. Markets settle late, not wrongly.
+2. If Render itself is down, wait; stakes stay in the contracts and can still be claimed or refunded directly. Markets settle late, not wrongly.
 3. After it is back, the bot catches up by itself (it publishes, closes and settles whatever is due).
 
 ## The database is lost or damaged

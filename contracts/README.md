@@ -1,8 +1,10 @@
 # Asset Oracle Contracts
 
 Hardhat workspace (Solidity `0.8.28`, pinned exactly; OpenZeppelin access control, SafeERC20, reentrancy guards).
-It is separate from the API's `package.json`. Not externally audited yet: **do not deploy with real funds before an
-independent audit of the exact commit.**
+It is separate from the API's `package.json`. **Not externally audited yet.** The mainnet set below runs with real
+USDT; an independent audit of the deployed commit is still open (see
+[docs/MAINNET-READINESS-GATE.md](../docs/MAINNET-READINESS-GATE.md)). Do not deploy new contracts with real funds
+before an independent audit of the exact commit.
 
 ## Current contracts
 

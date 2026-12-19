@@ -21,5 +21,5 @@ export function chainStakeCaps(chainId: number): { maxStakePerWallet: number; ma
 
 /** One sentence for the person, on a bridged-USDT chain. */
 export function bridgedUsdtNote(symbol: string): string {
-  return `On Base, stakes are paid in bridged ${symbol} (BaseScan calls it Bridged Tether USD). Tether doesn't issue or redeem it on Base, so its value depends on the bridge. For now each wallet may stake at most ${BASE_STAKE_CAPS.maxStakePerWallet} ${symbol} on a Base market, and the whole market at most ${BASE_STAKE_CAPS.maxPool} ${symbol}.`;
+  return `On Base, stakes are paid in bridged ${symbol} (BaseScan calls it Bridged Tether USD). Tether doesn't issue or redeem it on Base, so its value depends on the bridge. For now Asset Oracle's site and agent connector let each wallet stake at most ${BASE_STAKE_CAPS.maxStakePerWallet} ${symbol} on a Base market, and the whole market at most ${BASE_STAKE_CAPS.maxPool} ${symbol}; the contract doesn't enforce this yet.`;
 }
