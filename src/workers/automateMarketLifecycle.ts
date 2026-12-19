@@ -22,7 +22,7 @@ import {
 } from "../config/assetOracle.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { loadFeeTokenDecimals } from "../services/feeToken.js";
-import { createMarketPublicationAttempt, getLatestMarketPublicationAttempt, initializeMarketStore, listMarketProposals, listAutomatedMarketProposals, recordOnchainPublication, dropWronglySeededBacklog, moveUnstakedOpenMarkets, privatizeUnpublishedAutomated, updateMarketPublicationAttempt } from "../services/marketStore.js";
+import { createMarketPublicationAttempt, getLatestMarketPublicationAttempt, initializeMarketStore, listMarketProposals, listAutomatedMarketProposals, recordOnchainPublication, moveUnstakedOpenMarkets, privatizeUnpublishedAutomated, updateMarketPublicationAttempt } from "../services/marketStore.js";
 import { clearFirstSeen, firstSeenMs, notifyOnce } from "../services/telegramNotifier.js";
 
 /** A market that cannot be published is only reported once it has kept failing this long (the bot retries every minute). */
@@ -388,12 +388,7 @@ async function main(): Promise<void> {
     } catch (error) {
       console.warn("Could not check the bot wallet balance:", error instanceof Error ? error.message : "Unknown error");
     }
-    // The V3-era legacy seeding is retired (it wrongly marked V5's whole queue "verify before retrying"). Undo that once.
     if (NETWORK.name === "testnet") {
-      const repair = await dropWronglySeededBacklog({ chainId: actualChainId, managerAddress: manager });
-      if (repair.dropped + repair.retried > 0) {
-        console.warn(`Repaired the publication queue: set aside ${repair.dropped} generated proposal(s) from the stuck backlog; ${repair.retried} person-made proposal(s) will be published normally.`);
-      }
       // Test USDC switch (7 Dec 2026): open markets on the old contract with no stakes are published again here.
       const move = await moveUnstakedOpenMarkets({
         chainId: actualChainId,
@@ -698,7 +693,7 @@ async function main(): Promise<void> {
         }
       }
 
-      // Reconcile any prior attempt (including a legacy seed) before applying the
+      // Reconcile any prior attempt before applying the
       // expiry guard. Expiry must never hide a market that was already broadcast.
       if (isProposalExpiredForNewPublication(proposal.closesAt)) {
         console.warn(`Skipping new publication for expired approved proposal ${proposal.id}; existing attempts were reconciled first.`);
