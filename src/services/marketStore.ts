@@ -705,24 +705,6 @@ export async function listMarketProposalsByWallet(
   return result.rows.map((row) => mapProposal(row));
 }
 
-export async function updateMarketProposalStatus(
-  id: string,
-  status: "APPROVED" | "REJECTED",
-): Promise<StoredMarketProposal | undefined> {
-  const result = await database.query<MarketProposalRow>(
-    `UPDATE market_proposals
-     SET status = $2,
-         visibility = 'PRIVATE'
-     WHERE id = $1
-       AND status = 'PENDING_APPROVAL'
-       AND ($2 <> 'APPROVED' OR "closesAt" > NOW())
-     RETURNING *`,
-    [id, status],
-  );
-
-  return result.rows[0] ? mapProposal(result.rows[0]) : undefined;
-}
-
 
 export type MarketPublicationAttemptStatus =
   | "PREPARED"
@@ -890,16 +872,6 @@ export async function listBotReviewProposals(limit = 50): Promise<StoredMarketPr
     [safeLimit],
   );
   return result.rows.map((row) => mapProposal(row));
-}
-
-/** Pending bot-review proposals from one wallet, for the per-wallet limit. */
-export async function countPendingBotReviewProposals(walletAddress: string): Promise<number> {
-  const result = await database.query<{ count: string }>(
-    `SELECT COUNT(*)::text AS count FROM market_proposals
-      WHERE review_path = 'BOT' AND status = 'PENDING_APPROVAL' AND lower("walletAddress") = lower($1)`,
-    [walletAddress],
-  );
-  return Number(result.rows[0]?.count ?? 0);
 }
 
 /** True when another live proposal (waiting or approved, not yet closed) already asks the same question. */

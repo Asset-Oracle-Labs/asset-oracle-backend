@@ -119,15 +119,6 @@ function nflGet<T>(url: URL): Promise<DataSourceResult<T>> {
   return promise;
 }
 
-/** Every game of one NFL season (named by its starting year: the 2026 season runs into early 2027): one request. */
-export function nflSeasonGames(season: number) {
-  if (!Number.isInteger(season) || season < 2015 || season > 2100) throw new Error("Invalid NFL season.");
-  const url = new URL(`${BASE_URL}/games`);
-  url.searchParams.set("league", String(NFL_LEAGUE_ID));
-  url.searchParams.set("season", String(season));
-  return nflGet<{ response?: unknown[] }>(url);
-}
-
 /** Every NFL game on one UTC date: one request (Asset Oracle Data results). */
 export function nflGamesOnDate(date: string) {
   if (!validDate(date)) throw new Error("Invalid NFL date.");

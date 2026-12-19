@@ -22,27 +22,11 @@ export const LONG_SPORTS_CHALLENGE_PERIOD_SECONDS = 21600;
  * day after the decision. A 3-hour window would end before the bot could read it.
  */
 export const FRED_CHALLENGE_PERIOD_SECONDS = 86400;
-/**
- * Sources with the 24-hour window: FRED, validator-decided official announcements ("official-release"), whose
- * publishers (statistics offices, central banks) release at a time of day that is often not announced in advance, and
- * Open-Meteo weather markets, which are about a whole day and can only be read after it ends.
- */
-const FRED_SOURCES = new Set(["fred", "imf", "official-release", "open-meteo", "usgs", "nasa-firms", "wikipedia", "afriflux"]);
-
-export function isFredSource(sourceId: string | null | undefined): boolean {
-  return FRED_SOURCES.has(String(sourceId ?? "").trim().toLowerCase());
-}
 
 const SPORTS_SOURCES = new Set(["football-data", "api-nba", "api-football", "api-american-football", "livetennisapi", "api-mma", "api-rugby", "cricketdata", "jolpica-f1"]);
-// UFC cards, T20 cricket and Formula 1 races run long or publish results later: the long sports window (16 Dec 2026).
-const LONG_SPORTS_SOURCES = new Set(["api-american-football", "livetennisapi", "api-mma", "cricketdata", "jolpica-f1"]);
 
 export function isSportsSource(sourceId: string | null | undefined): boolean {
   return SPORTS_SOURCES.has(String(sourceId ?? "").trim().toLowerCase());
-}
-
-export function isLongSportsSource(sourceId: string | null | undefined): boolean {
-  return LONG_SPORTS_SOURCES.has(String(sourceId ?? "").trim().toLowerCase());
 }
 
 /**

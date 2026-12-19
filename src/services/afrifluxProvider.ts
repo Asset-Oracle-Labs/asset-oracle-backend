@@ -149,12 +149,6 @@ async function dailyFlows(slug: string, from: string, to: string, nowMs = Date.n
   return read;
 }
 
-/** Test hook: forget every shared read. */
-export function clearAfrifluxReads(): void {
-  flowsReads.clear();
-  venueCache = null;
-}
-
 function addDays(day: string, offset: number): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
 }
@@ -273,17 +267,6 @@ async function weekBefore(venue: string, startDate: string, env: NodeJS.ProcessE
 }
 
 /**
- * The line of a weekly market on one app (opening `startDate`): its own money in over the latest 7 published days,
- * moved by `offsetPercent`, then rounded. Null when the app is too small or AfriFlux has not finished those days.
- */
-export async function afrifluxWeekLine(venue: string, startDate: string, offsetPercent = 0, env: NodeJS.ProcessEnv = process.env, nowMs = Date.now()): Promise<number | null> {
-  const before = await weekBefore(venue, startDate, env, nowMs);
-  if (!before?.ok || before.total === null) return null;
-  const line = roundLine("inflow_usd", before.total * (1 + offsetPercent / 100));
-  return line > 0 ? line : null;
-}
-
-/**
  * The line of a one-day market on one app (about `day`, opening the day before): its average daily money in over the
  * latest 7 published days, moved by `offsetPercent`, then rounded. Same single read (one credit) as a week line.
  */
@@ -303,11 +286,6 @@ export async function afrifluxPairBigEnough(venue: string, versusVenue: string, 
   if (!first?.ok) return false;
   const second = await weekBefore(versusVenue, startDate, env, nowMs);
   return second?.ok === true;
-}
-
-/** Test hook: forget size checks that failed. */
-export function clearAfrifluxSizeChecks(): void {
-  failedSizeChecks.clear();
 }
 
 /** Pure: the settled point for `day`; throws until AfriFlux marks the day complete. */
