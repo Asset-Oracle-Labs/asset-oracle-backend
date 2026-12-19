@@ -2,7 +2,7 @@ Last built: 2026-12-19
 
 WAITING
 1. Blocked countries: the switch is built and needs the lawyer's list
-2. Owllet Add money and Cash out: waiting on Owllet's agreement and Asset Chain support
+2. Owllet Add money and Cash out: built for BNB and Base, waiting on your yes to merge and the three Owllet keys; Asset Chain support from Owllet still pending
 3. Bug bounty: after the audit
 4. Ambassadors: plan saved, not started
 5. Fintech and exchange partnerships
