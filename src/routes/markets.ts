@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { proposalChecks } from "../services/supportDesk.js";
 import { marketInfluence } from "../services/influenceableMarkets.js";
+import { knownMissingLogos, marketLogoUrls } from "../services/logoPlaceholder.js";
 import { managerScope } from "../services/currentContract.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { database } from "../config/database.js";
@@ -896,7 +897,12 @@ marketsRouter.get("/public", async (req, res, next) => {
       body: {
         ...(publicationChain.source === "registry" ? { chainId: publicationChain.chainId } : {}),
         // Deep audit D1: markets whose number a player can move carry a label and low stake caps.
-        markets: marketsWithLifecycle.map((market) => ({ ...market, influence: marketInfluence(market.resolutionRule) })),
+        // Team logo links known to be API-Sports' grey "image not available" picture or gone: the site shows the
+        // team's initials for them (owner, 19 Dec 2026). New links are checked in the background for the next list.
+        markets: marketsWithLifecycle.map((market) => {
+          const missingLogos = [...knownMissingLogos(marketLogoUrls(market.resolutionRule))];
+          return { ...market, influence: marketInfluence(market.resolutionRule), ...(missingLogos.length ? { missingLogos } : {}) };
+        }),
         count: marketsWithLifecycle.length,
       },
     };
