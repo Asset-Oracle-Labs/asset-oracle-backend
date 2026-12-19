@@ -40,9 +40,8 @@ The lifecycle worker applies an additive PostgreSQL migration through `initializ
 - A `PREPARED` row is committed before the wallet client submits a publication transaction. The row is updated to `SUBMITTED` once the transaction hash is known, and to `PUBLISHED` only after the on-chain publication is verified and proposal metadata is persisted.
 - Only proposals with a recorded attempt are scanned across existing on-chain markets. New proposals with no prior attempt skip that historical scan.
 - A confirmed reverted transaction is marked `FAILED` and may be retried with a new attempt number. A pending, successful-but-unmatched, or hashless ambiguous attempt remains blocked for manual reconciliation; the worker will not risk a duplicate transaction.
-- A one-time migration seeds reconciliation records for already-approved, unpublished proposals on the configured manager. This protects proposals that may have been broadcast by the pre-migration worker. Any such legacy attempt with no matching market is deliberately fail-closed and requires manual review rather than automatic resubmission.
 
-The migration marker is scoped to chain ID and manager address, so it runs once for each manager configuration. Do not delete attempt or migration records to force a retry; resolve the transaction state first.
+Do not delete attempt records to force a retry; resolve the transaction state first.
 
 This is unaudited testnet automation. Do not configure a mainnet private key or use real funds.
 
