@@ -68,6 +68,12 @@ fresh with new wallets. Upgrades agreed after the SolidityScan review (1 Dec 202
 - [ ] Bot on a paid Render plan (no sleeping or random restarts); check the operator's gas use (about 288 transactions a day).
 - [x] Early Testers: copy the wallet list from the testnet API `GET /api/engagement/early-testers` into `src/config/earlyTesters.ts` (lowercase), so those wallets keep the "Early Tester" badge on mainnet.
       Done 19 Dec 2026: 3 wallets. Copy again before switch-on if more wallets qualify on testnet.
+- [x] Testnet points (owner's decision, 19 Dec 2026): each wallet's all-time testnet points carry over to mainnet, from
+      `src/config/testnetPoints.ts`. They count toward all-time points and the tier, not toward the monthly season board
+      (the first mainnet season starts at zero). Nothing else from testnet carries over except the Early Tester badge.
+      Mainnet applies the list at every start (services/testnetCarryover.ts). Done 19 Dec 2026: 9 wallets, 2,404 points.
+      Copy again just before switch-on, from the testnet database:
+      `SELECT lower(wallet_address) AS wallet, SUM(points) AS points FROM leaderboard_point_events GROUP BY 1 HAVING SUM(points) > 0 ORDER BY 2 DESC, 1;`
 - [ ] Before mainnet: one internal end-to-end test of normal markets on V5 (stake, close, 3 of 5 votes, fee on profit, claim).
 - [ ] SolidityScan of Verify + Markets V5 (testnet `0x0AA4…0290` / `0x3636…e08d`, 2 Dec 2026): Critical/High items reviewed as
       false positives (open-by-design functions with time/status/self checks; every fund-moving function is `nonReentrant`).

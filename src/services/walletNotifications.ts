@@ -38,6 +38,7 @@ export const POINTS_FOR: Record<string, string> = {
   QUALIFIED_PAID_SUBMISSION: "a published proposal",
   HOLDER_BOOST: "the holder booster",
   ADJUSTMENT: "an adjustment",
+  TESTNET_CARRYOVER: "your testnet points",
 };
 
 type EventRow = { event_name: string; market_id: string; amount: string | null; outcome: number | null; at: Date; tx_hash: string; log_index: number; question: string | null };
