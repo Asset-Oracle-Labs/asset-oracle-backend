@@ -1,7 +1,9 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import {
+  IMF_USER_AGENT,
   apiFootballFixtures,
+  imfDataMapper,
   coingeckoHistoricalPrice,
   coingeckoMarkets,
   dexscreenerSearch,
@@ -314,5 +316,22 @@ test("GDELT rate-limit retries are bounded when Retry-After is excessive", async
   } finally {
     globalThis.fetch = originalFetch;
     globalThis.setTimeout = originalSetTimeout;
+  }
+});
+
+test("the IMF reader names itself, because imf.org refuses Node's default User-Agent", async () => {
+  const originalFetch = globalThis.fetch;
+  let seen: { url: string; userAgent: string | undefined } | null = null;
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    seen = { url: String(input), userAgent: headers["user-agent"] };
+    return new Response(JSON.stringify({ values: { NGDP_RPCH: { NGA: { "2026": 3.4 } } } }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const reading = await imfDataMapper("NGDP_RPCH", "NGA");
+    assert.equal(reading.provider, "imf");
+    assert.deepEqual(seen, { url: "https://www.imf.org/external/datamapper/api/v1/NGDP_RPCH/NGA", userAgent: IMF_USER_AGENT });
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
