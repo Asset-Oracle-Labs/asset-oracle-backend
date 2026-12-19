@@ -70,9 +70,9 @@ test("USGS, FIRMS and Wikipedia parsing", () => {
   assert.equal(addDays("2026-12-31", 1), "2027-01-01");
 });
 
-test("window periods: a week, the rest of the month, the rest of the year, and the period before", () => {
+test("window periods: tomorrow, the rest of the month, the rest of the year, and the period before", () => {
   const now = Date.parse("2026-12-07T05:00:00Z");
-  assert.deepEqual(generator.windowPeriod("week", now), { startDate: "2026-12-07", endDate: "2026-12-13" });
+  assert.deepEqual(generator.windowPeriod("day", now), { startDate: "2026-12-08", endDate: "2026-12-08" });
   assert.deepEqual(generator.windowPeriod("month", now), { startDate: "2026-12-07", endDate: "2026-12-31" });
   assert.deepEqual(generator.windowPeriod("year", now), { startDate: "2026-12-07", endDate: "2026-12-31" });
   assert.deepEqual(generator.previousPeriod({ startDate: "2026-12-07", endDate: "2026-12-13" }), { startDate: "2026-11-30", endDate: "2026-12-06" });
@@ -86,10 +86,12 @@ test("window periods: a week, the rest of the month, the rest of the year, and t
 test("every Regional template passes the generator's checks: 20 cities x 3, waves, river, quakes, fires, Wikipedia", () => {
   const all = JSON.parse(readFileSync("config/market-generation-templates.json", "utf8")) as Array<Record<string, unknown>>;
   const regional = all.filter((template) => template.category === "Regional");
-  assert.equal(regional.length, 78);
-  assert.equal(generator.parseGenerationTemplates(JSON.stringify(regional)).length, 78);
+  assert.equal(regional.length, 77);
+  assert.equal(generator.parseGenerationTemplates(JSON.stringify(regional)).length, 77);
   const count = (source: string) => regional.filter((template) => template.sourceId === source).length;
-  assert.deepEqual([count("open-meteo"), count("usgs"), count("nasa-firms"), count("wikipedia")], [63, 4, 5, 6]);
+  assert.deepEqual([count("open-meteo"), count("usgs"), count("nasa-firms"), count("wikipedia")], [63, 3, 5, 6]);
+  // Counts are about one whole day after staking closes (19 Dec 2026), never a week that is already under way.
+  for (const template of regional.filter((item) => item.sourceId !== "open-meteo")) assert.equal(template.window, "day", String(template.id));
   // No line is hard-coded except "at least one" and head-to-head markets.
   for (const template of regional.filter((item) => item.targetValue !== undefined)) assert.equal(template.targetValue, 0, String(template.id));
 });

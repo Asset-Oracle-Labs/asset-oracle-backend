@@ -2,7 +2,7 @@
   {
     "id": "usdt-market-cap",
     "category": "Digital Assets",
-    "question": "Will the Tether (USDT) market cap be above {{targetValue}} USD at resolution?",
+    "question": "Will the Tether (USDT) market cap be above {{targetValue}} USD at {{readAt}}?",
     "description": "Resolve using CoinGecko Tether (USDT) market data. The market cap is the circulating supply of the stablecoin valued in US dollars. The target is slightly above the market cap when this market was generated, so the question is whether the supply keeps growing. Use the USD market cap observation collected for this market.",
     "sourceId": "coingecko",
     "metric": "market_data.market_cap.usd",
@@ -14,13 +14,14 @@
       "coinId": "tether",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 360,
-    "resolveAfterMinutes": 375
+    "closeAfterMinutes": 1440,
+    "resolveAfterMinutes": 1455,
+    "stakingCutoffMinutes": 720
   },
   {
     "id": "usdt-volume",
     "category": "Digital Assets",
-    "question": "Will the Tether (USDT) 24-hour trading volume be above {{targetValue}} USD at resolution?",
+    "question": "Will the Tether (USDT) 24-hour trading volume be above {{targetValue}} USD at {{readAt}}?",
     "description": "Resolve using CoinGecko Tether (USDT) market data. The volume is the total traded over the 24 hours before the observation time, in US dollars. The target is the 24-hour volume when this market was generated, so the question is whether trading is busier at resolution. Use the USD total volume observation collected for this market.",
     "sourceId": "coingecko",
     "metric": "market_data.total_volume.usd",
@@ -32,13 +33,14 @@
       "coinId": "tether",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 360,
-    "resolveAfterMinutes": 375
+    "closeAfterMinutes": 2880,
+    "resolveAfterMinutes": 2895,
+    "stakingCutoffMinutes": 1440
   },
   {
     "id": "usdc-market-cap",
     "category": "Digital Assets",
-    "question": "Will the USD Coin (USDC) market cap be above {{targetValue}} USD at resolution?",
+    "question": "Will the USD Coin (USDC) market cap be above {{targetValue}} USD at {{readAt}}?",
     "description": "Resolve using CoinGecko USD Coin (USDC) market data. The market cap is the circulating supply of the stablecoin valued in US dollars. The target is slightly above the market cap when this market was generated, so the question is whether the supply keeps growing. Use the USD market cap observation collected for this market.",
     "sourceId": "coingecko",
     "metric": "market_data.market_cap.usd",
@@ -50,13 +52,14 @@
       "coinId": "usd-coin",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 360,
-    "resolveAfterMinutes": 375
+    "closeAfterMinutes": 1440,
+    "resolveAfterMinutes": 1455,
+    "stakingCutoffMinutes": 720
   },
   {
     "id": "usdc-volume",
     "category": "Digital Assets",
-    "question": "Will the USD Coin (USDC) 24-hour trading volume be above {{targetValue}} USD at resolution?",
+    "question": "Will the USD Coin (USDC) 24-hour trading volume be above {{targetValue}} USD at {{readAt}}?",
     "description": "Resolve using CoinGecko USD Coin (USDC) market data. The volume is the total traded over the 24 hours before the observation time, in US dollars. The target is the 24-hour volume when this market was generated, so the question is whether trading is busier at resolution. Use the USD total volume observation collected for this market.",
     "sourceId": "coingecko",
     "metric": "market_data.total_volume.usd",
@@ -68,13 +71,14 @@
       "coinId": "usd-coin",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 360,
-    "resolveAfterMinutes": 375
+    "closeAfterMinutes": 2880,
+    "resolveAfterMinutes": 2895,
+    "stakingCutoffMinutes": 1440
   },
   {
     "id": "dai-market-cap",
     "category": "Digital Assets",
-    "question": "Will the Dai (DAI) market cap be above {{targetValue}} USD at resolution?",
+    "question": "Will the Dai (DAI) market cap be above {{targetValue}} USD at {{readAt}}?",
     "description": "Resolve using CoinGecko Dai (DAI) market data. The market cap is the circulating supply of the stablecoin valued in US dollars. The target is slightly above the market cap when this market was generated, so the question is whether the supply keeps growing. Use the USD market cap observation collected for this market.",
     "sourceId": "coingecko",
     "metric": "market_data.market_cap.usd",
@@ -86,13 +90,14 @@
       "coinId": "dai",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 360,
-    "resolveAfterMinutes": 375
+    "closeAfterMinutes": 1440,
+    "resolveAfterMinutes": 1455,
+    "stakingCutoffMinutes": 720
   },
   {
     "id": "dai-volume",
     "category": "Digital Assets",
-    "question": "Will the Dai (DAI) 24-hour trading volume be above {{targetValue}} USD at resolution?",
+    "question": "Will the Dai (DAI) 24-hour trading volume be above {{targetValue}} USD at {{readAt}}?",
     "description": "Resolve using CoinGecko Dai (DAI) market data. The volume is the total traded over the 24 hours before the observation time, in US dollars. The target is the 24-hour volume when this market was generated, so the question is whether trading is busier at resolution. Use the USD total volume observation collected for this market.",
     "sourceId": "coingecko",
     "metric": "market_data.total_volume.usd",
@@ -104,13 +109,14 @@
       "coinId": "dai",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 360,
-    "resolveAfterMinutes": 375
+    "closeAfterMinutes": 2880,
+    "resolveAfterMinutes": 2895,
+    "stakingCutoffMinutes": 1440
   },
   {
     "id": "cngn-market-cap",
     "category": "Digital Assets",
-    "question": "Will the Compliant Naira (cNGN) market cap be above {{targetValue}} USD at resolution?",
+    "question": "Will the Compliant Naira (cNGN) market cap be above {{targetValue}} USD at {{readAt}}?",
     "description": "Resolve using CoinGecko Compliant Naira (cNGN) market data. The market cap is the circulating supply of the stablecoin valued in US dollars. The target is slightly above the market cap when this market was generated, so the question is whether the supply keeps growing. Use the USD market cap observation collected for this market.",
     "sourceId": "coingecko",
     "metric": "market_data.market_cap.usd",
@@ -122,13 +128,14 @@
       "coinId": "compliant-naira",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 360,
-    "resolveAfterMinutes": 375
+    "closeAfterMinutes": 1440,
+    "resolveAfterMinutes": 1455,
+    "stakingCutoffMinutes": 720
   },
   {
     "id": "cngn-volume",
     "category": "Digital Assets",
-    "question": "Will the Compliant Naira (cNGN) 24-hour trading volume be above {{targetValue}} USD at resolution?",
+    "question": "Will the Compliant Naira (cNGN) 24-hour trading volume be above {{targetValue}} USD at {{readAt}}?",
     "description": "Resolve using CoinGecko Compliant Naira (cNGN) market data. The volume is the total traded over the 24 hours before the observation time, in US dollars. The target is the 24-hour volume when this market was generated, so the question is whether trading is busier at resolution. Use the USD total volume observation collected for this market.",
     "sourceId": "coingecko",
     "metric": "market_data.total_volume.usd",
@@ -140,13 +147,14 @@
       "coinId": "compliant-naira",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 360,
-    "resolveAfterMinutes": 375
+    "closeAfterMinutes": 2880,
+    "resolveAfterMinutes": 2895,
+    "stakingCutoffMinutes": 1440
   },
   {
     "id": "zarp-market-cap",
     "category": "Digital Assets",
-    "question": "Will the ZARP (South African rand stablecoin) market cap be above {{targetValue}} USD at resolution?",
+    "question": "Will the ZARP (South African rand stablecoin) market cap be above {{targetValue}} USD at {{readAt}}?",
     "description": "Resolve using CoinGecko ZARP (South African rand stablecoin) market data. The market cap is the circulating supply of the stablecoin valued in US dollars. The target is slightly above the market cap when this market was generated, so the question is whether the supply keeps growing. Use the USD market cap observation collected for this market.",
     "sourceId": "coingecko",
     "metric": "market_data.market_cap.usd",
@@ -158,13 +166,14 @@
       "coinId": "zarp-stablecoin",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 360,
-    "resolveAfterMinutes": 375
+    "closeAfterMinutes": 1440,
+    "resolveAfterMinutes": 1455,
+    "stakingCutoffMinutes": 720
   },
   {
     "id": "zarp-volume",
     "category": "Digital Assets",
-    "question": "Will the ZARP (South African rand stablecoin) 24-hour trading volume be above {{targetValue}} USD at resolution?",
+    "question": "Will the ZARP (South African rand stablecoin) 24-hour trading volume be above {{targetValue}} USD at {{readAt}}?",
     "description": "Resolve using CoinGecko ZARP (South African rand stablecoin) market data. The volume is the total traded over the 24 hours before the observation time, in US dollars. The target is the 24-hour volume when this market was generated, so the question is whether trading is busier at resolution. Use the USD total volume observation collected for this market.",
     "sourceId": "coingecko",
     "metric": "market_data.total_volume.usd",
@@ -176,7 +185,8 @@
       "coinId": "zarp-stablecoin",
       "vsCurrency": "usd"
     },
-    "closeAfterMinutes": 360,
-    "resolveAfterMinutes": 375
+    "closeAfterMinutes": 2880,
+    "resolveAfterMinutes": 2895,
+    "stakingCutoffMinutes": 1440
   }
 ]

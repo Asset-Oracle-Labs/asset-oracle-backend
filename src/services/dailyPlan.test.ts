@@ -17,8 +17,10 @@ test("only daily markets share the limit: sports, weekly, monthly, yearly and re
   const byId = (id: string) => all.find((template) => template.id === id)!;
   assert.equal(isDailyTemplate(byId("btc-above-spot-plus-2")), true);
   assert.equal(isDailyTemplate(byId("weather-temp-lagos")), true);
-  assert.equal(isDailyTemplate(byId("quakes-world-m6-week")), false);
-  assert.equal(isDailyTemplate(byId("quake-world-m8-year")), false);
+  assert.equal(isDailyTemplate(byId("quake-world-m6-day")), false);
+  assert.equal(isDailyTemplate(byId("btc-year-end-above-today")), false);
+  // A 24-hour figure read a day after staking closes is still a daily market (staking is open for a day).
+  assert.equal(isDailyTemplate(byId("shalom-volume-up")), true);
   for (const template of all.filter((item) => item.category === "Sports")) assert.equal(isDailyTemplate(template), false);
 });
 

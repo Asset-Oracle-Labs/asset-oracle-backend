@@ -17,10 +17,12 @@ test("year-end markets: Bitcoin, Ethereum, naira, cedi, shilling and BUIDL, line
   const all = JSON.parse(readFileSync("config/market-generation-templates.json", "utf8")) as Array<Record<string, unknown>>;
   const yearly = all.filter((template) => template.window === "year");
   assert.deepEqual(yearly.map((template) => template.id).sort(), [
-    "btc-year-end-above-today", "buidl-year-end-bigger", "eth-year-end-above-today", "quake-world-m8-year",
+    "btc-year-end-above-today", "buidl-year-end-bigger", "eth-year-end-above-today",
     "usd-ghs-year-end-above-today", "usd-kes-year-end-above-today", "usd-ngn-year-end-above-today",
   ]);
-  assert.equal(generator.parseGenerationTemplates(JSON.stringify(yearly)).length, 7);
+  assert.equal(generator.parseGenerationTemplates(JSON.stringify(yearly)).length, 6);
+  // Staking stops a day before the year-end reading (19 Dec 2026), the most the validators' 48 hours allow.
+  for (const template of yearly) assert.equal(template.stakingCutoffMinutes, 1440, String(template.id));
   const times = generator.windowMarketTimes({ closeAfterMinutes: 524000, resolveAfterMinutes: 524045 }, "2026-12-31", Date.parse("2026-12-05T06:00:00Z"))!;
   assert.equal(new Date(times.closesAt).toISOString(), "2026-12-31T23:30:00.000Z");
 });
