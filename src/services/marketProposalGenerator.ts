@@ -55,6 +55,7 @@ import {
   type FootballMatch,
 } from "./footballDataMatches.js";
 import { applyTargetToText, computeDynamicTarget, TARGET_PLACEHOLDER } from "./dynamicThreshold.js";
+import { usableLogoUrl } from "./logoPlaceholder.js";
 import {
   OPEN_METEO_KINDS, OPEN_METEO_KIND_METRIC, addDays, firmsCount, firmsMapKey, openMeteoRecentLine, usgsCount, wikipediaViews,
   type OpenMeteoKind,
@@ -2001,13 +2002,16 @@ export async function generateNextMarketCandidate(): Promise<{
       }
       for (const match of picks) {
         const times = resolveFixtureTimes(Date.parse(match.kickoff), settings);
+        // API-Sports serves a grey "image not available" picture for teams it has no logo of: such a link is left
+        // out, so the site shows the team's initials instead (owner, 19 Dec 2026).
+        const [homeCrest, awayCrest] = await Promise.all([usableLogoUrl(match.home.crest), usableLogoUrl(match.away.crest)]);
         const matchQuery = {
           ...template.query,
           matchId: match.id,
           homeTeam: match.home.name.slice(0, 80),
           awayTeam: match.away.name.slice(0, 80),
-          ...(match.home.crest ? { homeCrest: match.home.crest } : {}),
-          ...(match.away.crest ? { awayCrest: match.away.crest } : {}),
+          ...(homeCrest ? { homeCrest } : {}),
+          ...(awayCrest ? { awayCrest } : {}),
           ...(match.competitionName ? { competition: match.competitionName.slice(0, 80) } : {}),
           ...("query" in match && "priority" in match ? (match as ExtraFixture).query : {}),
         } as GenerationTemplate["query"];
