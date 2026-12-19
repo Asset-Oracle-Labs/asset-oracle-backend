@@ -376,6 +376,11 @@ export async function fetchRuleEvidence(input: {
   if (selected === "assetclaw" && normalizedValue === null) {
     throw new Error("AssetClaw has no value for this token and metric (no recent trades in its pool, or no figure); no evidence was recorded.");
   }
+  // A FRED market about one day (query.start and query.end): until FRED has filed a value for that day, record nothing
+  // and try again, so it never settles on an empty reply.
+  if (selected === "fred" && normalizedValue === null && query.start && query.end) {
+    throw new Error(`FRED has no value for ${query.seriesId} on ${query.start} yet; no evidence was recorded.`);
+  }
   if (selected === "assetchain" && normalizedValue === null) {
     throw new Error("The token has no readable on-chain value for this metric; no evidence was recorded.");
   }

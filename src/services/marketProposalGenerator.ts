@@ -276,6 +276,11 @@ const generationTemplateSchema = z.object({
   // "Has it gone up / down since the market opened?" markets (offset 0): the target is the exact starting value, and
   // if the value has not changed at all the validators are asked to refund everyone instead of NO.
   refundIfUnchanged: z.boolean().optional(),
+  // FRED daily series only (owner, 19 Dec 2026): the market is about the value FRED files under the day staking closes
+  // ({{observationDay}}, its UTC date; staking closes before US trading opens), not whatever is newest when it settles.
+  // The figure is read a day later and settlement waits until FRED has filed that day. Markets open only for a Monday
+  // to Thursday figure, so FRED has it the next business day, well inside the validators' 48 hours.
+  observeFredDay: z.boolean().optional(),
   currency: z.string().trim().min(1).max(12).optional(),
   query: z.record(z.string(), z.unknown()),
   // Generated every day whatever MARKET_GENERATION_DAILY_PER_GROUP says, and not counted in its group's quota
@@ -381,6 +386,13 @@ const generationTemplateSchema = z.object({
     const kind = String(template.query.kind) as OpenMeteoKind;
     if (!(OPEN_METEO_KINDS as readonly string[]).includes(kind) || OPEN_METEO_KIND_METRIC[kind] !== template.metric.trim()) {
       context.addIssue({ code: "custom", path: ["query", "kind"], message: "An Open-Meteo kind must be known and match its metric." });
+    }
+  }
+  if (template.observeFredDay) {
+    if (template.sourceId.trim().toLowerCase() !== "fred" || template.release !== undefined || template.fixtures !== undefined
+        || template.closeAtUtc === undefined || template.window !== undefined || template.stakingCutoffMinutes !== 1440
+        || !template.question.includes("{{observationDay}}")) {
+      context.addIssue({ code: "custom", path: ["observeFredDay"], message: "observeFredDay is for FRED templates with closeAtUtc and stakingCutoffMinutes 1440 (no release, fixtures or window), and the question must name {{observationDay}}." });
     }
   }
   const isSports = template.category === "Sports";
@@ -841,6 +853,29 @@ export function applyTimesToText(text: string, times: MarketTimes): string {
     .replaceAll("{{stakingClosesAt}}", shortUtcTime(times.closesAt));
 }
 
+/**
+ * Pure: the day an observeFredDay market is about (the UTC date staking closes, before US trading opens), as FRED's date
+ * and as words for the question, and whether a market may open for it: Monday to Thursday only, so FRED files the figure
+ * on the next business day. A Friday figure would not appear until Monday, past the validators' window.
+ */
+export function fredObservationDay(times: MarketTimes): { date: string; label: string; opens: boolean } {
+  const at = new Date(times.closesAt);
+  const date = at.toISOString().slice(0, 10);
+  const label = at.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).replace(",", "");
+  const weekday = at.getUTCDay();
+  return { date, label, opens: weekday >= 1 && weekday <= 4 };
+}
+
+/** Pure: an observeFredDay template with its day filled in: FRED is asked for that one date, and the text names it. */
+export function withFredObservationDay<T extends { query: object }>(template: T, target: ResolvedTarget, times: MarketTimes): { template: T; target: ResolvedTarget } {
+  const day = fredObservationDay(times);
+  const fill = (text: string) => text.replaceAll("{{observationDay}}", day.label);
+  return {
+    template: { ...template, query: { ...template.query, start: day.date, end: day.date } } as T,
+    target: { ...target, question: fill(target.question), description: fill(target.description) },
+  };
+}
+
 /** Pure: the period just before, of the same length (the line of a "more than last time" market). */
 export function previousPeriod(period: { startDate: string; endDate: string }): { startDate: string; endDate: string } {
   const days = Math.round((Date.parse(period.endDate) - Date.parse(period.startDate)) / 86_400_000) + 1;
@@ -1005,7 +1040,9 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
           closesAt: now + template.closeAfterMinutes * 60_000,
           resolvesAt: now + template.resolveAfterMinutes * 60_000,
         };
-    const validationTemplate: GenerationTemplate = template.release?.calendar === "official" && template.sourceId.trim().toLowerCase() === "fred"
+    const validationTemplate: GenerationTemplate = template.observeFredDay
+      ? { ...template, query: { ...template.query, start: "2026-01-01", end: "2026-01-01" } as GenerationTemplate["query"] }
+      : template.release?.calendar === "official" && template.sourceId.trim().toLowerCase() === "fred"
       ? { ...template, query: { ...template.query, start: "2026-01-01", end: "2026-01-01" } as GenerationTemplate["query"] }
       : template.release
       ? { ...template, query: { ...template.query, periodYear: 2026, periodMonth: 1 } as GenerationTemplate["query"] }
@@ -1030,7 +1067,13 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
       : template;
     const proposal = marketProposalSchema.safeParse(buildProposalInput(validationTemplate, validationTimes, template.discover
       ? { ...validationTarget, question: fillSymbol(validationTarget.question, "TOKEN"), description: fillSymbol(validationTarget.description, "TOKEN") }
-      : validationTarget));
+      : template.observeFredDay
+        ? {
+          ...validationTarget,
+          question: validationTarget.question.replaceAll("{{observationDay}}", "Tue 5 Jan"),
+          description: validationTarget.description.replaceAll("{{observationDay}}", "Tue 5 Jan"),
+        }
+        : validationTarget));
     if (!proposal.success) {
       const issue = proposal.error.issues[0];
       throw new Error(`Invalid template "${template.id}" at ${issue.path.join(".")}: ${issue.message}`);
@@ -1389,6 +1432,8 @@ export async function generateNextMarketCandidate(): Promise<{
         tooLate++;
         continue;
       }
+      // A FRED day market opens only for a Monday to Thursday figure (see fredObservationDay).
+      if (template.observeFredDay && !fredObservationDay(times).opens) continue;
       due.push({ template, times });
     }
 
@@ -1764,7 +1809,13 @@ export async function generateNextMarketCandidate(): Promise<{
         });
         if (genesisCard) proposalTemplate = { ...proposalTemplate, query: { ...proposalTemplate.query, genesisCard } as GenerationTemplate["query"] };
       }
-      const proposal = marketProposalSchema.safeParse(buildProposalInput(proposalTemplate, times, target));
+      let proposalTarget = target;
+      if (template.observeFredDay) {
+        const filled = withFredObservationDay(proposalTemplate, target, times);
+        proposalTemplate = filled.template;
+        proposalTarget = filled.target;
+      }
+      const proposal = marketProposalSchema.safeParse(buildProposalInput(proposalTemplate, times, proposalTarget));
       if (!proposal.success) {
         invalid++;
         continue;
