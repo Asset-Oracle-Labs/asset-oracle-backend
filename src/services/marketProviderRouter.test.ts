@@ -18,7 +18,7 @@ test("selects football-data, api-nba and api-american-football for Sports market
 });
 
 test("selects only economic providers for Economics markets", () => {
-  assert.deepEqual(selectProvidersForMarket({ category: "Economics" }), ["world-bank", "fred", "exchangerate", "bls", "official-release"]);
+  assert.deepEqual(selectProvidersForMarket({ category: "Economics" }), ["world-bank", "fred", "exchangerate", "bls", "official-release", "imf"]);
 });
 
 test("selects only regional providers for Regional markets", () => {

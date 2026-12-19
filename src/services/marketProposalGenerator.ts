@@ -410,7 +410,7 @@ const generationTemplateSchema = z.object({
     if (!allowed.includes(source)) {
       context.addIssue({ code: "custom", path: ["release"], message: template.release.calendar === "bls"
         ? "Release templates read the BLS source."
-        : "Official-calendar release templates read the FRED or IMF source or are validator-decided (official-release)." });
+        : "Official-calendar release templates read the FRED source or the IMF source, or are validator-decided (official-release)." });
     }
 
     if (template.release.calendar === "official") {
