@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { keccak256, toBytes } from "viem";
 import { DATA_FEEDS, findDataFeed } from "./dataFeedCatalog.js";
-import { RETRY_MINUTES, dataFingerprint, dataPayload, feedDue, feedNumber, parseHistoryRange, refreshMinutesFor } from "./dataFeeds.js";
+import { BLS_RETRY_MINUTES_WITHOUT_KEY, RETRY_MINUTES, dataFingerprint, dataPayload, feedDue, feedNumber, parseHistoryRange, refreshMinutesFor } from "./dataFeeds.js";
 import { selectProvidersForMarket } from "./marketProviderRouter.js";
 
 test("feed IDs are unique, lowercase and URL-safe, and every feed's provider is allowed for its category", () => {
@@ -94,4 +94,14 @@ test("feed quality: ok, caution for thin markets, stale when not read on time, n
   assert.equal(shalom.level, "caution");
   assert.deepEqual(shalom.flags, ["thin_market", "single_source"]);
   assert.equal(feedQuality(btc, undefined, now, { thinMarket: false, env: {} }).level, "no_data");
+});
+
+test("a failed BLS feed waits 6 hours without a BLS key, and 30 minutes with one", () => {
+  const feed = { sourceId: "bls" };
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  const failed = (minutesAgo: number) => ({ lastAttemptAt: now - minutesAgo * 60_000, lastValueAt: null, lastAttemptFailed: true });
+  assert.equal(feedDue(feed, failed(RETRY_MINUTES), now, {}), false);
+  assert.equal(feedDue(feed, failed(BLS_RETRY_MINUTES_WITHOUT_KEY - 1), now, {}), false);
+  assert.equal(feedDue(feed, failed(BLS_RETRY_MINUTES_WITHOUT_KEY), now, {}), true);
+  assert.equal(feedDue(feed, failed(RETRY_MINUTES), now, { BLS_API_KEY: "key" }), true);
 });

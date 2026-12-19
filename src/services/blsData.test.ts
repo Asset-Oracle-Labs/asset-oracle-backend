@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blsMeasureFor, easternToUtcMs, latestBlsMeasure, parseBlsSchedule, parseBlsSeries, referenceMonthFor } from "./blsData.js";
+import { blsMeasureFor, blsSeriesUrls, easternToUtcMs, latestBlsMeasure, parseBlsSchedule, parseBlsSeries, referenceMonthFor } from "./blsData.js";
 
 test("8:30am Eastern is 13:30 UTC in winter and 12:30 UTC in summer", () => {
   assert.equal(new Date(easternToUtcMs(2026, 12, 10, 8, 30)).toISOString(), "2026-12-10T13:30:00.000Z");
@@ -38,4 +38,22 @@ test("measures are worked out for the market's month, and missing months give no
   assert.equal(blsMeasureFor(points, "level", 2026, 11), null, "November not published yet");
   assert.deepEqual(latestBlsMeasure(points, "yoy_percent"), { year: 2026, month: 10, value: 3.1 });
   assert.throws(() => parseBlsSeries({ status: "REQUEST_NOT_PROCESSED" }, "X"), /not return a successful/);
+});
+
+test("without a key BLS is read through version 1; with one through version 2, and the key is never shown", () => {
+  const plain = blsSeriesUrls("CUUR0000SA0", null);
+  assert.equal(plain.request.toString(), "https://api.bls.gov/publicAPI/v1/timeseries/data/CUUR0000SA0");
+  assert.equal(plain.shown, plain.request.toString());
+  const keyed = blsSeriesUrls("CUUR0000SA0", "secret-key");
+  assert.equal(keyed.request.toString(), "https://api.bls.gov/publicAPI/v2/timeseries/data/CUUR0000SA0?registrationkey=secret-key");
+  assert.equal(keyed.shown.includes("secret-key"), false);
+  assert.throws(() => blsSeriesUrls("bad id", null), /Invalid BLS series ID/);
+});
+
+test("a refused BLS reply says what BLS said", () => {
+  assert.throws(
+    () => parseBlsSeries({ status: "REQUEST_NOT_PROCESSED", message: ["Daily threshold for total number of requests allocated has been reached."] }, "CUUR0000SA0"),
+    /BLS did not return a successful result: Daily threshold/,
+  );
+  assert.throws(() => parseBlsSeries({ status: "REQUEST_NOT_PROCESSED" }, "CUUR0000SA0"), /^Error: BLS did not return a successful result\.$/);
 });

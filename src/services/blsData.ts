@@ -2,14 +2,34 @@ import { createHash } from "node:crypto";
 import type { DataSourceResult } from "./dataProviders.js";
 
 /**
- * US Bureau of Labor Statistics (BLS), public API version 1: free, no key (about 25 requests a day per address).
+ * US Bureau of Labor Statistics (BLS) public API. Without a key it uses version 1 (about 25 requests a day per address,
+ * and on a shared host the address is shared with other apps, so the allowance can be used up before Asset Oracle reads
+ * anything). With BLS_API_KEY set (a free BLS registration key) it uses version 2, which allows 500 requests a day per key.
  *
  * BLS publishes each report at 8:30am Eastern on a date fixed in advance. Its release schedule is read from the official
  * calendar file (bls.ics), so every market closes just before a real release and settles just after it, on the figure
  * for the month that release covers. The figure is the first published value (the initial release, not later revisions).
  * If the month is not in the data yet (a delayed release), no evidence is recorded and the market waits.
  */
-const API_BASE = "https://api.bls.gov/publicAPI/v1/timeseries/data/";
+const API_BASE_V1 = "https://api.bls.gov/publicAPI/v1/timeseries/data/";
+const API_BASE_V2 = "https://api.bls.gov/publicAPI/v2/timeseries/data/";
+
+/** The free BLS registration key, when the owner has added one. */
+export function blsApiKey(env: NodeJS.ProcessEnv = process.env): string | null {
+  const key = env.BLS_API_KEY?.trim();
+  return key ? key : null;
+}
+
+/** Pure: the request URL for one series, and the same URL with the key hidden (the one that is stored and shown). */
+export function blsSeriesUrls(seriesId: string, key: string | null): { request: URL; shown: string } {
+  if (!SERIES.test(seriesId)) throw new Error("Invalid BLS series ID.");
+  const request = new URL(encodeURIComponent(seriesId), key ? API_BASE_V2 : API_BASE_V1);
+  if (!key) return { request, shown: request.toString() };
+  request.searchParams.set("registrationkey", key);
+  const shown = new URL(request);
+  shown.searchParams.set("registrationkey", "[REDACTED]");
+  return { request, shown: shown.toString() };
+}
 const SCHEDULE_URL = "https://www.bls.gov/schedule/news_release/bls.ics";
 const REQUEST_TIMEOUT_MS = 20_000;
 const MAX_RESPONSE_BYTES = 5_000_000;
@@ -83,7 +103,13 @@ export function monthName(year: number, month: number): string {
 /** Pure: monthly points from a v1 timeseries reply (M01..M12 only; annual averages M13 are skipped). */
 export function parseBlsSeries(body: unknown, seriesId: string): BlsPoint[] {
   const results = body && typeof body === "object" ? (body as { status?: unknown; Results?: { series?: unknown } }) : null;
-  if (!results || results.status !== "REQUEST_SUCCEEDED") throw new Error("BLS did not return a successful result.");
+  if (!results || results.status !== "REQUEST_SUCCEEDED") {
+    // BLS says why in "message" (for example that the daily limit for this address was reached).
+    const said = Array.isArray((results as { message?: unknown } | null)?.message)
+      ? ((results as { message: unknown[] }).message.filter((line) => typeof line === "string") as string[]).join(" ").replace(/\s+/g, " ").trim().slice(0, 200)
+      : "";
+    throw new Error(said ? `BLS did not return a successful result: ${said}` : "BLS did not return a successful result.");
+  }
   const series = Array.isArray(results.Results?.series) ? results.Results!.series as Array<Record<string, unknown>> : [];
   const match = series.find((entry) => entry.seriesID === seriesId);
   const points: BlsPoint[] = [];
@@ -148,12 +174,11 @@ export async function fetchBlsSchedule(): Promise<BlsRelease[]> {
 }
 
 async function fetchSeries(seriesId: string): Promise<{ points: BlsPoint[]; text: string; sourceUrl: string; retrievedAt: string }> {
-  if (!SERIES.test(seriesId)) throw new Error("Invalid BLS series ID.");
-  const url = new URL(encodeURIComponent(seriesId), API_BASE);
-  const { text, retrievedAt } = await getText(url, "application/json");
+  const { request, shown } = blsSeriesUrls(seriesId, blsApiKey());
+  const { text, retrievedAt } = await getText(request, "application/json");
   let body: unknown;
   try { body = JSON.parse(text); } catch { throw new Error("BLS returned an invalid JSON response."); }
-  return { points: parseBlsSeries(body, seriesId), text, sourceUrl: url.toString(), retrievedAt };
+  return { points: parseBlsSeries(body, seriesId), text, sourceUrl: shown, retrievedAt };
 }
 
 /** The newest published figure for each series and measure, used to set a new market's target. */

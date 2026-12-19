@@ -39,6 +39,17 @@ export const DEFAULT_REFRESH_MINUTES: Readonly<Record<string, number>> = {
 const FALLBACK_REFRESH_MINUTES = 360;
 /** After a failed reading, the feed waits this long before it is tried again. */
 export const RETRY_MINUTES = 30;
+/**
+ * BLS without a key allows about 25 requests a day per address, shared with Markets: retrying its five feeds every 30
+ * minutes would use the whole allowance by itself and keep it used up. Without BLS_API_KEY a failed BLS feed waits 6
+ * hours; with the key (500 a day) it retries like any other feed.
+ */
+export const BLS_RETRY_MINUTES_WITHOUT_KEY = 360;
+
+export function retryMinutesFor(sourceId: string, env: NodeJS.ProcessEnv = process.env): number {
+  if (sourceId === "bls" && !env.BLS_API_KEY?.trim()) return BLS_RETRY_MINUTES_WITHOUT_KEY;
+  return RETRY_MINUTES;
+}
 
 export function refreshMinutesFor(sourceId: string, env: NodeJS.ProcessEnv = process.env): number {
   const key = `DATA_FEED_REFRESH_MINUTES_${sourceId.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
@@ -52,7 +63,7 @@ export type FeedState = { lastValueAt: number | null; lastAttemptAt: number | nu
 /** True when a feed should be read now: never read, its refresh time has passed, or a failed try may be retried. */
 export function feedDue(feed: Pick<DataFeed, "sourceId">, state: FeedState | undefined, now: number, env: NodeJS.ProcessEnv = process.env): boolean {
   if (!state || state.lastAttemptAt === null) return true;
-  if (state.lastAttemptFailed) return now - state.lastAttemptAt >= RETRY_MINUTES * 60_000;
+  if (state.lastAttemptFailed) return now - state.lastAttemptAt >= retryMinutesFor(feed.sourceId, env) * 60_000;
   const since = state.lastValueAt ?? state.lastAttemptAt;
   return now - since >= refreshMinutesFor(feed.sourceId, env) * 60_000;
 }

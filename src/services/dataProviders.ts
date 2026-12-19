@@ -242,10 +242,16 @@ export function worldBankLatest(country: string, indicator: string) {
   return getJson("world-bank", url);
 }
 
+/**
+ * imf.org's firewall answers HTTP 403 to requests that carry Node's default User-Agent ("node"), so the IMF reader names
+ * itself the way a well-behaved crawler does.
+ */
+export const IMF_USER_AGENT = "Mozilla/5.0 (compatible; AssetOracle/1.0; +https://assetoracleapp.xyz)";
+
 /** IMF DataMapper (World Economic Outlook figures and projections) for one indicator and country. Free, no key. */
 export function imfDataMapper(indicator: string, country: string) {
   if (!/^[A-Z0-9_]{2,40}$/.test(indicator) || !/^[A-Z]{3}$/.test(country)) throw new Error("Invalid IMF indicator or country.");
-  return getJson("imf", new URL(`https://www.imf.org/external/datamapper/api/v1/${indicator}/${country}`));
+  return getJson("imf", new URL(`https://www.imf.org/external/datamapper/api/v1/${indicator}/${country}`), { "user-agent": IMF_USER_AGENT });
 }
 
 /** FRED: the newest few observations of a series (newest first), so a holiday's missing value can be skipped. */
