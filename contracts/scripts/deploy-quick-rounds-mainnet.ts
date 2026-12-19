@@ -19,7 +19,7 @@ import {
 /**
  * Deploys Asset Oracle Quick Rounds (5-minute BTC up/down) on Asset Chain mainnet, in USDT.
  *
- * - Owner: the MPCVault owner wallet, from the start (the constructor sets it; no acceptOwnership step).
+ * - Owner: the mainnet owner wallet (MAINNET_OWNER), from the start (the constructor sets it; no acceptOwnership step).
  * - Operator: a dedicated wallet that only records BTC prices. It must be new: not the owner, deployer, Markets bot,
  *   treasury, reward pool, a validator or a market creator. Its own wallet keeps its transactions from clashing with
  *   the Markets bot's.
@@ -88,7 +88,7 @@ async function main() {
   const address = await quick.getAddress();
 
   const checks: Array<[string, boolean]> = [
-    ["owner is the MPCVault owner", same(await quick.owner(), MAINNET_OWNER)],
+    ["owner is the mainnet owner", same(await quick.owner(), MAINNET_OWNER)],
     ["operator set", same(await quick.operator(), operator)],
     ["treasury set", same(await quick.treasury(), MAINNET_TREASURY)],
     ["token is mainnet USDT", same(await quick.token(), MAINNET_USDT)],
