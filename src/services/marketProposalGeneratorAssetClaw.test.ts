@@ -20,8 +20,8 @@ test("the repository's AssetClaw templates parse: volume, trades, the three Gene
   const raw = readFileSync("config/market-generation-templates.json", "utf8");
   const templates = generator.parseGenerationTemplates(raw);
   const ids = new Set(templates.map((template) => template.id));
-  for (const id of ["shalom-volume-up", "shalom-trades-up", "wnt-volume-up", "wnt-trades-up", "assetclaw-genesis-mints-5-7d",
-    "assetclaw-chain-pulse-30-24h", "assetclaw-whale-trade-500-24h", "assetchain-discovered-median-price-higher", "shalom-median-price-higher", "wnt-median-price-higher"]) {
+  for (const id of ["shalom-volume-up", "shalom-trades-up", "wnt-volume-up", "wnt-trades-up", "assetclaw-genesis-mint-24h",
+    "assetclaw-chain-pulse-higher", "assetclaw-whale-trade-500-24h", "assetchain-discovered-median-price-higher", "shalom-median-price-higher", "wnt-median-price-higher"]) {
     assert.ok(ids.has(id), id);
   }
   // Owner, 14 Dec 2026: the Genesis sales markets could be gamed by people holding back; they are gone.
@@ -60,16 +60,23 @@ test("discovered markets count as current templates; others do not", () => {
   assert.equal(isCurrentTemplateId("shalom-volume-up", keys), true);
 });
 
-test("AssetClaw types run on their own clocks: 24-hour types daily, the 7-day type weekly, merged price markets", () => {
+test("AssetClaw markets: every figure is counted after staking closes, and the Pulse line is the Pulse now", () => {
   const raw = readFileSync("config/market-generation-templates.json", "utf8");
   const templates = generator.parseGenerationTemplates(raw).filter((template) => template.sourceId === "assetclaw");
   const byId = new Map(templates.map((template) => [template.id, template]));
-  const mints = byId.get("assetclaw-genesis-mints-5-7d")!;
-  assert.deepEqual([mints.metric, mints.comparison, mints.targetValue, mints.closeAfterMinutes], ["nft_mints_7d", "AT_LEAST", 5, 10080]);
-  const pulse = byId.get("assetclaw-chain-pulse-30-24h")!;
-  assert.deepEqual([pulse.metric, pulse.comparison, pulse.targetValue, pulse.closeAfterMinutes], ["chain_pulse", "AT_LEAST", 30, 1440]);
+  const mints = byId.get("assetclaw-genesis-mint-24h")!;
+  assert.deepEqual([mints.metric, mints.comparison, mints.targetValue, mints.closeAfterMinutes, mints.stakingCutoffMinutes], ["nft_mints_24h", "AT_LEAST", 1, 2880, 1440]);
+  // 19 Dec 2026: the Pulse was 46 while the line was a fixed 30. The line is now the Pulse when the market opens.
+  const pulse = byId.get("assetclaw-chain-pulse-higher")!;
+  assert.deepEqual([pulse.metric, pulse.comparison, pulse.targetValue, pulse.targetMode, pulse.targetOffsetPercent, pulse.refundIfUnchanged, pulse.stakingCutoffMinutes],
+    ["chain_pulse", "ABOVE", undefined, "percent_from_spot", 0, true, 720]);
   const whales = byId.get("assetclaw-whale-trade-500-24h")!;
-  assert.deepEqual([whales.metric, whales.comparison, whales.targetValue, whales.closeAfterMinutes], ["whale_trades_24h", "ABOVE", 0, 1440]);
+  assert.deepEqual([whales.metric, whales.comparison, whales.targetValue, whales.closeAfterMinutes, whales.stakingCutoffMinutes], ["whale_trades_24h", "ABOVE", 0, 2880, 1440]);
+  for (const template of templates.filter((item) => item.metric.endsWith("_change_24h_pct"))) {
+    // The day compared comes wholly after staking closes; the day before is the one people could see.
+    assert.equal(template.closeAfterMinutes, 2880, template.id);
+    assert.equal(template.stakingCutoffMinutes, 1440, template.id);
+  }
   for (const id of ["shalom-median-price-higher", "wnt-median-price-higher"]) {
     const template = byId.get(id)!;
     assert.equal(template.targetValue, 0);

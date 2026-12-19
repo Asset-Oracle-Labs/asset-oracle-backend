@@ -283,7 +283,21 @@ export async function afrifluxWeekLine(venue: string, startDate: string, offsetP
   return line > 0 ? line : null;
 }
 
-/** Whether both apps of a head-to-head weekly market are big enough for it (one credit each). */
+/**
+ * The line of a one-day market on one app (about `day`, opening the day before): its average daily money in over the
+ * latest 7 published days, moved by `offsetPercent`, then rounded. Same single read (one credit) as a week line.
+ */
+export async function afrifluxDayLine(venue: string, day: string, offsetPercent = 0, env: NodeJS.ProcessEnv = process.env, nowMs = Date.now()): Promise<number | null> {
+  // The market opens the day before `day`: the 7 days used are the latest AfriFlux has finished by now.
+  void day;
+  const today = new Date(nowMs).toISOString().slice(0, 10);
+  const before = await weekBefore(venue, today, env, nowMs);
+  if (!before?.ok || before.total === null) return null;
+  const line = roundLine("inflow_usd", (before.total / LINE_DAYS) * (1 + offsetPercent / 100));
+  return line > 0 ? line : null;
+}
+
+/** Whether both apps of a head-to-head market are big enough for it (one credit each). */
 export async function afrifluxPairBigEnough(venue: string, versusVenue: string, startDate: string, env: NodeJS.ProcessEnv = process.env, nowMs = Date.now()): Promise<boolean> {
   const first = await weekBefore(venue, startDate, env, nowMs);
   if (!first?.ok) return false;

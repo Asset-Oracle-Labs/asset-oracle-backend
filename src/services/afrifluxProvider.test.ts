@@ -51,17 +51,20 @@ test("a day settles only once AfriFlux marks it complete", () => {
   assert.throws(() => completeDay(points, "2026-12-10"), /no figure/);
 });
 
-test("weekly only (owner, 14 Dec 2026): one head-to-head and four apps' own weeks, all Regional; the same on testnet", () => {
+test("one market a week per app (owner, 14 Dec 2026), about one whole day after staking closes (19 Dec 2026)", () => {
   const mainnet = parseGenerationTemplates(repositoryConfigJson("config/market-generation-templates.json", "mainnet")!);
   const afriflux = mainnet.filter((template) => template.sourceId === "afriflux");
-  assert.deepEqual(afriflux.map((template) => template.id).sort(), ["afriflux-busha-money-in-week", "afriflux-grey-finance-money-in-week", "afriflux-monica-vs-quidax-week", "afriflux-obiex-money-in-week", "afriflux-spenda-money-in-week"]);
+  assert.deepEqual(afriflux.map((template) => template.id).sort(), ["afriflux-busha-money-in-day", "afriflux-grey-finance-money-in-day", "afriflux-monica-vs-quidax-day", "afriflux-obiex-money-in-day", "afriflux-spenda-money-in-day"]);
   for (const template of afriflux) {
     assert.equal(template.category, "Regional");
-    assert.equal(template.window, "week");
-    assert.equal(template.closeAfterMinutes, 10080);
-    assert.equal(template.resolveAfterMinutes, 10560, "settles at 07:30 UTC, after AfriFlux finishes the last day");
+    assert.equal(template.window, "day");
+    // Opens on Sundays only, so each app still costs one credit to open and one to settle a week.
+    assert.equal(template.openOnLagosWeekday, 0);
+    assert.equal(template.resolveAfterMinutes - template.closeAfterMinutes, 1590);
     assert.equal(isDailyTemplate(template), false);
     assert.notEqual(template.metric, "wallets");
+    // The day counted comes after staking closes: it is one day, never a period already under way.
+    assert.equal(template.query.startDate, template.query.endDate);
   }
   const race = afriflux.find((template) => template.metric === "inflow_lead")!;
   assert.equal(race.targetValue, 0);
@@ -74,21 +77,21 @@ test("weekly only (owner, 14 Dec 2026): one head-to-head and four apps' own week
     assert.equal(single.targetValue, undefined, "never a fixed line");
     assert.equal(single.query.versusVenue, undefined);
     assert.ok(single.question.includes(String(single.query.venue)), "the question names the app it is about");
-    // A week's dates come from the window, never from "tomorrow".
-    assert.ok(String(single.query.startDate) < String(single.query.endDate));
   }
   const testnet = parseGenerationTemplates(repositoryConfigJson("config/market-generation-templates.json", "testnet", process.cwd(), {})!);
   assert.equal(testnet.filter((template) => template.sourceId === "afriflux").length, afriflux.length);
 });
 
-test("a daily AfriFlux template, wallets, or a head-to-head against itself is refused", () => {
-  const base = { category: "Regional", question: "Will Spenda take in more than ${{targetValue}} this week?", description: "Resolved from AfriFlux's measured stablecoin deposits into Spenda over the week.", sourceId: "afriflux", comparison: "ABOVE", currency: "USD", closeAfterMinutes: 10080, resolveAfterMinutes: 10560 };
+test("a weekly AfriFlux template, wallets, or a head-to-head against itself is refused", () => {
+  const base = { category: "Regional", question: "Will Spenda take in more than ${{targetValue}} on {{day}}?", description: "Resolved from AfriFlux's measured stablecoin deposits into Spenda over the day.", sourceId: "afriflux", comparison: "ABOVE", currency: "USD", closeAfterMinutes: 1440, resolveAfterMinutes: 3030 };
   const parse = (extra: Record<string, unknown>) => parseGenerationTemplates(JSON.stringify([{ id: "afriflux-test", ...base, ...extra }]));
-  assert.equal(parse({ metric: "inflow_usd", targetMode: "percent_from_spot", targetOffsetPercent: 0, query: { venue: "Spenda" }, window: "week" }).length, 1);
+  assert.equal(parse({ metric: "inflow_usd", targetMode: "percent_from_spot", targetOffsetPercent: 0, query: { venue: "Spenda" }, window: "day", openOnLagosWeekday: 0 }).length, 1);
+  // A week counted while staking is open could be all but settled before it closes.
+  assert.throws(() => parse({ metric: "inflow_usd", targetMode: "percent_from_spot", targetOffsetPercent: 0, query: { venue: "Spenda" }, window: "week" }));
   assert.throws(() => parse({ metric: "inflow_usd", targetMode: "percent_from_spot", targetOffsetPercent: 0, query: { venue: "Spenda" }, dateOffsetDays: 1, closeAtUtc: "23:30", closeAfterMinutes: 1080, resolveAfterMinutes: 2640 }));
   assert.throws(() => parse({ metric: "inflow_usd", targetMode: "percent_from_spot", targetOffsetPercent: 0, query: { venue: "Spenda" }, window: "month" }));
-  assert.throws(() => parse({ metric: "wallets", targetMode: "percent_from_spot", targetOffsetPercent: 0, query: { venue: "Spenda" }, window: "week" }));
-  assert.throws(() => parse({ metric: "inflow_lead", targetValue: 0, query: { venue: "Spenda", versusVenue: "spenda" }, window: "week" }));
+  assert.throws(() => parse({ metric: "wallets", targetMode: "percent_from_spot", targetOffsetPercent: 0, query: { venue: "Spenda" }, window: "day" }));
+  assert.throws(() => parse({ metric: "inflow_lead", targetValue: 0, query: { venue: "Spenda", versusVenue: "spenda" }, window: "day" }));
 });
 
 test("a week's total counts only when AfriFlux has finished every day", async () => {

@@ -1,4 +1,4 @@
-import { afrifluxKey, afrifluxPairBigEnough, afrifluxWeekLine } from "./afrifluxProvider.js";
+import { afrifluxDayLine, afrifluxKey, afrifluxPairBigEnough } from "./afrifluxProvider.js";
 import { categoryQuotaFor, dailyPerCategoryLimit, dailyPerGroupLimit, groupQuotaFor, isDailyTemplate, lagosDayIndex, oppositeTwins, planDailyTemplates, rotateTemplatesForDay, UNLIMITED_PER_CATEGORY } from "./generationLimit.js";
 import {
   ASSETCLAW_POOL_METRICS, assetClawTokenEligible, fetchAssetClawListingSnapshot, fetchGenesisCardSnapshot, fetchAssetClawTokenInfo, fetchAssetClawTokenList,
@@ -87,8 +87,21 @@ const AFRIFLUX_SOURCE = "afriflux";
 const AFRIFLUX_TEMPLATE_METRICS = ["inflow_usd", "inflow_lead"];
 /** Markets about one whole UTC day (tomorrow): close at 23:30 the night before, read after the day ends. */
 const DAY_SOURCES = new Set([WEATHER_SOURCE]);
-/** Sources whose markets count something over a period (week, month or year). */
+/** Sources whose markets count something over one whole UTC day (window "day"). */
 const WINDOW_SOURCES = new Set(["usgs", "nasa-firms", "wikipedia", AFRIFLUX_SOURCE]);
+
+/** Pure: a metric worked out over the 24 hours before its reading (so that whole day must come after staking). */
+export function readsOverLastDay(metric: string): boolean {
+  const name = metric.trim();
+  return /_change_24h_pct$/.test(name) || /\.(average_price_24h|total_volume)\./.test(name)
+    || ["whale_trades_24h", "nft_mints_24h", "nft_sales_24h", "transfers_24h", "volume_24h_usd", "change_1d"].includes(name);
+}
+
+/** Pure: a metric worked out over the 7 days before its reading. */
+export function readsOverLastWeek(metric: string): boolean {
+  const name = metric.trim();
+  return /_7d$/.test(name) || name === "change_7d";
+}
 /** Sources whose price can settle a month-end or year-end market (read at the close). */
 const PERIOD_PRICE_SOURCES = new Set(["coingecko", "exchangerate", "rwapipe"]);
 const NFL_SOURCE = "api-american-football";
@@ -270,9 +283,20 @@ const generationTemplateSchema = z.object({
   alwaysGenerate: z.boolean().optional(),
   // Opens Monday to Friday only (Lagos time), for markets on things that trade only on weekdays (tokenized stocks).
   weekdaysOnly: z.boolean().optional(),
-  // Count markets over a period (USGS earthquakes, NASA FIRMS fires, Wikipedia views): the period runs from the day the
-  // market opens to the end of that week (7 days), month or year, and the market closes at 23:30 UTC on its last day.
-  window: z.enum(["week", "month", "year"]).optional(),
+  // Count markets (USGS earthquakes, NASA FIRMS fires, Wikipedia views, AfriFlux): "day", tomorrow's whole UTC day.
+  // Staking closes at 23:30 UTC the night before, so nothing that is counted has happened while people can still stake
+  // (19 Dec 2026: a week counted from the day the market opened let late stakers see most of the answer).
+  // Month-end and year-end price markets (CoinGecko, ExchangeRate-API, RWA Pipe) read the value at 23:30 UTC on the
+  // period's last day.
+  window: z.enum(["day", "month", "year"]).optional(),
+  // Staking stops this many minutes before the value is read (closeAfterMinutes, closeAtUtc or the window's end), so
+  // the reading always has time to move after the last stake. A figure over the last 24 hours (an average, a volume, a
+  // median, a count) needs at least 1440, so its whole window comes after staking. At most 1440: anyone can close a
+  // market once staking ends, and validators then have 48 hours, so the figure must be ready well within that.
+  stakingCutoffMinutes: z.number().int().min(0).max(1440).optional(),
+  // A "day" window template opens only on this Lagos weekday (0 Sunday to 6 Saturday), for a market about the next
+  // day: AfriFlux keeps to one market a week per app, so its free credits last (owner, 14 Dec 2026).
+  openOnLagosWeekday: z.number().int().min(0).max(6).optional(),
   // AssetClaw pool templates only: instead of one token, the bot picks the deepest verified Asset Chain tokens that pass
   // the thin-pool guard (and have no template of their own) and makes this market for each, up to `count`. The
   // question and description may use {{symbol}}; the query has no tokenAddress.
@@ -319,17 +343,39 @@ const generationTemplateSchema = z.object({
   // Year-end (and month-end) price markets: "Will Bitcoin end the year above today's price?" (Milestone 3).
   const periodPriceSource = PERIOD_PRICE_SOURCES.has(template.sourceId.trim().toLowerCase());
   if (template.window !== undefined && !windowSource
-      && !(periodPriceSource && template.window !== "week" && template.targetMode === "percent_from_spot")) {
-    context.addIssue({ code: "custom", path: ["window"], message: "window is for USGS, NASA FIRMS and Wikipedia templates, and for month or year price markets (CoinGecko, ExchangeRate-API, RWA Pipe) with percent_from_spot." });
+      && !(periodPriceSource && template.window !== "day" && template.targetMode === "percent_from_spot")) {
+    context.addIssue({ code: "custom", path: ["window"], message: "window is for USGS, NASA FIRMS, Wikipedia and AfriFlux templates (day), and for month or year price markets (CoinGecko, ExchangeRate-API, RWA Pipe) with percent_from_spot." });
   }
-  if (windowSource && template.window === undefined) {
-    context.addIssue({ code: "custom", path: ["window"], message: "USGS, NASA FIRMS, Wikipedia and AfriFlux templates need a window (week, month or year)." });
+  if (windowSource && template.window !== "day") {
+    // A count over a week (or month, or year) that starts while staking is open can be all but settled before it closes.
+    context.addIssue({ code: "custom", path: ["window"], message: "USGS, NASA FIRMS, Wikipedia and AfriFlux templates count one whole day after staking closes: window \"day\"." });
   }
-  if (template.sourceId.trim().toLowerCase() === AFRIFLUX_SOURCE && template.window !== undefined && template.window !== "week") {
-    context.addIssue({ code: "custom", path: ["window"], message: "AfriFlux markets are weekly (owner, 14 Dec 2026: the free credits have to last)." });
+  if (template.openOnLagosWeekday !== undefined && template.window !== "day") {
+    context.addIssue({ code: "custom", path: ["openOnLagosWeekday"], message: "openOnLagosWeekday is for \"day\" window templates." });
   }
-  if (template.sourceId.trim().toLowerCase() === "nasa-firms" && template.window !== undefined && template.window !== "week") {
-    context.addIssue({ code: "custom", path: ["window"], message: "NASA FIRMS markets are weekly (the API reads at most 10 days)." });
+  if (template.stakingCutoffMinutes !== undefined && template.stakingCutoffMinutes > 0) {
+    if (template.fixtures !== undefined || template.release !== undefined || DAY_SOURCES.has(template.sourceId.trim().toLowerCase()) || template.window === "day") {
+      context.addIssue({ code: "custom", path: ["stakingCutoffMinutes"], message: "Match, release, weather and one-day count markets already close before what they are about starts; leave stakingCutoffMinutes out." });
+    } else {
+      const readDelay = template.resolveAfterMinutes - template.closeAfterMinutes;
+      if (template.stakingCutoffMinutes + readDelay > WEATHER_MAX_RESOLUTION_DELAY_MINUTES) {
+        context.addIssue({ code: "custom", path: ["stakingCutoffMinutes"], message: `Staking close to resolution must be at most ${WEATHER_MAX_RESOLUTION_DELAY_MINUTES} minutes, well inside the validators' 48 hours.` });
+      }
+      if (template.closeAtUtc === undefined && template.window === undefined
+          && template.closeAfterMinutes - template.stakingCutoffMinutes < MIN_REVIEWABLE_CLOSE_MINUTES) {
+        context.addIssue({ code: "custom", path: ["stakingCutoffMinutes"], message: `Staking must stay open at least ${MIN_REVIEWABLE_CLOSE_MINUTES} minutes (closeAfterMinutes minus stakingCutoffMinutes).` });
+      }
+    }
+  }
+  // A figure over the 24 hours before the reading (an average, a 24-hour volume, a median or count of trades, mints or
+  // whale trades) must be counted entirely after staking closes.
+  if (readsOverLastDay(template.metric) && template.fixtures === undefined && template.release === undefined
+      && (template.stakingCutoffMinutes ?? 0) < 1440) {
+    context.addIssue({ code: "custom", path: ["stakingCutoffMinutes"], message: "A figure over the last 24 hours is read after a whole day without staking: stakingCutoffMinutes 1440." });
+  }
+  // A figure over the last 7 days would need staking to close 7 days before the reading, longer than validators wait.
+  if (readsOverLastWeek(template.metric)) {
+    context.addIssue({ code: "custom", path: ["metric"], message: "A figure over the last 7 days cannot be counted after staking closes; use its 24-hour version." });
   }
   if (template.sourceId.trim().toLowerCase() === WEATHER_SOURCE && template.query.kind !== undefined) {
     const kind = String(template.query.kind) as OpenMeteoKind;
@@ -478,7 +524,10 @@ const generationTemplateSchema = z.object({
     if (!supportsDynamicTarget(template)) {
       context.addIssue({ code: "custom", path: ["targetMode"], message: "percent_from_spot currently supports CoinGecko templates with query.coinId, DeFiLlama price, tvl or rwa_total_tvl templates, FRED templates with query.seriesId (without units), ExchangeRate-API templates with query.base and query.quote, and Asset Chain token templates with query.tokenAddress (transfers_24h or total_supply)." });
     }
-    if (!template.question.includes(TARGET_PLACEHOLDER)) {
+    // "Will it grow / be higher?" markets start from the exact value now: the short question may leave the long exact
+    // number to the description (19 Dec 2026: "899,890,624.667549 USD" in a question).
+    const startsFromNow = template.refundIfUnchanged === true && template.description.includes(TARGET_PLACEHOLDER);
+    if (!template.question.includes(TARGET_PLACEHOLDER) && !startsFromNow) {
       context.addIssue({ code: "custom", path: ["question"], message: `The question must include ${TARGET_PLACEHOLDER} so it states the calculated target.` });
     }
     // The target is worked out from the live price in the query's currency, and the market is resolved from the
@@ -544,6 +593,8 @@ function supportsDynamicTarget(template: { sourceId: string; metric: string; que
   // Open-Meteo kinds: the line is the place's recent average. Count markets: the line is the previous period's count.
   if (source === WEATHER_SOURCE) return typeof template.query.kind === "string";
   if (source === AFRIFLUX_SOURCE) return typeof template.query.venue === "string" && metric === "inflow_usd";
+  // AssetClaw's Asset Chain Pulse: the line is the Pulse when the market opens.
+  if (source === "assetclaw" && metric === "chain_pulse") return true;
   if (source === "usgs" || source === "nasa-firms") return metric === "count";
   if (source === "wikipedia") return metric === "views" && typeof template.query.article === "string";
   if (source === "coinmarketcap-rwa") {
@@ -576,7 +627,7 @@ function isAssetClawMedianTemplate(template: Pick<GenerationTemplate, "sourceId"
 }
 
 /** The metrics of the three AssetClaw Genesis markets, which share the blue Genesis card. */
-const GENESIS_CARD_METRICS = ["nft_mints_7d", "chain_pulse", "whale_trades_24h"] as const;
+const GENESIS_CARD_METRICS = ["nft_mints_7d", "nft_mints_24h", "chain_pulse", "whale_trades_24h"] as const;
 
 /** Every AssetClaw template: pool markets, NFT sales markets and discovered tokens. */
 function isAssetClawTemplate(template: Pick<GenerationTemplate, "sourceId">): boolean {
@@ -694,9 +745,14 @@ export function withStakingCutoff(
   times: MarketTimes,
   network: string = NETWORK.name,
   cutoffMinutes: number = MAINNET_STAKING_CUTOFF_MINUTES,
+  templateCutoffMinutes = 0,
 ): MarketTimes {
-  if (network !== "mainnet" || times.observationAt !== undefined) return times;
-  return { ...times, observationAt: times.closesAt, closesAt: times.closesAt - cutoffMinutes * 60_000 };
+  if (times.observationAt !== undefined) return times;
+  // Every network (19 Dec 2026): a template's own cutoff, so the value is read well after the last stake. Mainnet keeps
+  // at least its hour.
+  const cutoff = Math.max(network === "mainnet" ? cutoffMinutes : 0, templateCutoffMinutes);
+  if (cutoff <= 0) return times;
+  return { ...times, observationAt: times.closesAt, closesAt: times.closesAt - cutoff * 60_000 };
 }
 
 /** A match market closes just before kickoff, reads the result once the match is over, and resolves shortly after. */
@@ -719,14 +775,70 @@ function utcDateOffset(baseTime: number, offsetDays: number): string {
     .slice(0, 10);
 }
 
-/** Pure: the period of a window market opened on `now` (UTC days): to the 7th day, the month's end, or 31 December. */
-export function windowPeriod(window: "week" | "month" | "year", now: number): { startDate: string; endDate: string } {
-  const startDate = new Date(now).toISOString().slice(0, 10);
+/**
+ * Pure: the period of a window market opened on `now` (UTC days): tomorrow ("day"), or from today to the month's end
+ * or 31 December (month-end and year-end price markets, which read only the last day's value).
+ */
+export function windowPeriod(window: "day" | "month" | "year", now: number): { startDate: string; endDate: string } {
+  const today = new Date(now).toISOString().slice(0, 10);
+  if (window === "day") {
+    const tomorrow = addDays(today, 1);
+    return { startDate: tomorrow, endDate: tomorrow };
+  }
   const date = new Date(now);
-  const endDate = window === "week" ? addDays(startDate, 6)
-    : window === "month" ? new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).toISOString().slice(0, 10)
+  const endDate = window === "month" ? new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).toISOString().slice(0, 10)
     : `${date.getUTCFullYear()}-12-31`;
-  return { startDate, endDate };
+  return { startDate: today, endDate };
+}
+
+/**
+ * Pure: a one-day count market's line from its recent daily average, as a whole number with 3 significant figures at
+ * most. "At least" lines are never below 1 (at least none would always be YES); "more than" lines may be 0.
+ */
+export function dailyCountLine(average: number, comparison: string): number {
+  if (!Number.isFinite(average) || average < 0) return comparison === "AT_LEAST" ? 1 : 0;
+  const whole = Math.round(average);
+  const step = whole >= 1000 ? 10 ** (Math.floor(Math.log10(whole)) - 2) : 1;
+  const line = Math.round(whole / step) * step;
+  return comparison === "AT_LEAST" ? Math.max(1, line) : line;
+}
+
+/**
+ * Pure: the 7 whole days that a one-day count market's line averages: up to yesterday, since the market opens the day
+ * before its day and today is not over yet.
+ */
+export function lineWeekBefore(day: string): { startDate: string; endDate: string } {
+  return { startDate: addDays(day, -8), endDate: addDays(day, -2) };
+}
+
+/**
+ * A one-day count market stops taking stakes at 23:30 UTC the night before its day, and resolves
+ * (resolveAfterMinutes - closeAfterMinutes) minutes later, once the day is over and its data is published.
+ */
+export function dayWindowTimes(template: { closeAfterMinutes: number; resolveAfterMinutes: number }, day: string, now: number): MarketTimes | null {
+  const closesAt = Date.parse(`${day}T00:00:00Z`) - 30 * 60_000;
+  if (!Number.isFinite(closesAt) || closesAt - now < MIN_OPEN_MINUTES * 60_000) return null;
+  return { closesAt, resolvesAt: closesAt + (template.resolveAfterMinutes - template.closeAfterMinutes) * 60_000 };
+}
+
+/** Pure: a short UTC date for questions, e.g. "Sat 20 Dec". */
+export function shortUtcDay(day: string): string {
+  const date = new Date(`${day}T00:00:00.000Z`);
+  return `${date.toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" })} ${date.getUTCDate()} ${date.toLocaleDateString("en-GB", { month: "short", timeZone: "UTC" })}`;
+}
+
+/** Pure: a short UTC time for questions, e.g. "20 Dec, 06:00 UTC". */
+export function shortUtcTime(ms: number): string {
+  const date = new Date(ms);
+  const hh = String(date.getUTCHours()).padStart(2, "0");
+  const mm = String(date.getUTCMinutes()).padStart(2, "0");
+  return `${date.getUTCDate()} ${date.toLocaleDateString("en-GB", { month: "short", timeZone: "UTC" })}, ${hh}:${mm} UTC`;
+}
+
+/** Fills {{readAt}} (when the value is read) and {{stakingClosesAt}} in a question or description. */
+export function applyTimesToText(text: string, times: MarketTimes): string {
+  return text.replaceAll("{{readAt}}", shortUtcTime(times.observationAt ?? times.closesAt))
+    .replaceAll("{{stakingClosesAt}}", shortUtcTime(times.closesAt));
 }
 
 /** Pure: the period just before, of the same length (the line of a "more than last time" market). */
@@ -752,8 +864,11 @@ function resolveTemplate(template: z.infer<typeof generationTemplateSchema>, now
       query.season = date.getUTCMonth() >= 7 ? date.getUTCFullYear() : date.getUTCFullYear() - 1;
     }
   }
+  let windowDay = "";
   if (template.window !== undefined) {
-    Object.assign(query, windowPeriod(template.window, now));
+    const period = windowPeriod(template.window, now);
+    Object.assign(query, period);
+    if (template.window === "day") windowDay = shortUtcDay(period.startDate);
   }
   let weatherDate = "";
   if (DAY_SOURCES.has(template.sourceId.trim().toLowerCase()) && template.dateOffsetDays !== undefined) {
@@ -765,16 +880,16 @@ function resolveTemplate(template: z.infer<typeof generationTemplateSchema>, now
   const fixtureDate = template.category === "Sports" ? String(query.date ?? "") : "";
   return {
     ...template,
-    question: template.question.replaceAll("{{fixtureDate}}", fixtureDate).replaceAll("{{weatherDate}}", weatherDate),
-    description: template.description.replaceAll("{{fixtureDate}}", fixtureDate).replaceAll("{{weatherDate}}", weatherDate),
+    question: template.question.replaceAll("{{fixtureDate}}", fixtureDate).replaceAll("{{weatherDate}}", weatherDate).replaceAll("{{day}}", windowDay),
+    description: template.description.replaceAll("{{fixtureDate}}", fixtureDate).replaceAll("{{weatherDate}}", weatherDate).replaceAll("{{day}}", windowDay),
     query: query as GenerationTemplate["query"],
   };
 }
 
 function buildProposalInput(template: GenerationTemplate, times: MarketTimes, target: ResolvedTarget) {
   return {
-    question: target.question,
-    description: target.description,
+    question: applyTimesToText(target.question, times),
+    description: applyTimesToText(target.description, times),
     category: template.category,
     ...(template.sport ? { sport: template.sport } : {}),
     closesAt: new Date(times.closesAt).toISOString(),
@@ -1181,6 +1296,11 @@ async function loadRecentFootball(competitions: readonly string[], now: number):
 }
 
 /** True on Saturday and Sunday in Lagos (UTC+1), when weekdaysOnly templates do not open. */
+/** Pure: the day of the week in Lagos (UTC+1), 0 Sunday to 6 Saturday. */
+export function lagosWeekday(nowMs: number): number {
+  return new Date(nowMs + 3_600_000).getUTCDay();
+}
+
 export function isLagosWeekend(nowMs: number): boolean {
   const day = new Date(nowMs + 3_600_000).getUTCDay();
   return day === 0 || day === 6;
@@ -1250,21 +1370,26 @@ export async function generateNextMarketCandidate(): Promise<{
     const releaseTemplates = selected.filter((template) => template.release?.calendar === "bls");
     const officialTemplates = selected.filter((template) => template.release?.calendar === "official");
     const standardTemplates = selected.filter((template) => template.fixtures === undefined && template.release === undefined
-      && !(template.weekdaysOnly && isLagosWeekend(Date.now())));
+      && !(template.weekdaysOnly && isLagosWeekend(Date.now()))
+      && (template.openOnLagosWeekday === undefined || lagosWeekday(Date.now()) === template.openOnLagosWeekday));
     let inserted = 0, duplicates = 0, invalid = 0, priceUnavailable = 0, tooLate = 0, fixturesUnavailable = 0, limited = 0;
     const now = Date.now();
 
     // Work out each template's close and resolve times; a fixed daily close that is too close is skipped.
     const due: Array<{ template: GenerationTemplate; times: MarketTimes }> = [];
     for (const template of standardTemplates) {
-      const times = template.window !== undefined
-        ? windowMarketTimes(template, String(template.query.endDate ?? ""), now)
-        : resolveMarketTimes(template, now);
-      if (!times) {
+      const scheduled = template.window === "day"
+        ? dayWindowTimes(template, String(template.query.startDate ?? ""), now)
+        : template.window !== undefined
+          ? windowMarketTimes(template, String(template.query.endDate ?? ""), now)
+          : resolveMarketTimes(template, now);
+      const times = scheduled ? withStakingCutoff(scheduled, NETWORK.name, MAINNET_STAKING_CUTOFF_MINUTES, template.stakingCutoffMinutes ?? 0) : null;
+      // Staking must stay open long enough to be worth listing once its cutoff is taken off.
+      if (!times || times.closesAt - now < MIN_OPEN_MINUTES * 60_000) {
         tooLate++;
         continue;
       }
-      due.push({ template, times: withStakingCutoff(times) });
+      due.push({ template, times });
     }
 
     // A price-relative template that already has a live candidate needs no price lookup.
@@ -1443,20 +1568,23 @@ export async function generateNextMarketCandidate(): Promise<{
         if (source === WEATHER_SOURCE && typeof template.query.kind === "string") {
           value = await openMeteoRecentLine(template.query.kind as OpenMeteoKind, Number(template.query.latitude), Number(template.query.longitude), now);
         } else if (source === AFRIFLUX_SOURCE) {
-          // The app's own money in over the 7 complete days before the week, moved by the template's percentage.
+          // The app's own daily average money in over its latest 7 complete days, moved by the template's percentage.
           if (!afrifluxKey()) continue;
-          value = await afrifluxWeekLine(String(template.query.venue), String(template.query.startDate), template.targetOffsetPercent ?? 0);
+          value = await afrifluxDayLine(String(template.query.venue), String(template.query.startDate), template.targetOffsetPercent ?? 0);
           if (value === null || value <= 0) continue;
         } else if (WINDOW_SOURCES.has(source)) {
-          const previous = previousPeriod({ startDate: String(template.query.startDate), endDate: String(template.query.endDate) });
+          // One-day count markets: the line is the daily average of the 7 days before the market's day.
+          const week = lineWeekBefore(String(template.query.startDate));
+          let weekTotal: number | null = null;
           if (source === "usgs") {
-            value = (await usgsCount(previous.startDate, previous.endDate, Number(template.query.minMagnitude), regionBbox(template.query))).data.count;
+            weekTotal = (await usgsCount(week.startDate, week.endDate, Number(template.query.minMagnitude), regionBbox(template.query))).data.count;
           } else if (source === "nasa-firms") {
             if (!firmsMapKey()) continue;
-            value = (await firmsCount(String(template.query.country), previous.startDate, 7)).data.count;
+            weekTotal = (await firmsCount(String(template.query.country), week.startDate, 7)).data.count;
           } else if (source === "wikipedia") {
-            value = (await wikipediaViews(String(template.query.article), previous.startDate, previous.endDate)).data.views;
+            weekTotal = (await wikipediaViews(String(template.query.article), week.startDate, week.endDate)).data.views;
           }
+          if (weekTotal !== null) value = dailyCountLine(weekTotal / 7, template.comparison);
         }
         // A count of zero is a real line ("more than 0"); only an unreadable value skips the market.
         if (value !== null && Number.isFinite(value) && value >= 0) spotByTemplate.set(template.id, value);
@@ -1514,6 +1642,20 @@ export async function generateNextMarketCandidate(): Promise<{
           "Could not read Asset Chain token data; token templates are skipped this run:",
           error instanceof Error ? error.message : "Unknown error",
         );
+      }
+    }
+
+    // AssetClaw's Asset Chain Pulse (19 Dec 2026): the line is the Pulse now, never a fixed number, so the market asks
+    // whether it will be higher when it is read, not whether it stays above a level it is already far past.
+    const pulseTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "assetclaw" && template.metric.trim() === "chain_pulse");
+    if (pulseTemplates.length > 0) {
+      try {
+        const card = await fetchGenesisCardSnapshot("chain_pulse", now);
+        if (card && card.kind === "pulse" && typeof card.score === "number" && Number.isFinite(card.score) && card.score > 0) {
+          for (const template of pulseTemplates) spotByTemplate.set(template.id, card.score);
+        }
+      } catch (error) {
+        console.error("Could not read AssetClaw's Pulse; the Pulse market is skipped this run:", error instanceof Error ? error.message : "Unknown error");
       }
     }
 
@@ -1587,7 +1729,7 @@ export async function generateNextMarketCandidate(): Promise<{
       if (template.sourceId.trim().toLowerCase() === AFRIFLUX_SOURCE && typeof template.query.versusVenue === "string") {
         let bigEnough = false;
         try {
-          bigEnough = afrifluxKey() !== "" && await afrifluxPairBigEnough(String(template.query.venue), template.query.versusVenue, String(template.query.startDate));
+          bigEnough = afrifluxKey() !== "" && await afrifluxPairBigEnough(String(template.query.venue), template.query.versusVenue, new Date(now).toISOString().slice(0, 10));
         } catch (error) {
           console.error(`Could not read AfriFlux for ${template.id}:`, error instanceof Error ? error.message : "Unknown error");
         }

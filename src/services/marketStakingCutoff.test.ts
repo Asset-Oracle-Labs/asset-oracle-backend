@@ -39,3 +39,14 @@ test("match markets already close before kickoff and are unchanged", () => {
   } as Parameters<typeof resolveFixtureTimes>[1]);
   assert.deepEqual(withStakingCutoff(times, "mainnet"), times);
 });
+
+test("every network: a template's own cutoff stops staking well before the reading (19 Dec 2026)", () => {
+  const times = resolveMarketTimes({ closeAfterMinutes: 1440, resolveAfterMinutes: 1455 }, NOW)!;
+  const cut = withStakingCutoff(times, "testnet", MAINNET_STAKING_CUTOFF_MINUTES, 720);
+  assert.equal(cut.observationAt, NOW + 1440 * 60_000);
+  assert.equal(cut.closesAt, NOW + 720 * 60_000);
+  assert.equal(cut.resolvesAt, times.resolvesAt);
+  // Mainnet takes the longer of its hour and the template's cutoff.
+  assert.equal(withStakingCutoff(times, "mainnet", MAINNET_STAKING_CUTOFF_MINUTES, 720).closesAt, NOW + 720 * 60_000);
+  assert.equal(withStakingCutoff(times, "mainnet", MAINNET_STAKING_CUTOFF_MINUTES, 30).closesAt, NOW + 1380 * 60_000);
+});

@@ -17,6 +17,7 @@ import type { DataSourceResult } from "./dataProviders.js";
  *   same hourly candles, so anyone can recompute it later.
  * - nft_sales_7d, nft_sales_24h: sales of an NFT collection (query.tokenAddress = the collection) in the 7 days or 24
  *   hours before the observation time, counted from the collection's activity (each sale has its time and transaction).
+ * - nft_mints_7d, nft_mints_24h: new mints of the collection in the 7 days or 24 hours before the observation time.
  * - price_usd, volume_24h_usd, liquidity_usd, holders, market_cap_usd: AssetClaw's token figures. Read live close to
  *   the observation time, or later from AssetClaw's hourly history ("as of" the observation time).
  *
@@ -38,7 +39,7 @@ export const ASSETCLAW_LIVE_METRICS = ["price_usd", "volume_24h_usd", "liquidity
 /** Metrics read from the token's main pool candles: the pool is pinned into the market when it is created. */
 export const ASSETCLAW_POOL_METRICS = ["median_price_change_24h_pct", "volume_change_24h_pct", "trades_change_24h_pct"] as const;
 /** Metrics on an NFT collection (query.tokenAddress = the collection's contract). */
-export const ASSETCLAW_NFT_METRICS = ["nft_sales_7d", "nft_sales_24h", "nft_mints_7d"] as const;
+export const ASSETCLAW_NFT_METRICS = ["nft_sales_7d", "nft_sales_24h", "nft_mints_7d", "nft_mints_24h"] as const;
 /**
  * Chain-wide figures that need no token: AssetClaw's Asset Chain Pulse (0–100, from GET /chain) and the count of trades
  * of $500 or more over 24 hours (GET /whales). Their markets still carry the Genesis 625 collection as tokenAddress, so
@@ -659,9 +660,10 @@ export async function assetClawEvidence(input: {
       },
     };
   }
-  if (metric === "nft_mints_7d") {
-    const windowMs = 7 * DAY_MS;
-    if (Date.now() < input.observationMs) throw new Error("The 7-day window has not ended yet.");
+  if (metric === "nft_mints_7d" || metric === "nft_mints_24h") {
+    // nft_mints_24h (19 Dec 2026): the day after staking closes; the 7-day count stays for markets already open.
+    const windowMs = metric === "nft_mints_7d" ? 7 * DAY_MS : DAY_MS;
+    if (Date.now() < input.observationMs) throw new Error(`The ${metric === "nft_mints_7d" ? "7-day" : "24-hour"} window has not ended yet.`);
     const page = await getJson(`/nfts/${token}/activity?limit=100`);
     const parsed = parseNftMints(page.body);
     if (!parsed) throw new Error("AssetClaw's NFT activity came back in a shape we do not know; the mints cannot be counted.");
@@ -676,7 +678,7 @@ export async function assetClawEvidence(input: {
       retrievedAt: page.retrievedAt,
       contentHash: createHash("sha256").update(page.text).digest("hex"),
       data: {
-        collection: token, nft_mints_7d: inWindow.length,
+        collection: token, [metric]: inWindow.length,
         mints: inWindow.map((mint) => ({ ts: new Date(mint.ts).toISOString(), tokenId: mint.tokenId, txHash: mint.txHash })),
         window_start: new Date(start).toISOString(), window_end: new Date(input.observationMs).toISOString(),
         credit, assetclaw_signatures: [page.signature].filter(Boolean),
@@ -952,7 +954,7 @@ export function mintedSoFar(mints: readonly NftMint[]): number | null {
 
 export async function fetchGenesisCardSnapshot(metric: string, nowMs: number): Promise<GenesisCardSnapshot | null> {
   const at = new Date(nowMs).toISOString();
-  if (metric === "nft_mints_7d") {
+  if (metric === "nft_mints_7d" || metric === "nft_mints_24h") {
     const page = await getJson(`/nfts/${GENESIS_625_COLLECTION}/activity?limit=100`);
     const parsed = parseNftMints(page.body);
     if (!parsed) return null;

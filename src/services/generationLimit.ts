@@ -147,6 +147,7 @@ export type PlanTemplate = QuotaTemplate & {
   metric?: string;
   targetMode?: string;
   targetOffsetPercent?: number;
+  stakingCutoffMinutes?: number;
 };
 
 /**
@@ -183,8 +184,9 @@ export function oppositeTwins<T extends PlanTemplate>(templates: readonly T[]): 
 
 /** True for a market that opens and closes within a day (the ones the daily limit applies to). */
 export function isDailyTemplate(template: PlanTemplate): boolean {
+  // Staking open for a day at most (a 24-hour figure is read a day after staking closes, and still counts as daily).
   return template.category !== "Sports" && template.window === undefined && template.release === undefined
-    && template.fixtures === undefined && template.closeAfterMinutes <= 1440;
+    && template.fixtures === undefined && template.closeAfterMinutes - (template.stakingCutoffMinutes ?? 0) <= 1440;
 }
 
 /** What a market is about, so one asset gets one question a day. */
