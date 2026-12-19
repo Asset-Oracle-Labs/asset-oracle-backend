@@ -22,8 +22,6 @@
     "deploy:v6:bnb": "hardhat run scripts/deploy-mainnet-v6.ts --network bnb",
     "deploy:v6:base": "hardhat run scripts/deploy-mainnet-v6.ts --network base",
     "deploy:test-usdc:enugu": "hardhat run scripts/deploy-test-usdc.ts --network enugu",
-    "predeploy:verify-v5:mainnet": "node scripts/audit-gate.mjs",
-    "deploy:verify-v5:mainnet": "hardhat run scripts/deploy-verify-v5.ts --network assetchain",
     "predeploy:quick-rounds:mainnet": "node scripts/audit-gate.mjs",
     "deploy:quick-rounds:mainnet": "hardhat run scripts/deploy-quick-rounds-mainnet.ts --network assetchain"
   },

@@ -31,7 +31,7 @@ async function main() {
   for (const [label, ok] of checks) console.log(`${ok ? "PASS" : "FAIL"} ${label}`);
   if (checks.some(([, ok]) => !ok)) throw new Error("Post-deploy checks failed.");
   console.log(`Asset Oracle Test USDC (tUSDC): ${address} (deployed in block ${receipt?.blockNumber} )`);
-  console.log(`NEXT STEP: run "Deploy Asset Oracle Verify + Markets V5" (enugu-trial) and "Deploy Asset Oracle Quick Rounds" (enugu, each asset) with test_usdc=${address}.`);
+  console.log(`NEXT STEP: run "Deploy Asset Oracle Verify + Markets V5" and "Deploy Asset Oracle Quick Rounds" (enugu, each asset) with test_usdc=${address}.`);
 }
 
 main().catch((error) => {

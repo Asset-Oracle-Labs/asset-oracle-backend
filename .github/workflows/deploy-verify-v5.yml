@@ -1,32 +1,22 @@
 name: Deploy Asset Oracle Verify + Markets V5
 
-# Manual only. Deploys Asset Oracle Verify (5 validators, 3 of 5) and Asset Oracle Markets V5, wires them together
-# and offers ownership of both to the owner wallet, which must then call acceptOwnership() on both.
-# - enugu-trial: a separate trial copy on the Enugu testnet (test USDC). The live testnet app is not touched.
-# - mainnet: Asset Chain mainnet, with the pinned wallets in contracts/scripts/mainnet-config.ts, the confirmation
-#   phrase, and the owner's approval of the "asset-chain-mainnet-deploy" environment.
+# Manual only, Enugu testnet only. Deploys Asset Oracle Verify (5 validators, 3 of 5) and Asset Oracle Markets V5,
+# wires them together and offers ownership of both to the testnet owner wallet, which must then call
+# acceptOwnership() on both. Mainnet runs the V6 set instead (deploy-mainnet-v6.yml).
 on:
   workflow_dispatch:
     inputs:
-      network:
-        description: "Where to deploy"
-        required: true
-        type: choice
-        default: enugu-trial
-        options:
-          - enugu-trial
-          - mainnet
       validators:
         description: "The 5 Verify validators' public addresses, comma-separated. All 5 must be new wallets the holders created themselves."
         required: true
         type: string
       test_usdc:
-        description: "Testnet only: the Asset Oracle Test USDC (tUSDC) address. Leave empty to keep Asset Chain's test USDC."
+        description: "The test token address. Leave empty to use Asset Oracle Test USDC (tUSDC)."
         required: false
         type: string
         default: ""
       confirm:
-        description: "Type deploy-verify-v5 (enugu-trial) or deploy-to-asset-chain-mainnet-42420 (mainnet)"
+        description: "Type deploy-verify-v5"
         required: true
         type: string
 
@@ -38,9 +28,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  enugu-trial:
-    name: Enugu trial copy
-    if: inputs.network == 'enugu-trial' && github.ref == 'refs/heads/main'
+  enugu:
+    name: Enugu testnet
+    if: github.ref == 'refs/heads/main'
     environment: enugu-testnet-deploy
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -52,7 +42,7 @@ jobs:
       OWNER_WALLET_ADDRESS: "0x3d3724d20d9d5db5a40819869057b37465a0c67d"
       TREASURY_ADDRESS: "0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77"
       VALIDATOR_REWARD_POOL_ADDRESS: "0xb86e97b85e816ed0fe170a2dc3b5558232792553"
-      USDC_TOKEN_ADDRESS: ${{ inputs.test_usdc != '' && inputs.test_usdc || '0xc33741fddEBeA854d265db6F9707900Efb0211a2' }}
+      USDC_TOKEN_ADDRESS: ${{ inputs.test_usdc != '' && inputs.test_usdc || '0x5f7277C83fDbB55D04aa86cef530fF606D8E5dEF' }}
       AUTOMATION_WALLET_ADDRESS: ${{ vars.AUTOMATION_WALLET_ADDRESS }}
       VERIFY_VALIDATOR_WALLETS: ${{ inputs.validators }}
     steps:
@@ -85,51 +75,3 @@ jobs:
           fi
           npm run deploy:verify-v5:enugu
 
-  mainnet:
-    name: Asset Chain mainnet
-    if: inputs.network == 'mainnet' && github.ref == 'refs/heads/main'
-    environment: asset-chain-mainnet-deploy
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: contracts
-    env:
-      ASSET_CHAIN_MAINNET_RPC_URL: https://mainnet-rpc.assetchain.org
-      OWNER_WALLET_ADDRESS: "0x348F4b8CDd0a1167389315bB36bC338310C521c6"
-      TREASURY_ADDRESS: "0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77"
-      VALIDATOR_REWARD_POOL_ADDRESS: "0x327c074c13E399186E5B0535Ef57AbCC90fd4CDD"
-      USDT_TOKEN_ADDRESS: "0x26E490d30e73c36800788DC6d6315946C4BbEa24"
-      MAINNET_AUTOMATION_WALLET_ADDRESS: "0x0d48B111C0B5Aa20a54fb1F02Cd7473f3d7E1353"
-      VERIFY_VALIDATOR_WALLETS: ${{ inputs.validators }}
-    steps:
-      - name: Check the confirmation phrase
-        working-directory: .
-        env:
-          CONFIRM: ${{ inputs.confirm }}
-        run: |
-          if [ "$CONFIRM" != "deploy-to-asset-chain-mainnet-42420" ]; then
-            echo "::error::Confirmation phrase missing or wrong. Nothing was sent."
-            exit 1
-          fi
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: npm run compile
-      - name: Run contract tests before deployment
-        run: npm test
-      - name: Deploy
-        env:
-          DEPLOYER_PRIVATE_KEY: ${{ secrets.MAINNET_DEPLOYER_PRIVATE_KEY }}
-          MAINNET_DEPLOY_CONFIRM: ${{ inputs.confirm }}
-        run: |
-          if [ -z "$DEPLOYER_PRIVATE_KEY" ]; then
-            echo "::error::Missing environment secret MAINNET_DEPLOYER_PRIVATE_KEY. Nothing was sent."
-            exit 1
-          fi
-          # npm runs the dependency gate (scripts/audit-gate.mjs) automatically before this.
-          npm run deploy:verify-v5:mainnet

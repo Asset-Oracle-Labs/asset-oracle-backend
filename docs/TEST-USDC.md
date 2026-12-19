@@ -10,7 +10,7 @@ All runs are in GitHub → Actions, on `main`. The deployer wallet (`ENUGU_DEPLO
 about 1 testnet RWA in it (faucet.assetchain.org). The Test USDC run prints its address and stops if it is short.
 
 1. **Deploy Asset Oracle Test USDC (testnet)**, confirm `deploy-test-usdc`. Note the tUSDC address.
-2. **Deploy Asset Oracle Verify + Markets V5**, network `enugu-trial`, validators = the 5 testnet validator wallets
+2. **Deploy Asset Oracle Verify + Markets V5**, validators = the 5 testnet validator wallets
    (README → Operations), `test_usdc` = the tUSDC address, confirm `deploy-verify-v5`. Note both addresses and the
    Markets block.
 3. On the site, **Admin → Accept ownership**: paste the new Markets V5 address, accept; then the new Verify, accept.
