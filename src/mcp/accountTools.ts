@@ -141,7 +141,7 @@ const prepareReferral: McpTool = {
 const preparePlayLimit: McpTool = {
   name: "prepare_play_limit",
   title: "Prepare a daily limit or a break",
-  description: `Responsible play for the person's own wallet: set or remove a daily stake limit, or take a break (${COOL_OFF_DAYS.join(", ")} days) or self-exclude (${EXCLUSION_DAYS.join(", ")} days). Lowering a limit or starting a break works at once; raising or removing a limit waits 24 hours; a break can't be ended early. Returns a link to the setting. Sends nothing.`,
+  description: `Responsible play for the person's own wallet: set or remove a daily stake limit, or take a break (${COOL_OFF_DAYS.join(", ")} days) or self-exclude (${EXCLUSION_DAYS.join(", ")} days). Lowering a limit or starting a break works at once; raising or removing a limit waits 24 hours; a break can't be ended early. These apply on the Asset Oracle website and this connector only, for this wallet; the contracts don't enforce them, so other apps and wallets aren't limited. Returns a link to the setting. Sends nothing.`,
   input: z.object({
     dailyLimit: z.number().int().min(1).max(1_000_000).nullable().optional().describe("A daily stake limit in whole tokens, or null to remove the limit."),
     breakKind: z.enum(["cool-off", "exclusion"]).optional().describe("cool-off for a short break, exclusion for a long one."),
