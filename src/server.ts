@@ -18,7 +18,6 @@ import marketsRouter from "./routes/markets.js";
 import { widgetRouter } from "./routes/widget.js";
 import engagementRouter from "./routes/engagement.js";
 import { initializeEngagementStore } from "./services/engagementStore.js";
-import releaseCalendarRouter from "./routes/releaseCalendar.js";
 import supportAdminRouter from "./routes/supportAdmin.js";
 import responsiblePlayRouter, { geoHandler } from "./routes/responsiblePlay.js";
 import { fxHandler } from "./routes/onboarding.js";
@@ -179,7 +178,6 @@ app.use("/api/verify-validators", createRateLimiter({ windowMs: 60_000, max: 60,
 app.use("/api/markets/public", createRateLimiter({ windowMs: 60_000, max: 240 }));
 app.use("/api/markets/public", createPublicMarketsCache({ ttlMs: 15_000 }));
 app.use("/api/stats/wallet", createRateLimiter({ windowMs: 60_000, max: 6 }));
-app.use("/api/release-calendar", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many requests. Wait a minute and try again." }));
 app.use("/api/responsible-play", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many requests. Wait a minute and try again." }));
 app.use("/api/geo", createRateLimiter({ windowMs: 60_000, max: 30 }));
 app.use("/api/fx", createRateLimiter({ windowMs: 60_000, max: 30 }));
@@ -213,7 +211,6 @@ app.post(OWLLET_WEBHOOK_PATH, ...owlletWebhookHandler);
 app.use("/api/owllet", owlletRouter);
 // Milestone 5: watchlist, comments, stats, leaderboards, weekly competition, practice mode.
 app.use("/api/engagement", engagementRouter);
-app.use("/api/release-calendar", releaseCalendarRouter);
 app.use("/api/support", supportAdminRouter);
 // Responsible play: each wallet's own daily limit, cool-off and self-exclusion (enforced on the site).
 app.use("/api/responsible-play", responsiblePlayRouter);
