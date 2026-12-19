@@ -168,9 +168,10 @@ export function ensureTables(): Promise<void> {
         tx_hash TEXT NOT NULL,
         sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )`);
-    // "topup" = refill of a low wallet (counts toward the daily cap); "validator-daily" = the validators' daily share.
+    // "topup" = refill of a low wallet (counts toward the daily cap); "validator-daily" = the validators' daily share;
+    // "weekly" / "monthly" = the scheduled gas from the top-up wallet (weeklyGas.ts).
     await database.query("ALTER TABLE gas_topups ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'topup'");
-    // The chain a send went out on ("weekly" sends cover Asset Chain, BNB Chain and Base). Older rows have none.
+    // The chain a send went out on ("weekly" and "monthly" sends cover Asset Chain, BNB Chain and Base). Older rows have none.
     await database.query("ALTER TABLE gas_topups ADD COLUMN IF NOT EXISTS chain_id INTEGER");
   })().catch((error) => { tablesReady = null; throw error; });
   return tablesReady;
@@ -265,7 +266,7 @@ export async function runGasCheck(now = Date.now()): Promise<{ recorded: number;
     if (gasPrice === 0n) return summary;
 
     const reserve = reserveAccount();
-    // The weekly send (weeklyGas.ts) replaces the validators' daily share and the automatic refills; low-gas warnings stay.
+    // The scheduled send (weeklyGas.ts, weekly on testnet, monthly on mainnet) replaces the validators' daily share and the automatic refills; low-gas warnings stay.
     const weekly = weeklyGasOn();
     const refillFrom = weekly ? null : reserve;
     const target = rwaWei(process.env.GAS_TOPUP_TO_RWA, "2");

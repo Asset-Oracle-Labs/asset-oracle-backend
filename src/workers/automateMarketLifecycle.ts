@@ -434,17 +434,17 @@ async function main(): Promise<void> {
       console.log("Clean-up skipped:", error instanceof Error ? error.message : "Unknown error");
     }
 
-    // Once an hour: every operating wallet's gas (balance history, low-gas warnings, the Saturday weekly gas from the
+    // Once an hour: every operating wallet's gas (balance history, low-gas warnings, the scheduled gas from the
     // top-up wallet) and markets that should have settled a day ago but have not. Once a day: the owner's summary.
     if (SCOPE.primary) try {
       const opsKey = `ops:${new Date().toISOString().slice(0, 13)}`;
       const claimedOps = await database.query("INSERT INTO bot_periodic_tasks (task_key) VALUES ($1) ON CONFLICT (task_key) DO NOTHING", [opsKey]);
       if (claimedOps.rowCount === 1) {
         const gas = await runGasCheck();
-        // Saturdays from 00:00 Lagos: the weekly gas to every operating wallet on every chain (does nothing other days).
+        // Scheduled gas from the top-up wallet: Saturdays on testnet, the 3rd of each month on mainnet (nothing other days).
         const weekly = await runWeeklyGas();
         const overdue = await reportUnsettledMarkets();
-        console.log(`Ops check: ${gas.recorded} wallet balance(s) recorded, ${gas.alerted} low-gas warning(s), ${gas.toppedUp} top-up(s), ${weekly.sent} weekly gas send(s) on ${weekly.chains} chain(s), ${overdue} overdue market(s) reported.`);
+        console.log(`Ops check: ${gas.recorded} wallet balance(s) recorded, ${gas.alerted} low-gas warning(s), ${gas.toppedUp} top-up(s), ${weekly.sent} scheduled gas send(s) on ${weekly.chains} chain(s), ${overdue} overdue market(s) reported.`);
         await database.query("DELETE FROM bot_periodic_tasks WHERE task_key LIKE 'ops:%' AND task_key <> $1", [opsKey]);
       }
       const clock = lagosNow(Date.now());
