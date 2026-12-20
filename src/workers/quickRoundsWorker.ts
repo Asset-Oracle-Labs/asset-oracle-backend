@@ -1,10 +1,11 @@
 import "dotenv/config";
-import { createPublicClient, createWalletClient, defineChain, getAddress, http, parseAbi, type Hex } from "viem";
+import { createPublicClient, createWalletClient, defineChain, fallback, getAddress, http, parseAbi, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
+import { EVM_CHAINS } from "../config/chainRegistry.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
-import { dueBoundaries, guardReference, MAX_MOVE_BPS, priceJumpTooLarge, configuredQuickAssets, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, ROUND_SECONDS, sourceName, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
+import { dueBoundaries, guardReference, MAX_MOVE_BPS, priceJumpTooLarge, configuredQuickAssets, quickRoundsOnOtherChains, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, ROUND_SECONDS, sourceName, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
 import { adminCard } from "../services/adminMessages.js";
 import { checkRecordedPrices, rememberOwnPrices, sendWithoutSavedNote } from "../services/quickRoundsPriceWatch.js";
 
@@ -16,6 +17,10 @@ import { checkRecordedPrices, rememberOwnPrices, sendWithoutSavedNote } from "..
  * It uses its own operator wallet, so it never competes with the Markets bot for transaction order.
  * Exits at once unless QUICK_ROUNDS_OPERATOR_PRIVATE_KEY and at least one asset's address are set
  * (QUICK_ROUNDS_ADDRESS for Bitcoin; QUICK_ROUNDS_ETH_ADDRESS, QUICK_ROUNDS_GOLD_ADDRESS, QUICK_ROUNDS_SOL_ADDRESS, QUICK_ROUNDS_BNB_ADDRESS).
+ *
+ * Next contract version: the same run also serves Quick Rounds on other chains (BNB Chain, Base) listed in
+ * EVM_CHAINS_JSON, each with its own operator key (see quickRoundsOnOtherChains). A chain's failure never stops the
+ * others, and with none listed nothing changes.
  */
 const abi = parseAbi([
   "function operator() view returns (address)",
@@ -26,40 +31,90 @@ const abi = parseAbi([
 const ALERT_AFTER_SECONDS = 15 * 60;
 
 async function main(): Promise<void> {
+  let failed = 0;
   const key = process.env.QUICK_ROUNDS_OPERATOR_PRIVATE_KEY?.trim();
   const assets = configuredQuickAssets();
   if (!key || assets.length === 0) {
     console.log("Quick Rounds is off (QUICK_ROUNDS_OPERATOR_PRIVATE_KEY or every Quick Rounds address not set); nothing to do.");
-    return;
-  }
-  if (!/^0x[0-9a-fA-F]{64}$/.test(key)) throw new Error("QUICK_ROUNDS_OPERATOR_PRIVATE_KEY must be a 32-byte private key.");
-  const chain = defineChain({
-    id: NETWORK.chainId,
-    name: NETWORK.chainName,
-    nativeCurrency: { name: "RWA", symbol: "RWA", decimals: 18 },
-    rpcUrls: { default: { http: [getRpcUrl()] } },
-  });
-  const account = privateKeyToAccount(key as Hex);
-  const publicClient = createPublicClient({ chain, transport: http() });
-  const walletClient = createWalletClient({ account, chain, transport: http() });
-  // One asset failing (a bad address, an exchange outage) never stops the others.
-  let failed = 0;
-  for (const { asset, address } of assets) {
-    try {
-      await runAsset(asset, address, account.address, publicClient, walletClient);
-    } catch (error) {
-      failed++;
-      console.error(`Quick Rounds ${asset} stopped:`, error instanceof Error ? error.message : "Unknown error");
+  } else {
+    if (!/^0x[0-9a-fA-F]{64}$/.test(key)) throw new Error("QUICK_ROUNDS_OPERATOR_PRIVATE_KEY must be a 32-byte private key.");
+    const chain = defineChain({
+      id: NETWORK.chainId,
+      name: NETWORK.chainName,
+      nativeCurrency: { name: "RWA", symbol: "RWA", decimals: 18 },
+      rpcUrls: { default: { http: [getRpcUrl()] } },
+    });
+    const account = privateKeyToAccount(key as Hex);
+    const publicClient = createPublicClient({ chain, transport: http() });
+    const walletClient = createWalletClient({ account, chain, transport: http() });
+    // One asset failing (a bad address, an exchange outage) never stops the others.
+    for (const { asset, address } of assets) {
+      try {
+        await runAsset(asset, address, account.address, publicClient, walletClient);
+      } catch (error) {
+        failed++;
+        console.error(`Quick Rounds ${asset} stopped:`, error instanceof Error ? error.message : "Unknown error");
+      }
     }
   }
+  failed += await runOtherChains();
   if (failed > 0) process.exitCode = 1;
+}
+
+/** Quick Rounds on BNB Chain, Base and any other chain listed with Quick Rounds contracts (next contract version). */
+async function runOtherChains(): Promise<number> {
+  let failed = 0;
+  for (const other of quickRoundsOnOtherChains(EVM_CHAINS)) {
+    if (!other.key) {
+      console.log(`Quick Rounds on ${other.name}: QUICK_ROUNDS_OPERATOR_PRIVATE_KEY_${other.chainId} not set; skipped.`);
+      continue;
+    }
+    if (!/^0x[0-9a-fA-F]{64}$/.test(other.key)) {
+      failed++;
+      console.error(`Quick Rounds on ${other.name}: QUICK_ROUNDS_OPERATOR_PRIVATE_KEY_${other.chainId} must be a 32-byte private key.`);
+      continue;
+    }
+    const registry = EVM_CHAINS.find((item) => item.chainId === other.chainId)!;
+    const chain = defineChain({
+      id: registry.chainId,
+      name: registry.name,
+      nativeCurrency: registry.nativeCurrency,
+      rpcUrls: { default: { http: [...registry.rpcUrls] } },
+    });
+    const transport = fallback(registry.rpcUrls.map((url) => http(url, { retryCount: 1, retryDelay: 300 })));
+    const account = privateKeyToAccount(other.key as Hex);
+    const publicClient = createPublicClient({ chain, transport });
+    const walletClient = createWalletClient({ account, chain, transport });
+    try {
+      const actual = await publicClient.getChainId();
+      if (actual !== registry.chainId) throw new Error(`RPC reports chain ${actual}, expected ${registry.chainId}`);
+    } catch (error) {
+      failed++;
+      console.error(`Quick Rounds on ${other.name} stopped:`, error instanceof Error ? error.message : "Unknown error");
+      continue;
+    }
+    for (const { asset, address } of other.assets) {
+      try {
+        await runAsset(asset, address, account.address, publicClient as never, walletClient as never, { chainId: registry.chainId, name: registry.name });
+      } catch (error) {
+        failed++;
+        console.error(`Quick Rounds ${asset} on ${other.name} stopped:`, error instanceof Error ? error.message : "Unknown error");
+      }
+    }
+  }
+  return failed;
 }
 
 async function runAsset(
   asset: QuickAsset, address: string, operatorAddress: `0x${string}`,
   publicClient: ReturnType<typeof createPublicClient>, walletClient: ReturnType<typeof createWalletClient>,
+  otherChain?: { chainId: number; name: string },
 ): Promise<void> {
-  const label = asset === "GOLD" ? "Gold" : asset;
+  // On another chain, the label names it and the saved notes and alerts are kept apart from the default chain's
+  // (the contracts may share an address across chains).
+  const label = `${asset === "GOLD" ? "Gold" : asset}${otherChain ? ` on ${otherChain.name}` : ""}`;
+  const watchKey = (address: string) => (otherChain ? `${otherChain.chainId}:${address}` : address);
+  const alertKey = otherChain ? `${asset}:${otherChain.chainId}:` : asset === "BTC" ? "" : `${asset}:`;
   if (!/^0x[0-9a-fA-F]{40}$/.test(address)) throw new Error(`${QUICK_ASSETS[asset].envAddress} is not a valid address.`);
   const contract = getAddress(address);
   const operator = await publicClient.readContract({ address: contract, abi, functionName: "operator" });
@@ -82,7 +137,7 @@ async function runAsset(
     const [price] = await publicClient.readContract({ address: contract, abi, functionName: "priceAt", args: [BigInt(time)] });
     return price;
   };
-  await checkRecordedPrices({ asset, label, contract, nowSeconds: now, recorded, readPrice });
+  await checkRecordedPrices({ asset, label, contract: watchKey(contract), nowSeconds: now, recorded, readPrice });
   if (missing.length === 0) {
     console.log(`Quick Rounds ${asset}: every due boundary already has its price.`);
     return;
@@ -112,7 +167,7 @@ async function runAsset(
         const minutes = (time - reference!.time) / 60;
         console.error(`Quick Rounds ${asset}: refused ${when} UTC price ${Number(reading.price) / 1e8} USD (${move.toFixed(2)}% from the price ${minutes} minutes before).`);
         await notifyOnce(
-          `quick-rounds-jump:${asset === "BTC" ? "" : `${asset}:`}${time}`,
+          `quick-rounds-jump:${alertKey}${time}`,
           adminCard({
             icon: "⚠️", title: `Quick Rounds: ${label} price for ${when} UTC not recorded`,
             lines: ["It looks like a bad reading, so the bot ignored it and keeps checking."],
@@ -132,7 +187,7 @@ async function runAsset(
       console.error(`Quick Rounds ${asset}: no price for ${when} UTC yet (${error instanceof Error ? error.message : "unknown"}).`);
       if (age >= ALERT_AFTER_SECONDS) {
         await notifyOnce(
-          `quick-rounds-price:${asset === "BTC" ? "" : `${asset}:`}${time}`,
+          `quick-rounds-price:${alertKey}${time}`,
           adminCard({
             icon: "⚠️", title: `Quick Rounds: no ${label} price for ${when} UTC`,
             facts: [["Sources", NETWORK.name === "mainnet" ? "Coinbase, Binance and Kraken" : "Coinbase and Binance"], ["Missing for", `${Math.floor(age / 60)} minutes`]],
@@ -147,7 +202,7 @@ async function runAsset(
   if (ready.length === 0) return;
 
   // Remembered before sending, so the watch above never mistakes the bot's own prices for someone else's.
-  if (!await rememberOwnPrices(contract, ready)) {
+  if (!await rememberOwnPrices(watchKey(contract), ready)) {
     const times = ready.map((item) => item.time);
     const list = times.map((time) => new Date(time * 1000).toISOString().slice(11, 16)).join(", ");
     if (!sendWithoutSavedNote(times, now)) {

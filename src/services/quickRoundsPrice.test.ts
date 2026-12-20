@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { binanceCloseAt, coinbaseCloseAt, dueBoundaries, guardReference, priceJumpTooLarge, ROUND_SECONDS, toPrice8 } from "./quickRoundsPrice.js";
+import { binanceCloseAt, coinbaseCloseAt, dueBoundaries, guardReference, priceJumpTooLarge, quickRoundsOnOtherChains, ROUND_SECONDS, toPrice8 } from "./quickRoundsPrice.js";
 
 const T = 1_796_000_100; // a 5-minute boundary (divisible by 300)
 
@@ -91,4 +91,25 @@ test("a blank boundary before a new price doesn't skip the check: the newest ear
   assert.equal(await guardReference(T, async () => 0n), null);
   const old = new Map<number, bigint>([[T - 7 * ROUND_SECONDS, 3n]]);
   assert.equal(await guardReference(T, async (time) => old.get(time) ?? 0n), null);
+});
+
+// Next contract version: Quick Rounds on BNB Chain and Base, each with its own operator key.
+const otherChains = [
+  { chainId: 42420, name: "Asset Chain", default: true, enabled: true, contracts: { quickRoundsBTC: "0x00000000000000000000000000000000000000a1" } },
+  { chainId: 56, name: "BNB Smart Chain", default: false, enabled: true, contracts: { quickRoundsBTC: "0x00000000000000000000000000000000000000b1", quickRoundsGOLD: "0x00000000000000000000000000000000000000b2" } },
+  { chainId: 8453, name: "Base", default: false, enabled: false, contracts: { quickRoundsBTC: "0x00000000000000000000000000000000000000c1" } },
+  { chainId: 1, name: "No Quick Rounds", default: false, enabled: true, contracts: { marketManager: "0x00000000000000000000000000000000000000d1" } },
+];
+
+test("Quick Rounds on other chains: lists only enabled, non-default chains that have Quick Rounds contracts, each with its own key", () => {
+  const listed = quickRoundsOnOtherChains(otherChains, { QUICK_ROUNDS_OPERATOR_PRIVATE_KEY_56: " 0xkey " } as never);
+  assert.deepEqual(listed, [{
+    chainId: 56, name: "BNB Smart Chain", key: "0xkey",
+    assets: [{ asset: "BTC", address: "0x00000000000000000000000000000000000000b1" }, { asset: "GOLD", address: "0x00000000000000000000000000000000000000b2" }],
+  }]);
+});
+
+test("Quick Rounds on other chains: never borrows the default chain's operator key", () => {
+  const listed = quickRoundsOnOtherChains(otherChains, { QUICK_ROUNDS_OPERATOR_PRIVATE_KEY: "0xdefault" } as never);
+  assert.equal(listed[0].key, undefined);
 });
