@@ -55,3 +55,28 @@ test("a referral link is made or joined on the Referrals page, and Telegram aler
   assert.equal(params(await tool("prepare_referral").run({}, context)).searchParams.get("ref"), null);
   await assert.rejects(tool("prepare_telegram_alerts").run({}, context), (error: unknown) => error instanceof ToolError && /mainnet only/.test(error.message));
 });
+
+test("every prepare_ tool takes the person's wallet app and returns a link that opens inside it", async () => {
+  for (const network of ["testnet", "mainnet"]) {
+    for (const item of mcpTools(network)) {
+      const shape = item.input.shape as Record<string, unknown>;
+      assert.equal("walletApp" in shape, item.name.startsWith("prepare_"), `${item.name} on ${network}`);
+    }
+  }
+  const playLimit = mcpTools("mainnet").find((item) => item.name === "prepare_play_limit")!;
+  assert.ok(playLimit.input.safeParse({ dailyLimit: 50, walletApp: "Trust Wallet" }).success);
+  assert.equal(playLimit.input.safeParse({ dailyLimit: 50, walletApp: "x".repeat(41) }).success, false);
+  const inTrust = await playLimit.run({ dailyLimit: 50, walletApp: "Trust Wallet" }, context);
+  const page = new URL(String(inTrust.webLink));
+  assert.equal(page.pathname, "/portfolio/balance");
+  assert.equal(page.searchParams.get("limit"), "50");
+  assert.equal(page.searchParams.has("walletApp"), false);
+  const opened = new URL(String(inTrust.signLink));
+  assert.equal(opened.origin, "https://link.trustwallet.com");
+  assert.equal(opened.searchParams.get("url"), String(inTrust.webLink));
+  const plain = await playLimit.run({ dailyLimit: 50 }, context);
+  assert.equal(new URL(String(plain.signLink)).pathname, "/portfolio/balance");
+  assert.match(String(plain.walletNote), /Which wallet do you use\?/);
+  // A tool's own checks still run with walletApp given.
+  await assert.rejects(playLimit.run({ walletApp: "MetaMask" }, context), ToolError);
+});

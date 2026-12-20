@@ -27,6 +27,7 @@ import { TRADE_TOOLS } from "./tradeTools.js";
 import { PROPOSAL_TOOLS } from "./proposalTools.js";
 import { ACCOUNT_TOOLS } from "./accountTools.js";
 import { CREDIT_TOOLS, DATA_TOOLS } from "./creditTools.js";
+import { WALLET_APP_NAMES, withWalletLink } from "./walletLinks.js";
 
 /**
  * The Asset Oracle tools an AI agent can use. Read tools need no wallet. Prepare tools never send anything: they
@@ -70,6 +71,7 @@ const getPlatformInfo: McpTool = {
       quickRounds: quickContracts().map((item) => ({ asset: item.asset, name: QUICK_ASSETS[item.asset as QuickAsset].name, contract: item.address })),
       quickRoundLimits: { minimum: QUICK_BET_MIN, maximum: QUICK_BET_MAX, roundSeconds: QUICK_ROUND_SECONDS },
       signing: "Prepare tools never send anything and never need a key. They return a signLink to the normal Asset Oracle page with the fields filled in. The person opens it, the site runs its usual checks, and they confirm in their own wallet. Costs are the same as for anyone: the stake, the contract's own fees and gas, paid from the person's wallet.",
+      walletApps: { supported: WALLET_APP_NAMES, note: "Every prepare_ tool takes walletApp. Ask the person which wallet they use before the first link, then pass it on every prepare_ call: the signLink then opens Asset Oracle inside that wallet's own browser. Another wallet, or none, gets the normal page link." },
       ...(NETWORK.name === "testnet" ? { testFunds: { note: "Test USDC is free on testnet.", link: testFundsLink(context.siteUrl) } } : {}),
     };
   },
@@ -430,8 +432,31 @@ const prepareTestFunds: McpTool = {
   },
 };
 
+export const walletAppSchema = z.string().max(40).optional()
+  .describe(`The wallet app the person uses, such as ${WALLET_APP_NAMES.join(", ")}. Ask them before the first link in a conversation, then pass the same answer on every later prepare_ call. With a supported wallet the signLink opens Asset Oracle inside that wallet's own browser; with another wallet, or none given, it opens the normal page.`);
+
+/**
+ * Pure: a prepare tool that also takes the person's wallet app and returns a link that opens inside it. The tool
+ * itself never sees walletApp, so its checks and its page link are exactly as before.
+ */
+export function withWalletApp(tool: McpTool): McpTool {
+  return {
+    ...tool,
+    input: tool.input.extend({ walletApp: walletAppSchema }),
+    async run(args, context) {
+      const { walletApp, ...rest } = args;
+      const result = await tool.run(rest, context);
+      return withWalletLink(result, typeof walletApp === "string" ? walletApp : undefined);
+    },
+  };
+}
+
 /** The tools offered on a network. Test funds exist on testnet only, so mainnet doesn't list that tool. */
 export function mcpTools(network: string = NETWORK.name): readonly McpTool[] {
+  return baseTools(network).map((tool) => (tool.name.startsWith("prepare_") ? withWalletApp(tool) : tool));
+}
+
+function baseTools(network: string): readonly McpTool[] {
   return [
     getPlatformInfo, listMarkets, getMarket, getWalletPositions, getQuickRounds, getTrackRecordTool, getReleaseCalendar,
     ...MORE_READ_TOOLS,
