@@ -66,6 +66,7 @@ import { loadFeeTokenDecimals } from "./services/feeToken.js";
 import { trustProxySetting } from "./services/clientOrigin.js";
 import { scanPlatformFees } from "./services/platformFees.js";
 import { startBotQuietWatch } from "./services/botQuietAlert.js";
+import { startBotKeepAwake } from "./services/botKeepAwake.js";
 import { postQuantumTlsLine } from "./services/postQuantum.js";
 
 process.on("unhandledRejection", (reason) => {
@@ -327,6 +328,9 @@ void startServer();
 
 // Tell the admin group when the bot service stops working (its own alarm stops with it).
 startBotQuietWatch();
+
+// Keep a bot service on a free plan awake (it sleeps after 15 minutes with no visits). Off unless BOT_KEEPALIVE_URL is set.
+startBotKeepAwake();
 
 // Owner's fees page: keep reading new fee events from every chain in the background, so the page is ready when opened.
 // PLATFORM_FEES_BACKGROUND=off stops it (the page then reads them when opened).
