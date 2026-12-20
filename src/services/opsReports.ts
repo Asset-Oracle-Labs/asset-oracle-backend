@@ -107,7 +107,6 @@ export async function buildDailySummary(now = Date.now()): Promise<string> {
   if (apiRequests !== null) facts.push(["API requests today", apiRequests]);
   if (apiRequests !== null) facts.push(["Paid API plans", paidWallets ?? "0"]);
   const known = gas.filter((wallet) => wallet.balanceRwa !== null);
-  const low = known.filter((wallet) => wallet.lowGas).length;
   return adminCard({
     icon: "📊", title: `Daily summary, ${date}`,
     lines: [
@@ -119,9 +118,8 @@ export async function buildDailySummary(now = Date.now()): Promise<string> {
       columns: [{ header: "Wallet", width: 14 }, { header: "Gas (RWA)", width: 9 }, { header: "Days left", width: 9 }],
       rows: [...known]
         .sort((a, b) => Number(a.balanceRwa) - Number(b.balanceRwa))
-        .map((wallet) => [`${wallet.lowGas ? "⚠️ " : ""}${wallet.label}`, Number(wallet.balanceRwa).toFixed(3), wallet.daysLeft !== null ? `~${wallet.daysLeft}` : "—"]),
+        .map((wallet) => [wallet.label, Number(wallet.balanceRwa).toFixed(3), wallet.daysLeft !== null ? `~${wallet.daysLeft}` : "—"]),
     } : undefined,
-    action: low > 0 ? `${low} wallet${low === 1 ? " is" : "s are"} low on gas. Send RWA to ${low === 1 ? "it" : "them"}.` : undefined,
   });
 }
 

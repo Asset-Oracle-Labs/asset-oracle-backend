@@ -238,16 +238,6 @@ test("dispute digest tags validators with the 7-day deadline", async () => {
   setMentionGroups(undefined);
 });
 
-test("low gas message tags the owner and names the wallet", async () => {
-  const { buildLowGasMessage, setMentionGroups } = await import("./botDigests.js");
-  setMentionGroups({ owners: [{ name: "Boss", id: 2 }], creators: [], validators: [] });
-  const text = buildLowGasMessage("0.1", "RWA", "0xabc");
-  assert.match(text, /low on gas: 0\.1 RWA/);
-  assert.match(text, /0xabc/);
-  assert.match(text, /Owner: <a href="tg:\/\/user\?id=2">Boss<\/a>/);
-  setMentionGroups(undefined);
-});
-
 test("an on-chain result is compared with the evidence", () => {
   assert.equal(onchainResultMismatch(1, "YES"), null);
   assert.equal(onchainResultMismatch(2, "NO"), null);

@@ -29,7 +29,6 @@ them nothing is sent and nothing breaks.
 | Alert | When |
 | --- | --- |
 | 🛑 Backend crashed / bot job failing or stopped | The service restarted, or a job keeps failing or has stopped |
-| ⛽ Low gas | The bot wallet is running out of RWA |
 | 🚨 Publication failed / could not close or finalize | A market is stuck |
 | Approved market expired | An approved market closed before it could be published |
 | Result differs from evidence | An on-chain result disagrees with the evidence |
