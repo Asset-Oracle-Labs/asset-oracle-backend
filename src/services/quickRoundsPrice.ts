@@ -23,6 +23,30 @@ export const QUICK_ASSETS: Record<QuickAsset, { name: string; coinbase: string; 
   BNB: { name: "BNB", coinbase: "BNB-USD", binance: "BNBUSDT", kraken: "BNBUSD", envAddress: "QUICK_ROUNDS_BNB_ADDRESS" },
 };
 
+/**
+ * Pure: Quick Rounds on other chains (next contract version: the same five assets on BNB Chain and Base, same settings).
+ * A chain takes part when its EVM_CHAINS_JSON entry lists contracts named quickRoundsBTC, quickRoundsETH,
+ * quickRoundsGOLD, quickRoundsSOL or quickRoundsBNB, and QUICK_ROUNDS_OPERATOR_PRIVATE_KEY_<chainId> holds that
+ * chain's own operator key (one key per chain, so a stolen key reaches one chain only). The default chain keeps its
+ * existing settings (QUICK_ROUNDS_ADDRESS and the rest) and is never listed here.
+ */
+export function quickRoundsOnOtherChains(
+  chains: ReadonlyArray<{ chainId: number; name: string; default: boolean; enabled: boolean; contracts: Readonly<Record<string, string | undefined>> }>,
+  env: NodeJS.ProcessEnv = process.env,
+): Array<{ chainId: number; name: string; key: string | undefined; assets: Array<{ asset: QuickAsset; address: string }> }> {
+  return chains
+    .filter((chain) => chain.enabled && !chain.default)
+    .map((chain) => ({
+      chainId: chain.chainId,
+      name: chain.name,
+      key: env[`QUICK_ROUNDS_OPERATOR_PRIVATE_KEY_${chain.chainId}`]?.trim() || undefined,
+      assets: (Object.keys(QUICK_ASSETS) as QuickAsset[])
+        .map((asset) => ({ asset, address: chain.contracts[`quickRounds${asset}`] ?? "" }))
+        .filter((item) => item.address !== ""),
+    }))
+    .filter((chain) => chain.assets.length > 0);
+}
+
 /** Pure: the assets switched on (an address set for them), in a fixed order. */
 export function configuredQuickAssets(env: NodeJS.ProcessEnv = process.env): Array<{ asset: QuickAsset; address: string }> {
   return (Object.keys(QUICK_ASSETS) as QuickAsset[])

@@ -66,6 +66,26 @@ Testnet address: `https://api-testnet.assetoracleapp.xyz/mcp` (the same path als
 | `get_credits` | What each tool costs, the free calls left today and the key's credit balance. |
 | `prepare_buy_credits` | A link to the Developers page with a credit pack chosen, for the person to pay in their own wallet. |
 
+## Agent allowances (next contract version, not deployed)
+
+With the next contract version, an agent can act without a wallet tap per action, inside an allowance the person
+signs once on the site. These four tools are listed only once a chain's `EVM_CHAINS_JSON` entry has
+`contracts.agentAllowance`:
+
+| Tool | What it does |
+| --- | --- |
+| `get_agent_allowance` | A wallet's allowance for an agent key: limits, whether it can act now, spent today. |
+| `prepare_agent_allowance` | A link where the person sets the allowance up (USDT approval and the allowance, two wallet confirmations). |
+| `prepare_agent_action` | Checks an action against the rules and the allowance and returns the EIP-712 typed data for the agent's key to sign. |
+| `submit_agent_action` | Takes the agent's signature, checks again, countersigns with the rules key and sends it from the relayer. |
+
+The agent's key stays with the person's agent; this server never sees it. The rules check is the site's own (market
+open, stake limits, caps on movable markets and on Base, the wallet's daily limit or break) plus a sell-price band: a
+sell or cash-out more than 20 points below the crowd's odds on that side is refused. Settings per chain:
+`AGENT_RULES_SIGNER_PRIVATE_KEY_<chainId>` (the contract's rules signer) and `AGENT_RELAYER_PRIVATE_KEY_<chainId>` (a
+gas-only wallet). Both belong on the API service, never on the bot service. See
+[NEXT-CONTRACT-AUDIT-PACK.md](NEXT-CONTRACT-AUDIT-PACK.md).
+
 ## Paying per request
 
 Agents pay for the richer read tools per call (owner's decision, 16 Dec 2026). Live on testnet; off on mainnet until

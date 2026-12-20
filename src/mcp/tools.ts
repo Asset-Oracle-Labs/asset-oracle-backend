@@ -26,6 +26,7 @@ import { MORE_READ_TOOLS } from "./readTools.js";
 import { TRADE_TOOLS } from "./tradeTools.js";
 import { PROPOSAL_TOOLS } from "./proposalTools.js";
 import { ACCOUNT_TOOLS } from "./accountTools.js";
+import { ALLOWANCE_TOOLS } from "./allowanceTools.js";
 import { CREDIT_TOOLS, DATA_TOOLS } from "./creditTools.js";
 
 /**
@@ -441,6 +442,8 @@ export function mcpTools(network: string = NETWORK.name): readonly McpTool[] {
     ...TRADE_TOOLS,
     ...PROPOSAL_TOOLS,
     ...ACCOUNT_TOOLS,
+    // Next contract version: listed only once an agent-allowance contract is set for some chain.
+    ...(getEnabledEvmChains().some((chain) => (chain.contracts as Record<string, string | undefined>).agentAllowance) ? ALLOWANCE_TOOLS : []),
     ...(network === "testnet" ? [prepareTestFunds] : []),
   ];
 }

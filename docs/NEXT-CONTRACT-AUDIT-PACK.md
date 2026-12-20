@@ -1,0 +1,117 @@
+# Next contract version: audit pack
+
+What an independent auditor needs to review the next contract version before it goes to mainnet. **Nothing here is
+deployed.** Do not deploy any of these contracts with real funds before an independent audit of the exact commit.
+
+Owner's decisions behind it (20 December 2026): agents act through an allowance the person signs once, held by
+Asset Oracle's own contract on Asset Chain, BNB Chain and Base (not wallet upgrades, which Asset Chain may not
+support); the agent's key stays with the person's agent, never on Asset Oracle's servers; every agent action needs
+Asset Oracle's rules check; a launch ceiling of 10,000 USDT a day per allowance on each chain; phone and web AI apps
+supported in the first version; Quick Rounds on all three chains with the same settings; the five waiting audit fixes
+in the same release.
+
+## Scope
+
+| Contract | File | Replaces | Size (limit 24,576) |
+| --- | --- | --- | --- |
+| Agent Allowance (new) | `contracts/contracts/AssetOracleAgentAllowance.sol` | - | 12,477 |
+| Markets V7 | `contracts/contracts/AssetOracleMarketManagerV7.sol` | Markets V6 | 24,283 |
+| Verify V2 | `contracts/contracts/AssetOracleVerifyV2.sol` | Verify | 9,754 |
+| Quick Rounds V2 | `contracts/contracts/QuickRoundsV2.sol` | Quick Rounds | 9,050 |
+| Position exchange V2 | `contracts/contracts/AssetOraclePositionExchangeV2.sol` | Position exchange | 6,835 |
+| Parlay V2 | `contracts/contracts/AssetOracleParlayV2.sol` | Parlay | 10,224 |
+| Proposal fee escrow V2 | `contracts/contracts/ProposalFeeEscrowV2.sol` | Proposal fee escrow | 5,226 |
+
+Each V2/V7 file is a copy of the live contract with only the changes below, so a diff against the live file shows
+exactly what is new (`git diff --no-index AssetOracleMarketManagerV6.sol AssetOracleMarketManagerV7.sol`). The live
+files are unchanged, because they must keep matching the verified source of deployed contracts.
+
+Compiler: Solidity 0.8.28, `viaIR`, EVM target `paris` (Asset Chain does not run Cancun), optimizer 200 runs (Markets
+V7 and Verify V2 at 1 run to fit the size limit). OpenZeppelin 5.4. OpenZeppelin's `EIP712` and `SignatureChecker`
+need Cancun's `mcopy`, so the Agent Allowance writes out the EIP-712 domain and the ECDSA / ERC-1271 check itself.
+
+Tests: `cd contracts && npx hardhat test` (117 passing: 90 existing, 27 in `test/NextContractVersion.test.ts`).
+
+## What changed
+
+### Agent allowances
+
+- **Agent Allowance:** a person calls `grant(agent, limits)` from their own wallet (after approving USDT to it). The
+  agent signs an `Intent`; the rules signer countersigns; anyone calls `execute(intent, agentSig, rulesSig)`. The
+  contract checks both signatures, the grant, the epoch, the end date, the permitted actions, the nonce, the deadline,
+  the daily action count, the intent's own `maxSpend`, the per-action, per-UTC-day and per-market limits and the
+  owner's chain ceiling, all before any transfer. It then pulls exactly the cost from the person and calls the
+  target's `...For` function in the person's name.
+- **`...For` functions:** `stakeFor` (Markets V7), `betFor` (Quick Rounds V2), `placeBuyFor`, `placeSellFor`,
+  `fillSellFor`, `fillBuyFor`, `cancelFor` (exchange V2), `createFor` (parlay V2). Each is callable only by the
+  Agent Allowance contract, which each target's owner sets **once** (`setAgentGateway`). The caller pays; the
+  person owns the position, order, parlay, refund and payout.
+- **Open to anyone, paying only the owner:** `claimFor` (Quick Rounds V2) and `withdrawFor` (parlay V2), so an
+  agent or the bot can collect without an allowance. Market payouts were already pushed by the bot.
+
+### Audit fixes (deep audit, 12 December 2026; see `docs/NEXT-CONTRACT-SECURITY.md`)
+
+| Finding | Contract | Fix |
+| --- | --- | --- |
+| D2 | Verify V2, Markets V7 | A dispute not decided within 7 days keeps the proposed result (marked `DISPUTE_TIMEOUT`); the deposit is forfeited. It comes back only when the result changes. |
+| D7 | Quick Rounds V2 | A new price is also checked against the last recorded price at any boundary, allowing 5% plus 1% per extra 5-minute gap, at most 15%; after an hour with no price it starts afresh. |
+| D9 | Markets V7 | The dispute deposit is the larger of the fixed deposit and 1% of the pool, capped at 10,000 whole tokens; the disputant needs a stake of their own of at least the market's minimum (`ownStake`), not only a position moved in. |
+| D10 | Proposal fee escrow V2 | Payments are stored under `keccak256(abi.encode(payer, proposalId))`, so paying first for someone else's ID no longer blocks them. Function names and argument types are unchanged. |
+| D11 | Markets V7 | The owner can cancel a market only before its closing time. |
+
+Not in this release: D6 (outside appeal), S1 and S2 (position transfers to pending validators and dust transfers).
+
+### Size trade-offs in Markets V7
+
+To fit `stakeFor`, D9 and D11 under 24 KB, five getters nobody reads off-chain became internal
+(`claimedPayoutsByMarket`, `feesPaid`, `marketCreationStarted`, `heldDisputeBondByMarket`) and two duplicate views
+were removed (`getPosition`, the same as `positions`; `getDecidingValidators`, also on Verify). `stakeManyFor` was
+left out: the Agent Allowance stakes one market per intent. 293 bytes remain.
+
+## Invariants to check
+
+1. The Agent Allowance never holds tokens after a call: its balance is checked unchanged at the end of `execute`,
+   and every approval it gives is reset to 0.
+2. Only the person's own `grant` lets an agent spend; the owner cannot grant, cannot name targets after deployment
+   (Quick Rounds contracts are fixed in the constructor), and cannot set a second gateway on any target.
+3. No action runs without both a valid agent signature and a valid rules signature over the same EIP-712 digest,
+   bound to the chain ID and the contract address (worked out on every call).
+4. Spend is checked before any transfer: `spent <= maxSpend`, `<= perAction`, today's total `<= min(dailyBudget,
+   ceiling)`, the grant's per-market total `<= perMarket`.
+5. Every `...For` credits `account` and never `msg.sender`; every payout, refund and order deposit goes to the
+   position's owner.
+6. `revokeAll` makes every earlier grant and every signed intent unusable; `cancelNonce` kills one intent.
+7. Quick Rounds V2's D7 check never blocks a price the version-1 check accepted for the boundary just before, apart
+   from the documented gap rule.
+
+## Threat model (what to try)
+
+- A stolen agent key: limited by the countersignature, the person's limits, and the rules service's sell-price band
+  (a sell or cash-out far below the crowd's odds is refused, so a thief can't dump positions to themselves cheaply).
+- A stolen rules key: useless without an agent signature from a key someone granted.
+- Owner compromise: can pause, lower or raise the ceiling, and change the rules signer; check it can't move funds.
+- Prompt injection driving an agent: the contract enforces the person's limits whatever the agent was told.
+- Replays across chains, deployments, nonces and after `revokeAll`.
+- Front-running `execute` with the same signatures: the nonce makes the second one fail; the outcome is the same.
+- ERC-1271 agents (smart-wallet keys) and 7702-delegated keys signing intents.
+- Exchange `fillBuyFor` on behalf of a person who approved the exchange as position operator.
+- Parlay `createFor` with picks the person didn't intend: covered by the intent's own data being signed.
+
+## Off-chain parts in scope
+
+- Rules service and relayer: `src/services/agentAllowance.ts` (keys `AGENT_RULES_SIGNER_PRIVATE_KEY_<chainId>` and
+  `AGENT_RELAYER_PRIVATE_KEY_<chainId>`, on the API service, never the bot service).
+- Connector tools: `src/mcp/allowanceTools.ts` (`get_agent_allowance`, `prepare_agent_allowance`,
+  `prepare_agent_action`, `submit_agent_action`), listed only once a chain has `contracts.agentAllowance`.
+- Quick Rounds bot on other chains: `src/workers/quickRoundsWorker.ts`, with a separate operator key per chain
+  (`QUICK_ROUNDS_OPERATOR_PRIVATE_KEY_<chainId>`).
+
+## Known limits and open items
+
+- The rules service sees the AI provider's address, not the person's, so country is checked when the person sets the
+  allowance up on the site, not on each action.
+- Gas for relayed actions is paid by Asset Oracle's relayer; whether to charge it back is an open decision.
+- Deployment scripts for the new set are not written yet; they belong with the deployment step.
+- Backend changes still needed at deployment: the proposal escrow reads in `src/services/*` and `src/mcp/proposalTools.ts`
+  must look payments up by `paymentKey(payer, proposalId)`; the market tools must read Markets V7 on each chain.
+- Asset Chain's support for EIP-7702 or ERC-4337 is unconfirmed; this design doesn't depend on it.

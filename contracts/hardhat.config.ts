@@ -19,13 +19,17 @@ const config: HardhatUserConfig = {
       optimizer: { enabled: true, runs: 200 },
       viaIR: true
     },
-    // Markets V5 (testnet), V6 (mainnet) and Verify are optimised for size so they stay under the 24 KB contract limit.
+    // Markets V5 (testnet), V6 (mainnet), V7 (next) and Verify are optimised for size so they stay under the 24 KB contract limit.
     overrides: {
       "contracts/AssetOracleMarketManagerV5.sol": {
         version: "0.8.28",
         settings: { optimizer: { enabled: true, runs: 1 }, viaIR: true }
       },
       "contracts/AssetOracleMarketManagerV6.sol": {
+        version: "0.8.28",
+        settings: { optimizer: { enabled: true, runs: 1 }, viaIR: true }
+      },
+      "contracts/AssetOracleMarketManagerV7.sol": {
         version: "0.8.28",
         settings: { optimizer: { enabled: true, runs: 1 }, viaIR: true }
       },

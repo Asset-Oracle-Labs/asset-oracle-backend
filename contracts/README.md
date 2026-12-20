@@ -15,6 +15,7 @@ before an independent audit of the exact commit.
 | Asset Oracle Markets V6 + exchange, parlays, results | `AssetOracleMarketManagerV6.sol`, `AssetOraclePositionExchange.sol`, `AssetOracleParlay.sol`, `AssetOracleResults.sol` | Not deployed (mainnet only) | Live; see [docs/MAINNET-V6.md](../docs/MAINNET-V6.md) |
 | Quick Rounds | `QuickRounds.sol` | One contract per asset (Bitcoin, Ethereum, Gold, Solana, BNB) | One contract per asset |
 | Proposal fee escrow | `ManualProposalFeeEscrow.sol` (testnet), `ProposalFeeEscrow.sol` (mainnet) | Deployed; paid proposals are off | Deployed |
+| Next version (not deployed): Markets V7, Verify V2, Quick Rounds V2, exchange V2, parlay V2, proposal escrow V2, Agent Allowance | `AssetOracleMarketManagerV7.sol`, `AssetOracleVerifyV2.sol`, `QuickRoundsV2.sol`, `AssetOraclePositionExchangeV2.sol`, `AssetOracleParlayV2.sol`, `ProposalFeeEscrowV2.sol`, `AssetOracleAgentAllowance.sol` | Not deployed | Not deployed; awaiting an independent audit ([audit pack](../docs/NEXT-CONTRACT-AUDIT-PACK.md)) |
 | Test USDC | `TestUSDC.sol` | The only testnet token (6 decimals, free daily claim) | Refuses to deploy |
 | Test token | `MockStablecoin.sol` | Tests only | Tests only |
 

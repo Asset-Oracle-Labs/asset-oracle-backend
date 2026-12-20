@@ -1,5 +1,9 @@
 # Next contract: security changes from the deep audit (12 Dec 2026)
 
+**20 December 2026:** D2, D7, D9, D10 and D11 are written and tested in the next contract version (Markets V7,
+Verify V2, Quick Rounds V2, proposal fee escrow V2), not deployed; see [NEXT-CONTRACT-AUDIT-PACK.md](NEXT-CONTRACT-AUDIT-PACK.md).
+D6, S1 and S2 are still open.
+
 These findings from the Asset Oracle Deep Security Audit can only be fully fixed in a new contract version. What
 could be done off-chain is already live or in review (noted under each). Nothing here has been deployed, and no
 owner function has been called. Each change needs its own tests and a fresh review before any deploy.
