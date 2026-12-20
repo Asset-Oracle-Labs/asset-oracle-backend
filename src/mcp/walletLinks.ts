@@ -17,12 +17,19 @@ type WalletApp = {
   aliases: readonly string[];
   /** False when the link is the app's own scheme: it opens only if the app is installed, and many chat apps can't tap it. */
   webLink: boolean;
+  /**
+   * True when the app's open link reaches Asset Oracle but drops the page's address, so it lands on the home page.
+   * The person then needs the plain link pasted into the app's browser to reach the filled-in page.
+   */
+  opensHomeOnly?: boolean;
   open(pageUrl: string): string;
 };
 
 export const WALLET_APPS: readonly WalletApp[] = [
-  // Owllet's App Link opens its Discover browser on the page, or offers the Play Store when it is not installed.
-  { id: "owllet", name: "Owllet", aliases: ["owllet", "owlletwallet", "fomowl"], webLink: true,
+  // Owllet's App Link opens its Discover browser, or offers the Play Store when it is not installed. Tested on Android
+  // on 2026-12-20: it opens Asset Oracle's home page, not the page in the link, while the same page pasted into
+  // Discover opens filled in. Until Owllet keeps the whole address, the person also gets the link to paste.
+  { id: "owllet", name: "Owllet", aliases: ["owllet", "owlletwallet", "fomowl"], webLink: true, opensHomeOnly: true,
     open: (url) => `https://owlletapp.com/open?url=${encodeURIComponent(url)}` },
   { id: "metamask", name: "MetaMask", aliases: ["metamask", "metamaskwallet", "mm"], webLink: true,
     open: (url) => `https://metamask.app.link/dapp/${url.replace(/^https?:\/\//, "")}` },
@@ -77,7 +84,9 @@ export function withWalletLink(result: Record<string, unknown>, walletApp: strin
     signLink: opened,
     webLink: signLink,
     walletApp: app.name,
-    walletNote: app.webLink
+    walletNote: app.opensHomeOnly
+      ? `${app.name}'s link opens Asset Oracle inside ${app.name}, but on the home page, not this page. Give the person both: webLink, which they copy and paste into ${app.name}'s browser to open this page with everything filled in, and the signLink, which opens ${app.name} if they need to get there first. Use walletApp "${app.name}" for every later link in this conversation, unless the person says they use another wallet.`
+      : app.webLink
       ? `The signLink opens this page inside ${app.name}'s own browser (or its download page if it isn't installed). Use walletApp "${app.name}" for every later link in this conversation, unless the person says they use another wallet. If they are on a computer, give them webLink instead.`
       : `${app.name}'s link opens only when ${app.name} is installed, and some chat apps don't let it be tapped. Give the person both: the signLink to open ${app.name}, and webLink to copy into ${app.name}'s browser if the first doesn't open. Use walletApp "${app.name}" for every later link in this conversation, unless the person says they use another wallet.`,
   };

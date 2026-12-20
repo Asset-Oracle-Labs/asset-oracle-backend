@@ -59,6 +59,16 @@ test("TokenPocket and imToken links also hand over the plain link, because chat 
   }
 });
 
+test("Owllet's link lands on the home page, so the person also gets the plain link to paste into Owllet's browser", () => {
+  const result = withWalletLink(signed, "Owllet");
+  assert.equal(result.signLink, `https://owlletapp.com/open?url=${encodeURIComponent(PAGE)}`);
+  assert.equal(result.webLink, PAGE);
+  assert.match(String(result.walletNote), /home page/);
+  assert.match(String(result.walletNote), /paste into Owllet's browser/);
+  assert.match(String(result.walletNote), /Give the person both/);
+  for (const name of ["MetaMask", "Trust Wallet", "TokenPocket"]) assert.doesNotMatch(String(withWalletLink(signed, name).walletNote), /home page/, name);
+});
+
 test("an unsupported wallet keeps the normal link, and no wallet at all asks the agent to ask first", () => {
   const other = withWalletLink(signed, "Phantom");
   assert.equal(other.signLink, PAGE);
