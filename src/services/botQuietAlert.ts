@@ -3,6 +3,7 @@ import { NETWORK } from "../config/network.js";
 import { notifyOnce } from "./telegramNotifier.js";
 import { adminCard } from "./adminMessages.js";
 import { lagosClock } from "./channelPosts.js";
+import { botName } from "../config/botName.js";
 
 /**
  * Tells the owner when the bot has stopped working (owner, 20 Dec 2026: say plainly that the bot is down, not that
@@ -31,12 +32,12 @@ export function botDownMessage(network: string, lastFinishedAt: Date, now: numbe
   const minutes = Math.floor((now - lastFinishedAt.getTime()) / 60_000);
   return adminCard({
     icon: "🛑",
-    title: `Bot (${network}) is not working`,
+    title: `${botName(network)} is not working`,
     lines: [
       "Nothing is being published, closed, settled or collected while it is down.",
       `It last did any work at ${lagosClock(lastFinishedAt.toISOString())} Lagos time, ${minutes} minutes ago.`,
     ],
-    action: "Open the bot service on Render, check its Events and Logs, and restart it.",
+    action: `Open the ${network} bot service on Render, check its Events and Logs, and restart it.`,
   });
 }
 

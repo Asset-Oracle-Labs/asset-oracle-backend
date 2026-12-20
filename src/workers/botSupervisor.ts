@@ -9,6 +9,7 @@ import { JobHealth, healthMessage, stalledJobs, type JobOutcome } from "./jobHea
 import { sendTelegramMessage } from "../services/telegramNotifier.js";
 import { recordJobRun } from "../services/ownerHealth.js";
 import { adminCard } from "../services/adminMessages.js";
+import { botName } from "../config/botName.js";
 
 /**
  * Always-on runner for the bot (for Fly.io, Render or any server). It starts each worker as its own process
@@ -16,8 +17,9 @@ import { adminCard } from "../services/adminMessages.js";
  * A worker never overlaps itself, and the workers' own database locks still prevent double work.
  * Settings come from the environment (secrets on the host); nothing here reads or prints a secret.
  */
+const BOT_NAME = botName(NETWORK.name);
 function log(message: string): void {
-  console.log(`${new Date().toISOString()} [bot] ${message}`);
+  console.log(`${new Date().toISOString()} [${BOT_NAME}] ${message}`);
 }
 
 const health = new JobHealth();
@@ -119,7 +121,7 @@ if (!process.env.DATABASE_URL?.trim()) {
   console.error("DATABASE_URL is not set; the bot cannot start.");
   process.exit(1);
 }
-log("Bot started.");
+log(`${BOT_NAME} started.`);
 // Fly.io and similar hosts expect a web port. This page only says the bot is alive; it shows no data and no secrets.
 // Inside the combined service (serverWithBot) the API owns the port, so the bot opens none.
 if (process.env.BOT_EMBEDDED !== "true") {
@@ -146,7 +148,7 @@ for (const problem of BOT_SETUP_PROBLEMS) {
 }
 if (BOT_SETUP_PROBLEMS.length > 0) {
   void sendTelegramMessage(adminCard({
-    icon: "⚠️", title: `Bot (${NETWORK.name}): ${BOT_SETUP_PROBLEMS.length === 1 ? "one chain is" : `${BOT_SETUP_PROBLEMS.length} chains are`} not running`,
+    icon: "⚠️", title: `${BOT_NAME}: ${BOT_SETUP_PROBLEMS.length === 1 ? "one chain is" : `${BOT_SETUP_PROBLEMS.length} chains are`} not running`,
     lines: [
       "Every other job is running. These chains' markets are not published or settled until their settings are fixed.",
       ...BOT_SETUP_PROBLEMS.map((problem) => `Chain ${problem.chainId}: ${problem.reason}`),
@@ -163,9 +165,9 @@ setInterval(() => {
     stallAlertedAt.set(stalled.name, Date.now());
     log(`${stalled.name} has not started a run for ${stalled.minutes} minutes.`);
     void sendTelegramMessage(adminCard({
-      icon: "🛑", title: `Bot (${NETWORK.name}): the ${stalled.name} job has stopped`,
+      icon: "🛑", title: `${BOT_NAME}: the ${stalled.name} job has stopped`,
       facts: [["Job", stalled.name], ["Last run", `${stalled.minutes} minutes ago`]],
-      action: "Restart the service on Render if it does not recover.",
+      action: `Restart the ${NETWORK.name} bot service on Render if it does not recover.`,
     }), { html: true, audience: "admin" }).catch(() => undefined);
   }
 }, 300_000).unref();
@@ -178,4 +180,4 @@ await Promise.all([
   }),
   ...TIMED_JOBS.map((job) => timedLoop(job)),
 ]);
-log("Bot stopped.");
+log(`${BOT_NAME} stopped.`);
