@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parseEther } from "viem";
 
 process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
-const { dailyUse, daysLeft, gasReserveAddress, lowGasWei, operatingWallets, topUpAmount, validatorDailyWei, mergeValidators } = await import("./opsMonitor.js");
+const { dailyUse, daysLeft, operatingWallets, reserveAccount, mergeValidators } = await import("./opsMonitor.js");
 const { overdueMarkets, lagosNow } = await import("./opsReports.js");
 const { stalledJobs } = await import("../workers/jobHealth.js");
 
@@ -29,21 +29,10 @@ test("daily use counts only days the balance fell; days left follows", () => {
   assert.equal(daysLeft(parseEther("1"), null), null);
 });
 
-test("top-ups only for low wallets, up to the target, within today's cap", () => {
-  const low = parseEther("0.5");
-  const target = parseEther("2");
-  assert.equal(topUpAmount(parseEther("0.4"), low, target, parseEther("5")), parseEther("1.6"));
-  assert.equal(topUpAmount(parseEther("0.4"), low, target, parseEther("1")), parseEther("1"));
-  assert.equal(topUpAmount(parseEther("0.6"), low, target, parseEther("5")), 0n);
-  assert.equal(topUpAmount(parseEther("0.1"), low, target, 0n), 0n);
-});
-
-test("settings: low-gas line and the gas reserve are read safely", () => {
-  assert.equal(lowGasWei({}), parseEther("0.5"));
-  assert.equal(lowGasWei({ BOT_LOW_GAS_RWA: "1.25" }), parseEther("1.25"));
-  assert.equal(lowGasWei({ BOT_LOW_GAS_RWA: "lots" }), parseEther("0.5"));
-  assert.equal(gasReserveAddress({}), null);
-  assert.equal(gasReserveAddress({ GAS_TOPUP_PRIVATE_KEY: KEY }), "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf");
+test("the top-up wallet's account is read safely from its key", () => {
+  assert.equal(reserveAccount({}), null);
+  assert.equal(reserveAccount({ GAS_TOPUP_PRIVATE_KEY: "0xshort" }), null);
+  assert.equal(reserveAccount({ GAS_TOPUP_PRIVATE_KEY: KEY })?.address, "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf");
 });
 
 test("overdue markets: still open or closed a day after the result was due; disputes wait", () => {
@@ -65,15 +54,6 @@ test("Lagos clock and the bot watchdogs", () => {
   const now = 1_000_000_000;
   assert.deepEqual(stalledJobs(jobs, new Map([["lifecycle", now - 5 * 60_000]]), now), []);
   assert.deepEqual(stalledJobs(jobs, new Map([["lifecycle", now - 20 * 60_000]]), now), [{ name: "lifecycle", minutes: 20 }]);
-});
-
-test("validators' daily gas: 0.2 RWA on testnet, 0.02 RWA on mainnet", () => {
-  assert.equal(validatorDailyWei({}, "testnet"), parseEther("0.2"));
-  assert.equal(validatorDailyWei({}, "mainnet"), parseEther("0.02"));
-  assert.equal(validatorDailyWei({ GAS_VALIDATOR_DAILY_RWA: "0" }, "mainnet"), 0n);
-  assert.equal(validatorDailyWei({ GAS_VALIDATOR_DAILY_RWA: "0" }, "testnet"), 0n);
-  assert.equal(validatorDailyWei({ GAS_VALIDATOR_DAILY_RWA: "0.5" }, "mainnet"), parseEther("0.5"));
-  assert.equal(validatorDailyWei({ GAS_VALIDATOR_DAILY_RWA: "abc" }, "testnet"), 0n);
 });
 
 test("validators read on-chain are added once and numbered after the configured ones", () => {

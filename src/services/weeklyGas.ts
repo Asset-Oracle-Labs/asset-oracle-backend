@@ -8,22 +8,20 @@ import { notifyOnce } from "./telegramNotifier.js";
 import { adminCard, shortAddress } from "./adminMessages.js";
 import { ensureTables, reserveAccount } from "./opsMonitor.js";
 import {
-  MONTHLY_GAS_DAY, expectedTopUpWallet, gasPeriod, gasSchedule, scheduledAmount, weeklyGasOn, weeklyRecipients, type GasRecipient,
+  MONTHLY_GAS_DAY, expectedTopUpWallet, lagosMonthlyGasDay, monthlyAmount, weeklyGasOn, weeklyRecipients, type GasRecipient,
 } from "./weeklyGasRules.js";
 
 /**
- * Scheduled gas from the top-up wallet (GAS_TOPUP_PRIVATE_KEY, which must be the owner's top-up wallet) to each
- * operating wallet on every chain this service runs:
- * - testnet (Asset Chain Enugu): every Saturday from 00:00 Lagos time, the same amount to every wallet;
- * - mainnet (Asset Chain, BNB Chain, Base): on the 3rd of every month from 00:00 Lagos time, an amount per role.
- * Called by the hourly ops check, so a wallet missed at 00:00 (a failed send, an RPC that was down) is sent later the
- * same day. Each wallet gets at most one send per chain per Saturday (weekly) or per month (monthly). Never throws.
+ * Monthly gas from the top-up wallet (GAS_TOPUP_PRIVATE_KEY, which must be the owner's top-up wallet) to each
+ * operating wallet on Asset Chain, BNB Chain and Base mainnet: on the 3rd of every month from 00:00 Lagos time, an
+ * amount per role. Testnet gets nothing. Called by the hourly ops check, so a wallet missed at 00:00 (a failed send,
+ * an RPC that was down) is sent later the same day. Each wallet gets at most one send per chain per month. Never throws.
  */
 export async function runWeeklyGas(now = Date.now()): Promise<{ sent: number; chains: number }> {
   const summary = { sent: 0, chains: 0 };
   if (!weeklyGasOn()) return summary;
   const dueChains = chainsToFund()
-    .map((chain) => ({ chain, period: gasPeriod(chain.chainId, now) }))
+    .map((chain) => ({ chain, period: lagosMonthlyGasDay(now) }))
     .filter((entry): entry is { chain: EvmChainConfig; period: string } => entry.period !== null);
   if (dueChains.length === 0) return summary;
   const dayKey = dueChains[0].period; // the key for the warnings below: one per period the sends are due
@@ -62,10 +60,10 @@ export async function runWeeklyGas(now = Date.now()): Promise<{ sent: number; ch
   return summary;
 }
 
-/** Testnet: only this service's own chain. Mainnet: every enabled mainnet chain in the registry. */
+/** Every enabled mainnet chain in the registry. Testnet gets no gas (owner, 20 Dec 2026). */
 function chainsToFund(): EvmChainConfig[] {
-  return getEnabledEvmChains().filter((chain) =>
-    NETWORK.name === "mainnet" ? chain.environment === "mainnet" : chain.chainId === NETWORK.chainId);
+  if (NETWORK.name !== "mainnet") return [];
+  return getEnabledEvmChains().filter((chain) => chain.environment === "mainnet");
 }
 
 const SEAT_ABI = [
@@ -98,11 +96,9 @@ function show(value: bigint, decimals: number, symbol: string): string {
 
 async function fundChain(chain: EvmChainConfig, reserve: PrivateKeyAccount, period: string, now: number): Promise<number> {
   const { decimals, symbol } = chain.nativeCurrency;
-  const schedule = gasSchedule(chain.chainId);
-  const kind = schedule; // gas_topups.kind: 'weekly' or 'monthly'
-  const Schedule = schedule === "monthly" ? "Monthly" : "Weekly";
-  const amountFor = (wallet: GasRecipient) => scheduledAmount(chain.chainId, wallet.role, decimals);
-  if (!(["bot", "quick-rounds", "validator"] as const).some((role) => scheduledAmount(chain.chainId, role, decimals) > 0n)) return 0;
+  const kind = "monthly"; // gas_topups.kind
+  const amountFor = (wallet: GasRecipient) => monthlyAmount(chain.chainId, wallet.role, decimals);
+  if (!(["bot", "quick-rounds", "validator"] as const).some((role) => monthlyAmount(chain.chainId, role, decimals) > 0n)) return 0;
 
   const transport = fallback(chain.rpcUrls.map((url) => http(url, { timeout: 15_000, retryCount: 1 })));
   const client = createPublicClient({ transport }) as PublicClient;
@@ -115,18 +111,15 @@ async function fundChain(chain: EvmChainConfig, reserve: PrivateKeyAccount, peri
   }).filter((wallet) => amountFor(wallet) > 0n);
   if (recipients.length === 0) return 0;
 
-  // Weekly: one send per wallet per Lagos Saturday. Monthly: one send per wallet per Lagos month.
+  // One send per wallet per Lagos month.
   const paid = await database.query<{ address: string }>(
-    schedule === "monthly"
-      ? `SELECT DISTINCT address FROM gas_topups WHERE network = $1 AND chain_id = $2 AND kind = 'monthly'
-           AND to_char(sent_at AT TIME ZONE 'Africa/Lagos', 'YYYY-MM') = $3`
-      : `SELECT DISTINCT address FROM gas_topups WHERE network = $1 AND chain_id = $2 AND kind = 'weekly'
-           AND (sent_at AT TIME ZONE 'Africa/Lagos')::date = $3::date`,
+    `SELECT DISTINCT address FROM gas_topups WHERE network = $1 AND chain_id = $2 AND kind = 'monthly'
+       AND to_char(sent_at AT TIME ZONE 'Africa/Lagos', 'YYYY-MM') = $3`,
     [NETWORK.name, chain.chainId, period],
   );
   const done = new Set(paid.rows.map((row) => row.address));
   const due = recipients.filter((wallet) => !done.has(wallet.address.toLowerCase()));
-  console.log(`${Schedule} gas on ${chain.name}: ${recipients.length} wallet(s), ${due.length} still due.`);
+  console.log(`Monthly gas on ${chain.name}: ${recipients.length} wallet(s), ${due.length} still due.`);
   if (due.length === 0) return 0;
 
   const viemChain = defineChain({
@@ -153,7 +146,7 @@ async function fundChain(chain: EvmChainConfig, reserve: PrivateKeyAccount, peri
           ["Left", show(balance, decimals, symbol)],
           ["Still to send", `${show(stillToSend, decimals, symbol)} to ${left.length} wallet${left.length === 1 ? "" : "s"}`],
         ],
-        action: `Send ${symbol} on ${chain.name} to the top-up wallet. The rest goes out within the hour after it arrives${schedule === "monthly" ? `, if it is still the ${MONTHLY_GAS_DAY}rd` : ""}.`,
+        action: `Send ${symbol} on ${chain.name} to the top-up wallet. The rest goes out within the hour after it arrives, if it is still the ${MONTHLY_GAS_DAY}rd.`,
       }), "admin");
       break;
     }
@@ -171,13 +164,13 @@ async function fundChain(chain: EvmChainConfig, reserve: PrivateKeyAccount, peri
       }
       sentTo.push(wallet);
     } catch (error) {
-      console.warn(`${Schedule} gas to ${wallet.label} on ${chain.name} failed:`, error instanceof Error ? error.message : "unknown error");
+      console.warn(`Monthly gas to ${wallet.label} on ${chain.name} failed:`, error instanceof Error ? error.message : "unknown error");
     }
   }
   if (sentTo.length > 0) {
     await notifyOnce(`${kind}-gas:${chain.chainId}:${new Date(now).toISOString().slice(0, 13)}`, adminCard({
-      icon: "⛽", title: `${Schedule} gas sent on ${chain.name} to ${sentTo.length} wallet${sentTo.length === 1 ? "" : "s"}`,
-      lines: [schedule === "monthly" ? `From the top-up wallet, on the ${MONTHLY_GAS_DAY}rd of every month.` : "From the top-up wallet, every Saturday."],
+      icon: "⛽", title: `Monthly gas sent on ${chain.name} to ${sentTo.length} wallet${sentTo.length === 1 ? "" : "s"}`,
+      lines: [`From the top-up wallet, on the ${MONTHLY_GAS_DAY}rd of every month.`],
       table: {
         columns: [{ header: "Wallet", width: 22 }, { header: "Address", width: 13 }, { header: "Sent", width: 14 }],
         rows: sentTo.map((wallet) => [wallet.label, shortAddress(wallet.address), show(amountFor(wallet), decimals, symbol)]),

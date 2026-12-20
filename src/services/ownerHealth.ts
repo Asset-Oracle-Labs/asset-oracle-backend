@@ -1,7 +1,8 @@
-import { createPublicClient, formatEther, http, isAddress, type Address } from "viem";
+import { createPublicClient, formatEther, getAddress, http, isAddress, type Address } from "viem";
 import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
-import { gasReserveAddress, readWalletGas, type WalletGas } from "./opsMonitor.js";
+import { readWalletGas, type WalletGas } from "./opsMonitor.js";
+import { expectedTopUpWallet, weeklyGasOn } from "./weeklyGasRules.js";
 
 /**
  * Owner health page: what the bot did last, which data providers are paused, what is waiting for people,
@@ -61,11 +62,11 @@ export type OwnerHealth = {
   providers: { provider: string; pausedUntil: string; reason: string; active: boolean }[];
   queues: { pendingApproval: number; changesRequested: number; awaitingPublication: number; generatedCandidates: number };
   developerApi: { requestsToday: number; activeKeys: number; paidWallets: number };
-  botWallet: { address: string | null; balanceRwa: string | null; lowGas: boolean | null };
+  botWallet: { address: string | null; balanceRwa: string | null };
   /** Every operating wallet's gas and how many days it lasts (Milestone 1 gas dashboard). */
   wallets: WalletGas[];
-  /** Automatic top-ups: on only when the gas reserve key is set. */
-  gasReserve: { enabled: boolean; address: string | null; balanceRwa: string | null; targetRwa: string; dailyCapRwa: string; lowRwa: string };
+  /** The top-up wallet that sends the monthly gas (the 3rd of each month, mainnet only). */
+  gasReserve: { enabled: boolean; address: string | null; balanceRwa: string | null };
 };
 
 async function safeRows<T>(sql: string, params: unknown[] = []): Promise<T[]> {
@@ -78,14 +79,13 @@ async function safeRows<T>(sql: string, params: unknown[] = []): Promise<T[]> {
 
 async function botWallet(): Promise<OwnerHealth["botWallet"]> {
   const raw = process.env.AUTOMATION_WALLET_ADDRESS?.trim();
-  if (!raw || !isAddress(raw)) return { address: null, balanceRwa: null, lowGas: null };
+  if (!raw || !isAddress(raw)) return { address: null, balanceRwa: null };
   try {
     const client = createPublicClient({ transport: http(getRpcUrl(), { timeout: 8_000, retryCount: 1 }) });
     const wei = await client.getBalance({ address: raw as Address });
-    const lowWei = BigInt(Math.round(Number(process.env.BOT_LOW_GAS_RWA || "0.5") * 1e6)) * 10n ** 12n;
-    return { address: raw, balanceRwa: formatEther(wei), lowGas: wei < lowWei };
+    return { address: raw, balanceRwa: formatEther(wei) };
   } catch {
-    return { address: raw, balanceRwa: null, lowGas: null };
+    return { address: raw, balanceRwa: null };
   }
 }
 
@@ -149,16 +149,9 @@ export async function getOwnerHealth(): Promise<OwnerHealth> {
 }
 
 async function reserveStatus(): Promise<OwnerHealth["gasReserve"]> {
-  const address = gasReserveAddress();
-  const base = {
-    enabled: Boolean(address),
-    address,
-    balanceRwa: null as string | null,
-    targetRwa: process.env.GAS_TOPUP_TO_RWA?.trim() || "2",
-    dailyCapRwa: process.env.GAS_TOPUP_DAILY_CAP_RWA?.trim() || "5",
-    lowRwa: process.env.BOT_LOW_GAS_RWA?.trim() || "0.5",
-  };
-  if (!address) return base;
+  // The top-up wallet's address is public, so this page shows it even though only the bot service holds its key.
+  const address = getAddress(expectedTopUpWallet());
+  const base = { enabled: weeklyGasOn(), address, balanceRwa: null as string | null };
   try {
     const client = createPublicClient({ transport: http(getRpcUrl(), { timeout: 8_000, retryCount: 1 }) });
     return { ...base, balanceRwa: formatEther(await client.getBalance({ address })) };

@@ -4,7 +4,6 @@ import {
   createPublicClient,
   createWalletClient,
   defineChain,
-  formatEther,
   getAddress,
   http,
   keccak256,
@@ -49,7 +48,6 @@ import { buildPublicationFailureMessage, outcomeLabel } from "../services/notifi
 import {
   REMINDER_LEAD_MS,
   buildExpiredDigest,
-  buildLowGasMessage,
   buildResultMismatchDigest,
   onchainResultMismatch,
   buildVoteReminder,
@@ -90,8 +88,6 @@ const PAYOUT_BATCH_SIZE = 50n;
 const DISPUTE_RESOLUTION_TIMEOUT_SECONDS = 7n * 24n * 60n * 60n;
 // Largest batch the contract accepts for closeMarkets / finalizeMarkets.
 const MAX_BATCH = 50;
-// Warn the owner when the bot wallet holds less gas than this (in RWA). Override with BOT_LOW_GAS_RWA.
-const LOW_GAS_WEI = BigInt(Math.round(Number(process.env.BOT_LOW_GAS_RWA || "0.5") * 1e6)) * 10n ** 12n;
 // Send credited fees on once they reach this many whole tokens, at most once an hour.
 const FEE_SWEEP_MIN_WHOLE_TOKENS = BigInt(Math.max(1, Math.trunc(Number(process.env.BOT_FEE_SWEEP_MIN_TOKENS || "1"))));
 // One lock per network: testnet keeps its historical key (42421001), mainnet gets its own, so a
@@ -375,19 +371,6 @@ async function main(): Promise<void> {
       schemaVersionOf(initializeMarketLifecycleProgressStore),
     );
     await initializeMarketStore();
-    // Tell the owner, at most every 6 hours, when the bot wallet is running out of gas. Skipped
-    // while the chain's gas price is zero: then the bot needs no RWA at all.
-    try {
-      const [balance, gasPrice] = await Promise.all([
-        publicClient.getBalance({ address: account.address }),
-        publicClient.getGasPrice(),
-      ]);
-      if (gasPrice > 0n && balance < LOW_GAS_WEI) {
-        await notifyOnce(SCOPE.key(`low-gas:${Math.floor(Date.now() / 21_600_000)}`), SCOPE.label(buildLowGasMessage(Number(formatEther(balance)).toFixed(3), NETWORK.nativeSymbol, account.address)), "admin");
-      }
-    } catch (error) {
-      console.warn("Could not check the bot wallet balance:", error instanceof Error ? error.message : "Unknown error");
-    }
     if (NETWORK.name === "testnet") {
       // Test USDC switch (7 Dec 2026): open markets on the old contract with no stakes are published again here.
       const move = await moveUnstakedOpenMarkets({
@@ -429,17 +412,17 @@ async function main(): Promise<void> {
       console.log("Clean-up skipped:", error instanceof Error ? error.message : "Unknown error");
     }
 
-    // Once an hour: every operating wallet's gas (balance history, low-gas warnings, the scheduled gas from the
-    // top-up wallet) and markets that should have settled a day ago but have not. Once a day: the owner's summary.
+    // Once an hour: every operating wallet's gas (balance history, the scheduled gas from the top-up wallet) and
+    // markets that should have settled a day ago but have not. Once a day: the owner's summary.
     if (SCOPE.primary) try {
       const opsKey = `ops:${new Date().toISOString().slice(0, 13)}`;
       const claimedOps = await database.query("INSERT INTO bot_periodic_tasks (task_key) VALUES ($1) ON CONFLICT (task_key) DO NOTHING", [opsKey]);
       if (claimedOps.rowCount === 1) {
         const gas = await runGasCheck();
-        // Scheduled gas from the top-up wallet: Saturdays on testnet, the 3rd of each month on mainnet (nothing other days).
+        // Monthly gas from the top-up wallet: the 3rd of each month, mainnet only (nothing other days).
         const weekly = await runWeeklyGas();
         const overdue = await reportUnsettledMarkets();
-        console.log(`Ops check: ${gas.recorded} wallet balance(s) recorded, ${gas.alerted} low-gas warning(s), ${gas.toppedUp} top-up(s), ${weekly.sent} scheduled gas send(s) on ${weekly.chains} chain(s), ${overdue} overdue market(s) reported.`);
+        console.log(`Ops check: ${gas.recorded} wallet balance(s) recorded, ${weekly.sent} scheduled gas send(s) on ${weekly.chains} chain(s), ${overdue} overdue market(s) reported.`);
         await database.query("DELETE FROM bot_periodic_tasks WHERE task_key LIKE 'ops:%' AND task_key <> $1", [opsKey]);
       }
       const clock = lagosNow(Date.now());
