@@ -18,7 +18,8 @@ test("the bot counts as down after 15 quiet minutes, and not when it has been of
 
 test("the message says plainly that the bot is not working", () => {
   const text = botDownMessage("testnet", new Date("2026-12-19T23:52:53Z"), now);
-  assert.match(text, /Bot \(testnet\) is not working/);
+  assert.match(text, /Ifá is not working/);
+  assert.match(text, /testnet bot service/);
   assert.match(text, /12:52 AM Lagos time/);
   assert.doesNotMatch(text, /evidence/i);
 });
