@@ -11,7 +11,7 @@ const MAX_MESSAGE_LENGTH = 3900;
 /**
  * Where messages go:
  *  - "validators": validators must vote or check something (vote tables, manual checks, reminders, disputes, Verify);
- *  - "admin": the owner must act (failures, stuck markets, approvals waiting, low gas);
+ *  - "admin": the owner must act (failures, stuck markets, approvals waiting);
  *  - "team": the team group (called the social group before 13 Dec 2026): the evening results recap;
  *  - "channel": the Asset Oracle main channel, where users are: the market of the day and the weekly winners (owner,
  *    13 Dec 2026; the daily "Today's biggest question" post was stopped for good on 19 Dec 2026).

@@ -120,9 +120,8 @@ if (!process.env.DATABASE_URL?.trim()) {
   process.exit(1);
 }
 log("Bot started.");
-// Fly.io and similar hosts expect a web port. This page only says the bot is alive; it shows no data and no secrets.
-// Inside the combined service (serverWithBot) the API owns the port, so the bot opens none.
-if (process.env.BOT_EMBEDDED !== "true") {
+// Render and similar hosts expect a web port. This page only says the bot is alive; it shows no data and no secrets.
+{
   const port = Number(process.env.PORT) || 8080;
   createServer((_request, response) => {
     response.writeHead(200, { "content-type": "text/plain" });
@@ -132,8 +131,7 @@ if (process.env.BOT_EMBEDDED !== "true") {
 // Master switch: when the bot is off, keep the health page up but run no jobs and send nothing.
 log(botAutomationStatus(process.env, NETWORK.name));
 if (!botAutomationEnabled(process.env, NETWORK.name)) {
-  // Stay idle without exiting. A promise alone keeps nothing alive (Node exits with code 13 when no health page is
-  // open, as inside the combined service), so an hourly timer holds the process open.
+  // Stay idle without exiting. A promise alone keeps nothing alive, so an hourly timer holds the process open.
   setInterval(() => undefined, 3_600_000);
   await new Promise<never>(() => undefined);
 }

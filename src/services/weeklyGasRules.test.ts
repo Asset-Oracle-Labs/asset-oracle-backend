@@ -9,16 +9,16 @@ import {
 const KEY = `0x${"0".repeat(63)}1`; // the well-known test key 1, never funded
 const KEY_ADDRESS = "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf";
 
-test("weekly amounts: testnet only, changeable, never above 100 times the default", () => {
+test("weekly amounts: testnet only, changeable, no cap", () => {
   assert.equal(weeklyAmount(42421, 18, {}), parseEther("0.1"));
   assert.equal(weeklyAmount(137, 18, {}), 0n); // a chain with no amount gets nothing
   assert.equal(weeklyAmount(42421, 18, { GAS_WEEKLY_AMOUNTS_JSON: '{"42421": "0.2"}' }), parseEther("0.2"));
   assert.equal(weeklyAmount(42421, 18, { GAS_WEEKLY_AMOUNTS_JSON: '{"42421": 0}' }), 0n);
-  assert.equal(weeklyAmount(42421, 18, { GAS_WEEKLY_AMOUNTS_JSON: '{"42421": "11"}' }), 0n); // over 100 x 0.1
+  assert.equal(weeklyAmount(42421, 18, { GAS_WEEKLY_AMOUNTS_JSON: '{"42421": "11"}' }), parseEther("11")); // no cap (owner, 20 Dec 2026)
   assert.equal(weeklyAmount(42421, 18, { GAS_WEEKLY_AMOUNTS_JSON: "not json" }), parseEther("0.1"));
   assert.equal(weeklyAmount(42421, 18, { GAS_WEEKLY_AMOUNTS_JSON: '{"42421": "-1"}' }), 0n);
   assert.equal(weeklyAmount(137, 18, { GAS_WEEKLY_AMOUNTS_JSON: '{"137": "0.001"}' }), parseEther("0.001"));
-  assert.equal(weeklyAmount(137, 18, { GAS_WEEKLY_AMOUNTS_JSON: '{"137": "0.5"}' }), 0n);
+  assert.equal(weeklyAmount(137, 18, { GAS_WEEKLY_AMOUNTS_JSON: '{"137": "0.5"}' }), parseEther("0.5"));
   // Mainnet chains are monthly now: an old weekly setting for them sends nothing weekly.
   for (const chainId of [42420, 56, 8453]) {
     assert.equal(weeklyAmount(chainId, 18, {}), 0n);
@@ -48,13 +48,13 @@ test("monthly amounts per role: the owner's figures of 19 Dec 2026", () => {
   assert.equal(scheduledAmount(56, "bot", 18, {}), parseEther("0.02"));
 });
 
-test("monthly amounts: changeable per role, never above 10 times the default", () => {
+test("monthly amounts: changeable per role, no cap", () => {
   const env = { GAS_MONTHLY_AMOUNTS_JSON: '{"56": {"bot": "0.03", "validator": "0"}, "8453": {"bot": "1"}, "42420": {"quick-rounds": 30}}' };
   assert.equal(monthlyAmount(56, "bot", 18, env), parseEther("0.03"));
   assert.equal(monthlyAmount(56, "validator", 18, env), 0n); // "0" turns the role off
-  assert.equal(monthlyAmount(8453, "bot", 18, env), 0n); // over 10 x 0.002
+  assert.equal(monthlyAmount(8453, "bot", 18, env), parseEther("1")); // no cap (owner, 20 Dec 2026)
   assert.equal(monthlyAmount(8453, "validator", 18, env), parseEther("0.0001")); // untouched role keeps its default
-  assert.equal(monthlyAmount(42420, "quick-rounds", 18, env), parseEther("30")); // exactly 10 x is allowed
+  assert.equal(monthlyAmount(42420, "quick-rounds", 18, env), parseEther("30"));
   assert.equal(monthlyAmount(56, "quick-rounds", 18, { GAS_MONTHLY_AMOUNTS_JSON: '{"56": {"quick-rounds": "0.01"}}' }), 0n);
   assert.equal(monthlyAmount(56, "bot", 18, { GAS_MONTHLY_AMOUNTS_JSON: "not json" }), parseEther("0.02"));
   assert.equal(monthlyAmount(56, "bot", 18, { GAS_MONTHLY_AMOUNTS_JSON: '{"56": "0.03"}' }), parseEther("0.02")); // needs per role

@@ -37,9 +37,9 @@ offers ownership of Markets V6, Verify and the exchange to the owner wallet. The
 
 ## One backend service for every mainnet chain
 
-Asset Chain, BNB Chain and Base all run on the **same** Render web service and the same database, with
-`NETWORK=mainnet`. That service runs the API and the bot together (`node dist/serverWithBot.js`). There is no
-separate service pair or database per chain.
+Asset Chain, BNB Chain and Base all run on the **same** pair of Render services and the same database, with
+`NETWORK=mainnet`: the website backend (`node dist/server.js`) and the bot (`node dist/workers/botSupervisor.js`).
+There is no separate service pair or database per chain.
 
 Two settings on that service turn the extra chains on:
 

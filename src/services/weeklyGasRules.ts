@@ -7,9 +7,9 @@ import { privateKeyToAccount } from "viem/accounts";
  * - Asset Chain testnet: a flat amount to every wallet every Saturday from 00:00 Lagos time (owner, 11 Dec 2026).
  * - Mainnet (Asset Chain, BNB Chain, Base): an amount per role on the 3rd of every month from 00:00 Lagos time
  *   (owner, 19 Dec 2026).
- * The owner wallet gets nothing on any chain (owner, 19 Dec 2026). It replaces the validators' daily share and the
- * automatic refills; low-gas warnings stay. Pure rules only (no database, no network), so they can be tested. The
- * sending is in weeklyGas.ts.
+ * The owner wallet gets nothing on any chain (owner, 19 Dec 2026). This is the only way gas is sent: no refills, no
+ * caps, no low-gas thresholds (owner, 20 Dec 2026). Pure rules only (no database, no network), so they can be tested.
+ * The sending is in weeklyGas.ts.
  */
 
 /** The top-up wallet the owner named. GAS_TOPUP_PRIVATE_KEY must be this wallet's key, or nothing is sent. */
@@ -43,15 +43,7 @@ export function gasSchedule(chainId: number): "weekly" | "monthly" {
   return MONTHLY_GAS_DEFAULTS[chainId] ? "monthly" : "weekly";
 }
 
-/** A setting can raise a chain's weekly amount to at most this many times its default; anything above sends nothing. */
-const MAX_TIMES_DEFAULT = 100n;
-/** For a chain with no default, the most a setting can ask for, per wallet per week. */
-const MAX_WITHOUT_DEFAULT = "0.01";
-
-/** A setting can raise a monthly amount to at most this many times its default; anything above sends nothing. */
-const MAX_MONTHLY_TIMES_DEFAULT = 10n;
-
-/** On unless GAS_WEEKLY_ENABLED=false (the setting switches the monthly sends off too). */
+/** On unless GAS_WEEKLY_ENABLED=false, which pauses every scheduled send, weekly and monthly. */
 export function weeklyGasOn(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.GAS_WEEKLY_ENABLED?.trim().toLowerCase() !== "false";
 }
@@ -97,29 +89,20 @@ function toUnits(raw: string | undefined, decimals: number): bigint {
  */
 export function weeklyAmount(chainId: number, decimals: number, env: NodeJS.ProcessEnv = process.env): bigint {
   if (gasSchedule(chainId) === "monthly") return 0n; // monthly chains never get weekly gas
-  const fallback = WEEKLY_GAS_DEFAULTS[chainId];
-  const raw = (overrideFor(chainId, env) ?? fallback)?.trim();
-  if (!raw || !/^\d+(\.\d+)?$/.test(raw)) return 0n;
-  let amount: bigint;
-  try { amount = parseUnits(raw, decimals); } catch { return 0n; }
-  if (amount <= 0n) return 0n;
-  const ceiling = fallback ? parseUnits(fallback, decimals) * MAX_TIMES_DEFAULT : parseUnits(MAX_WITHOUT_DEFAULT, decimals);
-  return amount > ceiling ? 0n : amount;
+  return toUnits(overrideFor(chainId, env) ?? WEEKLY_GAS_DEFAULTS[chainId], decimals);
 }
 
 /**
  * Pure: what one wallet of this role gets on a monthly chain each month, in the gas token's smallest unit. 0 means
- * nothing is sent. GAS_MONTHLY_AMOUNTS_JSON (for example {"56": {"bot": "0.03"}}) changes a role's amount, at most 10
- * times its default; "0" turns it off. A role with no default on that chain always gets nothing.
+ * nothing is sent. GAS_MONTHLY_AMOUNTS_JSON (for example {"56": {"bot": "0.03"}}) changes a role's amount; "0" turns
+ * it off. A role with no default on that chain always gets nothing.
  */
 export function monthlyAmount(chainId: number, role: GasRole, decimals: number, env: NodeJS.ProcessEnv = process.env): bigint {
   const fallback = MONTHLY_GAS_DEFAULTS[chainId]?.[role];
   if (!fallback) return 0n;
   const entry = settingEntry(env.GAS_MONTHLY_AMOUNTS_JSON, chainId);
   const override = entry && typeof entry === "object" && !Array.isArray(entry) ? (entry as Record<string, unknown>)[role] : undefined;
-  const amount = toUnits(override === undefined || override === null ? fallback : String(override), decimals);
-  const ceiling = toUnits(fallback, decimals) * MAX_MONTHLY_TIMES_DEFAULT;
-  return amount > ceiling ? 0n : amount;
+  return toUnits(override === undefined || override === null ? fallback : String(override), decimals);
 }
 
 /** Pure: what one wallet of this role gets per send on this chain, weekly or monthly. */

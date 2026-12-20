@@ -28,7 +28,7 @@ free plan can be kept awake with an outside pinger.
 | generator | 06:00–08:30 Lagos, every 30 min | Creates the day's market proposals. On unless `MARKET_PROPOSAL_GENERATOR_ENABLED=false`. Every configured market opens (owner, 14 Dec 2026). Setting `MARKET_GENERATION_DAILY_PER_CATEGORY` to a number caps new **daily** markets per category (one question per asset, SHALOM and WNT first); sports, weekly, monthly, yearly and release markets are never capped. The old `MARKET_GENERATION_DAILY_PER_GROUP` quota needs `MARKET_GENERATION_DAILY_PER_GROUP_ENABLED=true` too. Paid-later sources stay off until listed in `MARKET_GENERATION_ENABLE_SOURCES` (tennis: `livetennisapi`). | `BOT_GENERATOR_TIMES` |
 
 The lifecycle job also runs the **launch-ready checks** once an hour: every operating wallet's gas (bot, Quick Rounds
-operator, validators; balance history and low-gas warnings) and markets still unsettled 24 hours after their result
+operator, validators; balance history) and markets still unsettled 24 hours after their result
 was due.
 
 **Scheduled gas (weekly 11 Dec 2026, mainnet monthly 19 Dec 2026).** The top-up wallet
@@ -49,12 +49,11 @@ wallet). The admin group gets a card per chain listing who got gas, and a warnin
 | BNB Chain (56) | 0.02 BNB | none | 0.001 BNB |
 | Base (8453) | 0.002 ETH | none | 0.0001 ETH |
 
-`GAS_WEEKLY_AMOUNTS_JSON` changes the testnet weekly amount (for example `{"42421": "0.2"}`; `"0"` turns it off; at most
-100 times the amount above). `GAS_MONTHLY_AMOUNTS_JSON` changes a mainnet role's monthly amount (for example
-`{"56": {"bot": "0.03"}}`; `"0"` turns that role off; at most 10 times the amount above). `GAS_WEEKLY_ENABLED=false`
-turns all scheduled gas off and brings back the earlier behaviour: the validators' daily share
-(`GAS_VALIDATOR_DAILY_RWA`) and refills of low wallets within `GAS_TOPUP_DAILY_CAP_RWA`, on Asset Chain only. Fund the
-top-up wallet on each chain separately: RWA on Asset Chain testnet and mainnet, BNB on BNB Chain, ETH on Base.
+`GAS_WEEKLY_AMOUNTS_JSON` changes the testnet weekly amount (for example `{"42421": "0.2"}`; `"0"` turns it off).
+`GAS_MONTHLY_AMOUNTS_JSON` changes a mainnet role's monthly amount (for example `{"56": {"bot": "0.03"}}`; `"0"` turns
+that role off). Neither has a cap (owner, 20 Dec 2026). `GAS_WEEKLY_ENABLED=false` pauses all scheduled gas. There are
+no refills, daily caps or low-gas warnings: the schedule above is the only way gas is sent. Fund the top-up wallet on
+each chain separately: RWA on Asset Chain testnet and mainnet, BNB on BNB Chain, ETH on Base.
 
 The lifecycle job sends the owner's daily summary at `OWNER_SUMMARY_HOUR_LAGOS` (21:00). The supervisor announces each start (mainnet) and warns when a job has
 stopped running. Recovery steps: [RECOVERY_PLAN.md](RECOVERY_PLAN.md).

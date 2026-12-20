@@ -468,14 +468,6 @@ export function buildResultMismatchDigest(items: ResultMismatchItem[]): string {
 
 // ----------------------------------------------------------------- owner
 
-/** The bot wallet is running out of gas. */
-export function buildLowGasMessage(balance: string, symbol: string, wallet: string): string {
-  return withMentions([
-    `<b>⛽ The bot wallet is low on gas: ${escapeHtml(balance)} ${escapeHtml(symbol)} left</b>`,
-    `Send ${escapeHtml(symbol)} to <code>${escapeHtml(wallet)}</code> so it can keep closing, finalising and paying out markets.`,
-  ], "Owner", getMentionGroups().owners);
-}
-
 /** Owner tag line for messages built elsewhere. */
 export function ownerTagLine(): string {
   return mentionLine("Owner", getMentionGroups().owners);
