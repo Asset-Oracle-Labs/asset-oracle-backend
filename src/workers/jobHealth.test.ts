@@ -22,6 +22,6 @@ test("a single failure that recovers sends nothing; a daily job alerts at once",
 
 test("messages name the bot and the job", () => {
   const failing = healthMessage("testnet", "lifecycle", { kind: "failing", failures: 3, reason: "exit code 1" });
-  assert.match(failing, /Ifá: the lifecycle job is failing[\s\S]*3 times in a row[\s\S]*testnet bot's logs/);
-  assert.match(healthMessage("mainnet", "evidence", { kind: "recovered", failures: 2 }), /Òrúnmìlà: the evidence job works again/);
+  assert.match(failing, /Zada: the lifecycle job is failing[\s\S]*3 times in a row[\s\S]*testnet bot's logs/);
+  assert.match(healthMessage("mainnet", "evidence", { kind: "recovered", failures: 2 }), /Dayan: the evidence job works again/);
 });
