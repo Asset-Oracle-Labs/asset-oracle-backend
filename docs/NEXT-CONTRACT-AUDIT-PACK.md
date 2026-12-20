@@ -97,6 +97,15 @@ left out: the Agent Allowance stakes one market per intent. 293 bytes remain.
 - Exchange `fillBuyFor` on behalf of a person who approved the exchange as position operator.
 - Parlay `createFor` with picks the person didn't intend: covered by the intent's own data being signed.
 
+## Flagged for the auditor to confirm
+
+- **Slither `arbitrary-send-erc20` on `AssetOracleAgentAllowance._pull`** (high). `_pull` calls
+  `token.safeTransferFrom(user, address(this), amount)` with `user` from the intent, not `msg.sender`. This is the
+  allowance design, and `execute` reaches it only after checking an active grant for that agent, the agent's signature,
+  the rules countersignature, the epoch and nonce, and every limit. It is also the one line that would drain wallets if
+  any of those checks were wrong, so it is left unsuppressed on purpose: the CI `scan` job stays red on it until an
+  auditor confirms that every path into `_pull` is gated, and that `costOf` can't report less than `_act` pulls.
+
 ## Off-chain parts in scope
 
 - Rules service and relayer: `src/services/agentAllowance.ts` (keys `AGENT_RULES_SIGNER_PRIVATE_KEY_<chainId>` and
