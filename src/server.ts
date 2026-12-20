@@ -65,6 +65,7 @@ import { NETWORK, assertNetworkReady, getAllowedOrigins } from "./config/network
 import { loadFeeTokenDecimals } from "./services/feeToken.js";
 import { trustProxySetting } from "./services/clientOrigin.js";
 import { scanPlatformFees } from "./services/platformFees.js";
+import { startBotQuietWatch } from "./services/botQuietAlert.js";
 import { postQuantumTlsLine } from "./services/postQuantum.js";
 
 process.on("unhandledRejection", (reason) => {
@@ -323,6 +324,9 @@ server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;
 
 void startServer();
+
+// Tell the admin group when the bot service stops working (its own alarm stops with it).
+startBotQuietWatch();
 
 // Owner's fees page: keep reading new fee events from every chain in the background, so the page is ready when opened.
 // PLATFORM_FEES_BACKGROUND=off stops it (the page then reads them when opened).

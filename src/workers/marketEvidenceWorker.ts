@@ -84,7 +84,16 @@ async function main(): Promise<void> {
     const missedCandidates = selectEvidenceMissedProposals(approved);
     // Markets that closed as refundable (one side or nobody staked) or were cancelled need no result and no evidence.
     const skip = await proposalsNeedingNoResult([...candidates, ...missedCandidates]);
-    const ready = candidates.filter((proposal) => !skip.has(proposal.id));
+    // A market whose window passed while the bot was not running was never tried: try it now instead of telling the
+    // owner the provider failed. The owner hears that the bot was down from the bot-down alert (owner, 20 Dec 2026).
+    const neverTried: typeof approved = [];
+    for (const proposal of missedCandidates.filter((item) => !skip.has(item.id))) {
+      const provider = String(proposal.resolutionRule?.sourceId ?? "").trim().toLowerCase();
+      if ((await listMarketEvidence(proposal.id)).length === 0 && !(await getLatestMarketEvidenceAttemptAt(proposal.id, provider))) {
+        neverTried.push(proposal);
+      }
+    }
+    const ready = [...candidates.filter((proposal) => !skip.has(proposal.id)), ...neverTried];
     if (skip.size > 0) console.log(`Evidence: ${skip.size} market(s) need no result (refundable or cancelled); skipped.`);
 
     const approvedNow: typeof approved = [];
@@ -143,10 +152,12 @@ async function main(): Promise<void> {
       }
     }
 
-    // The bot's window has closed and nothing was stored: tell the owner and validators (once per market).
+    // The bot's window has closed, the bot really tried, and nothing was stored: tell the owner (once per market).
+    // A market the bot never tried is not reported here: it is tried first (above).
     const missed: typeof approved = [];
     for (const proposal of missedCandidates.filter((item) => !skip.has(item.id))) {
-      if ((await listMarketEvidence(proposal.id)).length === 0) missed.push(proposal);
+      const provider = String(proposal.resolutionRule?.sourceId ?? "").trim().toLowerCase();
+      if ((await listMarketEvidence(proposal.id)).length === 0 && await getLatestMarketEvidenceAttemptAt(proposal.id, provider)) missed.push(proposal);
     }
     if (missed.length > 0) {
       try {
