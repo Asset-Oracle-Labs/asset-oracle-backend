@@ -12,7 +12,9 @@ web service must have `BOT_ENABLED=false`, or both services run every job (doubl
 alerts). On mainnet a missing `BOT_ENABLED` counts as off; the bot only starts once it is set to `true`.
 
 Both services share one database. The bot service also serves a small health page on `PORT` (8080 by default), so a
-free plan can be kept awake with an outside pinger.
+free plan can be kept awake: set `BOT_KEEPALIVE_URL` on the backend web service to the bot service's public https
+address, and the backend opens it every 10 minutes (Render puts a Free web service to sleep after 15 minutes with no
+visits). Leave it empty when the bot runs on a paid plan.
 
 ## Jobs
 
