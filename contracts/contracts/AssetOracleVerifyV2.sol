@@ -157,6 +157,16 @@ contract AssetOracleVerifyV2 is Ownable2Step {
         return validatorSeat[account] != 0;
     }
 
+    /// @notice Version 2 (audit S1): true for a seated validator or a wallet announced to take a seat, so Markets can
+    ///         refuse position transfers that would stop an incoming validator from voting.
+    function isValidatorOrPending(address account) external view returns (bool) {
+        if (validatorSeat[account] != 0) return true;
+        for (uint256 i = 0; i < SEATS; i++) {
+            if (pendingValidator[i] == account) return true;
+        }
+        return false;
+    }
+
     function getValidators() external view returns (address[5] memory) {
         return validators;
     }

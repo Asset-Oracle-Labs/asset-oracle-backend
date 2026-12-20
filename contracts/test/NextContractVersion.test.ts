@@ -493,6 +493,52 @@ describe("Next contract version", function () {
       await f.quick.connect(f.bot).recordPrice(t4, PRICE(160_900), 3);
     });
 
+    it("S1: positions can't be moved to a wallet announced to take a validator seat, and it can vote once seated", async function () {
+      const f = await fixture();
+      await f.manager.connect(f.alice).stake(f.id, true, USDT(3_000));
+      await f.manager.connect(f.bob).stake(f.id, false, USDT(1_000));
+      await f.verify.announceValidatorReplacement(0, f.outsider.address);
+      expect(await f.verify.isValidatorOrPending(f.outsider.address)).to.equal(true);
+      await expect(f.manager.connect(f.alice).transferPosition(f.alice.address, f.id, true, 1n, f.outsider.address))
+        .to.be.revertedWithCustomError(f.manager, "ValidatorCannotStake");
+      await expect(f.manager.connect(f.alice).transferPosition(f.alice.address, f.id, true, 1n, await f.manager.getAddress()))
+        .to.be.revertedWithCustomError(f.manager, "InvalidAddress");
+
+      await time.increaseTo(Number(await f.verify.pendingValidatorEffectiveAt(0)));
+      await f.verify.applyValidatorReplacement(0);
+      await f.manager.closeMarket(f.id);
+      const qid = Number(await f.manager.verifyQuestionId(f.id));
+      await expect(f.verify.connect(f.outsider).vote(qid, YES, E1)).to.not.be.reverted;
+    });
+
+    it("S1: once a seat change is cancelled, that wallet can receive positions again", async function () {
+      const f = await fixture();
+      await f.manager.connect(f.alice).stake(f.id, true, USDT(3_000));
+      await f.verify.announceValidatorReplacement(1, f.outsider.address);
+      await f.verify.cancelValidatorReplacement(1);
+      expect(await f.verify.isValidatorOrPending(f.outsider.address)).to.equal(false);
+      await expect(f.manager.connect(f.alice).transferPosition(f.alice.address, f.id, true, USDT(10), f.outsider.address))
+        .to.emit(f.manager, "PositionTransferred");
+    });
+
+    it("S2: a transfer to a new wallet moves at least the minimum and leaves at least the minimum, unless the whole side moves", async function () {
+      const f = await fixture();
+      await f.manager.setMinimumStake(1, USDT(10));
+      const id = await f.create(f.closeTime);
+      await f.manager.connect(f.alice).stake(id, true, USDT(100));
+      await f.manager.connect(f.bob).stake(id, true, USDT(50));
+      await expect(f.manager.connect(f.alice).transferPosition(f.alice.address, id, true, USDT(5), f.carol.address))
+        .to.be.revertedWithCustomError(f.manager, "StakeBelowMinimum");
+      await expect(f.manager.connect(f.alice).transferPosition(f.alice.address, id, true, USDT(95), f.carol.address))
+        .to.be.revertedWithCustomError(f.manager, "StakeBelowMinimum");
+      // Between wallets already in the market, any amount still moves.
+      await f.manager.connect(f.alice).transferPosition(f.alice.address, id, true, 1n, f.bob.address);
+      // The whole side can always move to a new wallet.
+      await f.manager.connect(f.bob).transferPosition(f.bob.address, id, true, USDT(50) + 1n, f.carol.address);
+      expect((await f.manager.positions(id, f.carol.address)).yes).to.equal(USDT(50) + 1n);
+      expect(await f.manager.participantCountByMarket(id)).to.equal(3n);
+    });
+
     it("D10: paying first for someone else's proposal ID no longer blocks them", async function () {
       const [admin, treasury, proposer, frontRunner] = await ethers.getSigners();
       const token = await (await ethers.getContractFactory("MockStablecoin")).deploy("Tether USD", "USDT", 6);

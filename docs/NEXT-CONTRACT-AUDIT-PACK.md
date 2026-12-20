@@ -15,7 +15,7 @@ in the same release.
 | Contract | File | Replaces | Size (limit 24,576) |
 | --- | --- | --- | --- |
 | Agent Allowance (new) | `contracts/contracts/AssetOracleAgentAllowance.sol` | - | 12,477 |
-| Markets V7 | `contracts/contracts/AssetOracleMarketManagerV7.sol` | Markets V6 | 24,283 |
+| Markets V7 | `contracts/contracts/AssetOracleMarketManagerV7.sol` | Markets V6 | 24,571 |
 | Verify V2 | `contracts/contracts/AssetOracleVerifyV2.sol` | Verify | 9,754 |
 | Quick Rounds V2 | `contracts/contracts/QuickRoundsV2.sol` | Quick Rounds | 9,050 |
 | Position exchange V2 | `contracts/contracts/AssetOraclePositionExchangeV2.sol` | Position exchange | 6,835 |
@@ -58,15 +58,17 @@ Tests: `cd contracts && npx hardhat test` (117 passing: 90 existing, 27 in `test
 | D9 | Markets V7 | The dispute deposit is the larger of the fixed deposit and 1% of the pool, capped at 10,000 whole tokens; the disputant needs a stake of their own of at least the market's minimum (`ownStake`), not only a position moved in. |
 | D10 | Proposal fee escrow V2 | Payments are stored under `keccak256(abi.encode(payer, proposalId))`, so paying first for someone else's ID no longer blocks them. Function names and argument types are unchanged. |
 | D11 | Markets V7 | The owner can cancel a market only before its closing time. |
+| S1 | Markets V7, Verify V2 | `transferPosition` refuses a wallet that is a validator or announced to take a seat (`Verify.isValidatorOrPending`), and refuses the market contract itself. |
+| S2 | Markets V7 | A transfer that adds a new wallet to a market moves at least the market's minimum stake and leaves at least that much behind, unless the whole side moves. Transfers between wallets already in the market are unchanged. |
 
-Not in this release: D6 (outside appeal), S1 and S2 (position transfers to pending validators and dust transfers).
+Not in this release: D6 (outside appeal). For S1, the write-up also suggested refusing transfers to the position exchange; Markets V7 doesn't store the exchange's address and had no room to, and a position sent there only costs its sender, so that part is left for the auditor to weigh.
 
 ### Size trade-offs in Markets V7
 
 To fit `stakeFor`, D9 and D11 under 24 KB, five getters nobody reads off-chain became internal
 (`claimedPayoutsByMarket`, `feesPaid`, `marketCreationStarted`, `heldDisputeBondByMarket`) and two duplicate views
 were removed (`getPosition`, the same as `positions`; `getDecidingValidators`, also on Verify). `stakeManyFor` was
-left out: the Agent Allowance stakes one market per intent. 293 bytes remain.
+left out: the Agent Allowance stakes one market per intent. After S1 and S2, 5 bytes remain, so any further change to Markets V7 needs something else trimmed first.
 
 ## Invariants to check
 

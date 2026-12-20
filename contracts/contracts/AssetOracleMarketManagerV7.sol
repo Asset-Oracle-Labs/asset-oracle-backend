@@ -649,11 +649,17 @@ contract AssetOracleMarketManagerV7 is Ownable2Step, ReentrancyGuard, IVerifyReq
         if (market.id == 0) revert MarketNotFound();
         if (paused) revert Paused();
         if (market.status != Status.OPEN || block.timestamp >= market.closeTime) revert MarketNotOpen();
-        if (to == address(0) || to == from) revert InvalidAddress();
-        if (isValidator(to)) revert ValidatorCannotStake();
+        if (to == address(0) || to == from || to == address(this)) revert InvalidAddress();
+        // Version 7 (audit S1): also refuse a wallet announced to take a validator seat.
+        if (verify.isValidatorOrPending(to)) revert ValidatorCannotStake();
         Position storage source = positions[marketId][from];
-        if (amount == 0 || amount > (yesSide ? source.yes : source.no)) revert AmountOutOfRange();
+        uint256 held = yesSide ? source.yes : source.no;
+        if (amount == 0 || amount > held) revert AmountOutOfRange();
         if (!participantRegistered[marketId][to]) {
+            // Version 7 (audit S2): a new wallet gets at least the market's minimum, and the sender keeps at least
+            // that much unless the whole side moves, so tiny transfers can't grow the payout list.
+            uint256 minimum = marketMinimumStake[marketId];
+            if (amount < minimum || (amount != held && held - amount < minimum)) revert StakeBelowMinimum();
             participantRegistered[marketId][to] = true;
             participantCountByMarket[marketId]++;
             participantsByMarket[marketId].push(to);
