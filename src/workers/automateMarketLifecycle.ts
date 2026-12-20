@@ -32,7 +32,7 @@ import { hasOpenProposalWithQuestion, listBotReviewProposals, markBotCheckPassed
 import { regionalCreatorProposalSchema } from "../services/marketValidation.js";
 import { activeValidatorAddresses } from "../services/adminAuth.js";
 import { syncReclaimedProposalFees } from "../services/reclaimedProposalFees.js";
-import { retentionDays, runRetention } from "../services/dataRetention.js";
+import { retentionDays, runChainCopyRetention, runRetention } from "../services/dataRetention.js";
 import { removeSettledMarkets, settledRetentionDays } from "../services/settledMarketRemoval.js";
 import { runGasCheck } from "../services/opsMonitor.js";
 import { runFeeCreatorWatch } from "../services/feeCreatorWatch.js";
@@ -399,13 +399,18 @@ async function main(): Promise<void> {
         // Share cards always go after 10 days, on every network, whatever DB_RETENTION_DAYS says.
         const cards = await deleteExpiredShareCards().catch(() => 0);
         const deleted = days > 0 ? await runRetention(days) : {};
+        // The Asset Chain copy always goes after 10 days, on every network, whatever DB_RETENTION_DAYS says.
+        const chainCopy = await runChainCopyRetention().catch((error) => {
+          console.warn("Asset Chain copy clean-up skipped:", error instanceof Error ? error.message : "Unknown error");
+          return {};
+        });
         // Settled markets leave the site 30 days after they are decided (both networks; a summary is kept).
         const settledDays = settledRetentionDays();
         const settled = await removeSettledMarkets(settledDays).catch((error) => {
           console.warn("Settled-market removal skipped:", error instanceof Error ? error.message : "Unknown error");
           return 0;
         });
-        console.log(`Clean-up: ${cards} expired share cards; ${settled} settled market(s) older than ${settledDays} days removed${days > 0 ? `; older than ${days} days: ${JSON.stringify(deleted)}` : ""}`);
+        console.log(`Clean-up: ${cards} expired share cards; ${settled} settled market(s) older than ${settledDays} days removed; Asset Chain copy older than 10 days: ${JSON.stringify(chainCopy)}${days > 0 ? `; older than ${days} days: ${JSON.stringify(deleted)}` : ""}`);
         await database.query("DELETE FROM bot_periodic_tasks WHERE task_key LIKE 'retention:%' AND task_key <> $1", [dayKey]);
       }
     } catch (error) {
