@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DataSourceResult } from "./dataProviders.js";
+import { DATA_FEEDS } from "./dataFeedCatalog.js";
 
 /**
  * Tokenized treasury funds from RWA Pipe (https://rwapipe.com/api). Free and public: no key is needed (100 requests a
@@ -10,8 +11,9 @@ import type { DataSourceResult } from "./dataProviders.js";
  *   weighted by each chain's value).
  * - apy: the fund's yield. Only some funds report one (USYC, USDY); a fund without one gets no yield market.
  *
- * RWA Pipe gives no timestamps, so a reading is only accepted within MAX_READ_DELAY_MS of the observation time; a later
- * reading is refused and the market is retried, then flagged for review.
+ * RWA Pipe gives no timestamps, so a reading is only accepted within MAX_READ_DELAY_MS of the observation time. A later
+ * live reading is refused; the bot's own stored feed readings may stand in for it (see pickStoredBracket), else the
+ * market is retried, then flagged for review.
  */
 const BASE_URL = "https://rwapipe.com/api";
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -30,6 +32,8 @@ export type RwaPipeFundReading = {
   total_tvl: number | null;
   tvl_change_24h: number | null;
   apy: number | null;
+  /** Set when the value came from the bot's own stored feed readings instead of a live read. */
+  stored_readings?: { feed_id: string; before: StoredFeedPoint; after: StoredFeedPoint };
 };
 
 function finite(value: unknown): number | null {
@@ -141,4 +145,44 @@ export async function rwaPipeFundEvidence(symbol: string, observationMs: number)
     contentHash: createHash("sha256").update(text).digest("hex"),
     data: parseRwaPipeFund(body, symbol),
   };
+}
+
+/**
+ * When the bot misses the live window (for example while its service was asleep, 20 Dec 2026), its own Asset Oracle
+ * Data feed readings of the same fund and metric can stand in: one taken at or before the observation time and one
+ * after it, each within STORED_BRACKET_MAX_MS of it, with the same value. The value cannot have changed in between
+ * without RWA Pipe showing a different figure on the later reading, so the observation-time value is known.
+ * Readings that differ, or a missing side, leave the market for manual review as before.
+ */
+export const STORED_BRACKET_MAX_MS = 12 * 3_600_000;
+
+export type StoredFeedPoint = { value: number; observed_at: string; retrieved_at: string; source_url: string; content_hash: string };
+
+/** Pure: the two stored readings that pin the value at the observation time, or null when they do not. */
+export function pickStoredBracket(
+  points: ReadonlyArray<StoredFeedPoint>,
+  observationMs: number,
+  maxGapMs = STORED_BRACKET_MAX_MS,
+): { before: StoredFeedPoint; after: StoredFeedPoint } | null {
+  let before: StoredFeedPoint | null = null;
+  let after: StoredFeedPoint | null = null;
+  for (const point of points) {
+    const at = Date.parse(point.observed_at);
+    if (!Number.isFinite(at) || !Number.isFinite(point.value)) continue;
+    if (at <= observationMs) {
+      if (observationMs - at <= maxGapMs && (!before || at > Date.parse(before.observed_at))) before = point;
+    } else if (at - observationMs <= maxGapMs && (!after || at < Date.parse(after.observed_at))) {
+      after = point;
+    }
+  }
+  if (!before || !after || before.value !== after.value) return null;
+  return { before, after };
+}
+
+/** The stored feed for one fund and metric, if Asset Oracle Data reads it on this network. */
+export function storedFeedFor(symbol: string, metric: string): string | null {
+  const wanted = symbol.toUpperCase();
+  const feed = DATA_FEEDS.find((item) => item.sourceId === "rwapipe" && item.metric === metric
+    && String(item.query.fundSymbol ?? "").toUpperCase() === wanted);
+  return feed?.id ?? null;
 }

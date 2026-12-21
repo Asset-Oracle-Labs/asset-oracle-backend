@@ -25,6 +25,7 @@ import { f1RaceResults } from "./formulaOne.js";
 import { assetChainTokenEvidence } from "./assetChainTokens.js";
 import { cmcCoinQuoteEvidence, cmcRwaQuoteEvidence } from "./coinmarketcapRwa.js";
 import { rwaPipeFundEvidence } from "./rwaPipe.js";
+import { rwaPipeStoredEvidence } from "./rwaPipeStored.js";
 import { assetClawEvidence } from "./assetClaw.js";
 import { ASSET_CHAIN_POOL_METRICS, assetChainPoolEvidence } from "./assetChainPool.js";
 import { blsEvidence, type BlsMeasure } from "./blsData.js";
@@ -158,8 +159,16 @@ export async function fetchRuleEvidence(input: {
       break;
     case "rwapipe":
       if (!query.fundSymbol) throw new Error("RWA Pipe evidence requires query.fundSymbol.");
-      // Refused when read too long after the observation time: RWA Pipe has no timestamps or history.
-      result = await rwaPipeFundEvidence(query.fundSymbol, observationTime);
+      // Refused when read too long after the observation time: RWA Pipe has no timestamps or history. Then the bot's own
+      // stored feed readings settle it if one on each side of the observation time agrees; else the refusal stands.
+      try {
+        result = await rwaPipeFundEvidence(query.fundSymbol, observationTime);
+      } catch (error) {
+        if (!(error instanceof Error && /^Too late to read RWA Pipe/.test(error.message))) throw error;
+        const stored = await rwaPipeStoredEvidence(query.fundSymbol, rule.metric.trim(), observationTime);
+        if (!stored) throw error;
+        result = stored;
+      }
       break;
     case "assetclaw":
       if (!query.tokenAddress) throw new Error("AssetClaw evidence requires query.tokenAddress.");
