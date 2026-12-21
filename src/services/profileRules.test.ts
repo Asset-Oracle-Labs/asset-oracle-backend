@@ -35,10 +35,10 @@ test("referral codes are 5 to 8 letters or numbers, stored in capitals", () => {
 });
 
 test("team-like names are blocked for usernames and codes, capitals and underscores ignored", () => {
-  for (const name of ["admin", "The_Admin", "AssetOracle", "asset_oracle_news", "official1", "Support", "owner", "team", "DREAZY"]) {
+  for (const name of ["admin", "The_Admin", "AssetOracle", "asset_oracle_news", "official1", "Support", "owner", "team"]) {
     assert.equal(isReservedName(name), true, name);
   }
-  for (const name of ["chidi", "steam", "teamwork", "ownership", "oracles", "assets"]) {
+  for (const name of ["chidi", "dreazy", "Dreazy", "steam", "teamwork", "ownership", "oracles", "assets"]) {
     assert.equal(isReservedName(name), false, name);
   }
   assert.equal(checkUsername("admin").ok, false);
@@ -47,8 +47,15 @@ test("team-like names are blocked for usernames and codes, capitals and undersco
 });
 
 test("the owner wallet may use a team name as its username", () => {
-  assert.deepEqual(checkUsername("Dreazy", { allowReserved: true }), { ok: true, value: "Dreazy" });
-  assert.equal(checkUsername("dreazy").ok, false);
+  assert.deepEqual(checkUsername("Admin", { allowReserved: true }), { ok: true, value: "Admin" });
+  assert.equal(checkUsername("Admin").ok, false);
+});
+
+test("Chidi and Dreazy are free for anyone, as username and code (owner, 21 Dec 2026)", () => {
+  assert.deepEqual(checkUsername("Dreazy"), { ok: true, value: "Dreazy" });
+  assert.deepEqual(checkUsername("chidi"), { ok: true, value: "chidi" });
+  assert.deepEqual(checkReferralCode("dreazy"), { ok: true, value: "DREAZY" });
+  assert.deepEqual(checkReferralCode("chidi"), { ok: true, value: "CHIDI" });
 });
 
 test("a username can change once every 30 days", () => {

@@ -27,7 +27,7 @@ const RESERVED_PARTS = [
 /** Blocked as the whole name (underscores ignored). Short words that are fine inside longer names. */
 const RESERVED_WHOLE = new Set([
   "asset", "oracle", "ao", "aoteam", "team", "staff", "owner", "founder", "ceo", "mod", "mods", "help", "system",
-  "root", "null", "undefined", "anonymous", "everyone", "here", "you", "me", "dreazy", "dreazyempire", "treasury",
+  "root", "null", "undefined", "anonymous", "everyone", "here", "you", "me", "treasury",
   "security", "verify", "markets", "referrals", "settings", "portfolio",
 ]);
 
