@@ -55,7 +55,7 @@ profilesRouter.get("/check", async (req, res, next) => {
     if (typeof req.query.username === "string") {
       const rule = checkUsername(req.query.username, { allowReserved: Boolean(address && isAdminWallet(address)) });
       out.username = !rule.ok ? { ok: false, error: rule.error }
-        : await usernameTaken(rule.value, address) ? { ok: false, error: `@${rule.value} is taken. Try another.` } : { ok: true };
+        : await usernameTaken(rule.value, address) ? { ok: false, error: `${rule.value} is taken. Try another.` } : { ok: true };
     }
     if (typeof req.query.code === "string") {
       const rule = checkReferralCode(req.query.code);
@@ -107,7 +107,7 @@ profilesRouter.post("/setup/session", async (req, res, next) => {
 
     const name = checkUsername(username, { allowReserved: isAdminWallet(wallet) });
     if (!name.ok) return res.status(400).json({ field: "username", error: name.error });
-    if (!existing && await usernameTaken(name.value, wallet)) return res.status(409).json({ field: "username", error: `@${name.value} is taken. Try another.` });
+    if (!existing && await usernameTaken(name.value, wallet)) return res.status(409).json({ field: "username", error: `${name.value} is taken. Try another.` });
 
     let code: string | null = null;
     if (!teamWallet) {
@@ -133,7 +133,7 @@ profilesRouter.post("/setup/session", async (req, res, next) => {
       }
     } catch (error) {
       const clash = uniqueViolation(error);
-      if (clash === "username") return res.status(409).json({ field: "username", error: `@${name.value} was just taken. Try another.` });
+      if (clash === "username") return res.status(409).json({ field: "username", error: `${name.value} was just taken. Try another.` });
       if (clash === "code") return res.status(409).json({ field: "code", error: `${code} was just taken. Try another.` });
       if (clash === "wallet") return res.status(409).json({ error: "Your profile is already set up.", profile: await profileView(wallet) });
       throw error;
@@ -170,11 +170,11 @@ profilesRouter.post("/username/session", async (req, res, next) => {
     const name = checkUsername(username, { allowReserved: isAdminWallet(wallet) });
     if (!name.ok) return res.status(400).json({ field: "username", error: name.error });
     if (name.value === profile.username) return res.json({ profile: await profileView(wallet) });
-    if (await usernameTaken(name.value, wallet)) return res.status(409).json({ field: "username", error: `@${name.value} is taken. Try another.` });
+    if (await usernameTaken(name.value, wallet)) return res.status(409).json({ field: "username", error: `${name.value} is taken. Try another.` });
     try {
       await changeUsername(wallet, name.value);
     } catch (error) {
-      if (uniqueViolation(error) === "username") return res.status(409).json({ field: "username", error: `@${name.value} was just taken. Try another.` });
+      if (uniqueViolation(error) === "username") return res.status(409).json({ field: "username", error: `${name.value} was just taken. Try another.` });
       throw error;
     }
     return res.json({ profile: await profileView(wallet) });
