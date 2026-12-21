@@ -3,7 +3,7 @@ import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { getFeeTokenDecimals } from "./feeToken.js";
-import { isTeamWallet, referralExclusion, refreshKnownValidators } from "./referralEligibility.js";
+import { isTeamWallet, refreshKnownValidators } from "./referralEligibility.js";
 import { checkBooster, type BoosterCheck } from "./holderBooster.js";
 import { QUICK_DAILY_CAP, runQuickRoundsPoints } from "./quickRoundsPoints.js";
 import { refreshEarlyTesters } from "./earlyTesters.js";
@@ -65,8 +65,8 @@ export function pointsTargets(
  */
 
 export const DAILY_CAP = 500;
-export const CAPPED_TYPES = ["MARKET_SETTLED", "MARKET_REFUNDED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "HOLDER_BOOST", "QUICK_ROUND", "AMBASSADOR_BOOST"] as const;
-export const BOOSTED_TYPES = ["MARKET_SETTLED", "MARKET_REFUNDED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "QUALIFIED_PAID_SUBMISSION", "QUICK_ROUND"] as const;
+export const CAPPED_TYPES = ["MARKET_SETTLED", "MARKET_REFUNDED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "HOLDER_BOOST", "QUICK_ROUND", "AMBASSADOR_BOOST", "REFERRAL_REAL", "REFERRAL_TENTH", "JOIN_BONUS"] as const;
+export const BOOSTED_TYPES = ["MARKET_SETTLED", "MARKET_REFUNDED", "STREAK", "REFERRAL_SETTLED", "REFERRAL_REAL", "VALIDATOR_VOTE", "QUALIFIED_PAID_SUBMISSION", "QUICK_ROUND"] as const;
 const YES = 1;
 const NO = 2;
 
@@ -186,6 +186,11 @@ async function pointsToday(wallet: string, types: readonly string[] = CAPPED_TYP
   return Number(result.rows[0]?.total ?? 0);
 }
 
+/** For the rewards programme (rewardsProgramme.ts): the same once-per-key, capped credit as the engine's own awards. */
+export function creditPoints(wallet: string, eventType: typeof CAPPED_TYPES[number], eventKey: string, points: number, metadata: Record<string, unknown>): Promise<number> {
+  return credit(wallet, eventType, eventKey, points, metadata);
+}
+
 /** Credits points once per key, within the daily cap. Returns what was credited (0 when capped or already done). */
 async function credit(wallet: string, eventType: typeof CAPPED_TYPES[number], eventKey: string, points: number, metadata: Record<string, unknown>): Promise<number> {
   const address = wallet.toLowerCase();
@@ -251,18 +256,9 @@ async function settleMarkets(target: PointsTarget, since: Date, decimals: number
       );
       const length = streakLength(new Set(days.rows.map((row) => row.day)), day);
       await credit(stake.wallet, "STREAK", `streak:${stake.wallet}:${day}`, streakPoints(length), { day, daysInARow: length });
-      // Referral: the referrer earns when the invited wallet's first prediction settles.
-      const attribution = await database.query<{ referrer_wallet: string; status: string }>(
-        "SELECT referrer_wallet, status FROM referral_attributions WHERE invited_wallet = $1",
-        [stake.wallet],
-      ).catch(() => ({ rows: [] as Array<{ referrer_wallet: string; status: string }> }));
-      const referrer = attribution.rows[0];
-      if (referrer && referrer.status === "QUALIFIED" && referrer.referrer_wallet.toLowerCase() !== stake.wallet && !referralExclusion(referrer.referrer_wallet)) {
-        const old = await database.query("SELECT 1 FROM leaderboard_point_events WHERE event_type = 'QUALIFIED_REFERRAL' AND event_key = $1", [`referral:${stake.wallet}`]);
-        if (old.rows.length === 0) {
-          await credit(referrer.referrer_wallet, "REFERRAL_SETTLED", `referral:${stake.wallet}`, 20, { invitedWallet: stake.wallet, marketId: market.market_id });
-        }
-      }
+      // Referral points (rewards update, 21 Dec 2026) are no longer given here: 20 go to the referrer once the invited
+      // wallet is a real user (3 predictions on 3 different days) and the 14-day hold has passed (rewardsProgramme.ts).
+      // Referrals already paid under the old rule (REFERRAL_SETTLED) keep their points and are never paid twice.
     }
     await markProcessed("market", ref);
     count += 1;
@@ -451,6 +447,9 @@ export async function runPointsEngine(now = Date.now()): Promise<{ markets: numb
       const ambassadorBoosts = await applyAmbassadorBoost(since)
         .catch((error) => { console.warn("Ambassador boost skipped:", error instanceof Error ? error.message : "unknown error"); return 0; });
       await refreshEarlyTesters(now).catch((error) => console.warn("Early testers skipped:", error instanceof Error ? error.message : "unknown error"));
+      // Rewards programme (21 Dec 2026): referral points under the real-user rule, ambassador levels, weekly earnings.
+      await import("./rewardsRunner.js").then((m) => m.runRewardsProgramme(now))
+        .catch((error) => console.warn("Rewards programme skipped:", error instanceof Error ? error.message : "unknown error"));
       if (markets + votes + quick + boosts + ambassadorBoosts > 0) console.log(`Points: ${markets} market(s) settled, ${votes} validator vote(s), ${quick} Quick Round award(s), ${boosts} booster award(s), ${ambassadorBoosts} ambassador boost(s).`);
       return { markets, votes, quick, boosts };
     } finally {

@@ -30,6 +30,11 @@ const claimedEvent = parseAbiItem(
 const refundedEvent = parseAbiItem(
   "event Refunded(uint256 indexed marketId, address indexed user, uint256 amount)",
 );
+// A market closed with both sides and its held trading fees were released (gross_amount holds the amount). The weekly
+// rewards calculation (services/rewardsProgramme.ts) shares only fees released this way.
+const tradingFeesReleasedEvent = parseAbiItem(
+  "event TradingFeesReleased(uint256 indexed marketId, uint256 amount)",
+);
 // Asset Oracle Verify (Version 5): validators' votes and final results, for validator points. Stored with the manager
 // they belong to; market_id holds the Verify question id and wallet_address the validator.
 const voteSubmittedEvent = parseAbiItem(
@@ -41,13 +46,13 @@ const resultFinalizedEvent = parseAbiItem(
 const verifyGetter = parseAbiItem("function verify() view returns (address)");
 const verifyByManager = new Map<string, `0x${string}` | null>();
 
-const ALL_EVENT_NAMES = "'Staked', 'MarketFinalized', 'Claimed', 'Refunded', 'VoteSubmitted', 'ResultFinalized'";
+const ALL_EVENT_NAMES = "'Staked', 'MarketFinalized', 'Claimed', 'Refunded', 'VoteSubmitted', 'ResultFinalized', 'TradingFeesReleased'";
 
 type IndexedEvent = {
   chainId: number;
   txHash: string;
   logIndex: number;
-  eventName: "Staked" | "MarketFinalized" | "Claimed" | "Refunded" | "VoteSubmitted" | "ResultFinalized";
+  eventName: "Staked" | "MarketFinalized" | "Claimed" | "Refunded" | "VoteSubmitted" | "ResultFinalized" | "TradingFeesReleased";
   blockNumber: bigint;
   blockTimestamp: Date;
   marketId: string;
@@ -55,6 +60,8 @@ type IndexedEvent = {
   grossAmount: string | null;
   outcome: number | null;
   yesSide?: boolean | null;
+  /** The trading fee a Staked event says was charged (atomic units); null for other events. */
+  feeAmount?: string | null;
 };
 
 function safeIntegerEnv(name: string, fallback: number, min: number, max: number): number {
@@ -141,6 +148,8 @@ async function initializeManagerIndexer(managerAddress: string, chain?: EvmChain
   await database.query(`ALTER TABLE onchain_stats_events ADD CONSTRAINT onchain_stats_events_event_name_check CHECK (event_name IN (${ALL_EVENT_NAMES}))`);
   // Which side each stake took (for "being right" points); null for stakes indexed before this column existed.
   await database.query("ALTER TABLE onchain_stats_events ADD COLUMN IF NOT EXISTS yes_side BOOLEAN");
+  // The trading fee each stake paid (from the Staked event), for the weekly rewards; null for older rows.
+  await database.query("ALTER TABLE onchain_stats_events ADD COLUMN IF NOT EXISTS fee_amount NUMERIC(78, 0)");
   await database.query(`
     CREATE INDEX IF NOT EXISTS onchain_stats_events_timestamp_idx
     ON onchain_stats_events (chain_id, manager_address, block_timestamp)
@@ -252,7 +261,7 @@ async function initializeManagerIndexer(managerAddress: string, chain?: EvmChain
       };
       const managerLogs = await client.getLogs({
         address: managerAddress as `0x${string}`,
-        events: [stakedEvent, finalizedEvent, claimedEvent, refundedEvent],
+        events: [stakedEvent, finalizedEvent, claimedEvent, refundedEvent, tradingFeesReleasedEvent],
         fromBlock, toBlock,
       }).catch(shrinkOnError);
       const verifyLogs = verifyAddress
@@ -284,6 +293,7 @@ async function initializeManagerIndexer(managerAddress: string, chain?: EvmChain
             blockNumber: log.blockNumber!, blockTimestamp: timestamps.get(log.blockNumber!.toString())!,
             marketId: String(args.marketId), walletAddress: String(args.user).toLowerCase(),
             grossAmount: String(args.grossAmount), outcome: null, yesSide: args.yesSide === true,
+            feeAmount: args.fee === undefined ? null : String(args.fee),
           };
         }
         if (eventName === "VoteSubmitted") {
@@ -299,6 +309,13 @@ async function initializeManagerIndexer(managerAddress: string, chain?: EvmChain
             chainId: chainId, txHash: hash, logIndex: log.logIndex!, eventName,
             blockNumber: log.blockNumber!, blockTimestamp: timestamps.get(log.blockNumber!.toString())!,
             marketId: String(args.questionId), walletAddress: null, grossAmount: null, outcome: Number(args.outcome),
+          };
+        }
+        if (eventName === "TradingFeesReleased") {
+          return {
+            chainId: chainId, txHash: hash, logIndex: log.logIndex!, eventName,
+            blockNumber: log.blockNumber!, blockTimestamp: timestamps.get(log.blockNumber!.toString())!,
+            marketId: String(args.marketId), walletAddress: null, grossAmount: String(args.amount), outcome: null,
           };
         }
         if (eventName === "Claimed" || eventName === "Refunded") {
@@ -324,13 +341,13 @@ async function initializeManagerIndexer(managerAddress: string, chain?: EvmChain
           await dbClient.query(
             `INSERT INTO onchain_stats_events
              (chain_id, manager_address, tx_hash, log_index, event_name, block_number,
-              block_timestamp, market_id, wallet_address, gross_amount, outcome, yes_side)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+              block_timestamp, market_id, wallet_address, gross_amount, outcome, yes_side, fee_amount)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
              ON CONFLICT (chain_id, tx_hash, log_index) DO NOTHING`,
             [
               row.chainId, managerAddress.toLowerCase(), row.txHash, row.logIndex,
               row.eventName, row.blockNumber.toString(), row.blockTimestamp,
-              row.marketId, row.walletAddress, row.grossAmount, row.outcome, row.yesSide ?? null,
+              row.marketId, row.walletAddress, row.grossAmount, row.outcome, row.yesSide ?? null, row.feeAmount ?? null,
             ],
           );
         }

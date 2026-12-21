@@ -175,7 +175,7 @@ export async function ambassadorReport(): Promise<AmbassadorRow[]> {
        (SELECT COUNT(*) FROM referral_attributions r JOIN recent ON recent.wallet = lower(r.invited_wallet)
           WHERE lower(r.referrer_wallet) = a.wallet AND r.status = 'QUALIFIED') AS active_referred,
        (SELECT COALESCE(SUM(p.points), 0) FROM leaderboard_point_events p WHERE lower(p.wallet_address) = a.wallet
-          AND p.event_type IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED')) AS referral_points,
+          AND p.event_type IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED', 'REFERRAL_REAL', 'REFERRAL_TENTH')) AS referral_points,
        (SELECT COALESCE(SUM(p.points), 0) FROM leaderboard_point_events p, month m WHERE lower(p.wallet_address) = a.wallet
           AND to_char(p.created_at AT TIME ZONE 'Africa/Lagos', 'YYYY-MM') = m.key AND p.event_type <> 'TESTNET_CARRYOVER') AS season_points,
        (SELECT COALESCE(SUM(p.points), 0) FROM leaderboard_point_events p WHERE lower(p.wallet_address) = a.wallet
