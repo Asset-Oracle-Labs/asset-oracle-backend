@@ -4,6 +4,7 @@ import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOrac
 import { isTeamWallet, refreshKnownValidators } from "./referralEligibility.js";
 import { isEarlyTester } from "./earlyTesters.js";
 import { isAmbassador } from "./ambassadors.js";
+import { withUsernames } from "./profileStore.js";
 import {
   LEADERBOARD_MIN_SETTLED, PRACTICE_MAX_PICK, PRACTICE_RESET_BELOW, PRACTICE_START,
   badgesFor, competitionMinSettled, lagosWeek, oppositeSideFlags, practiceBalance, practiceOdds, practicePayout, rankCompetition, winStreaks, yesPercent,
@@ -267,7 +268,7 @@ export async function predictorLeaderboard(options: { period: "week" | "all"; ca
     .sort((a, b) => b.wins - a.wins || b.winRate - a.winRate || a.wallet.localeCompare(b.wallet))
     .slice(0, 50)
     .map((row, index) => ({ rank: index + 1, ...row }));
-  return { period: options.period, week: week.key, weekEndsAt: new Date(week.endMs).toISOString(), category: options.category ?? null, minimumSettled: LEADERBOARD_MIN_SETTLED, leaderboard: rows };
+  return { period: options.period, week: week.key, weekEndsAt: new Date(week.endMs).toISOString(), category: options.category ?? null, minimumSettled: LEADERBOARD_MIN_SETTLED, leaderboard: await withUsernames(rows) };
 }
 
 // ---------------------------------------------------------------- weekly competition
@@ -306,7 +307,7 @@ export async function getCompetition(now = Date.now()) {
   return {
     week: week.key, endsAt: new Date(week.endMs).toISOString(), prizes: row?.prizes ?? null, sponsor: row?.sponsor ?? null,
     rankedBy: "win rate" as const, minimumSettled: standings.minimumSettled, ownerApproves: true,
-    top: standings.top.map(({ flags: _flags, ...rest }) => rest),
+    top: await withUsernames(standings.top.map(({ flags: _flags, ...rest }) => rest)),
   };
 }
 

@@ -29,6 +29,7 @@ import proposalReviewRouter from "./routes/proposalReview.js";
 import validatorEvidenceRouter from "./routes/validatorEvidence.js";
 import verifyValidatorsRouter from "./routes/verifyValidators.js";
 import referralsRouter from "./routes/referrals.js";
+import profilesRouter from "./routes/profiles.js";
 import ambassadorsRouter from "./routes/ambassadors.js";
 import statsRouter from "./routes/stats.js";
 import dataSourcesRouter from "./routes/dataSources.js";
@@ -48,6 +49,7 @@ import { initializeDataFeedStore } from "./services/dataFeedStore.js";
 import { initializeTelegramLinkStore } from "./services/telegramLinks.js";
 import { database } from "./config/database.js";
 import { initializeReferralStore } from "./services/referralStore.js";
+import { initializeProfileStore } from "./services/profileStore.js";
 import { initializeMarketStore } from "./services/marketStore.js";
 import { initializeValidatorEvidenceStore } from "./services/validatorEvidenceStore.js";
 import { initializeMarketEvidenceStore } from "./services/marketEvidenceStore.js";
@@ -173,6 +175,8 @@ app.use("/api/markets/paid-submissions", createRateLimiter({ windowMs: 60_000, m
 app.use("/api/markets/auth", createSharedRateLimiter({ name: "wallet-auth", windowMs: 60_000, max: 40, message: "Too many wallet verification attempts. Wait a minute and try again.", db: database }));
 app.use("/api/markets/paid-submissions", createSharedRateLimiter({ name: "paid-submissions", windowMs: 60_000, max: 20, message: "Too many payment requests. Wait a minute and try again.", db: database }));
 app.use("/api/referrals", createRateLimiter({ windowMs: 60_000, max: 40, message: "Too many referral requests. Wait a minute and try again." }));
+// The setup page checks each name as it is typed, so this allows a little more than referrals.
+app.use("/api/profiles", createRateLimiter({ windowMs: 60_000, max: 90, message: "Too many profile requests. Wait a minute and try again." }));
 app.use("/api/ambassadors", createRateLimiter({ windowMs: 60_000, max: 60, message: "Too many ambassador requests. Wait a minute and try again." }));
 app.use("/api/validator-evidence", createRateLimiter({ windowMs: 60_000, max: 30, message: "Too many requests. Wait a minute and try again." }));
 app.use("/api/verify-validators", createRateLimiter({ windowMs: 60_000, max: 60, message: "Too many requests. Wait a minute and try again." }));
@@ -207,6 +211,7 @@ app.use("/api/verify-validators", verifyValidatorsRouter);
 app.use("/api/market-evidence", marketEvidenceRouter);
 app.use("/api/market-candidates", marketCandidatesRouter);
 app.use("/api/referrals", referralsRouter);
+app.use("/api/profiles", profilesRouter);
 app.use("/api/ambassadors", ambassadorsRouter);
 app.use("/api/stats", statsRouter);
 app.use("/api/data-sources", dataSourcesRouter);
@@ -266,6 +271,7 @@ async function startServer(): Promise<void> {
     await initializeResponsiblePlayStore();
     await initializeWalletAuth();
     await initializeReferralStore();
+    await initializeProfileStore();
     await initializePointsStore();
     // Mainnet only: testnet points carried over (all-time, not seasons). Never stops the server from starting.
     await applyTestnetPointsCarryover().catch((error) => console.error("Testnet points carryover skipped:", error instanceof Error ? error.message : "Unknown error"));

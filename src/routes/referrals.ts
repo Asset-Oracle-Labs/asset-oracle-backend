@@ -13,6 +13,8 @@ import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOrac
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { isStakeAfterReferralAttribution } from "../services/referralQualification.js";
 import { clientIp } from "../services/clientOrigin.js";
+import { attributeReferral, getProfile, hasPredicted, ReferralError, referrerOf, shareCodeOf } from "../services/profileStore.js";
+import { referrerWindow } from "../services/profileRules.js";
 
 const referralsRouter = Router();
 const rpcUrl = getRpcUrl();
@@ -41,9 +43,10 @@ referralsRouter.get("/code/:address", async (req, res, next) => {
     const address = String(req.params.address ?? "");
     if (!isAddress(address)) return res.status(400).json({ error: "A valid wallet address is required" });
     if (referralExclusion(address)) return res.status(404).json({ error: "No referral link." });
-    const existing = await database.query<{ code: string }>("SELECT code FROM referral_codes WHERE owner_wallet = $1", [address.toLowerCase()]);
-    if (!existing.rows[0]) return res.status(404).json({ error: "No referral link yet." });
-    return res.json({ code: existing.rows[0].code });
+    // The personal code (CHIDI) when the wallet has one, else its original link code.
+    const code = await shareCodeOf(address);
+    if (!code) return res.status(404).json({ error: "No referral link yet." });
+    return res.json({ code });
   } catch (error) { return next(error); }
 });
 
@@ -56,8 +59,8 @@ referralsRouter.post("/code/session", async (req, res, next) => {
     const excluded = referralExclusion(address);
     if (excluded) return res.status(403).json({ error: excluded });
     const wallet = address.toLowerCase();
-    const existing = await database.query<{ code: string }>("SELECT code FROM referral_codes WHERE owner_wallet = $1", [wallet]);
-    if (existing.rows[0]) return res.json({ code: existing.rows[0].code });
+    const existingCode = await shareCodeOf(wallet);
+    if (existingCode) return res.json({ code: existingCode });
     const code = createReferralCodeValue();
     const inserted = await database.query<{ code: string }>("INSERT INTO referral_codes (code, owner_wallet) VALUES ($1, $2) ON CONFLICT (owner_wallet) DO UPDATE SET owner_wallet = EXCLUDED.owner_wallet RETURNING code", [code, wallet]);
     return res.status(201).json({ code: inserted.rows[0].code });
@@ -78,9 +81,17 @@ referralsRouter.get("/me/session", async (req, res, next) => {
       database.query<{ points: string }>("SELECT COALESCE(SUM(points), 0)::text AS points FROM leaderboard_point_events WHERE lower(wallet_address::text) = $1", [wallet]),
     ]);
     const counts = Object.fromEntries(countsResult.rows.map((row) => [row.status, Number(row.total)]));
+    const [profile, referrer, predicted, shareCode] = await Promise.all([getProfile(wallet), referrerOf(wallet), hasPredicted(wallet), shareCodeOf(wallet)]);
+    const window = referrerWindow({ joinedAt: profile?.createdAt ?? null, hasPredicted: predicted });
+    const canAddReferrer = !referralExclusion(wallet) && !referrer && window.open;
     return res.json({
       address: wallet,
-      code: codeResult.rows[0]?.code ?? null,
+      code: shareCode ?? codeResult.rows[0]?.code ?? null,
+      username: profile?.username ?? null,
+      referredBy: referrer ? { username: referrer.username, code: referrer.code, wallet: referrer.wallet } : null,
+      canAddReferrer,
+      addReferrerUntil: canAddReferrer && window.open ? window.until.toISOString() : null,
+      addReferrerClosedReason: !referrer && !window.open ? window.reason : null,
       verifiedReferrals: counts.QUALIFIED ?? 0,
       pendingReferrals: counts.PENDING_PREDICTION ?? 0,
       flaggedReferrals: counts.FLAGGED ?? 0,
@@ -102,40 +113,20 @@ referralsRouter.post("/attribute", async (req, res, next) => {
     if (!parsed.success) return res.status(400).json({ error: "Valid wallet address and referral code are required" });
     const { address, referralCode } = parsed.data;
     if (!await verifyWalletSession(sessionToken(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
-    const invited = address.toLowerCase();
-    const code = referralCode.toUpperCase();
-    const result = await database.query<{ owner_wallet: string }>("SELECT owner_wallet FROM referral_codes WHERE code = $1", [code]);
-    if (!result.rows[0]) return res.status(404).json({ error: "Referral code not found" });
-    const referrer = result.rows[0].owner_wallet.toLowerCase();
-    if (invited === referrer) return res.status(400).json({ error: "Self-referrals are not allowed" });
-    if (referralExclusion(referrer)) return res.status(400).json({ error: "This referral link is not active." });
-    if (referralExclusion(invited)) return res.status(400).json({ error: "Team wallets can't be counted as referrals." });
-
-    const ipHash = fingerprintIp(clientIp(req));
-    const sharedIp = ipHash ? await database.query(
-      "SELECT 1 FROM referral_attributions WHERE ip_fingerprint = $1 AND invited_wallet <> $2 LIMIT 1",
-      [ipHash, invited],
-    ) : { rowCount: 0 };
-    const existing = await database.query<{ referrer_wallet: string; status: string }>(
-      "SELECT referrer_wallet, status FROM referral_attributions WHERE invited_wallet = $1", [invited],
-    );
-    if (existing.rows[0]) {
-      if (existing.rows[0].referrer_wallet !== referrer) return res.status(409).json({ error: "This wallet already has a referral attribution" });
-      return res.status(200).json({ status: existing.rows[0].status, message: "Referral attribution already exists" });
+    try {
+      // Same rules for a link, the setup page and the Referrals page box (services/profileStore.ts).
+      const result = await attributeReferral({ invited: address, code: referralCode, ipHash: fingerprintIp(clientIp(req)) });
+      if (!result.created) return res.status(200).json({ status: result.status, message: "Referral attribution already exists" });
+      return res.status(201).json({
+        status: "PENDING_PREDICTION",
+        ipSignalRecorded: Boolean(fingerprintIp(clientIp(req))),
+        reviewFlagged: result.reviewFlagged,
+        message: "Referral attributed. It will count only after the invited wallet completes its first confirmed prediction.",
+      });
+    } catch (error) {
+      if (error instanceof ReferralError) return res.status(error.status).json({ error: error.message });
+      throw error;
     }
-
-    await database.query(
-      `INSERT INTO referral_attributions
-       (invited_wallet, referrer_wallet, referral_code, ip_fingerprint, ip_shared_flag)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [invited, referrer, code, ipHash, Boolean(sharedIp.rowCount)],
-    );
-    return res.status(201).json({
-      status: "PENDING_PREDICTION",
-      ipSignalRecorded: Boolean(ipHash),
-      reviewFlagged: Boolean(sharedIp.rowCount),
-      message: "Referral attributed. It will count only after the invited wallet completes its first confirmed prediction.",
-    });
   } catch (error) { return next(error); }
 });
 
