@@ -23,9 +23,13 @@ test("personal alerts say win, loss, refund and close in plain words, with HTML 
   const loss = personalAlertText({ marketId: "7", question: "Q", kind: "finalized", outcome: 2 }, { yes: 5n, no: 0n }, site)!;
   assert.match(loss.text, /Not this time/);
   assert.match(loss.text, /didn't go your way/);
-  assert.match(personalAlertText({ marketId: "7", question: "Q", kind: "finalized", outcome: 3 }, { yes: 5n, no: 0n }, site)!.text, /INVALID/);
+  assert.match(personalAlertText({ marketId: "7", question: "Q", kind: "finalized", outcome: 3 }, { yes: 5n, no: 0n }, site)!.text, /validators couldn't confirm a YES or NO result\. Every stake is refunded in full/);
   const refund = personalAlertText({ marketId: "7", question: "Q", kind: "refundable" }, { yes: 5n, no: 0n }, site)!;
   assert.match(refund.text, /refundable/);
+  const oneSided = personalAlertText({ marketId: "7", question: "Q", kind: "refundable", reason: "one_sided" }, { yes: 5n, no: 0n }, site)!;
+  assert.match(oneSided.text, /didn't get enough predictions on both sides/);
+  const timedOut = personalAlertText({ marketId: "7", question: "Q", kind: "refundable", reason: "timed_out" }, { yes: 5n, no: 0n }, site)!;
+  assert.match(timedOut.text, /No final result came within 30 days/);
   assert.equal(refund.buttons?.[0]?.[0]?.url, `${site}/claims`);
   const closed = personalAlertText({ marketId: "7", question: "Q", kind: "closed" }, { yes: 25_000_000n, no: 0n }, site, token)!;
   assert.match(closed.text, /Market closed/);

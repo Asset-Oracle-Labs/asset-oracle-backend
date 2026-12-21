@@ -5,11 +5,14 @@ import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOrac
 import { EVM_CHAINS } from "../config/chainRegistry.js";
 import { getFeeTokenDecimals } from "./feeToken.js";
 import { pointsTargets, type PointsTarget } from "./pointsEngine.js";
+import { createEvmPublicClient } from "../config/chainRegistry.js";
+import { refundReason, type RefundReason } from "./refundReasons.js";
 
 /**
  * The bell (owner's request, 12 Dec 2026). Payouts and refunds are sent automatically, so the bell tells people what
  * already happened: a result came in, winnings or a refund were paid into their wallet, and points they earned.
  * Everything here is public already (on-chain events and the points leaderboard), so reading needs no sign-in.
+ * A refund also says why the market was refunded (owner's request, 21 Dec 2026; see refundReasons.ts).
  */
 export type NotificationKind = "paid" | "refunded" | "result" | "points";
 export type WalletNotification = {
@@ -23,6 +26,8 @@ export type WalletNotification = {
   outcome: "YES" | "NO" | null;
   points: number | null;
   pointsFor: string | null;
+  /** Refunds only: why the market was refunded, or null when it couldn't be read. */
+  refundReason: RefundReason | null;
 };
 
 const WINDOW_DAYS = 30;
@@ -45,17 +50,27 @@ export const POINTS_FOR: Record<string, string> = {
 type EventRow = { event_name: string; market_id: string; amount: string | null; outcome: number | null; at: Date; tx_hash: string; log_index: number; question: string | null };
 type PointRow = { event_type: string; day: string; points: string; at: Date };
 
-/** Pure: on-chain rows for one chain into bell items. A result is shown only when no payout says it already. */
-export function eventItems(rows: readonly EventRow[], chainId: number, decimals: number | null): WalletNotification[] {
+/**
+ * Pure: on-chain rows for one chain into bell items. A result is shown only when no payout says it already. A refund
+ * carries its reason from `reasons` (read from the chain); without one, a market finalized INVALID still says so.
+ */
+export function eventItems(
+  rows: readonly EventRow[],
+  chainId: number,
+  decimals: number | null,
+  reasons: ReadonlyMap<string, RefundReason> = new Map(),
+): WalletNotification[] {
+  const invalidMarkets = new Set(rows.filter((row) => row.event_name === "MarketFinalized" && row.outcome === 3).map((row) => row.market_id));
   const paidMarkets = new Set(rows.filter((row) => row.event_name === "Claimed" || row.event_name === "Refunded").map((row) => row.market_id));
   const amount = (raw: string | null) => raw === null || decimals === null ? null : formatUnits(BigInt(raw.split(".")[0] || "0"), decimals);
   const items: WalletNotification[] = [];
   for (const row of rows) {
-    const base = { chainId, marketId: row.market_id, question: row.question, at: new Date(row.at).toISOString(), points: null, pointsFor: null };
+    const base = { chainId, marketId: row.market_id, question: row.question, at: new Date(row.at).toISOString(), points: null, pointsFor: null, refundReason: null };
     if (row.event_name === "Claimed") {
       items.push({ ...base, key: `paid:${chainId}:${row.tx_hash}:${row.log_index}`, kind: "paid", amount: amount(row.amount), outcome: null });
     } else if (row.event_name === "Refunded") {
-      items.push({ ...base, key: `refunded:${chainId}:${row.tx_hash}:${row.log_index}`, kind: "refunded", amount: amount(row.amount), outcome: null });
+      items.push({ ...base, key: `refunded:${chainId}:${row.tx_hash}:${row.log_index}`, kind: "refunded", amount: amount(row.amount), outcome: null,
+        refundReason: reasons.get(row.market_id) ?? (invalidMarkets.has(row.market_id) ? "invalid" : null) });
     } else if (row.event_name === "MarketFinalized" && (row.outcome === 1 || row.outcome === 2) && !paidMarkets.has(row.market_id)) {
       items.push({ ...base, key: `result:${chainId}:${row.market_id}`, kind: "result", amount: null, outcome: row.outcome === 1 ? "YES" : "NO" });
     }
@@ -76,7 +91,62 @@ export function pointItems(rows: readonly PointRow[], chainId: number): WalletNo
     outcome: null,
     points: Number(row.points),
     pointsFor: POINTS_FOR[row.event_type] ?? "your activity",
+    refundReason: null,
   }));
+}
+
+const MARKET_ABI = [
+  { type: "function", name: "getMarket", stateMutability: "view", inputs: [{ name: "marketId", type: "uint256" }], outputs: [{ name: "market", type: "tuple", components: [
+    { name: "id", type: "uint256" }, { name: "creator", type: "address" }, { name: "marketType", type: "uint8" }, { name: "stablecoin", type: "uint8" },
+    { name: "question", type: "string" }, { name: "resolutionRules", type: "string" }, { name: "evidenceSource", type: "string" },
+    { name: "closeTime", type: "uint64" }, { name: "challengePeriod", type: "uint64" }, { name: "resolvedAt", type: "uint64" },
+    { name: "totalYes", type: "uint256" }, { name: "totalNo", type: "uint256" }, { name: "totalStaked", type: "uint256" },
+    { name: "outcome", type: "uint8" }, { name: "status", type: "uint8" }, { name: "evidenceHash", type: "bytes32" },
+  ] }] },
+  { type: "function", name: "verifyQuestionId", stateMutability: "view", inputs: [{ name: "marketId", type: "uint256" }], outputs: [{ name: "", type: "uint256" }] },
+  { type: "function", name: "marketMinimumPerSide", stateMutability: "view", inputs: [{ name: "marketId", type: "uint256" }], outputs: [{ name: "", type: "uint256" }] },
+] as const;
+
+/** A refunded market's reason never changes, so it is read from the chain once per market. */
+const reasonCache = new Map<string, RefundReason>();
+const REASON_CACHE_LIMIT = 5_000;
+
+async function readRefundReason(chainId: number, manager: string, marketId: string): Promise<RefundReason | null> {
+  const client = createEvmPublicClient(chainId);
+  const address = manager as `0x${string}`;
+  const id = BigInt(marketId);
+  const optional = (functionName: "verifyQuestionId" | "marketMinimumPerSide") =>
+    client.readContract({ address, abi: MARKET_ABI, functionName, args: [id] }).then((value) => value as bigint).catch(() => null);
+  const [raw, questionId, minimumPerSide] = await Promise.all([
+    client.readContract({ address, abi: MARKET_ABI, functionName: "getMarket", args: [id] }) as Promise<unknown>,
+    optional("verifyQuestionId"),
+    optional("marketMinimumPerSide"),
+  ]);
+  const market = raw as readonly unknown[] & { status?: number; outcome?: number; totalYes?: bigint; totalNo?: bigint };
+  return refundReason({
+    status: Number(market.status ?? market[14]),
+    outcome: Number(market.outcome ?? market[13]),
+    totalYes: BigInt((market.totalYes ?? market[10]) as bigint),
+    totalNo: BigInt((market.totalNo ?? market[11]) as bigint),
+    minimumPerSide,
+    questionId,
+  });
+}
+
+/** Reasons for the refunded markets among `marketIds`. A market the chain can't be read for is left out. */
+async function refundReasons(target: PointsTarget, marketIds: readonly string[]): Promise<Map<string, RefundReason>> {
+  const out = new Map<string, RefundReason>();
+  await Promise.all([...new Set(marketIds)].map(async (marketId) => {
+    const key = `${target.chainId}:${target.manager}:${marketId}`;
+    const cached = reasonCache.get(key);
+    if (cached) { out.set(marketId, cached); return; }
+    const reason = await readRefundReason(target.chainId, target.manager, marketId).catch(() => null);
+    if (!reason) return;
+    if (reasonCache.size >= REASON_CACHE_LIMIT) reasonCache.clear();
+    reasonCache.set(key, reason);
+    out.set(marketId, reason);
+  }));
+  return out;
 }
 
 async function chainEvents(target: PointsTarget, wallet: string, since: Date): Promise<WalletNotification[]> {
@@ -96,7 +166,9 @@ async function chainEvents(target: PointsTarget, wallet: string, since: Date): P
       ORDER BY e.block_timestamp DESC LIMIT ${LIMIT}`,
     [target.chainId, target.manager, wallet, since],
   );
-  return eventItems(rows.rows, target.chainId, target.decimals);
+  const refunded = rows.rows.filter((row) => row.event_name === "Refunded").map((row) => row.market_id);
+  const reasons = refunded.length ? await refundReasons(target, refunded) : new Map<string, RefundReason>();
+  return eventItems(rows.rows, target.chainId, target.decimals, reasons);
 }
 
 async function walletPoints(wallet: string, since: Date): Promise<WalletNotification[]> {
