@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { settlementFee, winnerPayout } from "./payoutMath.js";
+import { positionPayout, settlementFee, winnerPayout } from "./payoutMath.js";
 
 const USDT = 1_000_000n;
 
@@ -22,4 +22,18 @@ test("an even market: the fee is 10% of the losing side, not of the whole pool",
   assert.equal(winnerPayout(3n * USDT, 3n * USDT, 4n * USDT, 1_000n, true), 3_900_000n);
   assert.equal(winnerPayout(3n * USDT, 3n * USDT, 4n * USDT, 1_000n, false), 3_600_000n);
   assert.equal(winnerPayout(0n, 3n * USDT, 4n * USDT, 1_000n, true), 0n);
+});
+
+test("a position's payout is the same before and after it is claimed, and refunds pay the stake back", async () => {
+  const share = (winningStake: bigint, winningPool: bigint) => winnerPayout(winningStake, winningPool, 102n * USDT, 1_000n, true);
+  const base = { final: true, yes: 2n * USDT, no: 0n, totalYes: 100n * USDT, totalNo: 2n * USDT };
+  // Closed without both sides, timed out or cancelled: outcome stays UNRESOLVED (0), everyone gets the stake back.
+  assert.equal(await positionPayout({ ...base, status: 4, outcome: 0 }, share), 2n * USDT);
+  assert.equal(await positionPayout({ ...base, status: 5, outcome: 0 }, share), 2n * USDT);
+  assert.equal(await positionPayout({ ...base, status: 3, outcome: 3 }, share), 2n * USDT);
+  // A YES result pays the winner's share; the NO side gets nothing.
+  assert.equal(await positionPayout({ ...base, status: 3, outcome: 1 }, share), share(2n * USDT, 100n * USDT));
+  assert.equal(await positionPayout({ ...base, status: 3, outcome: 2 }, share), 0n);
+  // Nothing is owed before the market is final.
+  assert.equal(await positionPayout({ ...base, final: false, status: 1, outcome: 0 }, share), 0n);
 });

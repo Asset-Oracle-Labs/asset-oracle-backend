@@ -16,3 +16,21 @@ export function winnerPayout(winningStake: bigint, winningPool: bigint, totalSta
   const fee = settlementFee(totalStake, totalStake - winningPool, feeBps, feeOnProfit);
   return (winningStake * (totalStake - fee)) / winningPool;
 }
+
+/**
+ * What one wallet's position is owed once its market is final, whether or not it has been claimed yet.
+ * Refunded (4), cancelled (5) and invalid-result markets pay the stake back; a YES or NO result pays the winning
+ * share from `winnerShare`. Nothing is owed before the market is final.
+ */
+export async function positionPayout(
+  position: { final: boolean; status: number; outcome: number; yes: bigint; no: bigint; totalYes: bigint; totalNo: bigint },
+  winnerShare: (winningStake: bigint, winningPool: bigint) => bigint | Promise<bigint>,
+): Promise<bigint> {
+  if (!position.final) return 0n;
+  if (position.status === 4 || position.status === 5 || position.outcome === 3) return position.yes + position.no;
+  const winningPool = position.outcome === 1 ? position.totalYes : position.outcome === 2 ? position.totalNo : 0n;
+  if (winningPool === 0n) return ((position.yes + position.no) * 7500n) / 10000n;
+  const winningStake = position.outcome === 1 ? position.yes : position.no;
+  if (winningStake === 0n) return 0n;
+  return winnerShare(winningStake, winningPool);
+}

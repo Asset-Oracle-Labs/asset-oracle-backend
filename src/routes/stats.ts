@@ -4,7 +4,7 @@ import { formatIndexedAmount, normalizeManagerAddresses, getWalletIndexerStatus 
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { EVM_CHAINS, createEvmPublicClient } from "../config/chainRegistry.js";
-import { winnerPayout } from "../services/payoutMath.js";
+import { positionPayout, winnerPayout } from "../services/payoutMath.js";
 
 const statsRouter = Router();
 const EXPECTED_CHAIN_ID = NETWORK.chainId;
@@ -193,21 +193,18 @@ statsRouter.get("/wallet/:address", async (req, res) => {
             if (yes === 0n && no === 0n) return null;
             const coin = await client.readContract({ address: contractAddress, abi: WALLET_ACCOUNT_ABI, functionName: "stablecoins", args: [stablecoinId] });
             const decimals = Number((coin as unknown as readonly [string, number, boolean])[1]);
-            const winningPool = outcome === 1 ? totalYes : outcome === 2 ? totalNo : 0n;
-            let payout = 0n;
-            if (claimableStatus && !claimed) {
-              if (status === 4 || status === 5 || outcome === 3) payout = yes + no;
-              else if (winningPool === 0n) payout = ((yes + no) * 7500n) / 10000n;
-              else {
-                const winningStake = outcome === 1 ? yes : no;
-                payout = winnerPayout(winningStake, winningPool, totalStake, BigInt(settlementFeeBps), await feeOnProfit(managerAddress));
-              }
-            }
+            // payout: what this position is owed once the market is final, claimed or not, so the site can show
+            // the amount paid after a claim. claimableAmount stays what is still left to claim (0 once claimed).
+            const payout = await positionPayout(
+              { final: claimableStatus, status, outcome, yes, no, totalYes, totalNo },
+              async (winningStake, winningPool) => winnerPayout(winningStake, winningPool, totalStake, BigInt(settlementFeeBps), await feeOnProfit(managerAddress)),
+            );
             const row = {
               managerAddress, marketId: id, question, yesStake: formatUnits(yes, decimals),
               noStake: formatUnits(no, decimals), status, outcome,
               claimed, timestamp: resolvedAt ? new Date(Number(resolvedAt) * 1000).toISOString() : null,
-              tokenDecimals: decimals, claimableAmount: formatUnits(payout, decimals),
+              tokenDecimals: decimals, claimableAmount: formatUnits(claimed ? 0n : payout, decimals),
+              payoutAmount: formatUnits(payout, decimals),
             };
             positions.push(row);
             if (claimableStatus && !claimed) claimable.push(row);
