@@ -3,6 +3,7 @@ import { NETWORK } from "../config/network.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { isTeamWallet, refreshKnownValidators } from "./referralEligibility.js";
 import { isEarlyTester } from "./earlyTesters.js";
+import { isAmbassador } from "./ambassadors.js";
 import {
   LEADERBOARD_MIN_SETTLED, PRACTICE_MAX_PICK, PRACTICE_RESET_BELOW, PRACTICE_START,
   badgesFor, competitionMinSettled, lagosWeek, oppositeSideFlags, practiceBalance, practiceOdds, practicePayout, rankCompetition, winStreaks, yesPercent,
@@ -238,6 +239,7 @@ export async function walletStats(wallet: string) {
       bestCategoryWins: Math.max(0, ...[...byCategory.values()].map((value) => value.wins)),
       practicePicks: practice.picks,
       earlyTester: await isEarlyTester(wallet).catch(() => false),
+      ambassador: await isAmbassador(wallet).catch(() => false),
     }),
     practice: { balance: practice.balance, picks: practice.picks, settled: practice.settled, wins: practice.wins },
   };
