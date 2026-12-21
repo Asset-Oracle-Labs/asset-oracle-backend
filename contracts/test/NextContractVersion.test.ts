@@ -25,8 +25,10 @@ async function fixture() {
   const Token = await ethers.getContractFactory("MockStablecoin");
   const usdt = await Token.deploy("Tether USD", "USDT", 6);
   const verify = await (await ethers.getContractFactory("AssetOracleVerifyV2")).deploy(owner.address);
+  const rewardsPot = await (await ethers.getContractFactory("AssetOracleRewardsPot"))
+    .deploy(owner.address, await usdt.getAddress(), treasury.address, bot.address, owner.address);
   const manager = await (await ethers.getContractFactory("AssetOracleMarketManagerV7"))
-    .deploy(owner.address, treasury.address, pool.address, await verify.getAddress());
+    .deploy(owner.address, treasury.address, pool.address, await verify.getAddress(), await rewardsPot.getAddress());
   await manager.configureStablecoin(1, await usdt.getAddress(), 6);
   const validators = [v1, v2, v3, v4, v5];
   await verify.configureValidators(validators.map((v) => v.address) as never);
@@ -98,7 +100,7 @@ async function fixture() {
   };
   return {
     owner, treasury, pool, alice, bob, carol, outsider, bot, rules, agentWallet, agent, validators, usdt, verify, manager,
-    exchange, parlay, quick, gateway, id, id2, id3, closeTime, create, limits, intent, sign, run, stakeData, propose,
+    exchange, parlay, quick, gateway, rewardsPot, id, id2, id3, closeTime, create, limits, intent, sign, run, stakeData, propose,
   };
 }
 
@@ -107,7 +109,7 @@ type F = Awaited<ReturnType<typeof fixture>>;
 describe("Next contract version", function () {
   it("every new contract stays under the 24 KB contract size limit", async function () {
     for (const name of ["AssetOracleMarketManagerV7", "AssetOracleVerifyV2", "QuickRoundsV2", "AssetOraclePositionExchangeV2",
-      "AssetOracleParlayV2", "ProposalFeeEscrowV2", "AssetOracleAgentAllowance"]) {
+      "AssetOracleParlayV2", "ProposalFeeEscrowV2", "AssetOracleAgentAllowance", "AssetOracleRewardsPot"]) {
       const artifact = await artifacts.readArtifact(name);
       const runtime = (artifact.deployedBytecode.length - 2) / 2;
       console.log(`      ${name}: ${runtime} bytes (limit 24576)`);
@@ -145,16 +147,16 @@ describe("Next contract version", function () {
       await f.gateway.connect(f.alice).grant(f.agent.address, f.limits());
       const before = await f.usdt.balanceOf(f.alice.address);
       const i = await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(100)));
-      await expect(f.run(i)).to.emit(f.gateway, "AgentAction").withArgs(f.alice.address, f.agent.address, A.STAKE, f.id, USDT(101), i.nonce);
-      expect(before - (await f.usdt.balanceOf(f.alice.address))).to.equal(USDT(101));
+      await expect(f.run(i)).to.emit(f.gateway, "AgentAction").withArgs(f.alice.address, f.agent.address, A.STAKE, f.id, USDT(102), i.nonce);
+      expect(before - (await f.usdt.balanceOf(f.alice.address))).to.equal(USDT(102));
       expect((await f.manager.positions(f.id, f.alice.address)).yes).to.equal(USDT(100));
-      expect(await f.manager.tradingFeePaid(f.id, f.alice.address)).to.equal(USDT(1));
+      expect(await f.manager.tradingFeePaid(f.id, f.alice.address)).to.equal(USDT(2));
       expect(await f.manager.ownStake(f.id, f.alice.address)).to.equal(USDT(100));
       expect(await f.usdt.balanceOf(await f.gateway.getAddress())).to.equal(0n);
       expect(await f.usdt.allowance(await f.gateway.getAddress(), await f.manager.getAddress())).to.equal(0n);
       const view = await f.gateway.allowanceOf(f.alice.address, f.agent.address);
       expect(view.usable).to.equal(true);
-      expect(view.spentToday).to.equal(USDT(101));
+      expect(view.spentToday).to.equal(USDT(102));
       expect(view.actionsToday).to.equal(1n);
     });
 
@@ -165,7 +167,7 @@ describe("Next contract version", function () {
       await f.manager.cancelMarket(f.id, ethers.id("test"));
       const before = await f.usdt.balanceOf(f.alice.address);
       await f.manager.connect(f.alice).refundCancelled(f.id);
-      expect((await f.usdt.balanceOf(f.alice.address)) - before).to.equal(USDT(50.5));
+      expect((await f.usdt.balanceOf(f.alice.address)) - before).to.equal(USDT(51));
     });
 
     it("needs both the agent's signature and the rules service's countersignature", async function () {
@@ -194,23 +196,23 @@ describe("Next contract version", function () {
     it("enforces the per-action, per-market and daily limits, the intent's own cap and the daily action count", async function () {
       const f = await fixture();
       await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({
-        dailyBudget: USDT(2_500), perAction: USDT(1_010), perMarket: USDT(1_515), maxActionsPerDay: 5,
+        dailyBudget: USDT(2_540), perAction: USDT(1_020), perMarket: USDT(1_530), maxActionsPerDay: 5,
       }));
       await expect(f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(1_001)))))
-        .to.be.revertedWithCustomError(f.gateway, "OverLimit"); // 1,011.01 with the fee is over 1,010 per action
+        .to.be.revertedWithCustomError(f.gateway, "OverLimit"); // 1,021.02 with the 2% fee is over 1,020 per action
       await expect(f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(100)), USDT(100))))
         .to.be.revertedWithCustomError(f.gateway, "OverLimit"); // the intent itself allows only 100 with the fee
       await f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(1_000))));
       await expect(f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(600)))))
-        .to.be.revertedWithCustomError(f.gateway, "OverLimit"); // 1,616 in one market is over 1,515
+        .to.be.revertedWithCustomError(f.gateway, "OverLimit"); // 1,632 in one market is over 1,530
       await f.run(await f.intent(f.alice, A.STAKE, f.id2, f.stakeData(true, USDT(1_000))));
       await expect(f.run(await f.intent(f.alice, A.STAKE, f.id3, f.stakeData(true, USDT(500)))))
-        .to.be.revertedWithCustomError(f.gateway, "OverLimit"); // 2,525 today is over 2,500
+        .to.be.revertedWithCustomError(f.gateway, "OverLimit"); // 2,550 today is over 2,540
       await f.run(await f.intent(f.alice, A.STAKE, f.id3, f.stakeData(true, USDT(400))));
       // The next UTC day starts afresh.
       await time.increase(DAY);
       await f.run(await f.intent(f.alice, A.STAKE, f.id3, f.stakeData(false, USDT(1_000))));
-      expect((await f.gateway.allowanceOf(f.alice.address, f.agent.address)).spentToday).to.equal(USDT(1_010));
+      expect((await f.gateway.allowanceOf(f.alice.address, f.agent.address)).spentToday).to.equal(USDT(1_020));
     });
 
     it("stops after the daily number of actions", async function () {
@@ -249,7 +251,7 @@ describe("Next contract version", function () {
       await f.gateway.setCeiling(USDT(100));
       await expect(f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(100)))))
         .to.be.revertedWithCustomError(f.gateway, "OverLimit");
-      await f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(99))));
+      await f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(98)))); // 99.96 with the 2% fee
     });
 
     it("the person can end one allowance, every allowance, or one signed intent, without Asset Oracle", async function () {
@@ -388,7 +390,7 @@ describe("Next contract version", function () {
       await expect(f.run(await f.intent(f.alice, A.PARLAY, f.id2, data))).to.be.revertedWithCustomError(f.gateway, "InvalidIntent");
       const before = await f.usdt.balanceOf(f.alice.address);
       await f.run(await f.intent(f.alice, A.PARLAY, f.id, data));
-      expect(before - (await f.usdt.balanceOf(f.alice.address))).to.equal(USDT(101));
+      expect(before - (await f.usdt.balanceOf(f.alice.address))).to.equal(USDT(102));
       expect((await f.parlay.parlays(1)).owner).to.equal(f.alice.address);
       // Pick 1 is cancelled, so the parlay rolls on with the refund; the payout ends with Alice whoever collects it.
       await f.manager.cancelMarket(f.id, ethers.id("test"));
@@ -442,10 +444,11 @@ describe("Next contract version", function () {
       expect(q.outcome).to.equal(YES);
       expect(q.decidedBy).to.equal(4); // DISPUTE_TIMEOUT
       expect((await f.manager.getMarket(f.id)).outcome).to.equal(YES);
-      expect(await f.manager.withdrawable(f.treasury.address, await f.usdt.getAddress())).to.equal(USDT(40) + USDT(40)); // trading fees + deposit
+      expect(await f.manager.withdrawable(f.treasury.address, await f.usdt.getAddress())).to.equal(USDT(48) + USDT(40)); // 60% of the 80 trading fee (40% went to the rewards pot) + deposit
+      expect(await f.manager.withdrawable(await f.rewardsPot.getAddress(), await f.usdt.getAddress())).to.equal(USDT(32));
       const before = await f.usdt.balanceOf(f.alice.address);
       await f.manager.connect(f.alice).claim(f.id);
-      expect((await f.usdt.balanceOf(f.alice.address)) - before).to.equal(USDT(3_900)); // stake + 90% of the losing pool
+      expect((await f.usdt.balanceOf(f.alice.address)) - before).to.equal(USDT(3_950)); // stake + 95% of the losing pool
     });
 
     it("D2: when the dispute changes the result, the deposit still comes back", async function () {
@@ -603,18 +606,18 @@ describe("Next contract version", function () {
 
     it("AOA-04: revoking and granting again does not reset the per-market limit", async function () {
       const f = await fixture();
-      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ perAction: USDT(1_010), perMarket: USDT(1_515) }));
+      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ perAction: USDT(1_020), perMarket: USDT(1_530) }));
       await f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(1_000))));
-      expect(await f.gateway.spentOnMarket(f.alice.address, f.agent.address, f.id)).to.equal(USDT(1_010));
+      expect(await f.gateway.spentOnMarket(f.alice.address, f.agent.address, f.id)).to.equal(USDT(1_020));
       await f.gateway.connect(f.alice).revoke(f.agent.address);
-      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ perAction: USDT(1_010), perMarket: USDT(1_515) }));
+      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ perAction: USDT(1_020), perMarket: USDT(1_530) }));
       await expect(f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(600)))))
-        .to.be.revertedWithCustomError(f.gateway, "OverLimit"); // 1,616 in one market is over 1,515, even under the new grant
+        .to.be.revertedWithCustomError(f.gateway, "OverLimit"); // 1,632 in one market is over 1,530, even under the new grant
       await f.gateway.connect(f.alice).revokeAll();
-      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ perAction: USDT(1_010), perMarket: USDT(1_515) }));
+      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ perAction: USDT(1_020), perMarket: USDT(1_530) }));
       await expect(f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(600)))))
         .to.be.revertedWithCustomError(f.gateway, "OverLimit");
-      await f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(500)))); // 1,515 exactly
+      await f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(500)))); // 1,530 exactly
     });
 
     it("D10: paying first for someone else's proposal ID no longer blocks them", async function () {
