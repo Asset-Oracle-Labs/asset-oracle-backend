@@ -585,7 +585,9 @@ export async function calculateFinishedWeeks(targets: RewardsTarget[], now = Dat
 // ----- Dashboards -----
 
 export type ReferralListRow = {
-  wallet: string; username: string | null; state: ReferralState; lastActiveAt: string | null; predictions: number; earnedThisWeek: string;
+  wallet: string; username: string | null; state: ReferralState; lastActiveAt: string | null; predictions: number;
+  /** Last week's earnings from this referral, per chain id, in that chain's USDT smallest unit (decimals differ by chain). */
+  earnedThisWeek: Record<string, string>;
 };
 
 export type AmbassadorDashboard = {
@@ -595,7 +597,8 @@ export type AmbassadorDashboard = {
   level: string | null; levelShareBps: number; nextLevel: { level: string; needed: number } | null;
   points: { earned: number; held: number; cancelled: number };
   content: Array<{ id: string; url: string; note: string; status: string; points: number; submittedAt: string }>;
-  earnings: { thisWeek: string; weeks: Array<{ chainId: number; weekId: string; weekStart: string; amount: string; status: string }> };
+  /** thisWeek is per chain id, in that chain's USDT smallest unit. */
+  earnings: { thisWeek: Record<string, string>; weeks: Array<{ chainId: number; weekId: string; weekStart: string; amount: string; status: string }> };
   referrals: ReferralListRow[];
 };
 
@@ -636,8 +639,18 @@ export async function ambassadorDashboard(wallet: string, now = Date.now()): Pro
     [address],
   );
   const lastWeek = weekRows.rows.filter((row) => row.week_id === thisWeek);
-  const byReferral = new Map<string, bigint>();
-  for (const row of lastWeek) for (const [k, v] of Object.entries(row.by_referral ?? {})) byReferral.set(k, (byReferral.get(k) ?? 0n) + BigInt(v));
+  // Per chain, because USDT has different decimals on each chain.
+  const byReferral = new Map<string, Record<string, string>>();
+  const weekTotals: Record<string, string> = {};
+  for (const row of lastWeek) {
+    const chain = String(row.chain_id);
+    weekTotals[chain] = (BigInt(weekTotals[chain] ?? "0") + BigInt(row.amount)).toString();
+    for (const [k, v] of Object.entries(row.by_referral ?? {})) {
+      const entry = byReferral.get(k) ?? {};
+      entry[chain] = (BigInt(entry[chain] ?? "0") + BigInt(v)).toString();
+      byReferral.set(k, entry);
+    }
+  }
   let held = 0;
   let cancelled = 0;
   for (const row of refs.rows) {
@@ -662,7 +675,7 @@ export async function ambassadorDashboard(wallet: string, now = Date.now()): Pro
     level, levelShareBps: levelShareBps(level), nextLevel: status === "ACTIVE" ? next : null,
     points: { earned, held, cancelled }, content,
     earnings: {
-      thisWeek: lastWeek.reduce((sum, row) => sum + BigInt(row.amount), 0n).toString(),
+      thisWeek: weekTotals,
       weeks: weekRows.rows.map((row) => ({ chainId: row.chain_id, weekId: row.week_id, weekStart: new Date(row.week_start).toISOString(), amount: row.amount, status: row.status })),
     },
     referrals: refs.rows.map((row) => ({
@@ -670,7 +683,7 @@ export async function ambassadorDashboard(wallet: string, now = Date.now()): Pro
       state: referralState({ flagged: row.flagged, realAt: row.real_at ? new Date(row.real_at) : null, lastStakeAt: row.last_stake_at ? new Date(row.last_stake_at) : null, now }),
       lastActiveAt: row.last_stake_at ? new Date(row.last_stake_at).toISOString() : null,
       predictions: Number(row.predictions),
-      earnedThisWeek: (byReferral.get(row.invited) ?? 0n).toString(),
+      earnedThisWeek: byReferral.get(row.invited) ?? {},
     })),
   };
 }
