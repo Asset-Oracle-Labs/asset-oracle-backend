@@ -50,20 +50,22 @@ contract AssetOracleMarketManagerV7 is Ownable2Step, ReentrancyGuard, IVerifyReq
     bytes32 public constant AUTOMATED_MARKET_CREATOR_ROLE = keccak256("AUTOMATED_MARKET_CREATOR_ROLE");
 
     uint256 internal constant BPS = 10_000;
-    uint256 public constant MAX_TRADING_FEE_BPS = 100; // fixed policy cap: 1%
-    uint256 public constant MAX_SETTLEMENT_FEE_BPS = 1_000; // hard cap: 10%
-    uint256 public constant VALIDATOR_SHARE_OF_SETTLEMENT_FEE_BPS = 1_500; // 15% of settlement fee; treasury receives the remaining 85%
+    // Version 7: the fixed limits below are internal (no getter) to keep the contract under the 24 KB size limit with
+    // the external review's fixes; their values are here and in docs/NEXT-CONTRACT-AUDIT-PACK.md.
+    uint256 internal constant MAX_TRADING_FEE_BPS = 100; // fixed policy cap: 1%
+    uint256 internal constant MAX_SETTLEMENT_FEE_BPS = 1_000; // hard cap: 10%
+    uint256 internal constant VALIDATOR_SHARE_OF_SETTLEMENT_FEE_BPS = 1_500; // 15% of settlement fee; treasury receives the remaining 85%
     uint256 public constant CREATOR_SHARE_OF_TRADING_FEE_BPS = 2_000; // 20% of a market's trading fee to its creator
     /// @notice Upper bound for the minimum stake and the dispute deposit, in whole tokens.
     uint256 internal constant MAX_STAKE_OR_BOND_WHOLE_TOKENS = 1_000;
     /// @notice If Verify has no final result this long after a market closed, anyone can make it refundable.
-    uint64 public constant RESOLUTION_SAFETY_TIMEOUT = 30 days;
+    uint64 internal constant RESOLUTION_SAFETY_TIMEOUT = 30 days;
     /// @notice Largest batch for closeMarkets / finalizeMarkets.
     uint256 internal constant MAX_BATCH = 50;
     /// @notice The most picks one stakeMany call may take.
-    uint256 public constant MAX_PICKS = 10;
+    uint256 internal constant MAX_PICKS = 10;
     /// @notice Version 7 (audit D9): the dispute deposit is at least this share of the market's pool...
-    uint256 public constant DISPUTE_BOND_POOL_BPS = 100; // 1%
+    uint256 internal constant DISPUTE_BOND_POOL_BPS = 100; // 1%
     /// @notice ...capped at this many whole tokens.
     uint256 internal constant DISPUTE_BOND_CAP_WHOLE_TOKENS = 10_000;
     uint256 public constant tradingFeeBps = 100; // immutable 1%, charged in addition to stake
@@ -195,7 +197,8 @@ contract AssetOracleMarketManagerV7 is Ownable2Step, ReentrancyGuard, IVerifyReq
 
     /// @notice Version 7: the Agent Allowance contract, the only caller of stakeFor. Set once.
     address public agentGateway;
-    /// @notice Version 7 (audit D9): what each wallet staked itself in each market (transfers in do not count).
+    /// @notice Version 7 (audit D9): what each wallet staked itself in each market and still holds (transfers in do not
+    ///         count; transfers out are taken off it first, external review AOA-01).
     mapping(uint256 => mapping(address => uint256)) public ownStake;
     event AgentGatewaySet(address indexed gateway);
 
@@ -314,7 +317,7 @@ contract AssetOracleMarketManagerV7 is Ownable2Step, ReentrancyGuard, IVerifyReq
 
     /// @inheritdoc IVerifyRequester
     function hasPosition(uint256 marketId, address account) external view returns (bool) {
-        Position memory position = positions[marketId][account];
+        Position storage position = positions[marketId][account];
         return position.yes != 0 || position.no != 0;
     }
 
@@ -624,10 +627,13 @@ contract AssetOracleMarketManagerV7 is Ownable2Step, ReentrancyGuard, IVerifyReq
     }
 
     /// @notice Version 6: name who receives the creator's share of a market's trading fee. Once, before anyone stakes,
-    ///         by a market creator (or the owner). The creator cannot be a validator.
+    ///         by the wallet that created that market (or the owner). The creator cannot be a validator.
     function setFeeCreator(uint256 marketId, address creator) external onlyRole(MARKET_CREATOR_ROLE) {
         Market storage market = markets[marketId];
         if (market.id == 0) revert MarketNotFound();
+        // Version 7 (external review AOA-02): another creator wallet cannot name the fee recipient of a market it
+        // did not create.
+        if (msg.sender != market.creator && msg.sender != owner()) revert NotAllowed();
         if (creator == address(0) || isValidator(creator)) revert InvalidAddress();
         if (market.totalStaked != 0 || feeCreatorByMarket[marketId] != address(0)) revert InvalidStatus();
         feeCreatorByMarket[marketId] = creator;
@@ -672,6 +678,10 @@ contract AssetOracleMarketManagerV7 is Ownable2Step, ReentrancyGuard, IVerifyReq
             source.no -= amount;
             target.no += amount;
         }
+        // Version 7 (external review AOA-01): what moves out comes off the sender's own stake first, so a wallet
+        // that sold its stake no longer counts as having a stake of its own when it comes to disputes.
+        uint256 own = ownStake[marketId][from];
+        ownStake[marketId][from] = amount >= own ? 0 : own - amount;
         emit PositionTransferred(marketId, from, to, yesSide, amount);
     }
 

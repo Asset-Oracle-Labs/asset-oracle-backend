@@ -1,6 +1,6 @@
 // The next contract version (not deployed): Markets V7, Verify V2, Quick Rounds V2, position exchange V2, parlay V2,
 // proposal fee escrow V2 and the Agent Allowance contract. Covers what is new: actions in a person's name through an
-// allowance they signed, and audit fixes D2, D7, D9, D10 and D11. Behaviour that is unchanged is covered by the
+// allowance they signed, audit fixes D2, D7, D9, D10 and D11, and the 21 Dec 2026 external review's AOA-01 to AOA-04. Behaviour that is unchanged is covered by the
 // existing V5, V6, Quick Rounds and escrow tests.
 import { expect } from "chai";
 import { artifacts, ethers } from "hardhat";
@@ -537,6 +537,84 @@ describe("Next contract version", function () {
       await f.manager.connect(f.bob).transferPosition(f.bob.address, id, true, USDT(50) + 1n, f.carol.address);
       expect((await f.manager.positions(id, f.carol.address)).yes).to.equal(USDT(50) + 1n);
       expect(await f.manager.participantCountByMarket(id)).to.equal(3n);
+    });
+
+    it("AOA-01: a wallet that moved its whole stake out can no longer dispute", async function () {
+      const f = await fixture();
+      await f.manager.setMinimumStake(1, USDT(10));
+      const id = await f.create(f.closeTime);
+      await f.manager.connect(f.alice).stake(id, true, USDT(3_000));
+      await f.manager.connect(f.bob).stake(id, false, USDT(1_000));
+      await f.manager.connect(f.carol).stake(id, false, USDT(500));
+      // Bob sells his whole position; Carol sells part and keeps more than the minimum of her own.
+      await f.manager.connect(f.bob).transferPosition(f.bob.address, id, false, USDT(1_000), f.outsider.address);
+      await f.manager.connect(f.carol).transferPosition(f.carol.address, id, false, USDT(400), f.alice.address);
+      expect(await f.manager.ownStake(id, f.bob.address)).to.equal(0n);
+      expect(await f.manager.ownStake(id, f.carol.address)).to.equal(USDT(100));
+      await f.propose(id, YES);
+      await expect(f.manager.connect(f.bob).disputeResolution(id, E2)).to.be.revertedWithCustomError(f.manager, "DisputeRequiresParticipant");
+      await expect(f.manager.connect(f.outsider).disputeResolution(id, E2)).to.be.revertedWithCustomError(f.manager, "DisputeRequiresParticipant");
+      await expect(f.manager.connect(f.carol).disputeResolution(id, E2)).to.emit(f.manager, "MarketDisputed");
+    });
+
+    it("AOA-01: own stake left below the minimum after a transfer out no longer counts", async function () {
+      const f = await fixture();
+      await f.manager.setMinimumStake(1, USDT(10));
+      const id = await f.create(f.closeTime);
+      await f.manager.connect(f.alice).stake(id, true, USDT(3_000));
+      await f.manager.connect(f.bob).stake(id, false, USDT(1_000));
+      await f.manager.connect(f.carol).stake(id, false, USDT(15));
+      // Carol moves 10 to Bob (already in the market), keeping a 5 position of her own: below the minimum of 10.
+      await f.manager.connect(f.carol).transferPosition(f.carol.address, id, false, USDT(10), f.bob.address);
+      expect(await f.manager.ownStake(id, f.carol.address)).to.equal(USDT(5));
+      await f.propose(id, YES);
+      await expect(f.manager.connect(f.carol).disputeResolution(id, E2)).to.be.revertedWithCustomError(f.manager, "DisputeRequiresParticipant");
+    });
+
+    it("AOA-02: only the market's own creator (or the owner) names its fee creator", async function () {
+      const f = await fixture();
+      await f.manager.setMarketCreator(f.carol.address, true);
+      // Carol is a creator, but f.id was created by the owner: she can't name its fee creator.
+      await expect(f.manager.connect(f.carol).setFeeCreator(f.id, f.carol.address)).to.be.revertedWithCustomError(f.manager, "NotAllowed");
+      await f.manager.connect(f.carol).createMarket(1, "Will Carol's event happen?", "YES if the official source confirms it.",
+        "https://official.example/carol", f.closeTime, HOUR);
+      const carolMarket = Number(await f.manager.marketCount());
+      await expect(f.manager.connect(f.carol).setFeeCreator(carolMarket, f.bob.address))
+        .to.emit(f.manager, "FeeCreatorSet").withArgs(carolMarket, f.bob.address);
+      // The owner can still name one on a market someone else created.
+      await f.manager.connect(f.carol).createMarket(1, "Will Carol's second event happen?", "YES if the official source confirms it.",
+        "https://official.example/carol-2", f.closeTime, HOUR);
+      const carolMarket2 = Number(await f.manager.marketCount());
+      await expect(f.manager.setFeeCreator(carolMarket2, f.alice.address)).to.emit(f.manager, "FeeCreatorSet").withArgs(carolMarket2, f.alice.address);
+      // A wallet without the creator role is refused as before.
+      await expect(f.manager.connect(f.outsider).setFeeCreator(f.id3, f.outsider.address)).to.be.revertedWithCustomError(f.manager, "NotAllowed");
+    });
+
+    it("AOA-03: the rules key (or the allowance contract) can't be granted as an agent", async function () {
+      const f = await fixture();
+      await expect(f.gateway.connect(f.alice).grant(f.rules.address, f.limits())).to.be.revertedWithCustomError(f.gateway, "InvalidAddress");
+      await expect(f.gateway.connect(f.alice).grant(await f.gateway.getAddress(), f.limits())).to.be.revertedWithCustomError(f.gateway, "InvalidAddress");
+      // If the rules key is later moved to an address that is already someone's agent, one key no longer passes both checks.
+      await f.gateway.connect(f.alice).grant(f.agentWallet.address, f.limits());
+      await f.gateway.setRulesSigner(f.agentWallet.address);
+      const i = await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(10)), USDT(100_000), { agent: f.agentWallet.address });
+      await expect(f.run(i, f.agentWallet, f.agentWallet)).to.be.revertedWithCustomError(f.gateway, "BadSignature");
+    });
+
+    it("AOA-04: revoking and granting again does not reset the per-market limit", async function () {
+      const f = await fixture();
+      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ perAction: USDT(1_010), perMarket: USDT(1_515) }));
+      await f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(1_000))));
+      expect(await f.gateway.spentOnMarket(f.alice.address, f.agent.address, f.id)).to.equal(USDT(1_010));
+      await f.gateway.connect(f.alice).revoke(f.agent.address);
+      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ perAction: USDT(1_010), perMarket: USDT(1_515) }));
+      await expect(f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(600)))))
+        .to.be.revertedWithCustomError(f.gateway, "OverLimit"); // 1,616 in one market is over 1,515, even under the new grant
+      await f.gateway.connect(f.alice).revokeAll();
+      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ perAction: USDT(1_010), perMarket: USDT(1_515) }));
+      await expect(f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(600)))))
+        .to.be.revertedWithCustomError(f.gateway, "OverLimit");
+      await f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(500)))); // 1,515 exactly
     });
 
     it("D10: paying first for someone else's proposal ID no longer blocks them", async function () {

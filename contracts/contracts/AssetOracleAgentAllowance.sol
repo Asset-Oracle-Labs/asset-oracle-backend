@@ -98,7 +98,7 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
     struct Limits {
         uint128 dailyBudget; // most USDT the agent may spend per UTC day (token units)
         uint128 perAction; // most for one action
-        uint128 perMarket; // most into one market over the allowance's life
+        uint128 perMarket; // most into one market by this agent, across grants
         uint32 actions; // bit (1 << action) for each permitted action
         uint32 maxActionsPerDay; // most actions per UTC day
         uint64 validUntil; // unix seconds
@@ -107,7 +107,7 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
     struct Grant {
         Limits limits;
         uint64 epoch; // must equal epochOf[user]; revokeAll moves it on
-        uint64 id; // unique per grant, so per-market totals start afresh on each new grant
+        uint64 id; // unique per grant (per-market totals are kept per person and agent, so they carry over)
         bool active;
     }
 
@@ -142,8 +142,9 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
     /// @notice user => agent => UTC day => USDT spent / actions taken.
     mapping(address => mapping(address => mapping(uint256 => uint256))) public spentOnDay;
     mapping(address => mapping(address => mapping(uint256 => uint256))) public actionsOnDay;
-    /// @notice grant id => market id => USDT put into that market under that grant.
-    mapping(uint64 => mapping(uint256 => uint256)) public spentOnMarket;
+    /// @notice user => agent => market id => USDT that agent has put into that market for that user. Kept across
+    ///         grants, so revoking and granting again does not reset the per-market limit (external review AOA-04).
+    mapping(address => mapping(address => mapping(uint256 => uint256))) public spentOnMarket;
     mapping(address => mapping(uint256 => bool)) public nonceUsed;
 
     event AllowanceGranted(address indexed user, address indexed agent, uint64 indexed grantId, Limits limits);
@@ -200,7 +201,9 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
 
     /// @notice Give `agent` an allowance with `limits`, replacing any earlier one for that agent.
     function grant(address agent, Limits calldata limits) external {
-        if (agent == address(0) || agent == msg.sender) revert InvalidAddress();
+        // External review AOA-03: the agent can't be the rules key (one key would then pass both checks) or this
+        // contract.
+        if (agent == address(0) || agent == msg.sender || agent == rulesSigner || agent == address(this)) revert InvalidAddress();
         if (
             limits.dailyBudget == 0 || limits.dailyBudget > ceiling || limits.perAction == 0
                 || limits.perAction > limits.dailyBudget || limits.perMarket == 0 || limits.actions == 0
@@ -258,6 +261,8 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
         bytes32 digest = intentDigest(intent);
         address signer = rulesSigner;
         if (signer == address(0)) revert AgentsPaused();
+        // External review AOA-03: if the rules key was later set to an agent's address, that agent's actions stop.
+        if (intent.agent == signer) revert BadSignature();
         if (!_validSignature(intent.agent, digest, agentSignature)) revert BadSignature();
         if (!_validSignature(signer, digest, rulesSignature)) revert BadSignature();
 
@@ -273,9 +278,9 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
             if (today > dailyCap) revert OverLimit();
             spentOnDay[intent.user][intent.agent][day] = today;
             if (intent.marketId != 0) {
-                uint256 onMarket = spentOnMarket[g.id][intent.marketId] + spent;
+                uint256 onMarket = spentOnMarket[intent.user][intent.agent][intent.marketId] + spent;
                 if (onMarket > limits.perMarket) revert OverLimit();
-                spentOnMarket[g.id][intent.marketId] = onMarket;
+                spentOnMarket[intent.user][intent.agent][intent.marketId] = onMarket;
             }
         }
 
