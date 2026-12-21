@@ -9,6 +9,8 @@ export type EvmContractSet = {
   positionExchange?: `0x${string}`;
   parlay?: `0x${string}`;
   results?: `0x${string}`;
+  /** Rewards pot (AssetOracleRewardsPot) that pays ambassadors and affiliates weekly. Next mainnet version only. */
+  rewardsPot?: `0x${string}`;
 };
 
 export type EvmTokenConfig = { symbol: string; address: `0x${string}`; decimals: number | null };

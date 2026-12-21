@@ -26,7 +26,7 @@ export async function referralLeaderboard() {
             COALESCE(SUM(p.points), 0)::text AS points
      FROM referral_attributions a
      LEFT JOIN leaderboard_point_events p
-       ON p.event_type IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED')
+       ON p.event_type IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED', 'REFERRAL_REAL', 'REFERRAL_TENTH')
       AND p.event_key = 'referral:' || lower(a.invited_wallet::text)
       AND lower(p.wallet_address::text) = lower(a.referrer_wallet::text)
      WHERE a.status = 'QUALIFIED'
@@ -45,8 +45,8 @@ export async function totalLeaderboard() {
     `WITH qualified_referrals AS (
        SELECT lower(referrer_wallet::text) AS wallet, COUNT(*)::text AS referrals FROM referral_attributions WHERE status = 'QUALIFIED' GROUP BY lower(referrer_wallet::text)
      ), points AS (
-       SELECT lower(wallet_address::text) AS wallet, SUM(points) FILTER (WHERE event_type IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED'))::text AS referral_points,
-              SUM(points) FILTER (WHERE event_type NOT IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED'))::text AS activity_points, SUM(points)::text AS total_points
+       SELECT lower(wallet_address::text) AS wallet, SUM(points) FILTER (WHERE event_type IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED', 'REFERRAL_REAL', 'REFERRAL_TENTH'))::text AS referral_points,
+              SUM(points) FILTER (WHERE event_type NOT IN ('QUALIFIED_REFERRAL', 'REFERRAL_SETTLED', 'REFERRAL_REAL', 'REFERRAL_TENTH'))::text AS activity_points, SUM(points)::text AS total_points
        FROM leaderboard_point_events GROUP BY lower(wallet_address::text)
      ), wallets AS (SELECT wallet FROM points UNION SELECT wallet FROM qualified_referrals)
      SELECT w.wallet, COALESCE(r.referrals, '0') AS referrals, COALESCE(p.referral_points, '0') AS referral_points,

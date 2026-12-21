@@ -186,7 +186,7 @@ export async function attributeReferral(input: { invited: string; code: string; 
     "SELECT referrer_wallet, status FROM referral_attributions WHERE invited_wallet = $1", [invited],
   );
   if (existing.rows[0]) {
-    if (existing.rows[0].referrer_wallet.toLowerCase() !== referrer) throw new ReferralError(409, "Who referred you is already set, and it can't be changed.");
+    if (existing.rows[0].referrer_wallet.toLowerCase() !== referrer) throw new ReferralError(409, "Already referred: who referred you is already set, and it can't be changed.");
     return { status: existing.rows[0].status, created: false, reviewFlagged: existing.rows[0].status === "FLAGGED" };
   }
 
@@ -204,7 +204,7 @@ export async function attributeReferral(input: { invited: string; code: string; 
      VALUES ($1, $2, $3, $4, $5) ON CONFLICT (invited_wallet) DO NOTHING`,
     [invited, referrer, resolved.linkCode, input.ipHash, flagged],
   );
-  if ((inserted.rowCount ?? 0) === 0) throw new ReferralError(409, "Who referred you is already set, and it can't be changed.");
+  if ((inserted.rowCount ?? 0) === 0) throw new ReferralError(409, "Already referred: who referred you is already set, and it can't be changed.");
   return { status: "PENDING_PREDICTION", created: true, reviewFlagged: flagged };
 }
 
