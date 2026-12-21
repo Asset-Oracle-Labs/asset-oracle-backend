@@ -15,7 +15,8 @@ in the same release.
 | Contract | File | Replaces | Size (limit 24,576) |
 | --- | --- | --- | --- |
 | Agent Allowance (new) | `contracts/contracts/AssetOracleAgentAllowance.sol` | - | 12,648 |
-| Markets V7 | `contracts/contracts/AssetOracleMarketManagerV7.sol` | Markets V6 | 24,484 |
+| Rewards pot (new) | `contracts/contracts/AssetOracleRewardsPot.sol` | - | 4,803 |
+| Markets V7 | `contracts/contracts/AssetOracleMarketManagerV7.sol` | Markets V6 | 24,521 |
 | Verify V2 | `contracts/contracts/AssetOracleVerifyV2.sol` | Verify | 9,754 |
 | Quick Rounds V2 | `contracts/contracts/QuickRoundsV2.sol` | Quick Rounds | 9,050 |
 | Position exchange V2 | `contracts/contracts/AssetOraclePositionExchangeV2.sol` | Position exchange | 6,835 |
@@ -34,9 +35,32 @@ that way or move the setting to the `compilers` form (which would also change ho
 so their verified source would no longer match). OpenZeppelin's `EIP712` and `SignatureChecker`
 need Cancun's `mcopy`, so the Agent Allowance writes out the EIP-712 domain and the ECDSA / ERC-1271 check itself.
 
-Tests: `cd contracts && npx hardhat test` (125 passing: 90 existing, 35 in `test/NextContractVersion.test.ts`).
+Tests: `cd contracts && npx hardhat test` (141 passing: 90 existing, 35 in `test/NextContractVersion.test.ts`, 16 in
+`test/RewardsPot.test.ts`).
 
 ## What changed
+
+### Rewards update (founder's decision, 21 December 2026; not covered by the 21 December review)
+
+- **Markets V7 fees:** trading fee 2% of each stake (was 1%; still charged on top, held until the market closes with
+  both sides, refunded otherwise). Default settlement fee 5% of the losing side (was 10%); the owner can still set it
+  up to the 10% cap for new markets, and each market keeps the fee it was created with. Exchange (1%) and Quick Rounds
+  (10% of winners' profit) are unchanged.
+- **Split of a released trading fee:** 20% to the market's creator (unchanged, if set), 40% to the rewards pot,
+  the rest to the treasury. The settlement fee, exchange fee and Quick Rounds fee are never shared.
+- **Rewards pot address:** a constructor argument (`rewardsPot`, must be a contract), immutable, announced by the
+  `RewardsPotSet` event. It has no getter so Markets V7 stays under 24 KB. The pot's share is credited like any other
+  fee; anyone may call `withdrawFor(rewardsPot, token)` to move it into the pot.
+- **`AssetOracleRewardsPot` (new):** one per token. The poster (bot wallet) posts each week's earnings as a Merkle
+  root with the week's total (`postWeek`), never more than the pot's unallocated balance. A week is claimable 24 hours
+  after posting; during those 24 hours the owner or the guardian can `cancelWeek`. The owner or guardian can
+  `setFrozen` one wallet at any time without affecting others. Each earner claims with their own wallet (`claim`,
+  `claimMany`), once per week, and a week can never pay out more than its total. Money leaves the pot only through
+  those claims or `returnToTreasury` (owner or poster, unallocated balance only, only to the treasury). After 180
+  days anyone can `closeWeek`, which makes that week's unclaimed balance unallocated again. Leaves match
+  OpenZeppelin's StandardMerkleTree with types `["uint256", "address", "uint256"]` (week id, account, amount).
+- **Trust to review:** a compromised poster could post a wrong root, but only up to the unallocated balance, and the
+  owner or guardian has 24 hours to cancel it or freeze wallets. The poster cannot move money anywhere else.
 
 ### Agent allowances
 

@@ -19,8 +19,12 @@ import {AssetOracleVerifyV2 as AssetOracleVerify} from "./AssetOracleVerifyV2.so
  *         proposed result and the deposit is forfeited), D9 (the dispute deposit grows with the market, and the
  *         disputant needs a stake of their own) and D11 (the owner can cancel only before closing time).
  *
+ *         Rewards update (21 Dec 2026, approved by the founder): trading fee 2% of each stake (was 1%), default
+ *         settlement fee 5% of the losing side (was 10%), and 40% of each released trading fee to the rewards pot
+ *         (ambassador and affiliate referral shares, paid weekly). The settlement fee and other fees are never shared.
+ *
  *         Version 6 notes: version 5 plus, approved by the owner on
- *         7 December 2026: (1) creator fee sharing: 20% of a market's 1% trading fee goes to the market's creator;
+ *         7 December 2026: (1) creator fee sharing: 20% of a market's trading fee goes to the market's creator;
  *         (2) transferable positions: a holder (or an operator the holder approves, such as the position exchange) can
  *         move part or all of a position to another wallet while the market is open, which gives cash out early and
  *         limit orders. Everything else is exactly as version 5.
@@ -52,10 +56,12 @@ contract AssetOracleMarketManagerV7 is Ownable2Step, ReentrancyGuard, IVerifyReq
     uint256 internal constant BPS = 10_000;
     // Version 7: the fixed limits below are internal (no getter) to keep the contract under the 24 KB size limit with
     // the external review's fixes; their values are here and in docs/NEXT-CONTRACT-AUDIT-PACK.md.
-    uint256 internal constant MAX_TRADING_FEE_BPS = 100; // fixed policy cap: 1%
     uint256 internal constant MAX_SETTLEMENT_FEE_BPS = 1_000; // hard cap: 10%
     uint256 internal constant VALIDATOR_SHARE_OF_SETTLEMENT_FEE_BPS = 1_500; // 15% of settlement fee; treasury receives the remaining 85%
     uint256 public constant CREATOR_SHARE_OF_TRADING_FEE_BPS = 2_000; // 20% of a market's trading fee to its creator
+    /// @notice Rewards update (21 Dec 2026): 40% of each released trading fee goes to the rewards pot, which pays
+    ///         ambassadors and affiliates weekly for their referrals and returns what nobody earned to the treasury.
+    uint256 internal constant REWARDS_POT_SHARE_OF_TRADING_FEE_BPS = 4_000;
     /// @notice Upper bound for the minimum stake and the dispute deposit, in whole tokens.
     uint256 internal constant MAX_STAKE_OR_BOND_WHOLE_TOKENS = 1_000;
     /// @notice If Verify has no final result this long after a market closed, anyone can make it refundable.
@@ -68,8 +74,8 @@ contract AssetOracleMarketManagerV7 is Ownable2Step, ReentrancyGuard, IVerifyReq
     uint256 internal constant DISPUTE_BOND_POOL_BPS = 100; // 1%
     /// @notice ...capped at this many whole tokens.
     uint256 internal constant DISPUTE_BOND_CAP_WHOLE_TOKENS = 10_000;
-    uint256 public constant tradingFeeBps = 100; // immutable 1%, charged in addition to stake
-    uint256 public settlementFeeBps = 1_000; // 10%
+    uint256 public constant tradingFeeBps = 200; // immutable 2%, charged in addition to stake
+    uint256 public settlementFeeBps = 500; // 5% of the losing side; the owner may change it up to 10% for new markets
     enum Stablecoin { USDC, USDT, CNGN }
     enum MarketType { MANUAL, AUTOMATED }
     enum Outcome { UNRESOLVED, YES, NO, INVALID }
@@ -141,6 +147,11 @@ contract AssetOracleMarketManagerV7 is Ownable2Step, ReentrancyGuard, IVerifyReq
 
     /// @notice Asset Oracle Verify, which decides every result. Fixed at deployment.
     AssetOracleVerify public immutable verify;
+    /// @notice The rewards pot (AssetOracleRewardsPot) credited with its share of each released trading fee. Fixed at
+    ///         deployment and announced by RewardsPotSet in the deployment transaction; anyone may call
+    ///         withdrawFor(rewardsPot, token) to move its credit into it. Internal (no getter) to stay under 24 KB.
+    address internal immutable rewardsPot;
+    event RewardsPotSet(address indexed rewardsPot);
     /// @notice Each market's question on Verify (0 until the market closes with both sides).
     mapping(uint256 => uint256) public verifyQuestionId;
     /// @notice The validator wallets whose votes decided each market's result (copied from Verify).
@@ -270,13 +281,18 @@ contract AssetOracleMarketManagerV7 is Ownable2Step, ReentrancyGuard, IVerifyReq
     error Paused();
     error NotAllowed();
 
-    constructor(address initialOwner, address treasury_, address validatorRewardPool_, address verify_)
+    constructor(address initialOwner, address treasury_, address validatorRewardPool_, address verify_, address rewardsPot_)
         Ownable(initialOwner)
     {
-        if (initialOwner == address(0) || treasury_ == address(0) || validatorRewardPool_ == address(0) || verify_.code.length == 0) {
+        if (
+            initialOwner == address(0) || treasury_ == address(0) || validatorRewardPool_ == address(0) || verify_.code.length == 0
+                || rewardsPot_.code.length == 0
+        ) {
             revert InvalidAddress();
         }
         verify = AssetOracleVerify(verify_);
+        rewardsPot = rewardsPot_;
+        emit RewardsPotSet(rewardsPot_);
         treasury = treasury_;
         validatorRewardPool = validatorRewardPool_;
         _grantRole(MARKET_CREATOR_ROLE, initialOwner);
@@ -609,7 +625,8 @@ contract AssetOracleMarketManagerV7 is Ownable2Step, ReentrancyGuard, IVerifyReq
         emit ResolutionRequested(marketId, questionId);
     }
 
-    /// @dev The market closed with both sides: its held trading fees go to the treasury, less the creator's 20%.
+    /// @dev The market closed with both sides: its held trading fees go 20% to the creator (if any), 40% to the rewards
+    ///      pot and the rest to the treasury.
     function _releaseTradingFees(uint256 marketId, Market storage market) internal {
         if (tradingFeeReleased[marketId]) return;
         tradingFeeReleased[marketId] = true;
@@ -622,7 +639,9 @@ contract AssetOracleMarketManagerV7 is Ownable2Step, ReentrancyGuard, IVerifyReq
             _credit(creator, token, creatorPart);
             emit CreatorFeePaid(marketId, creator, creatorPart);
         }
-        _credit(treasury, token, amount - creatorPart);
+        uint256 potPart = (amount * REWARDS_POT_SHARE_OF_TRADING_FEE_BPS) / BPS;
+        _credit(rewardsPot, token, potPart);
+        _credit(treasury, token, amount - creatorPart - potPart);
         emit TradingFeesReleased(marketId, amount);
     }
 

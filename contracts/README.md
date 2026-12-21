@@ -18,13 +18,26 @@ contracts with real funds before an independent audit of the exact commit.
 | Asset Oracle Markets V6 + exchange, parlays, results | `AssetOracleMarketManagerV6.sol`, `AssetOraclePositionExchange.sol`, `AssetOracleParlay.sol`, `AssetOracleResults.sol` | Not deployed (mainnet only) | Live; see [docs/MAINNET-V6.md](../docs/MAINNET-V6.md) |
 | Quick Rounds | `QuickRounds.sol` | One contract per asset (Bitcoin, Ethereum, Gold, Solana, BNB) | One contract per asset |
 | Proposal fee escrow | `ManualProposalFeeEscrow.sol` (testnet), `ProposalFeeEscrow.sol` (mainnet) | Deployed; paid proposals are off | Deployed |
-| Next version (not deployed): Markets V7, Verify V2, Quick Rounds V2, exchange V2, parlay V2, proposal escrow V2, Agent Allowance | `AssetOracleMarketManagerV7.sol`, `AssetOracleVerifyV2.sol`, `QuickRoundsV2.sol`, `AssetOraclePositionExchangeV2.sol`, `AssetOracleParlayV2.sol`, `ProposalFeeEscrowV2.sol`, `AssetOracleAgentAllowance.sol` | Not deployed | Not deployed; awaiting an independent audit ([audit pack](../docs/NEXT-CONTRACT-AUDIT-PACK.md)) |
+| Next version (not deployed): Markets V7, Verify V2, Quick Rounds V2, exchange V2, parlay V2, proposal escrow V2, Agent Allowance, Rewards pot | `AssetOracleMarketManagerV7.sol`, `AssetOracleVerifyV2.sol`, `QuickRoundsV2.sol`, `AssetOraclePositionExchangeV2.sol`, `AssetOracleParlayV2.sol`, `ProposalFeeEscrowV2.sol`, `AssetOracleAgentAllowance.sol`, `AssetOracleRewardsPot.sol` | Not deployed | Not deployed; awaiting an independent audit ([audit pack](../docs/NEXT-CONTRACT-AUDIT-PACK.md)) |
 | Test USDC | `TestUSDC.sol` | The only testnet token (6 decimals, free daily claim) | Refuses to deploy |
 | Test token | `MockStablecoin.sol` | Tests only | Tests only |
 
 The live addresses are listed on the site's [Verified contracts](https://github.com/Asset-Oracle-Labs/asset-oracle/blob/main/docs/verified-contracts.md) page.
 Older market contracts (V3 on testnet, V4 on mainnet) are retired and their source has been removed from this
 repository; their verified source stays readable on the Asset Chain explorer.
+
+## Next mainnet version: fees and the rewards pot (not deployed)
+
+Agreed by the founder on 21 Dec 2026, for the next mainnet deployment only. The testnet contracts are unchanged.
+
+- **Trading fee 2%** of each stake (was 1%), held until the market closes with both sides. When released: 20% to the
+  market's creator (if set), 40% to the rewards pot, the rest to the treasury.
+- **Settlement fee 5%** of the losing side by default (was 10%; cap still 10%). Never shared.
+- **Position exchange 1%** and **Quick Rounds 10% of winners' profit**: unchanged, never shared.
+- **Rewards pot** (`AssetOracleRewardsPot.sol`): pays ambassadors and affiliates their weekly referral earnings. The
+  bot posts one Merkle root per week; it becomes claimable by each earner's own wallet after 24 hours. The owner or
+  guardian can cancel a week during those 24 hours or freeze one wallet at any time. What nobody earned can only go
+  back to the treasury. Details: [docs/NEXT-CONTRACT-AUDIT-PACK.md](../docs/NEXT-CONTRACT-AUDIT-PACK.md).
 
 ## Asset Oracle Verify
 
