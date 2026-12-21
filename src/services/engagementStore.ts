@@ -1,4 +1,5 @@
 import { database } from "../config/database.js";
+import { queryWithFingerprintCache } from "./fingerprintCache.js";
 import { NETWORK } from "../config/network.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { isTeamWallet, refreshKnownValidators } from "./referralEligibility.js";
@@ -51,12 +52,14 @@ export function initializeEngagementStore(): Promise<void> {
   return ready;
 }
 
-type MarketRow = { market_id: string; question: string; category: string; closes_at: Date; yes_total: string; no_total: string; people: number; outcome: number | null };
+type MarketRow = { market_id: string; question: string; category: string; closes_at: Date | string; yes_total: string; no_total: string; people: number; outcome: number | null };
 
 /** Published markets on the current contract with their stakes and (when settled) outcome. */
 export async function marketsWithStakes(ids?: string[]): Promise<Map<string, MarketRow>> {
   const manager = currentManager();
-  const rows = await database.query<MarketRow>(
+  // The bot reads every market's totals on each pass: the rows travel only when they changed (see fingerprintCache.ts).
+  const rows = await queryWithFingerprintCache<MarketRow>(
+    database,
     `SELECT p.onchain_market_id AS market_id, p.question, p.category, p."closesAt" AS closes_at,
             COALESCE(s.yes_total, '0') AS yes_total, COALESCE(s.no_total, '0') AS no_total, COALESCE(s.people, 0)::int AS people, f.outcome
        FROM market_proposals p
@@ -70,7 +73,7 @@ export async function marketsWithStakes(ids?: string[]): Promise<Map<string, Mar
         AND p.status = 'APPROVED' AND p.visibility = 'PUBLIC' ${ids ? "AND p.onchain_market_id = ANY($3::text[])" : ""}`,
     ids ? [NETWORK.chainId, manager, ids] : [NETWORK.chainId, manager],
   );
-  return new Map(rows.rows.map((row) => [row.market_id, row]));
+  return new Map(rows.map((row) => [row.market_id, row]));
 }
 
 // ---------------------------------------------------------------- watchlist

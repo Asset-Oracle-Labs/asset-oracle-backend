@@ -3,7 +3,7 @@ import express, { Router, type Request } from "express";
 import { isAddress } from "viem";
 import { NETWORK } from "../config/network.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
-import { CARD_HEIGHT, CARD_WIDTH, MAX_CARD_BYTES, SHARE_CARD_DAYS, getShareCard, storeShareCard } from "../services/shareCards.js";
+import { CARD_HEIGHT, CARD_WIDTH, MAX_CARD_BYTES, SHARE_CARD_DAYS, getShareCard, getShareCardInfo, storeShareCard } from "../services/shareCards.js";
 import { bearerToken, verifyWalletSession } from "../services/walletAuth.js";
 
 /** The website the cards belong to (for "Open the market"). SITE_URL overrides it. */
@@ -179,7 +179,7 @@ function logoButton(key: keyof typeof LOGOS, web: string, app: string): string {
 shareCardPagesRouter.get("/:id", async (req, res, next) => {
   try {
     const id = String(req.params.id);
-    const card = await getShareCard(id);
+    const card = await getShareCardInfo(id); // The page shows the picture by its link, so the picture itself is not read here.
     const site = siteUrl();
     if (!card) {
       return page(res, 404, `<h1>This card has expired</h1><p>Cards go a day after their market is settled, or after ${SHARE_CARD_DAYS} days.</p>

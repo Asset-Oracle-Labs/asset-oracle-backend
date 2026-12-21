@@ -1,4 +1,5 @@
 import { database } from "../config/database.js";
+import { queryWithFingerprintCache } from "./fingerprintCache.js";
 import { NETWORK } from "../config/network.js";
 import { getDefaultEvmChain, getEvmChain } from "../config/chainRegistry.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
@@ -146,7 +147,9 @@ export async function listMarketChainPublications(input: {
     : "";
   if (category) values.push(category);
   values.push(limit);
-  const result = await database.query(
+  // Read by the site and the bots many times an hour: the rows travel only when they changed (see fingerprintCache.ts).
+  return queryWithFingerprintCache(
+    database,
     `SELECT p.*, cp.market_id AS onchain_market_id, cp.transaction_hash AS onchain_tx_hash,
             cp.manager_address AS onchain_manager_address, cp.chain_id AS onchain_chain_id,
             cp.visibility AS visibility, cp.published_at
@@ -159,7 +162,6 @@ export async function listMarketChainPublications(input: {
       LIMIT $${values.length}`,
     values,
   );
-  return result.rows as Array<Record<string, unknown>>;
 }
 
 export async function getMarketChainPublication(input: {

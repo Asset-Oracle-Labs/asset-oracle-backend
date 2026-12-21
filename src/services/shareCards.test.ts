@@ -64,3 +64,41 @@ test("a card goes a day after its market settles or refunds, only for the curren
   assert.equal(settledCardCondition("not-an-address", 42420), "FALSE");
   assert.equal(settledCardCondition("0x1'; DROP TABLE x;--", 42420), "FALSE");
 });
+
+test("a card's picture is read from the database once, while the card's validity is checked every time", async () => {
+  const { database } = await import("../config/database.js");
+  const { getShareCard, getShareCardInfo, clearShareCardImageCache } = await import("./shareCards.js");
+  const db = database as unknown as { query: (sql: string, values?: unknown[]) => Promise<{ rows: unknown[] }> };
+  const original = db.query;
+  const id = newCardId();
+  const image = png(1080, 1350);
+  let shown = true;
+  const imageReads: string[] = [];
+  const infoReads: string[] = [];
+  db.query = async (sql: string) => {
+    if (sql.includes("to_regclass")) return { rows: [{ t: null }] };
+    if (sql.startsWith("SELECT image FROM share_cards")) { imageReads.push(sql); return { rows: [{ image }] }; }
+    if (sql.includes("FROM share_cards c WHERE c.id = $1")) {
+      infoReads.push(sql);
+      assert.doesNotMatch(sql, /c\.image/);
+      return { rows: shown ? [{ market_id: "7", kind: "win", expires_at: new Date("2030-01-01T00:00:00Z") }] : [] };
+    }
+    return { rows: [] };
+  };
+  try {
+    clearShareCardImageCache();
+    assert.deepEqual((await getShareCard(id))?.image, image);
+    assert.deepEqual((await getShareCard(id))?.image, image);
+    assert.equal(imageReads.length, 1);
+    assert.equal(infoReads.length, 2);
+    // The page needs no picture at all.
+    assert.equal((await getShareCardInfo(id))?.kind, "win");
+    assert.equal(imageReads.length, 1);
+    // A card that may no longer be shown is never served from memory.
+    shown = false;
+    assert.equal(await getShareCard(id), null);
+  } finally {
+    db.query = original;
+    clearShareCardImageCache();
+  }
+});
