@@ -603,15 +603,15 @@ describe("Next contract version", function () {
 
     it("AOA-04: revoking and granting again does not reset the per-market limit", async function () {
       const f = await fixture();
-      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ perMarket: USDT(1_515) }));
+      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ perAction: USDT(1_010), perMarket: USDT(1_515) }));
       await f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(1_000))));
       expect(await f.gateway.spentOnMarket(f.alice.address, f.agent.address, f.id)).to.equal(USDT(1_010));
       await f.gateway.connect(f.alice).revoke(f.agent.address);
-      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ perMarket: USDT(1_515) }));
+      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ perAction: USDT(1_010), perMarket: USDT(1_515) }));
       await expect(f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(600)))))
         .to.be.revertedWithCustomError(f.gateway, "OverLimit"); // 1,616 in one market is over 1,515, even under the new grant
       await f.gateway.connect(f.alice).revokeAll();
-      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ perMarket: USDT(1_515) }));
+      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ perAction: USDT(1_010), perMarket: USDT(1_515) }));
       await expect(f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(600)))))
         .to.be.revertedWithCustomError(f.gateway, "OverLimit");
       await f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(500)))); // 1,515 exactly
