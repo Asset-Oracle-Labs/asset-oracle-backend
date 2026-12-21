@@ -891,7 +891,8 @@ async function main(): Promise<void> {
         if (receipt.status === "success") {
           console.log(`Marked unresolved market ${id} refundable after its timeout: ${EXPLORER}/tx/${hash}`);
           refundableThisRun.push({ marketId: String(id), question: market.question.replace(/[<>&]/g, "") });
-          personalEvents.push({ marketId: String(id), question: market.question, kind: "refundable" });
+          // Verify's 30-day safety net; older managers' own timeouts say no reason.
+          personalEvents.push({ marketId: String(id), question: market.question, kind: "refundable", ...(v5Action === "safety-refund" ? { reason: "timed_out" as const } : {}) });
         }
         else console.error(`refundTimedOutMarket failed for market ${id}: ${hash}`);
       } else if (!verifyAddress && isMarketFinalizable(market.status, market.resolvedAt, market.challengePeriod, now)) {
@@ -1048,7 +1049,7 @@ async function main(): Promise<void> {
       if (resultingStatus === 4) {
         console.log(`Voided expired market ${item.marketId}; refunds are available: ${EXPLORER}/tx/${hash}`);
         refundableThisRun.push({ marketId: item.marketId, question: item.question });
-        personalEvents.push({ marketId: item.marketId, question: item.question, kind: "refundable" });
+        personalEvents.push({ marketId: item.marketId, question: item.question, kind: "refundable", reason: "one_sided" });
         return;
       }
       console.log(`Closed expired market ${item.marketId}; Verify resolution started: ${EXPLORER}/tx/${hash}`);

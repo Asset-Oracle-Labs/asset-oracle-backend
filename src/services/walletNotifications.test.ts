@@ -35,3 +35,17 @@ test("a refunded prediction earns half of a settled one, without the winning bon
   assert.equal(refundedPredictionPoints(0.5), 0);
   assert.equal(refundedPredictionPoints(20), Math.floor(predictionPoints(20, false) / 2));
 });
+
+test("a refund says why the market was refunded", () => {
+  const items = eventItems(
+    [row("Refunded", "6", { amount: "3000000" }), row("Refunded", "9", { amount: "1000000" }), row("Refunded", "8", { amount: "2000000" }), row("MarketFinalized", "8", { outcome: 3 })],
+    42421, 6, new Map([["6", "one_sided" as const]]),
+  );
+  assert.deepEqual(items.map((item) => [item.marketId, item.refundReason]), [["6", "one_sided"], ["9", null], ["8", "invalid"]]);
+});
+
+test("only refunds carry a reason", () => {
+  const items = eventItems([row("Claimed", "5", { amount: "1000000" }), row("MarketFinalized", "7", { outcome: 1 })], 42421, 6, new Map([["5", "invalid" as const]]));
+  assert.ok(items.every((item) => item.refundReason === null));
+  assert.ok(pointItems([{ event_type: "QUICK_ROUND", day: "2026-12-12", points: "4", at }], 42421).every((item) => item.refundReason === null));
+});

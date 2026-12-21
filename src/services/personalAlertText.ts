@@ -4,8 +4,10 @@
  * button to the right page instead of a bare link.
  */
 import { button, buttonRows, type TelegramPost } from "./telegramMessage.js";
+import { REFUND_REASON_TEXT, type RefundReason } from "./refundReasons.js";
 
-export type MarketEvent = { marketId: string; question: string; kind: "closed" | "finalized" | "refundable"; outcome?: number };
+/** `reason`: why a refundable market is refunded, when the bot knows it (owner's request, 21 Dec 2026). */
+export type MarketEvent = { marketId: string; question: string; kind: "closed" | "finalized" | "refundable"; outcome?: number; reason?: RefundReason };
 
 const OUTCOME = { YES: 1, NO: 2, INVALID: 3 } as const;
 
@@ -42,9 +44,10 @@ export function personalAlertText(event: MarketEvent, position: { yes: bigint; n
     };
   }
   if (event.kind === "refundable" || event.outcome === OUTCOME.INVALID) {
-    const why = event.kind === "refundable"
-      ? "This market couldn't be settled, so every stake is refundable in full."
-      : "This market was settled as INVALID, so every stake is refunded in full.";
+    const reason = event.kind === "refundable" ? event.reason : "invalid";
+    const why = reason
+      ? `${REFUND_REASON_TEXT[reason]} Every stake is refunded in full.`
+      : "This market couldn't be settled, so every stake is refundable in full.";
     return {
       text: ["↩️ <b>Your stake is coming back</b>", q, why, "The bot pays it back automatically, or you can claim it now."].join("\n"),
       buttons: buttonRows([button("↩️ Get my refund", siteUrl, "/claims")]),
