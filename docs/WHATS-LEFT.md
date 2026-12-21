@@ -8,5 +8,5 @@ WAITING
 5. Data business: agent pay-per-call and the new API prices are on testnet only
 
 AUDIT
-6. External audit
+6. External audit of the deploy commit (independent code review done 21 Dec 2026; its fixes merged)
 7. Full audit report published
