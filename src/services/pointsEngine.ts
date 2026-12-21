@@ -8,6 +8,7 @@ import { checkBooster, type BoosterCheck } from "./holderBooster.js";
 import { QUICK_DAILY_CAP, runQuickRoundsPoints } from "./quickRoundsPoints.js";
 import { refreshEarlyTesters } from "./earlyTesters.js";
 import { EVM_CHAINS, createEvmPublicClient, type EvmChainConfig } from "../config/chainRegistry.js";
+import { ambassadorBoostPoints, boostSetting, ensureAmbassadorTables } from "./ambassadors.js";
 
 export type PointsTarget = { chainId: number; manager: string; decimals: number | null; refPrefix: string };
 
@@ -55,12 +56,16 @@ export function pointsTargets(
  * - Holder booster: ×2 (a HOLDER_BOOST event equal to the base) for wallets holding 100,000+ SHALOM or a Genesis 625
  *   NFT when the points are credited.
  *
+ * - Ambassador boost: an AMBASSADOR_BOOST event worth the owner's set percentage (0 = off, at most 100) of each award
+ *   an active ambassador earns from the boosted kinds above, after they became an ambassador and after the percentage
+ *   was last set (services/ambassadors.ts). The holder booster's own award is not boosted again.
+ *
  * A wallet earns at most 500 of these points a day (Lagos time), booster included. Only markets and votes finalized
  * after Points v2 started count, so nobody is paid twice for a stake that earned points under the old rules.
  */
 
 export const DAILY_CAP = 500;
-export const CAPPED_TYPES = ["MARKET_SETTLED", "MARKET_REFUNDED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "HOLDER_BOOST", "QUICK_ROUND"] as const;
+export const CAPPED_TYPES = ["MARKET_SETTLED", "MARKET_REFUNDED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "HOLDER_BOOST", "QUICK_ROUND", "AMBASSADOR_BOOST"] as const;
 export const BOOSTED_TYPES = ["MARKET_SETTLED", "MARKET_REFUNDED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "QUALIFIED_PAID_SUBMISSION", "QUICK_ROUND"] as const;
 const YES = 1;
 const NO = 2;
@@ -369,6 +374,41 @@ async function applyBooster(since: Date): Promise<number> {
   return boosted;
 }
 
+/**
+ * Ambassador boost: once per award, for active ambassadors, when the owner has set a percentage. Only awards made
+ * after the wallet became an ambassador and after the percentage was last set count, so changing it never pays
+ * old points again. Awards the daily cap has no room for are marked done, like the holder booster's.
+ */
+export async function applyAmbassadorBoost(since: Date): Promise<number> {
+  await ensureAmbassadorTables();
+  const setting = await boostSetting();
+  if (setting.percent <= 0 || !setting.since) return 0;
+  const from = setting.since > since ? setting.since : since;
+  const events = await database.query<{ id: string; wallet: string; event_type: string; event_key: string; points: number }>(
+    `SELECT e.id::text, lower(e.wallet_address) AS wallet, e.event_type, e.event_key, e.points
+       FROM leaderboard_point_events e JOIN ambassadors a ON a.wallet = lower(e.wallet_address) AND a.active
+      WHERE e.event_type = ANY($1::text[]) AND e.created_at >= $2 AND e.created_at >= a.added_at AND e.points > 0
+        AND NOT EXISTS (SELECT 1 FROM ambassador_boost_checks b WHERE b.event_id = e.id)
+      ORDER BY e.id LIMIT 100`,
+    [[...BOOSTED_TYPES], from],
+  );
+  let boosted = 0;
+  for (const event of events.rows) {
+    const extra = ambassadorBoostPoints(event.points, setting.percent);
+    if (extra > 0) {
+      const credited = await credit(event.wallet, "AMBASSADOR_BOOST", `ambassador:${event.id}`, extra, {
+        baseType: event.event_type, baseKey: event.event_key, percent: setting.percent,
+      });
+      if (credited > 0) boosted += 1;
+    }
+    await database.query(
+      "INSERT INTO ambassador_boost_checks (event_id, wallet_address) VALUES ($1, $2) ON CONFLICT (event_id) DO NOTHING",
+      [event.id, event.wallet],
+    );
+  }
+  return boosted;
+}
+
 let running = false;
 /** Chains whose stakes count toward a daily streak (all chains that earn points). */
 let streakChainIds: number[] = [NETWORK.chainId];
@@ -408,8 +448,10 @@ export async function runPointsEngine(now = Date.now()): Promise<{ markets: numb
       const quick = await runQuickRoundsPoints((wallet, key, points, metadata) => credit(wallet, "QUICK_ROUND", key, points, metadata))
         .catch((error) => { console.warn("Quick Rounds points skipped:", error instanceof Error ? error.message : "unknown error"); return 0; });
       const boosts = await applyBooster(since);
+      const ambassadorBoosts = await applyAmbassadorBoost(since)
+        .catch((error) => { console.warn("Ambassador boost skipped:", error instanceof Error ? error.message : "unknown error"); return 0; });
       await refreshEarlyTesters(now).catch((error) => console.warn("Early testers skipped:", error instanceof Error ? error.message : "unknown error"));
-      if (markets + votes + quick + boosts > 0) console.log(`Points: ${markets} market(s) settled, ${votes} validator vote(s), ${quick} Quick Round award(s), ${boosts} booster award(s).`);
+      if (markets + votes + quick + boosts + ambassadorBoosts > 0) console.log(`Points: ${markets} market(s) settled, ${votes} validator vote(s), ${quick} Quick Round award(s), ${boosts} booster award(s), ${ambassadorBoosts} ambassador boost(s).`);
       return { markets, votes, quick, boosts };
     } finally {
       await lock.query("SELECT pg_advisory_unlock(424242)").catch(() => undefined);

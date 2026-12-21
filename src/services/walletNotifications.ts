@@ -37,6 +37,7 @@ export const POINTS_FOR: Record<string, string> = {
   QUICK_ROUND: "Quick Rounds",
   QUALIFIED_PAID_SUBMISSION: "a published proposal",
   HOLDER_BOOST: "the holder booster",
+  AMBASSADOR_BOOST: "the ambassador boost",
   ADJUSTMENT: "an adjustment",
   TESTNET_CARRYOVER: "your testnet points",
 };
