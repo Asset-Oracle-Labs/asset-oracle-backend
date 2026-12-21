@@ -119,13 +119,56 @@ export async function storeShareCard(input: { wallet: string; marketId: string; 
   return { ok: false, status: 500, error: "The card could not be saved. Try again." };
 }
 
-export async function getShareCard(id: string): Promise<{ image: Buffer; marketId: string; kind: string; expiresAt: Date } | null> {
+/**
+ * A card's picture never changes once stored (its id is new and the insert never overwrites), so the pictures last
+ * read are kept in memory. Each picture is about 1 MB, and every byte the database sends counts toward its monthly
+ * data limit (owner, 21 Dec 2026). Whether the card may still be shown is checked in the database on every request.
+ */
+const IMAGE_CACHE_MAX_BYTES = 40 * 1024 * 1024;
+const imageCache = new Map<string, Buffer>();
+let imageCacheBytes = 0;
+
+function keepImage(id: string, image: Buffer): void {
+  if (image.length > IMAGE_CACHE_MAX_BYTES) return;
+  const previous = imageCache.get(id);
+  if (previous) { imageCache.delete(id); imageCacheBytes -= previous.length; }
+  imageCache.set(id, image);
+  imageCacheBytes += image.length;
+  while (imageCacheBytes > IMAGE_CACHE_MAX_BYTES) {
+    const oldest = imageCache.keys().next().value;
+    if (oldest === undefined) break;
+    imageCacheBytes -= imageCache.get(oldest)?.length ?? 0;
+    imageCache.delete(oldest);
+  }
+}
+
+/** Test helper. */
+export function clearShareCardImageCache(): void {
+  imageCache.clear();
+  imageCacheBytes = 0;
+}
+
+/** A card's details without its picture, when it may still be shown (same rule as getShareCard). */
+export async function getShareCardInfo(id: string): Promise<{ marketId: string; kind: string; expiresAt: Date } | null> {
   if (!isCardId(id)) return null;
   await initializeShareCardStore();
-  const result = await database.query<{ image: Buffer; market_id: string; kind: string; expires_at: Date }>(
-    `SELECT c.image, c.market_id, c.kind, c.expires_at FROM share_cards c WHERE c.id = $1 AND c.expires_at > NOW() AND NOT ${await settledRule()}`,
+  const result = await database.query<{ market_id: string; kind: string; expires_at: Date }>(
+    `SELECT c.market_id, c.kind, c.expires_at FROM share_cards c WHERE c.id = $1 AND c.expires_at > NOW() AND NOT ${await settledRule()}`,
     [id],
   );
   const row = result.rows[0];
-  return row ? { image: row.image, marketId: row.market_id, kind: row.kind, expiresAt: new Date(row.expires_at) } : null;
+  return row ? { marketId: row.market_id, kind: row.kind, expiresAt: new Date(row.expires_at) } : null;
+}
+
+export async function getShareCard(id: string): Promise<{ image: Buffer; marketId: string; kind: string; expiresAt: Date } | null> {
+  const info = await getShareCardInfo(id);
+  if (!info) return null;
+  let image = imageCache.get(id);
+  if (!image) {
+    const result = await database.query<{ image: Buffer }>("SELECT image FROM share_cards WHERE id = $1", [id]);
+    image = result.rows[0]?.image;
+    if (!image) return null;
+    keepImage(id, image);
+  }
+  return { image, ...info };
 }

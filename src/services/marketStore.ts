@@ -5,6 +5,7 @@ import { ensureSchema } from "./schemaSetup.js";
 import { NETWORK } from "../config/network.js";
 import type { MarketProposalInput } from "./marketValidation.js";
 import { currentContractCondition, managerScope } from "./currentContract.js";
+import { queryWithFingerprintCache } from "./fingerprintCache.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { initializeMarketChainPublicationStore, listMarketChainPublications, getMarketChainPublication } from "./marketChainPublicationStore.js";
 
@@ -482,13 +483,15 @@ export async function listMarketProposals(options: { includeStale?: boolean } = 
 
 /** Approved proposals of either origin, exposed only to the owner for evidence collection. */
 export async function listApprovedMarketProposalsForEvidence(): Promise<StoredMarketProposal[]> {
-  const result = await database.query<MarketProposalRow>(
+  // The evidence bot reads this every 2 minutes: the rows travel only when they changed (see fingerprintCache.ts).
+  const rows = await queryWithFingerprintCache<MarketProposalRow>(
+    database,
     `SELECT * FROM market_proposals
       WHERE status = 'APPROVED' AND ${currentContractCondition()}
       ORDER BY "submittedAt" DESC`,
   );
 
-  return result.rows.map((row) => mapProposal(row));
+  return rows.map((row) => mapProposal(row));
 }
 
 export async function getMarketProposal(
@@ -577,7 +580,10 @@ export async function listPublishedMarkets(options: { limit?: number; category?:
   values.push(limit);
   const limitClause = `LIMIT $${values.length}`;
 
-  const result = await database.query<MarketProposalRow>(
+  // Read by the site, the widget, the market of the day and the bots many times an hour: the rows travel only when
+  // they changed since this process (or an earlier bot run) last read them (see fingerprintCache.ts).
+  const rows = await queryWithFingerprintCache<MarketProposalRow>(
+    database,
     `SELECT * FROM market_proposals
      WHERE ${filters.join("\n       AND ")}
      ORDER BY "submittedAt" DESC
@@ -586,7 +592,7 @@ export async function listPublishedMarkets(options: { limit?: number; category?:
   );
 
   // Public listings never carry a reviewer's private note.
-  return result.rows.map((row) => mapProposal(row, { includeReview: false }));
+  return rows.map((row) => mapProposal(row, { includeReview: false }));
 }
 
 /**
