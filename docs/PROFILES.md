@@ -6,7 +6,7 @@ It shows once per wallet; after saving, later visits go straight in.
 ## The setup page
 
 - **Username:** 3 to 15 letters, numbers or underscores. Unique, capitals ignored ("Chidi" and "chidi" are one name).
-  It can be changed once every 30 days. Leaderboards show it in place of the wallet address.
+  It can be changed once every 30 days. Leaderboards show just the username, with no @ and no wallet address.
 - **Referral code:** 5 to 8 letters or numbers, such as CHIDI or CHIDI24. Unique, capitals ignored, fixed once set.
   Team wallets (owner, validators, market creators, Support admins) don't get one, as before.
 - **Who referred you:** filled in from a referral link, or typed. Optional.
