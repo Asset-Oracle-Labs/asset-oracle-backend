@@ -1,10 +1,13 @@
 # Asset Oracle Contracts
 
 Hardhat workspace (Solidity `0.8.28`, pinned exactly; OpenZeppelin access control, SafeERC20, reentrancy guards).
-It is separate from the API's `package.json`. **Not externally audited yet.** The mainnet set below runs with real
-USDT; an independent audit of the deployed commit is still open (see
-[docs/MAINNET-READINESS-GATE.md](../docs/MAINNET-READINESS-GATE.md)). Do not deploy new contracts with real funds
-before an independent audit of the exact commit.
+It is separate from the API's `package.json`. **Independently reviewed, not yet externally audited.** An independent
+security reviewer checked the source on 21 Dec 2026 and found no new critical or high issues; its four Low contract
+findings are fixed in the next version (not deployed, see
+[docs/NEXT-CONTRACT-AUDIT-PACK.md](../docs/NEXT-CONTRACT-AUDIT-PACK.md)). The mainnet set below runs with real USDT and
+still carries the known D2 dispute-timeout issue until the next version ships. An independent audit of the deployed
+commit is still open (see [docs/MAINNET-READINESS-GATE.md](../docs/MAINNET-READINESS-GATE.md)). Do not deploy new
+contracts with real funds before an independent audit of the exact commit.
 
 ## Current contracts
 

@@ -63,7 +63,7 @@ const getPlatformInfo: McpTool = {
       network: NETWORK.name,
       label: NETWORK.label,
       site: context.siteUrl,
-      summary: "Prediction markets with on-chain settlement. People stake on YES or NO; winners split the pool once the validators' result is final (Quick Rounds: from the prices Asset Oracle's bot records). The contracts have not had an independent audit, and play limits and stake caps apply on Asset Oracle's site and this connector only. Quick Rounds are five-minute UP or DOWN rounds on an asset's price.",
+      summary: "Prediction markets with on-chain settlement. People stake on YES or NO; winners split the pool once the validators' result is final (Quick Rounds: from the prices Asset Oracle's bot records). The contracts were independently reviewed on 21 Dec 2026 (no new critical or high issues found); that review's fixes, and a fix for a known dispute-timeout issue, are in the next contract version, not yet deployed, and a full audit of the deployed contracts is still to come. Play limits and stake caps apply on Asset Oracle's site and this connector only. Quick Rounds are five-minute UP or DOWN rounds on an asset's price.",
       settlementToken: { symbol: NETWORK.feeToken.symbol, address: NETWORK.feeToken.address, decimals: fee },
       chains: getEnabledEvmChains().map(chainForAgents),
       actionsChainId: NETWORK.chainId,
