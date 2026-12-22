@@ -1473,7 +1473,11 @@ export function isLagosWeekend(nowMs: number): boolean {
   return day === 0 || day === 6;
 }
 
-export async function generateNextMarketCandidate(fixedCategory?: MarketProposalInput["category"]): Promise<{
+export async function generateNextMarketCandidate(
+  fixedCategory?: MarketProposalInput["category"],
+  /** A retry run: only these templates are tried (the ones that could not be made earlier today). */
+  onlyTemplateIds?: ReadonlySet<string>,
+): Promise<{
   category: MarketProposalInput["category"];
   considered: number;
   inserted: number;
@@ -1484,6 +1488,8 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
   fixturesUnavailable: number;
   /** Skipped because the template's group reached its MARKET_GENERATION_DAILY_PER_GROUP quota today. */
   limited: number;
+  /** Templates that could not be made this run (no data, no fixtures, or an invalid proposal), for the retry runs. */
+  failedTemplateIds: string[];
 }> {
   // MARKET_GENERATION_SKIP_SOURCES (e.g. "api-nba") stops new markets from those sources on this network only, so a
   // free provider plan can serve the other network. Markets already open still collect evidence and settle normally.
@@ -1516,13 +1522,20 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
     // every run, not only on their category's turn, so a run that misses one (AssetClaw slow, a pool briefly thin, the
     // previous market not yet released) is made up half an hour later. The open-market check below still allows only
     // one market per template at a time.
-    const inCategory = templates.filter((template) => template.category === category || isEveryRunTemplate(template));
+    // A retry run tries just the listed templates, whatever their category (SHALOM, WNT and AssetClaw run with every
+    // category, so their failures can be listed under any of them).
+    const inCategory = templates.filter((template) => onlyTemplateIds
+      ? onlyTemplateIds.has(template.id)
+      : template.category === category || isEveryRunTemplate(template));
     // With no limit, every daily market still gets one question per asset a day (Bitcoin "above" or "below", never
     // both), so two markets on the same asset never contradict each other.
     const selected = perCategory ? planDailyTemplates(inCategory, lagosDayIndex(), perCategory)
       : perGroup ? rotateTemplatesForDay(inCategory, lagosDayIndex(), perGroup)
       : planDailyTemplates(inCategory, lagosDayIndex(), UNLIMITED_PER_CATEGORY);
     if (selected.length === 0) {
+      if (onlyTemplateIds) {
+        return { considered: 0, inserted: 0, duplicates: 0, invalid: 0, priceUnavailable: 0, tooLate: 0, fixturesUnavailable: 0, limited: 0, failedTemplateIds: [] };
+      }
       throw new Error(`No approved generation templates are configured for ${category}.`);
     }
     // Per category: SHALOM and WNT always open but still use slots (their ids are in the count; they skip the check).
@@ -1544,6 +1557,8 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
       && !(template.weekdaysOnly && isLagosWeekend(Date.now()))
       && (template.openOnLagosWeekday === undefined || lagosWeekday(Date.now()) === template.openOnLagosWeekday));
     let inserted = 0, duplicates = 0, invalid = 0, priceUnavailable = 0, tooLate = 0, fixturesUnavailable = 0, limited = 0;
+    // Owner, 23 Dec 2026: templates that fail are tried again in the retry runs later in the morning.
+    const failed = new Set<string>();
     const now = Date.now();
 
     // Work out each template's close and resolve times; a fixed daily close that is too close is skipped.
@@ -1878,7 +1893,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
         if (spot === undefined) {
           // Name the template, so the log says exactly which market was skipped and why.
           console.log(`No current value for template ${template.id} (${template.sourceId}); skipped this run.`);
-          priceUnavailable++;
+          priceUnavailable++; failed.add(template.id);
           continue;
         }
         try {
@@ -1896,7 +1911,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
             description: applyTargetToText(template.description, value),
           };
         } catch {
-          invalid++;
+          invalid++; failed.add(template.id);
           continue;
         }
         // What the data looked like when this market was generated. It is shown on the card for context and is
@@ -1920,7 +1935,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
         }
         if (line === null) {
           console.log(`No Wealth line set this week for ${template.supportLine.key}; ${template.id} skipped.`);
-          priceUnavailable++;
+          priceUnavailable++; failed.add(template.id);
           continue;
         }
         target = { ...target, question: target.question.replaceAll("{{line}}", lineText(line)), description: target.description.replaceAll("{{line}}", lineText(line)) };
@@ -1936,7 +1951,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
         }
         if (!bigEnough) {
           console.log(`No current value for template ${template.id} (${template.sourceId}); skipped this run.`);
-          priceUnavailable++;
+          priceUnavailable++; failed.add(template.id);
           continue;
         }
       }
@@ -1944,7 +1959,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
         const pool = assetClawPools.get(String(template.query.tokenAddress ?? "").toLowerCase());
         if (!pool) {
           console.log(`No eligible AssetClaw pool for template ${template.id} (missing, or below the thin-pool guard); skipped this run.`);
-          priceUnavailable++;
+          priceUnavailable++; failed.add(template.id);
           continue;
         }
         // Shown on the card for context only; the market still resolves from AssetClaw's candles at resolution time.
@@ -1973,7 +1988,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
       }
       const proposal = marketProposalSchema.safeParse(buildProposalInput(proposalTemplate, times, proposalTarget));
       if (!proposal.success) {
-        invalid++;
+        invalid++; failed.add(template.id);
         continue;
       }
       // Price-relative markets change their wording with the price, so their identity is the
@@ -2031,7 +2046,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
         }
         const loaded = await pending;
         if (loaded === null) {
-          fixturesUnavailable++;
+          fixturesUnavailable++; failed.add(template.id);
           continue;
         }
         const fixtures = extraSource === F1_SOURCE
@@ -2053,7 +2068,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
           tennisCache.set(String(settings.lookaheadHours), matches);
         }
         if (matches === null) {
-          fixturesUnavailable++;
+          fixturesUnavailable++; failed.add(template.id);
           continue;
         }
         picks = selectFeaturedTennisMatches(matches, {
@@ -2072,7 +2087,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
           nflGameCache.set(String(settings.lookaheadHours), games);
         }
         if (games === null) {
-          fixturesUnavailable++;
+          fixturesUnavailable++; failed.add(template.id);
           continue;
         }
         picks = selectFeaturedNflGames(games, {
@@ -2091,7 +2106,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
           gameCache.set(String(settings.lookaheadHours), games);
         }
         if (games === null) {
-          fixturesUnavailable++;
+          fixturesUnavailable++; failed.add(template.id);
           continue;
         }
         picks = selectFeaturedGames(games, {
@@ -2124,7 +2139,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
           matchCache.set(cacheKey, matches);
         }
         if (matches === null) {
-          fixturesUnavailable++;
+          fixturesUnavailable++; failed.add(template.id);
           continue;
         }
         picks = selectFeaturedMatches(matches, {
@@ -2165,7 +2180,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
             ? cricketLine(template.metric.trim(), match as ExtraFixture)
             : tennisGamesLine(match as TennisMatch);
           if (line === null) {
-            priceUnavailable++;
+            priceUnavailable++; failed.add(template.id);
             continue;
           }
           target = { value: line, question: applyTargetToText(target.question, line), description: applyTargetToText(target.description, line) };
@@ -2178,7 +2193,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
                 recentFootball.byTeam.get(game.away.fullName.trim().toLowerCase()) ?? [], recentFootball.average)
             : null;
           if (line === null) {
-            priceUnavailable++;
+            priceUnavailable++; failed.add(template.id);
             continue;
           }
           target = { value: line, question: applyTargetToText(target.question, line), description: applyTargetToText(target.description, line) };
@@ -2190,7 +2205,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
           const awayForm = (game.awayId ? forms.get(game.awayId) : undefined) ?? forms.get(game.away.fullName);
           const line = nflPointsLine(template.metric.trim(), homeForm, awayForm);
           if (line === null) {
-            priceUnavailable++;
+            priceUnavailable++; failed.add(template.id);
             continue;
           }
           target = { value: line, question: applyTargetToText(target.question, line), description: applyTargetToText(target.description, line) };
@@ -2207,14 +2222,14 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
             : [null, null];
           const line = homePpg !== null && awayPpg !== null ? nbaTeamLine(template.metric.trim(), homePpg, awayPpg) : null;
           if (line === null) {
-            priceUnavailable++;
+            priceUnavailable++; failed.add(template.id);
             continue;
           }
           target = { value: line, question: applyTargetToText(target.question, line), description: applyTargetToText(target.description, line) };
         }
         const proposal = marketProposalSchema.safeParse(buildProposalInput({ ...template, query: matchQuery }, times, target));
         if (!proposal.success) {
-          invalid++;
+          invalid++; failed.add(template.id);
           continue;
         }
         const saved = await saveMarketCandidate({
@@ -2239,7 +2254,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
       // BLS allows about 25 requests a day, so a series is only read for a release that has no market yet.
       const due: Array<{ template: GenerationTemplate; next: BlsRelease }> = [];
       for (const template of releaseTemplates) {
-        if (!schedule) { fixturesUnavailable++; continue; }
+        if (!schedule) { fixturesUnavailable++; failed.add(template.id); continue; }
         const lookahead = (template.release!.lookaheadDays ?? 7) * 86_400_000;
         const event = template.release!.event;
         const next = schedule.find((release) => release.name === event && release.at - 60 * 60_000 > now && release.at - now <= lookahead);
@@ -2258,7 +2273,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
         const period = referenceMonthFor(next.at);
         const reading = latest.get(`${template.query.seriesId}|${template.query.blsMeasure}`);
         // The newest published month must be the month before this release's month, or the target would be stale.
-        if (!reading || reading.year * 12 + reading.month !== period.year * 12 + period.month - 1) { priceUnavailable++; continue; }
+        if (!reading || reading.year * 12 + reading.month !== period.year * 12 + period.month - 1) { priceUnavailable++; failed.add(template.id); continue; }
         const value = template.targetRounding
           ? Number((Math.round(reading.value / template.targetRounding) * template.targetRounding).toFixed(4))
           : reading.value;
@@ -2269,7 +2284,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
         const proposal = marketProposalSchema.safeParse(buildProposalInput({ ...template, query }, times, {
           value, question: fill(template.question), description: fill(template.description),
         }));
-        if (!proposal.success) { invalid++; continue; }
+        if (!proposal.success) { invalid++; failed.add(template.id); continue; }
         const saved = await saveMarketCandidate({
           templateId: template.id,
           quota: quotaFor(template.id),
@@ -2290,6 +2305,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
       try { calendar = loadReleaseCalendar(); } catch (error) {
         console.error("Could not load the official release calendar; official-release templates are skipped this run:", error instanceof Error ? error.message : "Unknown error");
         fixturesUnavailable += officialTemplates.length;
+        for (const template of officialTemplates) failed.add(template.id);
       }
       // Dates submitted on the site and approved by the owner join the file's entries. If they cannot be read (for
       // example before the server has created the table), the file alone is used.
@@ -2331,7 +2347,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
         const release = template.release as { closeBeforeMinutes?: number; observeAfterMinutes?: number };
         // Validator-decided (official-release): a fixed YES target, no data read; FRED and IMF: the current value.
         const spot = isFred(template) || isImf(template) ? spots.get(template.id) : template.targetValue;
-        if (spot === undefined) { priceUnavailable++; continue; }
+        if (spot === undefined) { priceUnavailable++; failed.add(template.id); continue; }
         const value = isFred(template) && template.targetRounding
           ? Number((Math.round(spot / template.targetRounding) * template.targetRounding).toFixed(4))
           : spot;
@@ -2350,7 +2366,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
         const proposal = marketProposalSchema.safeParse(buildProposalInput({ ...template, query }, times, {
           value, question: fill(template.question), description: `${fill(template.description)} Date source: ${next.source}`.slice(0, 2000),
         }));
-        if (!proposal.success) { invalid++; continue; }
+        if (!proposal.success) { invalid++; failed.add(template.id); continue; }
         const saved = await saveMarketCandidate({
           templateId: template.id,
           quota: quotaFor(template.id),
@@ -2362,7 +2378,7 @@ export async function generateNextMarketCandidate(fixedCategory?: MarketProposal
       }
     }
 
-    return { considered: selected.length, inserted, duplicates, invalid, priceUnavailable, tooLate, fixturesUnavailable, limited };
+    return { considered: selected.length, inserted, duplicates, invalid, priceUnavailable, tooLate, fixturesUnavailable, limited, failedTemplateIds: [...failed] };
   }, enabledCategories, fixedCategory);
 
   return { category, ...result };

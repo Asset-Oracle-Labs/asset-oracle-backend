@@ -3,13 +3,15 @@ import { NETWORK } from "../config/network.js";
 import { database } from "../config/database.js";
 import { initializeMarketGenerationStore } from "../services/marketGenerationStore.js";
 import { generateNextMarketCandidate } from "../services/marketProposalGenerator.js";
-import { expireRemovedTemplateCandidates, listPendingMarketCandidates, reviewMarketCandidate } from "../services/marketGenerationStore.js";
+import {
+  CATEGORIES, categoryRunsForDay, expireRemovedTemplateCandidates, listPendingMarketCandidates, planRetries, recordCategoryRun, reviewMarketCandidate,
+} from "../services/marketGenerationStore.js";
 import { loadCurrentTemplateKeys, TEMPLATES_FILE } from "../services/currentTemplates.js";
 import { repositoryConfigJson } from "../services/networkConfig.js";
 import { decideAutomatedMarketProposal } from "../services/marketStore.js";
 import { autoApprovalEnabled, runAutoApproval } from "../services/marketAutoApproval.js";
 import { notifyOwnerBotCouldNotApprove } from "../services/botAlerts.js";
-import { generatorCategoryAt } from "./botSchedule.js";
+import { generatorCategoryAt, isGeneratorRetryTime, lagosClock } from "./botSchedule.js";
 import type { MarketProposalInput } from "../services/marketValidation.js";
 
 // Must be unique per worker: evidence = 4242182, resolution verification = 4242183,
@@ -43,11 +45,35 @@ async function main(): Promise<void> {
     return;
   }
   try {
-    // Each run time has its own category (botSchedule.ts); a run at another time takes the next category in turn.
-    const fixed = generatorCategoryAt(process.env.GENERATOR_RUN_TIME, process.env) as MarketProposalInput["category"] | undefined;
-    if (fixed) console.log(`Run at ${process.env.GENERATOR_RUN_TIME} (Lagos): ${fixed}.`);
-    const result = await generateNextMarketCandidate(fixed);
-    console.log("Market proposal generation complete:", result);
+    const runTime = process.env.GENERATOR_RUN_TIME;
+    const today = lagosClock().day;
+    if (isGeneratorRetryTime(runTime, process.env)) {
+      // Retry run (owner, 23 Dec 2026): only what could not be made earlier today, and any category whose run did not
+      // finish. A category where everything worked is left alone, so this makes no provider calls for it.
+      const plan = planRetries(CATEGORIES, await categoryRunsForDay(NETWORK.name, today));
+      console.log(plan.length === 0
+        ? `Retry run at ${runTime} (Lagos): every category's markets were made today; nothing to retry.`
+        : `Retry run at ${runTime} (Lagos): ${plan.map((item) => `${item.category} (${item.only ? `${item.only.size} market type(s)` : "full run"})`).join(", ")}.`);
+      let failures = 0;
+      for (const item of plan) {
+        try {
+          const result = await generateNextMarketCandidate(item.category as MarketProposalInput["category"], item.only);
+          console.log(`Retry for ${item.category} complete:`, result);
+          await recordCategoryRun(NETWORK.name, today, item.category, result.failedTemplateIds);
+        } catch (error) {
+          failures++;
+          console.error(`Retry for ${item.category} failed:`, error instanceof Error ? error.message : "Unknown error");
+        }
+      }
+      if (failures > 0) process.exitCode = 1;
+    } else {
+      // Each run time has its own category (botSchedule.ts); a run at another time takes the next category in turn.
+      const fixed = generatorCategoryAt(runTime, process.env) as MarketProposalInput["category"] | undefined;
+      if (fixed) console.log(`Run at ${runTime} (Lagos): ${fixed}.`);
+      const result = await generateNextMarketCandidate(fixed);
+      console.log("Market proposal generation complete:", result);
+      await recordCategoryRun(NETWORK.name, today, result.category, result.failedTemplateIds);
+    }
     // Owner + bot model: generated markets are promoted and approved here (same checks as a person's promotion);
     // the lifecycle bot then publishes them. Anything that fails is left for the owner, with a Telegram alert.
     // MARKET_AUTO_APPROVE_ENABLED=false pauses this, and markets wait for the owner instead.

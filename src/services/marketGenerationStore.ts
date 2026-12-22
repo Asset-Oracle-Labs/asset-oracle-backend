@@ -20,6 +20,18 @@ export type MarketCandidate = {
 };
 
 export async function initializeMarketGenerationStore(): Promise<void> {
+  // Owner, 23 Dec 2026: each category's run today, with the templates it could not make, so the retry runs later in
+  // the morning try only those (and a category whose run never finished, in full).
+  await database.query(`
+    CREATE TABLE IF NOT EXISTS market_generation_category_days (
+      network TEXT NOT NULL,
+      lagos_day DATE NOT NULL,
+      category TEXT NOT NULL,
+      failed_template_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (network, lagos_day, category)
+    )
+  `);
   await database.query(`
     CREATE TABLE IF NOT EXISTS market_generation_state (
       id SMALLINT PRIMARY KEY CHECK (id = 1),
@@ -461,4 +473,41 @@ export async function lastCandidateTimes(templateIds: readonly string[], executo
     if (Number.isFinite(at)) times.set(row.template_id, at);
   }
   return times;
+}
+
+/** Records a category's finished run for the day: the templates it could not make (empty when everything worked). */
+export async function recordCategoryRun(network: string, lagosDay: string, category: string, failedTemplateIds: readonly string[]): Promise<void> {
+  await database.query(
+    `INSERT INTO market_generation_category_days (network, lagos_day, category, failed_template_ids, updated_at)
+     VALUES ($1, $2, $3, $4::jsonb, NOW())
+     ON CONFLICT (network, lagos_day, category) DO UPDATE SET failed_template_ids = EXCLUDED.failed_template_ids, updated_at = NOW()`,
+    [network, lagosDay, category, JSON.stringify([...new Set(failedTemplateIds)].sort())],
+  );
+}
+
+/** Each category's run today: its failed templates, or no entry when the category has not finished a run today. */
+export async function categoryRunsForDay(network: string, lagosDay: string): Promise<Map<string, string[]>> {
+  const result = await database.query(
+    "SELECT category, failed_template_ids FROM market_generation_category_days WHERE network=$1 AND lagos_day=$2",
+    [network, lagosDay],
+  );
+  const runs = new Map<string, string[]>();
+  for (const row of result.rows as Array<{ category: string; failed_template_ids: unknown }>) {
+    runs.set(row.category, Array.isArray(row.failed_template_ids) ? row.failed_template_ids.map(String) : []);
+  }
+  return runs;
+}
+
+/**
+ * Pure: what a retry run does for each category. A category with no finished run today runs in full; one with
+ * failed templates tries only those; one where everything worked is left alone (no provider calls at all).
+ */
+export function planRetries(categories: readonly string[], runs: ReadonlyMap<string, readonly string[]>): Array<{ category: string; only?: Set<string> }> {
+  const plan: Array<{ category: string; only?: Set<string> }> = [];
+  for (const category of categories) {
+    const failed = runs.get(category);
+    if (failed === undefined) plan.push({ category });
+    else if (failed.length > 0) plan.push({ category, only: new Set(failed) });
+  }
+  return plan;
 }
