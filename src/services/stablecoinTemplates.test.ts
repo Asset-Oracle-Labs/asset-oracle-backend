@@ -96,3 +96,17 @@ test("refundIfUnchanged is refused with a non-zero offset", () => {
   const [first] = JSON.parse(example) as Array<Record<string, unknown>>;
   assert.throws(() => parseGenerationTemplates(JSON.stringify([{ ...first, refundIfUnchanged: true, targetOffsetPercent: 0.1 }])), /refundIfUnchanged/);
 });
+
+test("stablecoin markets run for 7 days (owner, 22 Dec 2026)", async () => {
+  const { repositoryConfigJson } = await import("./networkConfig.js");
+  const stablecoins = new Set(["tether", "usd-coin", "dai", "ethena-usde", "compliant-naira", "zarp-stablecoin", "celo-kenyan-shilling", "cghs"]);
+  for (const network of ["testnet", "mainnet"] as const) {
+    const templates = parseGenerationTemplates(repositoryConfigJson("config/market-generation-templates.json", network, process.cwd(), {})!)
+      .filter((template) => template.sourceId === "coingecko" && stablecoins.has(String(template.query.coinId)));
+    assert.ok(templates.length > 0, network);
+    for (const template of templates) {
+      assert.equal(template.closeAfterMinutes, 10080, template.id);
+      assert.equal(template.stakingCutoffMinutes, 1440, template.id);
+    }
+  }
+});
