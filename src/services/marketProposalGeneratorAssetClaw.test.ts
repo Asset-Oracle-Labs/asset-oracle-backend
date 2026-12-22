@@ -20,13 +20,13 @@ test("the repository's AssetClaw templates parse: one median market each for SHA
   const raw = readFileSync("config/market-generation-templates.json", "utf8");
   const templates = generator.parseGenerationTemplates(raw);
   const ids = new Set(templates.map((template) => template.id));
-  for (const id of ["assetclaw-chain-pulse-higher", "assetclaw-whale-trade-500-24h", "assetchain-discovered-median-price-higher", "shalom-median-price-higher", "wnt-median-price-higher"]) {
+  for (const id of ["assetclaw-genesis-sale-24h", "assetclaw-chain-pulse-higher", "assetclaw-whale-trade-500-24h", "assetchain-discovered-median-price-higher", "shalom-median-price-higher", "wnt-median-price-higher"]) {
     assert.ok(ids.has(id), id);
   }
   // Owner, 14 Dec 2026: the Genesis sales markets could be gamed by people holding back; they are gone.
   assert.ok(!ids.has("assetclaw-genesis-sales-any-24h") && !ids.has("assetclaw-genesis-sales-5-7d"));
   // One market per token (owner, 22 Dec 2026): SHALOM and WNT keep only the median price market; the Genesis mint
-  // market is gone too, so AssetClaw's own markets are the Pulse and whale trades.
+  // market is gone too, so AssetClaw's own markets are Genesis sales over 24 hours, the Pulse and whale trades.
   for (const id of ["shalom-volume-up", "shalom-trades-up", "wnt-volume-up", "wnt-trades-up", "assetclaw-genesis-mint-24h"]) {
     assert.ok(!ids.has(id), id);
   }
@@ -73,6 +73,9 @@ test("AssetClaw markets: every figure is counted after staking closes, and the P
   const pulse = byId.get("assetclaw-chain-pulse-higher")!;
   assert.deepEqual([pulse.metric, pulse.comparison, pulse.targetValue, pulse.targetMode, pulse.targetOffsetPercent, pulse.refundIfUnchanged, pulse.stakingCutoffMinutes],
     ["chain_pulse", "ABOVE", undefined, "percent_from_spot", 0, true, 720]);
+  // Genesis sales over 24 hours (owner, 22 Dec 2026, in place of 7 days, which cannot be counted after staking closes).
+  const sales = byId.get("assetclaw-genesis-sale-24h")!;
+  assert.deepEqual([sales.metric, sales.comparison, sales.targetValue, sales.closeAfterMinutes, sales.stakingCutoffMinutes], ["nft_sales_24h", "AT_LEAST", 1, 2880, 1440]);
   const whales = byId.get("assetclaw-whale-trade-500-24h")!;
   assert.deepEqual([whales.metric, whales.comparison, whales.targetValue, whales.closeAfterMinutes, whales.stakingCutoffMinutes], ["whale_trades_24h", "ABOVE", 0, 2880, 1440]);
   for (const template of templates.filter((item) => item.metric.endsWith("_change_24h_pct"))) {
@@ -92,7 +95,7 @@ test("AssetClaw markets: every figure is counted after staking closes, and the P
 test("SHALOM, WNT and AssetClaw's own markets open every day and are tried on every generator run (owner, 22 Dec 2026)", () => {
   const raw = readFileSync("config/market-generation-templates.json", "utf8");
   const templates = generator.parseGenerationTemplates(raw);
-  const daily = ["shalom-median-price-higher", "wnt-median-price-higher", "assetclaw-chain-pulse-higher", "assetclaw-whale-trade-500-24h"];
+  const daily = ["shalom-median-price-higher", "wnt-median-price-higher", "assetclaw-genesis-sale-24h", "assetclaw-chain-pulse-higher", "assetclaw-whale-trade-500-24h"];
   for (const id of daily) {
     const template = templates.find((item) => item.id === id)!;
     assert.ok(template, id);
