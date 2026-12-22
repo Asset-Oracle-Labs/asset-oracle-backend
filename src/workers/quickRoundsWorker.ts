@@ -5,7 +5,7 @@ import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { EVM_CHAINS } from "../config/chainRegistry.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
-import { dueBoundaries, guardReference, MAX_MOVE_BPS, priceJumpTooLarge, configuredQuickAssets, quickRoundsOnOtherChains, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, ROUND_SECONDS, sourceName, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
+import { dueBoundaries, guardReference, jumpConfirmed, MAX_MOVE_BPS, priceJumpTooLarge, referenceIsOlder, configuredQuickAssets, quickRoundsOnOtherChains, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, ROUND_SECONDS, sourceName, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
 import { adminCard } from "../services/adminMessages.js";
 import { checkRecordedPrices, rememberOwnPrices, sendWithoutSavedNote } from "../services/quickRoundsPriceWatch.js";
 
@@ -161,7 +161,20 @@ async function runAsset(
       // because the contract checks nothing in that case.
       const reference = await guardReference(time, previousPrice);
       const previous = reference?.price ?? 0n;
-      if (priceJumpTooLarge(previous, reading.price)) {
+      let confirmedJump = false;
+      if (priceJumpTooLarge(previous, reading.price) && referenceIsOlder(reference!.time, time)) {
+        // The boundary just before is blank, so the contract won't check this move. A real move (owner's report,
+        // 22 Dec 2026: Zcash up 15% in a quarter of an hour) is accepted once two exchanges agree on it.
+        const check = await jumpConfirmed(time, asset, reading.price, NETWORK.name === "mainnet", console.log);
+        const seen = check.closes.map((item) => `${item.name} ${Number(item.price) / 1e8}`).join(", ") || "none";
+        if (check.confirmed) {
+          confirmedJump = true;
+          console.log(`Quick Rounds ${asset}: big move at ${new Date(time * 1000).toISOString().slice(11, 16)} UTC confirmed by two exchanges (${seen}); recording it.`);
+        } else {
+          console.error(`Quick Rounds ${asset}: big move at ${new Date(time * 1000).toISOString().slice(11, 16)} UTC not confirmed by a second exchange (${seen}).`);
+        }
+      }
+      if (!confirmedJump && priceJumpTooLarge(previous, reading.price)) {
         const when = new Date(time * 1000).toISOString().slice(11, 16);
         const move = (Number(reading.price - previous) / Number(previous)) * 100;
         const minutes = (time - reference!.time) / 60;
@@ -170,7 +183,7 @@ async function runAsset(
           `quick-rounds-jump:${alertKey}${time}`,
           adminCard({
             icon: "⚠️", title: `Quick Rounds: ${label} price for ${when} UTC not recorded`,
-            lines: ["It looks like a bad reading, so the bot ignored it and keeps checking."],
+            lines: [minutes > ROUND_SECONDS / 60 ? "No second exchange confirmed this move, so the bot ignored it and keeps checking." : "The contract refuses a move this big from the price just before it, so the bot ignored it and keeps checking."],
             facts: [[`Move in ${minutes} min`, `${move.toFixed(2)}%`], ["Limit", `${Number(MAX_MOVE_BPS) / 100}%`]],
             action: "Nothing to do now. If no believable price comes within 30 minutes, the rounds that need it are refunded.",
             tagOwner: false,
