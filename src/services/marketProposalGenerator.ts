@@ -19,7 +19,7 @@ import { coinMetricKind, groupByQuoteCurrency, metricQuoteCurrency, quoteCurrenc
 import { fetchDefiLlamaSpots } from "./rwaDataProviders.js";
 import { fetchAssetChainSpots } from "./assetChainTokens.js";
 import { fetchFredSpots } from "./fredSpot.js";
-import { imfDataMapper } from "./dataProviders.js";
+import { coingeckoHistoricalPrice, imfDataMapper } from "./dataProviders.js";
 import { imfMarketValue } from "./economicsData.js";
 import { fetchExchangeRateSpots } from "./exchangeRateProvider.js";
 import { CMC_RWA_METRICS, fetchCmcCoinQuotes, fetchCmcRwaQuotes } from "./coinmarketcapRwa.js";
@@ -638,6 +638,23 @@ function supportsDynamicTarget(template: { sourceId: string; metric: string; que
     return typeof template.query.tokenAddress === "string" && (metric === "transfers_24h" || metric === "total_supply");
   }
   return false;
+}
+
+/**
+ * A CoinGecko 24-hour average-price market that asks whether the average beats the one over the 24 hours before the
+ * market opened (offset 0, unchanged is refunded). Pure.
+ */
+export function isAverageVersusLastDayTemplate(template: Pick<GenerationTemplate, "sourceId" | "metric" | "targetMode" | "targetOffsetPercent" | "refundIfUnchanged">): boolean {
+  return template.sourceId.trim().toLowerCase() === "coingecko" && /^market_data\.average_price_24h\./.test(template.metric.trim())
+    && template.targetMode === "percent_from_spot" && (template.targetOffsetPercent ?? 0) === 0 && template.refundIfUnchanged === true;
+}
+
+/** The coin's average price over the 24 hours to `nowMs` (CoinGecko's hourly prices), for the line of such a market. */
+export async function lastDayAveragePrice(coinId: string, currency: string, nowMs: number): Promise<number> {
+  const reading = await coingeckoHistoricalPrice(coinId, currency, new Date(nowMs - 60_000).toISOString(), { averageWindowMs: 24 * 60 * 60_000 });
+  const value = (reading.data as { market_data?: { average_price_24h?: Record<string, number> } }).market_data?.average_price_24h?.[currency.toLowerCase()];
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) throw new Error("CoinGecko gave no 24-hour average.");
+  return value;
 }
 
 function isDynamicTemplate(template: Pick<GenerationTemplate, "targetMode">): boolean {
@@ -1542,6 +1559,17 @@ export async function generateNextMarketCandidate(): Promise<{
             error instanceof Error ? error.message : "Unknown error",
           );
         }
+      }
+    }
+    // "Higher than the last 24 hours" average-price markets (owner, 22 Dec 2026: one market per 24-hour token): the line
+    // is the token's average price over the 24 hours before the market opens, not its price now.
+    for (const template of coingeckoTemplates.filter(isAverageVersusLastDayTemplate)) {
+      if (!spotByTemplate.has(template.id)) continue;
+      try {
+        spotByTemplate.set(template.id, await lastDayAveragePrice(String(template.query.coinId), quoteCurrencyOf(template.query), now));
+      } catch (error) {
+        spotByTemplate.delete(template.id);
+        console.log(`No 24-hour average for template ${template.id}; skipped this run:`, error instanceof Error ? error.message : "Unknown error");
       }
     }
     const defillamaTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "defillama");
