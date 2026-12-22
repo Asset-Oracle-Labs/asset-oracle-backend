@@ -129,9 +129,21 @@ export function initializeOddsHistoryStore(): Promise<void> {
   return ready;
 }
 
+/** How often the crowd's odds are recorded: every 10 minutes, so the market chart can show 1H and 3H (owner, 22 Dec 2026). */
+export const ODDS_SLOT_MS = 10 * 60_000;
+/** 10-minute readings are kept this long; older ones keep only the reading on the hour, as before. */
+export const FINE_ODDS_KEEP_MS = 48 * 3_600_000;
+
+/** Pure: the start of the 10-minute slot a time falls in. */
+export function oddsSlot(now: number): Date {
+  return new Date(Math.floor(now / ODDS_SLOT_MS) * ODDS_SLOT_MS);
+}
+
 /**
- * Records one reading of every open market's odds on the current contract (run once an hour by the lifecycle bot).
- * The time is rounded down to the hour, so a rerun in the same hour adds nothing. Returns how many were recorded.
+ * Records one reading of every open market's odds on the current contract (run every 10 minutes by the lifecycle
+ * bot). The time is rounded down to the 10-minute slot, so a rerun in the same slot adds nothing. Readings older than
+ * 48 hours that are not on the hour are removed, so the table grows no faster than before. Returns how many were
+ * recorded.
  */
 export async function recordOddsSnapshots(now = Date.now()): Promise<number> {
   const manager = currentManager();
@@ -147,7 +159,7 @@ export async function recordOddsSnapshots(now = Date.now()): Promise<number> {
   );
   const ids = markets.rows.map((row) => row.onchain_market_id);
   const pools = await readManyPools(manager, ids);
-  const hour = new Date(Math.floor(now / 3_600_000) * 3_600_000);
+  const hour = oddsSlot(now);
   let recorded = 0;
   for (const id of ids) {
     const reading = pools.get(id);
@@ -159,6 +171,10 @@ export async function recordOddsSnapshots(now = Date.now()): Promise<number> {
     );
     recorded += saved.rowCount ?? 0;
   }
+  await database.query(
+    `DELETE FROM market_odds_history WHERE recorded_at < $1 AND date_trunc('hour', recorded_at) <> recorded_at`,
+    [new Date(now - FINE_ODDS_KEEP_MS)],
+  );
   return recorded;
 }
 

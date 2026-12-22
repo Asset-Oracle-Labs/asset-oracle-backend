@@ -7,6 +7,7 @@ import { isTeamWallet, refreshKnownValidators } from "./referralEligibility.js";
 import { checkBooster, type BoosterCheck } from "./holderBooster.js";
 import { QUICK_DAILY_CAP, runQuickRoundsPoints } from "./quickRoundsPoints.js";
 import { refreshEarlyTesters } from "./earlyTesters.js";
+import { runMakerPoints } from "./makerPoints.js";
 import { EVM_CHAINS, createEvmPublicClient, type EvmChainConfig } from "../config/chainRegistry.js";
 import { ambassadorBoostPoints, boostSetting, ensureAmbassadorTables } from "./ambassadors.js";
 
@@ -65,7 +66,7 @@ export function pointsTargets(
  */
 
 export const DAILY_CAP = 500;
-export const CAPPED_TYPES = ["MARKET_SETTLED", "MARKET_REFUNDED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "HOLDER_BOOST", "QUICK_ROUND", "AMBASSADOR_BOOST", "REFERRAL_REAL", "REFERRAL_TENTH", "JOIN_BONUS"] as const;
+export const CAPPED_TYPES = ["MARKET_SETTLED", "MARKET_REFUNDED", "STREAK", "REFERRAL_SETTLED", "VALIDATOR_VOTE", "HOLDER_BOOST", "QUICK_ROUND", "AMBASSADOR_BOOST", "REFERRAL_REAL", "REFERRAL_TENTH", "JOIN_BONUS", "MAKER_FILL"] as const;
 export const BOOSTED_TYPES = ["MARKET_SETTLED", "MARKET_REFUNDED", "STREAK", "REFERRAL_SETTLED", "REFERRAL_REAL", "VALIDATOR_VOTE", "QUALIFIED_PAID_SUBMISSION", "QUICK_ROUND"] as const;
 const YES = 1;
 const NO = 2;
@@ -443,6 +444,9 @@ export async function runPointsEngine(now = Date.now()): Promise<{ markets: numb
       }
       const quick = await runQuickRoundsPoints((wallet, key, points, metadata) => credit(wallet, "QUICK_ROUND", key, points, metadata))
         .catch((error) => { console.warn("Quick Rounds points skipped:", error instanceof Error ? error.message : "unknown error"); return 0; });
+      // Maker points (owner, 22 Dec 2026): limit orders that get filled on the position exchange.
+      const makers = await runMakerPoints((wallet, key, points, metadata) => credit(wallet, "MAKER_FILL", key, points, metadata))
+        .catch((error) => { console.warn("Maker points skipped:", error instanceof Error ? error.message : "unknown error"); return 0; });
       const boosts = await applyBooster(since);
       const ambassadorBoosts = await applyAmbassadorBoost(since)
         .catch((error) => { console.warn("Ambassador boost skipped:", error instanceof Error ? error.message : "unknown error"); return 0; });
@@ -450,7 +454,7 @@ export async function runPointsEngine(now = Date.now()): Promise<{ markets: numb
       // Rewards programme (21 Dec 2026): referral points under the real-user rule, ambassador levels, weekly earnings.
       await import("./rewardsRunner.js").then((m) => m.runRewardsProgramme(now))
         .catch((error) => console.warn("Rewards programme skipped:", error instanceof Error ? error.message : "unknown error"));
-      if (markets + votes + quick + boosts + ambassadorBoosts > 0) console.log(`Points: ${markets} market(s) settled, ${votes} validator vote(s), ${quick} Quick Round award(s), ${boosts} booster award(s), ${ambassadorBoosts} ambassador boost(s).`);
+      if (markets + votes + quick + makers + boosts + ambassadorBoosts > 0) console.log(`Points: ${markets} market(s) settled, ${votes} validator vote(s), ${quick} Quick Round award(s), ${makers} maker fill(s), ${boosts} booster award(s), ${ambassadorBoosts} ambassador boost(s).`);
       return { markets, votes, quick, boosts };
     } finally {
       await lock.query("SELECT pg_advisory_unlock(424242)").catch(() => undefined);

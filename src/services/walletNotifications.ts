@@ -44,6 +44,7 @@ export const POINTS_FOR: Record<string, string> = {
   CONTENT_APPROVED: "approved ambassador content",
   VALIDATOR_VOTE: "validator votes",
   QUICK_ROUND: "Quick Rounds",
+  MAKER_FILL: "filled orders you placed",
   QUALIFIED_PAID_SUBMISSION: "a published proposal",
   HOLDER_BOOST: "the holder booster",
   AMBASSADOR_BOOST: "the ambassador boost",

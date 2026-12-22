@@ -54,3 +54,10 @@ test("an official figure is verified only when three validators entered the same
   assert.equal(consensusFigure([45.21, 45.21, 45.3, null]), null);
   assert.equal(consensusFigure([]), null);
 });
+
+test("odds are recorded in 10-minute slots", async () => {
+  const { oddsSlot, ODDS_SLOT_MS } = await import("./crowdOdds.js");
+  assert.equal(ODDS_SLOT_MS, 600_000);
+  assert.equal(oddsSlot(Date.parse("2026-12-22T17:19:59Z")).toISOString(), "2026-12-22T17:10:00.000Z");
+  assert.equal(oddsSlot(Date.parse("2026-12-22T17:20:00Z")).toISOString(), "2026-12-22T17:20:00.000Z");
+});
