@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import {
-  categoryEmoji, channelCardSvg, lagosClock, lagosDayWord, marketOfTheDayPost, motdWhy, prizesByPlace, tokenAmount, weekLabel,
+  categoryEmoji, channelCardSvg, lagosClock, lagosDayWord, prizesByPlace, tokenAmount, topTrendingPost, weekLabel,
   weeklyWinnersPost, type ChannelMarket,
 } from "./channelPosts.js";
 
@@ -31,18 +31,16 @@ test("the daily biggest-question post is gone for good (owner, 19 Dec 2026)", as
   assert.equal("biggestQuestionPost" in posts, false);
 });
 
-test("market of the day: why it was picked, the crowd, and one button; without stakes it asks for the first prediction", () => {
-  const post = marketOfTheDayPost({ question: "Will BTC close above $100k?", reason: "Most backed market", marketId: "12", category: "Digital Assets", closesAt: "2026-12-14T17:00:00.000Z" },
-    market("12", { people: 128, pool: 3420 }), site, "USDT", now);
-  assert.match(post.text, /^⭐ <b>Market of the day<\/b>/);
-  assert.match(post.text, /💡 <i>The most backed market right now\.<\/i>/);
-  assert.deepEqual(post.buttons, [[{ text: "⭐ Predict on this market", url: `${site}/markets/12` }]]);
-  const empty = marketOfTheDayPost({ question: "Q?", reason: "Big match", marketId: null, category: null, closesAt: "2026-12-14T17:00:00.000Z" }, null, site, "USDT", now);
-  assert.match(empty.text, /No predictions yet/);
-  assert.match(empty.text, /Closes tomorrow/);
-  assert.equal(empty.buttons?.[0]?.[0]?.url, `${site}/markets`);
-  assert.equal(empty.card.kind === "question" && empty.card.spec.yesPercent, null);
-  assert.equal(motdWhy("Something new"), "Something new");
+test("top trending market (owner, 22 Dec 2026): the stake count, the crowd and one button", async () => {
+  const post = topTrendingPost({ ...market("12", { question: "Will BTC close above $100k?", category: "Digital Assets", people: 128, pool: 3420, closesAt: "2026-12-14T17:00:00.000Z" }), stakes: 19 }, site, "USDT", now);
+  assert.match(post.text, /^🔥 <b>Top trending market<\/b>/);
+  assert.match(post.text, /💡 <i>The most staked market right now: 19 stakes\.<\/i>/);
+  assert.match(post.text, /Closes tomorrow/);
+  assert.deepEqual(post.buttons, [[{ text: "🔥 Predict on this market", url: `${site}/markets/12` }]]);
+  assert.equal(post.card.kind === "question" && post.card.spec.label, "TOP TRENDING MARKET");
+  assert.match(topTrendingPost({ ...market("3"), stakes: 1 }, site, "USDT", now).text, /right now: 1 stake\./);
+  const posts = await import("./channelPosts.js");
+  assert.equal("marketOfTheDayPost" in posts, false);
 });
 
 test("weekly winners: medals, the week in words, prizes and two buttons", () => {
@@ -73,7 +71,7 @@ test("weekly winners: prizes written per place go under each place on the card",
 });
 
 test("every card is an SVG of the right size, with the question's text escaped", () => {
-  const svg = channelCardSvg(marketOfTheDayPost({ question: "Is A < B & C?", reason: "Big match", marketId: "1", category: "Sports", closesAt: "2026-12-14T17:00:00.000Z" }, market("1"), site, "USDT", now));
+  const svg = channelCardSvg(topTrendingPost({ ...market("1", { question: "Is A < B & C?" }), stakes: 4 }, site, "USDT", now));
   assert.match(svg, /^<svg[^>]*viewBox="0 0 1200 675"/);
   assert.match(svg, /A &lt; B &amp; C/);
 });

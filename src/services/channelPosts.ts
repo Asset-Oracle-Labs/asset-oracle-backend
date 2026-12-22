@@ -3,7 +3,8 @@ import { CARD_COLORS, questionCardSvg, winnersCardSvg, type QuestionCard, type W
 import { button, buttonRows, type TelegramPost } from "./telegramMessage.js";
 
 /**
- * The Asset Oracle main channel's posts (owner, 13 Dec 2026): the market of the day and the weekly winners. The
+ * The Asset Oracle main channel's posts (owner, 13 Dec 2026): the top trending market (the market of the day until
+ * 22 Dec 2026) and the weekly winners. The
  * daily "Today's biggest question" post was stopped for good (owner, 19 Dec 2026). Each is a picture card (see
  * postCards.ts) with a short caption and link buttons under it. No hashtags, dividers or network line: the channel is
  * where users are. Pure, so the wording can be tested.
@@ -87,42 +88,24 @@ function cardFoot(market: ChannelMarket, symbol: string, nowMs: number): { leftF
   };
 }
 
-/** Pure: why the market was picked, in a sentence (the picker gives a short reason). */
-export function motdWhy(reason: string): string {
-  switch (reason) {
-    case "Big match": return "One of the biggest matches on the board.";
-    case "Official release day": return "The official figure comes out soon.";
-    case "Most backed market": return "The most backed market right now.";
-    case "Owner's pick": return "Picked by the Asset Oracle team.";
-    default: return reason;
-  }
-}
-
-/** Pure: the market of the day. Without on-chain figures yet, the card asks people to be the first. */
-export function marketOfTheDayPost(
-  motd: { question: string; reason: string; marketId: string | null; category: string | null; closesAt: string },
-  market: ChannelMarket | null,
-  site: string,
-  symbol: string,
-  nowMs: number,
-): ChannelPost {
-  const figures: ChannelMarket = market ?? { id: motd.marketId ?? "", question: motd.question, category: motd.category, yesPercent: 50, people: 0, pool: 0, closesAt: motd.closesAt };
+/** Pure: the top trending market (owner, 22 Dec 2026), the daily main-channel post: the open market with the most stakes. */
+export function topTrendingPost(market: ChannelMarket & { stakes: number }, site: string, symbol: string, nowMs: number): ChannelPost {
   const text = [
-    "⭐ <b>Market of the day</b>",
-    `<b>${escapeHtml(motd.question)}</b>`,
+    "🔥 <b>Top trending market</b>",
+    `<b>${escapeHtml(market.question)}</b>`,
     "",
-    `💡 <i>${escapeHtml(motdWhy(motd.reason))}</i>`,
+    `💡 <i>The most staked market right now: ${plural(market.stakes, "stake")}.</i>`,
     "",
-    ...crowdLines(figures, symbol, nowMs),
+    ...crowdLines(market, symbol, nowMs),
   ].join("\n");
   return {
     text,
-    buttons: buttonRows([button("⭐ Predict on this market", site, motd.marketId ? `/markets/${motd.marketId}` : "/markets")]),
+    buttons: buttonRows([button("🔥 Predict on this market", site, market.id ? `/markets/${market.id}` : "/discover")]),
     card: {
       kind: "question",
       spec: {
-        label: "MARKET OF THE DAY", accent: CARD_COLORS.gold, category: figures.category, question: motd.question,
-        yesPercent: figures.people > 0 ? figures.yesPercent : null, ...cardFoot(figures, symbol, nowMs),
+        label: "TOP TRENDING MARKET", accent: CARD_COLORS.gold, category: market.category, question: market.question,
+        yesPercent: market.people > 0 ? market.yesPercent : null, ...cardFoot(market, symbol, nowMs),
       },
     },
   };

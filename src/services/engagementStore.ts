@@ -52,7 +52,7 @@ export function initializeEngagementStore(): Promise<void> {
   return ready;
 }
 
-type MarketRow = { market_id: string; question: string; category: string; closes_at: Date | string; yes_total: string; no_total: string; people: number; outcome: number | null };
+type MarketRow = { market_id: string; question: string; category: string; closes_at: Date | string; yes_total: string; no_total: string; people: number; stakes: number; outcome: number | null };
 
 /** Published markets on the current contract with their stakes and (when settled) outcome. */
 export async function marketsWithStakes(ids?: string[]): Promise<Map<string, MarketRow>> {
@@ -61,10 +61,12 @@ export async function marketsWithStakes(ids?: string[]): Promise<Map<string, Mar
   const rows = await queryWithFingerprintCache<MarketRow>(
     database,
     `SELECT p.onchain_market_id AS market_id, p.question, p.category, p."closesAt" AS closes_at,
-            COALESCE(s.yes_total, '0') AS yes_total, COALESCE(s.no_total, '0') AS no_total, COALESCE(s.people, 0)::int AS people, f.outcome
+            COALESCE(s.yes_total, '0') AS yes_total, COALESCE(s.no_total, '0') AS no_total, COALESCE(s.people, 0)::int AS people,
+            COALESCE(s.stakes, 0)::int AS stakes, f.outcome
        FROM market_proposals p
        LEFT JOIN (SELECT market_id, SUM(gross_amount) FILTER (WHERE yes_side IS TRUE)::text AS yes_total,
-                         SUM(gross_amount) FILTER (WHERE yes_side IS FALSE)::text AS no_total, COUNT(DISTINCT wallet_address) AS people
+                         SUM(gross_amount) FILTER (WHERE yes_side IS FALSE)::text AS no_total, COUNT(DISTINCT wallet_address) AS people,
+                         COUNT(*) AS stakes
                     FROM onchain_stats_events WHERE chain_id = $1 AND manager_address = $2 AND event_name = 'Staked' GROUP BY market_id) s
               ON s.market_id::text = p.onchain_market_id
        LEFT JOIN LATERAL (SELECT outcome FROM onchain_stats_events WHERE chain_id = $1 AND manager_address = $2 AND event_name = 'MarketFinalized'

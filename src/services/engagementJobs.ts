@@ -2,19 +2,19 @@ import { database } from "../config/database.js";
 import { NETWORK } from "../config/network.js";
 import { lagosNow } from "./opsReports.js";
 import { notifyOnce, notifyPostOnce, resetMenuButton, scheduledPostOn, telegramConfigured } from "./telegramNotifier.js";
-import { channelCardSvg, marketOfTheDayPost, weeklyWinnersPost, type ChannelMarket, type ChannelPost } from "./channelPosts.js";
+import { channelCardSvg, topTrendingPost, weeklyWinnersPost, type ChannelMarket, type ChannelPost } from "./channelPosts.js";
 import { renderCardPng } from "./postCards.js";
 import { watchClosingPost, watchOddsPost, watchSettledPost } from "./personalAlertText.js";
 import { linkedChats, sendPersonalAlertOnce, telegramAlertsAvailable } from "./telegramLinks.js";
 import { competitionReviewText, lagosWeek, oddsMoved, recapPostText, yesPercent, type RecapMarket } from "./engagementRules.js";
 import { competitionApproval, competitionPosted, competitionReview, currentManager, markCompetitionPosted, initializeEngagementStore, marketsWithStakes } from "./engagementStore.js";
-import { getMarketOfTheDay } from "./marketOfTheDay.js";
+import { pickTopTrending } from "./topTrendingMarket.js";
 
 /**
  * Milestone 5 bot jobs, run from the lifecycle worker on every pass. Each one is guarded so it sends at most once
  * (per day, per week or per market) and never throws: engagement must never get in the way of settling markets.
- *  - The Asset Oracle main channel: the market of the day, as a picture card with buttons (channelPosts.ts,
- *    postCards.ts). The daily "Today's biggest question" post was stopped for good (owner, 19 Dec 2026).
+ *  - The Asset Oracle main channel: the top trending market (the open market with the most stakes; it replaced the
+ *    market of the day on 22 Dec 2026), as a picture card with buttons (channelPosts.ts, postCards.ts). The daily "Today's biggest question" post was stopped for good (owner, 19 Dec 2026).
  *  - The evening results recap to the team group (TELEGRAM_TEAM_CHAT_ID, once called the social group).
  *  - Weekly competition: on Monday morning last week's top 10 (with flags) goes to the admin group for the owner to
  *    check; the winners go to the main channel only once the owner approves them (deep audit D3). Prizes are paid by hand.
@@ -66,16 +66,11 @@ export function sendChannelPost(key: string, post: ChannelPost, audience: "chann
   return notifyPostOnce(key, post, async () => renderCardPng(channelCardSvg(post)), audience);
 }
 
-/** Today's market of the day as a channel post, with its crowd figures where the market is on chain. */
-export async function marketOfTheDayChannelPost(now: number, token: PostToken, markets?: Map<string, StakedMarket>): Promise<ChannelPost | null> {
-  const motd = await getMarketOfTheDay(now).catch(() => null);
-  if (!motd) return null;
-  const staked = motd.onchainMarketId ? (markets ?? await marketsWithStakes([motd.onchainMarketId])).get(motd.onchainMarketId) : undefined;
-  return marketOfTheDayPost(
-    { question: motd.question, reason: motd.reason, marketId: motd.onchainMarketId, category: motd.category, closesAt: motd.closesAt },
-    staked ? channelMarket(staked, token) : null,
-    siteUrl(), token.symbol, now,
-  );
+/** Today's top trending market as a channel post, or null when no open market has a stake yet. */
+export async function topTrendingChannelPost(now: number, token: PostToken, markets?: Map<string, StakedMarket>): Promise<ChannelPost | null> {
+  const top = pickTopTrending([...(markets ?? await marketsWithStakes()).values()], now);
+  if (!top) return null;
+  return topTrendingPost({ ...channelMarket(top, token), stakes: Number(top.stakes) }, siteUrl(), token.symbol, now);
 }
 
 export async function sendChannelAndTeamPosts(now = Date.now(), env: NodeJS.ProcessEnv = process.env, token: PostToken = defaultToken()): Promise<void> {
@@ -87,9 +82,10 @@ export async function sendChannelAndTeamPosts(now = Date.now(), env: NodeJS.Proc
   const site = siteUrl();
   const byId = await marketsWithStakes();
   const markets = [...byId.values()];
-  // Market of the day goes to the main channel (never the admin group), once a day from 08:00 Lagos.
+  // The top trending market goes to the main channel (never the admin group), once a day from 08:00 Lagos. It keeps the
+  // market of the day's once-a-day key, so the day this change ships never gets both posts.
   if (channel && clock.hour >= hourFrom(env.SOCIAL_MOTD_HOUR_LAGOS, 8)) {
-    const post = await marketOfTheDayChannelPost(now, token, byId);
+    const post = await topTrendingChannelPost(now, token, byId);
     if (post) await sendChannelPost(`channel-motd:${clock.date}`, post);
   }
   if (team && clock.hour >= hourFrom(env.SOCIAL_RECAP_HOUR_LAGOS, 21)) {

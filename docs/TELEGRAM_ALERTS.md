@@ -10,7 +10,7 @@ them nothing is sent and nothing breaks.
 | `TELEGRAM_ADMIN_CHAT_ID` | Admin: something the owner must do |
 | `TELEGRAM_CHAT_ID` | Used for validators or admin when it has no chat ID of its own (a single-group setup) |
 | `TELEGRAM_TEAM_CHAT_ID` | Team group (called the social group before 13 Dec 2026): the evening results recap. The old `TELEGRAM_SOCIAL_CHAT_ID` still works |
-| `TELEGRAM_CHANNEL_CHAT_ID` | Asset Oracle main channel. Mainnet uses `-1004396188105` when this is empty; `off` turns the channel posts off. Testnet posts nothing there unless it is set (`-1004396188105`), and then only the market of the day; set it to `off` on testnet once mainnet is live |
+| `TELEGRAM_CHANNEL_CHAT_ID` | Asset Oracle main channel. Mainnet uses `-1004396188105` when this is empty; `off` turns the channel posts off. Testnet posts nothing there unless it is set (`-1004396188105`), and then only the top trending market; set it to `off` on testnet once mainnet is live |
 
 ## What gets posted
 
@@ -47,7 +47,7 @@ The channel shows its own name and photo, not the bot's. The bot must be an admi
 
 | Post | When |
 | --- | --- |
-| ⭐ Market of the day | Daily from 08:00 Lagos (`SOCIAL_MOTD_HOUR_LAGOS`) |
+| 🔥 Top trending market | Daily from 08:00 Lagos (`SOCIAL_MOTD_HOUR_LAGOS`): the open market with the most stakes; a tie goes to the most staked in total. It replaced the market of the day on 22 Dec 2026. Nothing is posted on a day no open market has a stake |
 | 🏆 This week's top predictors | After the owner approves last week's winners in Admin → Competition. Straight to the channel, never the team group. The card shows the top three on a podium, with each place's prize when the prizes are written per place ("1st 50 USDT, 2nd 30 USDT, 3rd 20 USDT") |
 
 The daily "Today's biggest question" post (the top market with four more under it) was stopped for good on 19 Dec 2026;
@@ -62,7 +62,7 @@ If a picture can't be made, the post goes out as text with the same buttons.
 | 📊 Today's results | Daily from 21:00 Lagos (`SOCIAL_RECAP_HOUR_LAGOS`), when markets settled that day |
 
 Testnet (13 Dec 2026): no evening recap to the team group and no weekly winners. With `TELEGRAM_CHANNEL_CHAT_ID`
-set, it posts the market of the day to the main channel, marked 🧪 TESTNET, with buttons
+set, it posts the top trending market to the main channel, marked 🧪 TESTNET, with buttons
 that open the testnet site. Its bot must be an admin of the channel.
 
 **Personal alerts** (people who tapped Connect Telegram) each have a bold headline, the market's question and a button:

@@ -132,7 +132,7 @@ export type QuestionCard = {
   rightFoot: string;
 };
 
-/** Pure: the SVG of a market card (the market of the day). */
+/** Pure: the SVG of a market card (the top trending market). */
 export function questionCardSvg(card: QuestionCard): string {
   const parts: string[] = [];
   const category = (card.category ?? "").trim().toUpperCase();
