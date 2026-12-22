@@ -9,7 +9,8 @@ import {
   defiLlamaProtocolTvl, fredObservations, imfDataMapper, openMeteoHistorical,
   sportmonksFixturesByDate, worldBankIndicator, gdeltArticlesInWindow,
 } from "./dataProviders.js";
-import { defiLlamaCoinPriceAt, defiLlamaCoingeckoPriceAt, defiLlamaRwaOverview, dexscreenerBestPair } from "./rwaDataProviders.js";
+import { HIGHLIGHTLY_NHL_SOURCE, HIGHLIGHTLY_SOCCER_SOURCE, nhlGame, soccerMatch } from "./highlightly.js";
+import { defiLlamaCoinPriceAt, defiLlamaCoingeckoPriceAt, defiLlamaPoolApy, defiLlamaRwaOverview, dexscreenerBestPair } from "./rwaDataProviders.js";
 import { isPointUsdPrice, pricesAgree, type Comparison } from "./priceSecondSource.js";
 import { exchangeRateLatest, frankfurterCovers, frankfurterRate, ratesAgree } from "./exchangeRateProvider.js";
 import { afrifluxDayEvidence, afrifluxPeriodEvidence } from "./afrifluxProvider.js";
@@ -106,6 +107,9 @@ export async function fetchRuleEvidence(input: {
         result = await defiLlamaCoinPriceAt(query.chain, query.tokenAddress, observationTime);
       } else if (metric === "rwa_total_tvl") {
         result = await defiLlamaRwaOverview();
+      } else if (metric === "pool_apy") {
+        if (!query.poolId) throw new Error("DeFiLlama yield evidence requires query.poolId.");
+        result = await defiLlamaPoolApy(query.poolId, observationTime);
       } else if (metric === "change_1d" || metric === "change_7d") {
         if (!query.protocol) throw new Error("DeFiLlama evidence requires query.protocol.");
         result = await defiLlamaRwaOverview(query.protocol);
@@ -138,6 +142,14 @@ export async function fetchRuleEvidence(input: {
     case "api-rugby":
       if (!query.matchId) throw new Error("Rugby evidence requires query.matchId.");
       result = await rugbyGame(query.matchId);
+      break;
+    case HIGHLIGHTLY_SOCCER_SOURCE:
+      if (!query.matchId) throw new Error("Highlightly soccer evidence requires query.matchId.");
+      result = await soccerMatch(query.matchId);
+      break;
+    case HIGHLIGHTLY_NHL_SOURCE:
+      if (!query.matchId) throw new Error("NHL evidence requires query.matchId.");
+      result = await nhlGame(query.matchId);
       break;
     case "cricketdata":
       if (!query.externalId) throw new Error("Cricket evidence requires query.externalId.");
@@ -314,8 +326,8 @@ export async function fetchRuleEvidence(input: {
 
   // DeFiLlama TVL figures (protocol TVL, its 1- and 7-day change, and total RWA TVL) are latest-only and refresh about
   // hourly. Reading one long after the observation time would settle the market on a later value, so such a reading
-  // is refused; the market is retried and, if still late, raised for manual review. (Prices use history and are exempt.)
-  if (selected === "defillama" && rule.metric.trim() !== "price" &&
+  // is refused; the market is retried and, if still late, raised for manual review. (Prices and pool yields use history and are exempt.)
+  if (selected === "defillama" && rule.metric.trim() !== "price" && rule.metric.trim() !== "pool_apy" &&
       Date.now() - observationTime > DEFILLAMA_LATEST_MAX_DELAY_MS) {
     throw new Error("Too late to read DeFiLlama's latest TVL for this observation time (no history on this endpoint); manual review needed.");
   }
@@ -374,7 +386,8 @@ export async function fetchRuleEvidence(input: {
   if (selected === "livetennisapi" && normalizedValue === null) {
     throw new Error("The tennis match has no settled result for this market yet (not finished, walkover, retirement for a games or sets market, or cancelled); no evidence was recorded.");
   }
-  if ((selected === "api-mma" || selected === "api-rugby" || selected === "cricketdata" || selected === "jolpica-f1") && normalizedValue === null) {
+  if ((selected === "api-mma" || selected === "api-rugby" || selected === "cricketdata" || selected === "jolpica-f1"
+    || selected === HIGHLIGHTLY_SOCCER_SOURCE || selected === HIGHLIGHTLY_NHL_SOURCE) && normalizedValue === null) {
     throw new Error("The event has no final result for this market yet (not finished, postponed or cancelled); no evidence was recorded.");
   }
   if (selected === "api-american-football" && normalizedValue === null) {

@@ -36,6 +36,10 @@ const resolutionRuleSchema = z.object({
     // Asset Chain token markets: the symbol the contract must report, so a wrong address is refused.
     tokenSymbol: z.string().trim().min(1).max(20).optional(),
     protocol: z.string().trim().min(1).max(100).optional(),
+    // Validator-decided markets: the official page validators read the result from (linked in their vote message).
+    officialUrl: z.string().trim().url().max(300).refine((value) => value.startsWith("https://"), "Use an https address").optional(),
+    // DeFiLlama yields pool (one savings or staking rate), a UUID.
+    poolId: z.string().trim().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).optional(),
     date: z.string().date().optional(),
     league: z.number().int().positive().optional(),
     season: z.number().int().min(1900).max(2200).optional(),
@@ -185,6 +189,7 @@ function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, opt
       const metric = market.resolutionRule.metric.trim();
       if (metric === "price") return ["chain", "tokenAddress"];
       if (metric === "rwa_total_tvl") return [];
+      if (metric === "pool_apy") return ["poolId"];
       return ["protocol"];
     })(),
     sportmonks: ["date"],
@@ -198,6 +203,8 @@ function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, opt
     livetennisapi: ["matchId"],
     "api-mma": ["matchId"],
     "api-rugby": ["matchId"],
+    "highlightly-soccer": ["matchId"],
+    "highlightly-nhl": ["matchId"],
     cricketdata: ["matchId", "externalId"],
     "jolpica-f1": market.resolutionRule.metric.trim() === "constructor_ahead" ? ["season", "round", "constructorId", "versusConstructorId"] : ["season", "round", "driverId"],
     // Tokenized stocks use the RWA slug; treasury funds listed as coins use the coin slug.

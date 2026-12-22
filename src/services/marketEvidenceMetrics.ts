@@ -8,6 +8,10 @@ import { NFL_GAME_METRICS, nflMetricValue } from "./nflGames.js";
 import { TENNIS_MATCH_METRICS, tennisMetricValue } from "./tennisMatches.js";
 import { MMA_FIGHT_METRICS, mmaMetricValue } from "./mmaFights.js";
 import { RUGBY_GAME_METRICS, rugbyMetricValue } from "./rugbyGames.js";
+import {
+  HIGHLIGHTLY_NHL_METRICS, HIGHLIGHTLY_NHL_SOURCE, HIGHLIGHTLY_SOCCER_METRICS, HIGHLIGHTLY_SOCCER_SOURCE,
+  highlightlyNhlMetricValue, highlightlySoccerMetricValue,
+} from "./highlightly.js";
 import { CRICKET_MATCH_METRICS, cricketMetricValue } from "./cricketMatches.js";
 import { F1_METRICS, f1MetricValue } from "./formulaOne.js";
 import { imfMarketValue } from "./economicsData.js";
@@ -39,8 +43,11 @@ export function filterGdeltArticlesByRequiredTerms<T extends { title?: string }>
   });
 }
 
-/** DeFiLlama metrics. "tvl" reads one protocol; the others are prepared by the RWA data provider. */
-export const DEFILLAMA_METRICS = ["tvl", "price", "rwa_total_tvl", "change_1d", "change_7d"] as const;
+/**
+ * DeFiLlama metrics. "tvl" reads one protocol; "pool_apy" reads one yields pool (query.poolId); the others are prepared
+ * by the RWA data provider.
+ */
+export const DEFILLAMA_METRICS = ["tvl", "price", "rwa_total_tvl", "change_1d", "change_7d", "pool_apy"] as const;
 
 /** Provider metric contract shared by proposal validation and evidence extraction. */
 export function isSupportedMetric(provider: string, metric: string): boolean {
@@ -69,6 +76,9 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
     // Sports added 16 Dec 2026: UFC fights and rugby games (API-Sports), T20 cricket (CricketData.org), Formula 1 (Jolpica).
     "api-mma": [...MMA_FIGHT_METRICS],
     "api-rugby": [...RUGBY_GAME_METRICS],
+    // Highlightly (22 Dec 2026): extra soccer competitions (regular-time result) and NHL games (final score).
+    [HIGHLIGHTLY_SOCCER_SOURCE]: [...HIGHLIGHTLY_SOCCER_METRICS],
+    [HIGHLIGHTLY_NHL_SOURCE]: [...HIGHLIGHTLY_NHL_METRICS],
     cricketdata: [...CRICKET_MATCH_METRICS],
     "jolpica-f1": [...F1_METRICS],
     // CoinMarketCap RWA: one tokenized asset's latest quote, prepared by the CoinMarketCap RWA provider.
@@ -134,6 +144,8 @@ export function extractMetricValue(provider: string, data: unknown, metric: stri
   if (provider === "livetennisapi") return tennisMetricValue(data, metric);
   if (provider === "api-mma") return mmaMetricValue(data, metric);
   if (provider === "api-rugby") return rugbyMetricValue(data, metric);
+  if (provider === HIGHLIGHTLY_SOCCER_SOURCE) return highlightlySoccerMetricValue(data, metric);
+  if (provider === HIGHLIGHTLY_NHL_SOURCE) return highlightlyNhlMetricValue(data, metric);
   if (provider === "cricketdata") return cricketMetricValue(data, metric);
   if (provider === "jolpica-f1") return f1MetricValue(data, metric, query);
   if (provider === "api-football" && metric === "response.length") {

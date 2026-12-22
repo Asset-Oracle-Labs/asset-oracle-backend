@@ -36,6 +36,10 @@ import { TENNIS_PAGE_LIMIT, tennisUpcomingMatches } from "./tennisProvider.js";
 import { selectExtraFixtures, type ExtraFixture } from "./extraSports.js";
 import { MMA_SOURCE, mmaFightsOnDate, parseMmaFight } from "./mmaFights.js";
 import { RUGBY_SOURCE, parseRugbyGame, rugbyGamesOnDate } from "./rugbyGames.js";
+import {
+  HIGHLIGHTLY_NHL_SOURCE, HIGHLIGHTLY_SOCCER_COMPETITIONS, HIGHLIGHTLY_SOCCER_SOURCE, nhlGamesOn, parseNhlGames,
+  parseSoccerMatches, soccerLeagueId, soccerMatchesOn,
+} from "./highlightly.js";
 import { CRICKET_SOURCE, cricketLine, cricketSeriesInfo, cricketSeriesList, featuredCricketSeries, parseCricketMatch } from "./cricketMatches.js";
 import { F1_SOURCE, f1ConstructorStandings, f1DriverStandings, f1Fixtures, f1Schedule, parseF1ConstructorStandings, parseF1DriverStandings, parseF1Schedule, type F1Constructor, type F1Driver, type F1Race } from "./formulaOne.js";
 import { loadReleaseCalendar, mergeReleaseCalendars, nextRelease, type OfficialRelease } from "./officialReleaseCalendar.js";
@@ -140,7 +144,7 @@ const fixtureSettingsSchema = z.object({
 export type FixtureSettings = Required<z.infer<typeof fixtureSettingsSchema>>;
 
 /** Sports sources that have match templates, and the sport each one serves. */
-const FIXTURE_SPORT_BY_SOURCE: Record<string, "football" | "basketball" | "american-football" | "tennis" | "cricket" | "mma" | "rugby" | "formula-1"> = {
+const FIXTURE_SPORT_BY_SOURCE: Record<string, "football" | "basketball" | "american-football" | "tennis" | "cricket" | "mma" | "rugby" | "formula-1" | "hockey"> = {
   "football-data": "football",
   "api-nba": "basketball",
   [NFL_SOURCE]: "american-football",
@@ -149,9 +153,14 @@ const FIXTURE_SPORT_BY_SOURCE: Record<string, "football" | "basketball" | "ameri
   [MMA_SOURCE]: "mma",
   [RUGBY_SOURCE]: "rugby",
   [F1_SOURCE]: "formula-1",
+  [HIGHLIGHTLY_SOCCER_SOURCE]: "football",
+  [HIGHLIGHTLY_NHL_SOURCE]: "hockey",
 };
-/** Sports added 16 Dec 2026 (owner): loaded and chosen through the shared fixture list (extraSports.ts). */
-const EXTRA_SPORT_SOURCES = new Set([CRICKET_SOURCE, MMA_SOURCE, RUGBY_SOURCE, F1_SOURCE]);
+/**
+ * Sports added 16 Dec 2026 (owner): loaded and chosen through the shared fixture list (extraSports.ts). Highlightly
+ * (22 Dec 2026): the extra soccer competitions and NHL games go the same way.
+ */
+const EXTRA_SPORT_SOURCES = new Set([CRICKET_SOURCE, MMA_SOURCE, RUGBY_SOURCE, F1_SOURCE, HIGHLIGHTLY_SOCCER_SOURCE, HIGHLIGHTLY_NHL_SOURCE]);
 /** Sources whose markets run long or publish results later: the long sports window. */
 const LONG_FIXTURE_SOURCES = new Set([NFL_SOURCE, TENNIS_SOURCE, CRICKET_SOURCE, MMA_SOURCE, F1_SOURCE]);
 
@@ -189,6 +198,9 @@ export function normalizeFixtureSettings(
       [MMA_SOURCE]: [96, 3, 5, 240, 255],
       [RUGBY_SOURCE]: [72, 4, 5, 115, 125],
       [F1_SOURCE]: [96, 3, 10, 180, 195],
+      // Soccer: about 2 hours with half-time and stoppages; NHL: about 2.5 hours, overtime and shootout included.
+      [HIGHLIGHTLY_SOCCER_SOURCE]: [48, 8, 5, 125, 140],
+      [HIGHLIGHTLY_NHL_SOURCE]: [48, 4, 5, 200, 215],
     };
     const [lookahead, perDay, close, observe, resolve] = timing[source]!;
     return {
@@ -264,7 +276,7 @@ const generationTemplateSchema = z.object({
   category: z.enum(["Digital Assets", "Sports", "Economics", "RWA", "Regional"]),
   question: z.string().trim().min(15).max(240),
   description: z.string().trim().min(20).max(2000),
-  sport: z.enum(["football", "basketball", "tennis", "american-football", "cricket", "mma", "rugby", "formula-1"]).optional(),
+  sport: z.enum(["football", "basketball", "tennis", "american-football", "cricket", "mma", "rugby", "formula-1", "hockey"]).optional(),
   dateOffsetDays: z.number().int().min(1).max(30).optional(),
   sourceId: z.string().trim().min(1).max(80),
   metric: z.string().trim().min(1).max(200),
@@ -606,6 +618,7 @@ function supportsDynamicTarget(template: { sourceId: string; metric: string; que
   if (source === "defillama") {
     if (metric === "price") return typeof template.query.chain === "string" && typeof template.query.tokenAddress === "string";
     if (metric === "tvl") return typeof template.query.protocol === "string";
+    if (metric === "pool_apy") return typeof template.query.poolId === "string";
     return metric === "rwa_total_tvl";
   }
   // The target is a percentage of the latest raw value, so a FRED unit transformation would mix scales.
@@ -1240,6 +1253,57 @@ async function loadRugbyGames(now: number, lookaheadHours: number): Promise<Extr
   return failures === dates.length ? null : [...games.values()];
 }
 
+/**
+ * Highlightly soccer (owner, 22 Dec 2026): Europa League, Conference League, FA Cup (big clubs only), NPFL and CAF
+ * Champions League over the look-ahead: each competition's league id once per process, then one request per
+ * competition per date. A competition Highlightly does not list is skipped and logged.
+ */
+async function loadHighlightlySoccer(now: number, lookaheadHours: number): Promise<ExtraFixture[] | null> {
+  const fixtures = new Map<number, ExtraFixture>();
+  const dates = lookaheadDates(now, lookaheadHours);
+  let reads = 0, failures = 0;
+  for (const competition of HIGHLIGHTLY_SOCCER_COMPETITIONS) {
+    let leagueId: number | null;
+    try {
+      leagueId = await soccerLeagueId(competition);
+    } catch (error) {
+      failures++;
+      console.error(`Could not look up the Highlightly league for ${competition.key}:`, error instanceof Error ? error.message : "Unknown error");
+      continue;
+    }
+    if (leagueId === null) {
+      console.warn(`Highlightly lists no league for ${competition.key}; it gets no markets.`);
+      continue;
+    }
+    for (const date of dates) {
+      reads++;
+      try {
+        for (const fixture of parseSoccerMatches((await soccerMatchesOn(leagueId, date)).data, competition)) fixtures.set(fixture.id, fixture);
+      } catch (error) {
+        failures++;
+        console.error(`Could not read Highlightly ${competition.key} matches for ${date}:`, error instanceof Error ? error.message : "Unknown error");
+      }
+    }
+  }
+  return reads > 0 && failures >= reads ? null : [...fixtures.values()];
+}
+
+/** NHL games over the look-ahead from Highlightly (one request per date). */
+async function loadHighlightlyNhl(now: number, lookaheadHours: number): Promise<ExtraFixture[] | null> {
+  const games = new Map<number, ExtraFixture>();
+  const dates = lookaheadDates(now, lookaheadHours);
+  let failures = 0;
+  for (const date of dates) {
+    try {
+      for (const game of parseNhlGames((await nhlGamesOn(date)).data)) games.set(game.id, game);
+    } catch (error) {
+      failures++;
+      console.error(`Could not read NHL games for ${date}:`, error instanceof Error ? error.message : "Unknown error");
+    }
+  }
+  return failures === dates.length ? null : [...games.values()];
+}
+
 /** T20 matches of the featured cricket series: the series list, then each featured series' schedule (at most four). */
 async function loadCricketMatches(): Promise<ExtraFixture[] | null> {
   try {
@@ -1581,6 +1645,7 @@ export async function generateNextMarketCandidate(): Promise<{
           chain: typeof template.query.chain === "string" ? template.query.chain : undefined,
           tokenAddress: typeof template.query.tokenAddress === "string" ? template.query.tokenAddress : undefined,
           protocol: typeof template.query.protocol === "string" ? template.query.protocol : undefined,
+          poolId: typeof template.query.poolId === "string" ? template.query.poolId : undefined,
         })));
         for (const [id, value] of spots) spotByTemplate.set(id, value);
       } catch (error) {
@@ -1923,6 +1988,8 @@ export async function generateNextMarketCandidate(): Promise<{
         let pending = extraCache.get(cacheKey);
         if (!pending) {
           pending = extraSource === MMA_SOURCE ? loadMmaFights(now, settings.lookaheadHours)
+            : extraSource === HIGHLIGHTLY_SOCCER_SOURCE ? loadHighlightlySoccer(now, settings.lookaheadHours)
+            : extraSource === HIGHLIGHTLY_NHL_SOURCE ? loadHighlightlyNhl(now, settings.lookaheadHours)
             : extraSource === RUGBY_SOURCE ? loadRugbyGames(now, settings.lookaheadHours)
               : extraSource === CRICKET_SOURCE ? loadCricketMatches()
                 : loadF1Weekends(now, settings.lookaheadHours);

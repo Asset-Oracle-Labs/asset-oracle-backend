@@ -14,7 +14,7 @@ import {
   initializeMarketResolutionVerificationStore,
   saveResolutionRecommendation,
 } from "../services/marketResolutionVerification.js";
-import { buildDecideDigest, buildVoteDigest, voteByMs, type DecideItem, type VoteItem } from "../services/botDigests.js";
+import { buildDecideDigest, buildVoteDigest, officialSourceUrl, voteByMs, type DecideItem, type VoteItem } from "../services/botDigests.js";
 import { unclaimedKeys } from "../services/telegramNotifier.js";
 import { buildManualCheckDigest, buildUnchangedRefundDigest } from "../services/evidenceAlerts.js";
 import { VERIFY_VOTING_WINDOW_MS, isResolutionStillUseful, shouldAskForManualCheck } from "./resolutionPolicy.js";
@@ -134,6 +134,7 @@ async function main(): Promise<void> {
           marketId: String(market.onchainMarketId),
           question: market.question.replace(/[<>&]/g, ""),
           voteByMs: voteByMs(Number(activeQuestion.askedAt) * 1000, VERIFY_VOTING_WINDOW_MS),
+          officialUrl: officialSourceUrl(market.resolutionRule.query),
         });
       } catch (error) {
         console.error(`Could not check the Verify vote for validator-decided market ${market.onchainMarketId}:`, error instanceof Error ? error.message : "Unknown error");
