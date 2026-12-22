@@ -4,11 +4,12 @@ import { before, test } from "node:test";
 
 let boardWindows: typeof import("./pointsBoard.js").boardWindows;
 let rankBoard: typeof import("./pointsBoard.js").rankBoard;
+let countsToward: typeof import("./pointsBoard.js").countsToward;
 
 before(async () => {
   // The board imports the database module, but these tests never connect to it.
   process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
-  ({ boardWindows, rankBoard } = await import("./pointsBoard.js"));
+  ({ boardWindows, rankBoard, countsToward } = await import("./pointsBoard.js"));
 });
 
 test("a week starts Monday 00:00 Lagos time; the arrows compare with last week's final board", () => {
@@ -57,4 +58,20 @@ test("the Leaderboard route takes a period, a category and an optional wallet", 
   const route = readFileSync("src/routes/referrals.ts", "utf8");
   assert.match(route, /referralsRouter\.get\("\/points-board"/);
   assert.match(readFileSync("src/services/pointsBoard.ts", "utf8"), /afriflux/);
+});
+
+test("Referral holds referral points, On-chain everything else, and a booster follows the points it boosted", () => {
+  for (const type of ["REFERRAL_REAL", "REFERRAL_TENTH", "REFERRAL_SETTLED", "QUALIFIED_REFERRAL", "JOIN_BONUS"]) {
+    assert.equal(countsToward("referral", type), true, type);
+    assert.equal(countsToward("onchain", type), false, type);
+  }
+  for (const type of ["MARKET_SETTLED", "STREAK", "QUICK_ROUND", "VALIDATOR_VOTE", "QUALIFIED_PAID_SUBMISSION", "MAKER_FILL"]) {
+    assert.equal(countsToward("onchain", type), true, type);
+    assert.equal(countsToward("referral", type), false, type);
+  }
+  assert.equal(countsToward("referral", "HOLDER_BOOST", "REFERRAL_REAL"), true);
+  assert.equal(countsToward("onchain", "HOLDER_BOOST", "MARKET_SETTLED"), true);
+  assert.equal(countsToward("all", "HOLDER_BOOST", "REFERRAL_REAL"), true);
+  const route = readFileSync("src/services/pointsBoard.ts", "utf8");
+  assert.match(route, /"referral", "onchain"/);
 });

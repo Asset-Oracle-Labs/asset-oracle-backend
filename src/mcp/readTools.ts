@@ -144,7 +144,9 @@ const getPredictorStats: McpTool = {
   input: z.object({ wallet: walletSchema }),
   readOnly: true,
   async run(args) {
-    return walletStats(getAddress(String(args.wallet)).toLowerCase());
+    // The per-market results are for the site's My stats page; agents get the counts.
+    const { results: _results, ...stats } = await walletStats(getAddress(String(args.wallet)).toLowerCase());
+    return stats;
   },
 };
 

@@ -6,6 +6,7 @@ import { isTeamWallet, refreshKnownValidators } from "./referralEligibility.js";
 import { isEarlyTester } from "./earlyTesters.js";
 import { isAmbassador } from "./ambassadors.js";
 import { withUsernames } from "./profileStore.js";
+import { safeUploadedImage } from "./uploadedImage.js";
 import {
   LEADERBOARD_MIN_SETTLED, PRACTICE_MAX_PICK, PRACTICE_RESET_BELOW, PRACTICE_START,
   badgesFor, competitionMinSettled, lagosWeek, oppositeSideFlags, practiceBalance, practiceOdds, practicePayout, rankCompetition, winStreaks, yesPercent,
@@ -174,12 +175,48 @@ export async function moderationQueue() {
 
 // ---------------------------------------------------------------- predictions (stats and leaderboards)
 
-type Prediction = { wallet: string; marketId: string; question: string; category: string; side: "YES" | "NO"; sideShare: number; outcome: number | null; settledAt: Date | null };
+type Prediction = {
+  wallet: string; marketId: string; question: string; category: string; side: "YES" | "NO"; sideShare: number; outcome: number | null; settledAt: Date | null;
+  /** Only when one wallet's predictions are read: what the site needs to place the market in its Home categories. */
+  market?: StatsMarket;
+};
+
+/**
+ * A settled market as My stats places it in the site's Home categories (owner, 22 Dec 2026): Crypto, Sports, RWA,
+ * Economics, Culture, Weather and Community, with their subcategories. The proposer's picture is left out (it can be
+ * 30 KB); `community` says whether the site counts it as a Community market.
+ */
+export type StatsMarket = {
+  question: string; description: string | null; category: string; closesAt: string | null; sport: string | null; origin: string | null;
+  resolutionRule: { sourceId?: string | null; metric?: string | null; query?: Record<string, unknown> | null; refundIfUnchanged?: boolean | null } | null;
+  community: boolean;
+};
+
+type StatsMarketRow = { description: string | null; closes_at: Date | string | null; sport: string | null; origin: string | null; rule: unknown };
+
+/** Pure: the market details My stats needs, without the picture. Community: not made by the platform, and it carries a picture or is decided by validators. */
+export function statsMarket(question: string, category: string, row: StatsMarketRow): StatsMarket {
+  const rule = row.rule && typeof row.rule === "object" ? row.rule as Record<string, unknown> : null;
+  const query = rule?.query && typeof rule.query === "object" ? { ...(rule.query as Record<string, unknown>) } : null;
+  const picture = safeUploadedImage(query?.image) !== null;
+  if (query) delete query.image;
+  const text = (value: unknown) => (typeof value === "string" ? value : null);
+  const sourceId = text(rule?.sourceId);
+  const automated = String(row.origin ?? "").toUpperCase() === "AUTOMATED";
+  const closesAt = row.closes_at ? new Date(row.closes_at) : null;
+  return {
+    question, description: row.description, category,
+    closesAt: closesAt && !Number.isNaN(closesAt.getTime()) ? closesAt.toISOString() : null,
+    sport: row.sport, origin: row.origin,
+    resolutionRule: rule ? { sourceId, metric: text(rule.metric), query, refundIfUnchanged: typeof rule.refundIfUnchanged === "boolean" ? rule.refundIfUnchanged : null } : null,
+    community: !automated && (picture || (sourceId ?? "").trim().toLowerCase() === "human-validation"),
+  };
+}
 
 /** Every wallet's prediction per market on the current contract: its bigger side, that side's crowd share, and the result. */
 async function predictions(wallet?: string): Promise<Prediction[]> {
   const manager = currentManager();
-  const rows = await database.query<{ wallet: string; market_id: string; mine_yes: string; mine_no: string; yes_total: string; no_total: string; outcome: number | null; settled_at: Date | null; question: string | null; category: string | null }>(
+  const rows = await database.query<{ wallet: string; market_id: string; mine_yes: string; mine_no: string; yes_total: string; no_total: string; outcome: number | null; settled_at: Date | null; question: string | null; category: string | null } & Partial<StatsMarketRow>>(
     `WITH mine AS (
        SELECT lower(wallet_address) AS wallet, market_id,
               COALESCE(SUM(gross_amount) FILTER (WHERE yes_side IS TRUE), 0)::text AS mine_yes,
@@ -193,19 +230,25 @@ async function predictions(wallet?: string): Promise<Prediction[]> {
          FROM onchain_stats_events WHERE chain_id = $1 AND manager_address = $2 AND event_name = 'Staked' GROUP BY market_id
      )
      SELECT m.wallet, m.market_id::text, m.mine_yes, m.mine_no, t.yes_total, t.no_total, f.outcome, f.block_timestamp AS settled_at, p.question, p.category
+            ${wallet ? `, p.description, p.closes_at, p.sport, p.origin, p.rule` : ""}
        FROM mine m JOIN totals t ON t.market_id = m.market_id
        LEFT JOIN LATERAL (SELECT outcome, block_timestamp FROM onchain_stats_events WHERE chain_id = $1 AND manager_address = $2
                             AND event_name = 'MarketFinalized' AND market_id = m.market_id ORDER BY block_number DESC LIMIT 1) f ON TRUE
-       LEFT JOIN LATERAL (SELECT question, category FROM market_proposals WHERE onchain_chain_id = $1 AND lower(onchain_manager_address) = $2
+       LEFT JOIN LATERAL (SELECT question, category${wallet ? `, description, "closesAt" AS closes_at, sport, origin, "resolutionRule" AS rule` : ""} FROM market_proposals WHERE onchain_chain_id = $1 AND lower(onchain_manager_address) = $2
                             AND onchain_market_id = m.market_id::text LIMIT 1) p ON TRUE`,
     wallet ? [NETWORK.chainId, manager, wallet] : [NETWORK.chainId, manager],
   );
   return rows.rows.map((row) => {
     const yesSide = BigInt(row.mine_yes) >= BigInt(row.mine_no);
     const share = yesPercent(BigInt(row.yes_total), BigInt(row.no_total));
+    const question = row.question ?? `Market #${row.market_id}`;
+    const category = row.category ?? "Other";
     return {
-      wallet: row.wallet, marketId: row.market_id, question: row.question ?? `Market #${row.market_id}`, category: row.category ?? "Other",
+      wallet: row.wallet, marketId: row.market_id, question, category,
       side: yesSide ? "YES" : "NO", sideShare: yesSide ? share : 100 - share, outcome: row.outcome, settledAt: row.settled_at,
+      ...(wallet && row.category ? { market: statsMarket(question, category, {
+        description: row.description ?? null, closes_at: row.closes_at ?? null, sport: row.sport ?? null, origin: row.origin ?? null, rule: row.rule ?? null,
+      }) } : {}),
     } satisfies Prediction;
   });
 }
@@ -239,6 +282,8 @@ export async function walletStats(wallet: string) {
     bestStreak: streaks.best,
     bestCalls,
     categories: [...byCategory.entries()].map(([category, value]) => ({ category, ...value })).sort((a, b) => b.settled - a.settled),
+    // Each settled result with its market, so My stats can count it under the site's Home categories (owner, 22 Dec 2026).
+    results: settled.map((prediction) => ({ marketId: prediction.marketId, won: won(prediction), market: prediction.market ?? null })),
     badges: badgesFor({
       predictions: mine.length, settled: settled.length, wins: wins.length, bestStreak: streaks.best,
       underdogWins: wins.filter((prediction) => prediction.sideShare <= 30).length,
