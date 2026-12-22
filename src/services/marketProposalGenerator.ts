@@ -657,6 +657,11 @@ function isAssetClawTemplate(template: Pick<GenerationTemplate, "sourceId">): bo
   return template.sourceId.trim().toLowerCase() === "assetclaw";
 }
 
+/** Templates tried on every generator run, whatever category's turn it is: AssetClaw's always-open daily markets. */
+export function isEveryRunTemplate(template: Pick<GenerationTemplate, "sourceId" | "alwaysGenerate" | "discover">): boolean {
+  return isAssetClawTemplate(template) && template.alwaysGenerate === true && !template.discover;
+}
+
 /** Every AssetClaw template on a token (pool or NFT): the thin-pool guard checks pool templates before each market. */
 const SAMPLE_DISCOVERY_TOKEN = `0x${"2".repeat(40)}`;
 
@@ -1409,7 +1414,11 @@ export async function generateNextMarketCandidate(): Promise<{
     const perCategory = dailyPerCategoryLimit();
     const perGroup = perCategory || process.env.MARKET_GENERATION_DAILY_PER_GROUP_ENABLED?.trim().toLowerCase() !== "true"
       ? null : dailyPerGroupLimit();
-    const inCategory = templates.filter((template) => template.category === category);
+    // Owner, 22 Dec 2026: SHALOM's, WNT's and AssetClaw's own markets come out every day. Their templates are tried on
+    // every run, not only on their category's turn, so a run that misses one (AssetClaw slow, a pool briefly thin, the
+    // previous market not yet released) is made up half an hour later. The open-market check below still allows only
+    // one market per template at a time.
+    const inCategory = templates.filter((template) => template.category === category || isEveryRunTemplate(template));
     // With no limit, every daily market still gets one question per asset a day (Bitcoin "above" or "below", never
     // both), so two markets on the same asset never contradict each other.
     const selected = perCategory ? planDailyTemplates(inCategory, lagosDayIndex(), perCategory)

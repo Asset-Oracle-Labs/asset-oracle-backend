@@ -85,3 +85,23 @@ test("AssetClaw markets: every figure is counted after staking closes, and the P
   assert.ok(!templates.some((template) => /median-price-(up|down)-5/.test(template.id)));
   assert.ok(templates.filter((template) => !template.discover).every((template) => template.alwaysGenerate === true));
 });
+
+test("SHALOM, WNT and AssetClaw's own markets open every day and are tried on every generator run (owner, 22 Dec 2026)", () => {
+  const raw = readFileSync("config/market-generation-templates.json", "utf8");
+  const templates = generator.parseGenerationTemplates(raw);
+  const daily = ["shalom-median-price-higher", "shalom-volume-up", "shalom-trades-up", "wnt-median-price-higher", "wnt-volume-up",
+    "wnt-trades-up", "assetclaw-genesis-mint-24h", "assetclaw-chain-pulse-higher", "assetclaw-whale-trade-500-24h"];
+  for (const id of daily) {
+    const template = templates.find((item) => item.id === id)!;
+    assert.ok(template, id);
+    assert.equal(generator.isEveryRunTemplate(template), true, id);
+    // Staking is open for at most a day, so the next market can open the next day.
+    assert.ok(template.closeAfterMinutes - (template.stakingCutoffMinutes ?? 0) <= 1440, id);
+  }
+  // Every AssetClaw template with a token of its own is one of them; discovered tokens keep to their category's turn.
+  const own = templates.filter((template) => template.sourceId === "assetclaw" && !template.discover).map((template) => template.id);
+  assert.deepEqual(own.sort(), [...daily].sort());
+  const discovered = templates.find((template) => template.id === "assetchain-discovered-median-price-higher")!;
+  assert.equal(generator.isEveryRunTemplate(discovered), false);
+  assert.equal(generator.isEveryRunTemplate({ sourceId: "coingecko", alwaysGenerate: true }), false);
+});
