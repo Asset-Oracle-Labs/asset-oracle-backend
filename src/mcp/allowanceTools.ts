@@ -3,7 +3,7 @@ import { formatUnits, getAddress, isAddress, type Address, type Hex } from "viem
 import { createEvmPublicClient } from "../config/chainRegistry.js";
 import { influenceRoom, marketInfluence } from "../services/influenceableMarkets.js";
 import { chainStakeCaps } from "../services/bridgedStablecoin.js";
-import { configuredQuickAssets, QUICK_ASSETS, type QuickAsset } from "../services/quickRoundsPrice.js";
+import { configuredQuickAssets, QUICK_ASSET_LIST, QUICK_ASSETS, type QuickAsset } from "../services/quickRoundsPrice.js";
 import {
   AGENT_ACTIONS, INTENT_LIFETIME_SECONDS, actionNumber, agentSetup, agentSigned, countersign, decodeActionData, encodeActionData,
   lowestFairSellPrice, parseIntent, randomNonce, readAllowance, relay, serializeIntent, typedDataForAgent,
@@ -41,7 +41,7 @@ const usdt = (setup: AgentSetup) => actionToken(setup.chain);
 /** The Quick Rounds contract for an asset on a chain: the default chain's settings, or the chain's registry entry. */
 function quickRoundsOn(setup: AgentSetup, asset: string): { asset: QuickAsset; address: Address } {
   const wanted = asset.trim().toUpperCase() as QuickAsset;
-  if (!(wanted in QUICK_ASSETS)) throw new ToolError("Quick Rounds run on BTC, ETH, GOLD, SOL and BNB.");
+  if (!(wanted in QUICK_ASSETS)) throw new ToolError(`Quick Rounds run on ${QUICK_ASSET_LIST}.`);
   const fromRegistry = (setup.chain.contracts as Record<string, string | undefined>)[`quickRounds${wanted}`];
   const fromEnv = setup.chain.chainId === NETWORK.chainId ? configuredQuickAssets().find((item) => item.asset === wanted)?.address : undefined;
   const found = fromRegistry ?? fromEnv;
@@ -223,7 +223,7 @@ const prepareAgentAction: McpTool = {
     amount: z.string().max(24).optional().describe("USDT for stakes, bets and parlays; position units for orders and fills."),
     price: z.string().max(10).optional().describe("Price per 1 of position, below 1, such as \"0.62\"."),
     orderId: z.string().regex(/^[1-9][0-9]{0,18}$/).optional(),
-    asset: z.string().max(8).optional().describe("Quick Rounds asset: BTC, ETH, GOLD, SOL or BNB."),
+    asset: z.string().max(8).optional().describe(`Quick Rounds asset: ${QUICK_ASSET_LIST}.`),
     direction: z.enum(["UP", "DOWN"]).optional(),
     picks: z.array(z.object({ marketId: marketIdSchema, side: z.enum(["YES", "NO"]) })).min(2).max(5).optional().describe("Parlay picks in the order their markets close."),
   }),

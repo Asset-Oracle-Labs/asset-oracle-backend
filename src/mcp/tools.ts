@@ -7,7 +7,7 @@ import { getFeeTokenDecimals } from "../services/feeToken.js";
 import { poolsFor, publicMarket } from "../services/publicMarkets.js";
 import { influenceRoom, marketInfluence } from "../services/influenceableMarkets.js";
 import { bridgedUsdtNote, chainStakeCaps, isBridgedUsdtChain } from "../services/bridgedStablecoin.js";
-import { configuredQuickAssets, QUICK_ASSETS, type QuickAsset } from "../services/quickRoundsPrice.js";
+import { configuredQuickAssets, QUICK_ASSET_LIST, QUICK_ASSETS, type QuickAsset } from "../services/quickRoundsPrice.js";
 import { getTrackRecord } from "../services/trackRecord.js";
 import { loadReleaseCalendar, mergeReleaseCalendars } from "../services/officialReleaseCalendar.js";
 import { listApprovedReleaseEntries } from "../services/releaseCalendarStore.js";
@@ -192,7 +192,7 @@ const getQuickRounds: McpTool = {
   name: "get_quick_rounds",
   title: "Quick Rounds now",
   description: "For each Quick Rounds asset: the round taking bets now (its lock time and UP and DOWN pools), the live round's start price, and the last finished round's result. Prices have 8 decimals.",
-  input: z.object({ asset: z.string().max(8).optional().describe("BTC, ETH, GOLD, SOL or BNB. Leave out for all.") }),
+  input: z.object({ asset: z.string().max(8).optional().describe(`${QUICK_ASSET_LIST}. Leave out for all.`) }),
   readOnly: true,
   async run(args, context) {
     const fee = token();
@@ -371,7 +371,7 @@ const prepareQuickRoundBet: McpTool = {
   title: "Prepare a Quick Rounds bet",
   description: `Prepares an UP or DOWN bet on a five-minute Quick Round for the person to confirm in their own wallet. The link always opens the round taking bets when the person opens it. ${QUICK_BET_MIN} to ${QUICK_BET_MAX} per bet. Sends nothing.`,
   input: z.object({
-    asset: z.string().max(8).describe("BTC, ETH, GOLD, SOL or BNB."),
+    asset: z.string().max(8).describe(`${QUICK_ASSET_LIST}.`),
     direction: z.enum(["UP", "DOWN"]),
     amount: amountSchema,
     wallet: walletSchema.optional().describe("The person's wallet, if known. Used to check their own daily limit or break."),
@@ -399,7 +399,7 @@ const prepareQuickRoundClaim: McpTool = {
   title: "Prepare collecting Quick Rounds",
   description: "Prepares collecting finished Quick Rounds winnings and refunds. The link opens My bets, which lists everything the wallet can collect. Sends nothing.",
   input: z.object({
-    asset: z.string().max(8).describe("BTC, ETH, GOLD, SOL or BNB."),
+    asset: z.string().max(8).describe(`${QUICK_ASSET_LIST}.`),
     rounds: z.array(z.number().int().positive()).max(50).optional().describe("Lock times (unix seconds) of rounds to collect, if known."),
   }),
   readOnly: false,

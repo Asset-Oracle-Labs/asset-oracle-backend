@@ -13,7 +13,7 @@ export const SETTLE_DELAY_SECONDS = 90;
 export const PRICE_DEADLINE_SECONDS = 30 * 60;
 export const LAST_TRY_SECONDS = PRICE_DEADLINE_SECONDS - 60;
 
-export type QuickAsset = "BTC" | "ETH" | "GOLD" | "SOL" | "BNB";
+export type QuickAsset = "BTC" | "ETH" | "GOLD" | "SOL" | "BNB" | "ZEC" | "HYPE" | "XRP";
 export const QUICK_ASSETS: Record<QuickAsset, { name: string; coinbase: string; binance: string; kraken: string; envAddress: string }> = {
   BTC: { name: "Bitcoin", coinbase: "BTC-USD", binance: "BTCUSDT", kraken: "XBTUSD", envAddress: "QUICK_ROUNDS_ADDRESS" },
   ETH: { name: "Ethereum", coinbase: "ETH-USD", binance: "ETHUSDT", kraken: "ETHUSD", envAddress: "QUICK_ROUNDS_ETH_ADDRESS" },
@@ -21,12 +21,23 @@ export const QUICK_ASSETS: Record<QuickAsset, { name: string; coinbase: string; 
   SOL: { name: "Solana", coinbase: "SOL-USD", binance: "SOLUSDT", kraken: "SOLUSD", envAddress: "QUICK_ROUNDS_SOL_ADDRESS" },
   // Owner's go-ahead (11 Dec 2026). Check before the mainnet deploy that all three exchanges return BNB candles.
   BNB: { name: "BNB", coinbase: "BNB-USD", binance: "BNBUSDT", kraken: "BNBUSD", envAddress: "QUICK_ROUNDS_BNB_ADDRESS" },
+  // Owner, 22 Dec 2026: Zcash, Hyperliquid (HYPE) and XRP join the 5-minute rounds. Before each deploy, check that the
+  // exchanges return 1-minute candles for the pair (mainnet needs at least two of the three to agree).
+  ZEC: { name: "Zcash", coinbase: "ZEC-USD", binance: "ZECUSDT", kraken: "ZECUSD", envAddress: "QUICK_ROUNDS_ZEC_ADDRESS" },
+  HYPE: { name: "Hyperliquid (HYPE)", coinbase: "HYPE-USD", binance: "HYPEUSDT", kraken: "HYPEUSD", envAddress: "QUICK_ROUNDS_HYPE_ADDRESS" },
+  XRP: { name: "XRP", coinbase: "XRP-USD", binance: "XRPUSDT", kraken: "XRPUSD", envAddress: "QUICK_ROUNDS_XRP_ADDRESS" },
 };
+
+/** "BTC, ETH, GOLD, SOL, BNB, ZEC, HYPE or XRP", for messages that list the Quick Rounds assets. */
+export const QUICK_ASSET_LIST = (() => {
+  const keys = Object.keys(QUICK_ASSETS);
+  return `${keys.slice(0, -1).join(", ")} or ${keys[keys.length - 1]}`;
+})();
 
 /**
  * Pure: Quick Rounds on other chains (next contract version: the same five assets on BNB Chain and Base, same settings).
- * A chain takes part when its EVM_CHAINS_JSON entry lists contracts named quickRoundsBTC, quickRoundsETH,
- * quickRoundsGOLD, quickRoundsSOL or quickRoundsBNB, and QUICK_ROUNDS_OPERATOR_PRIVATE_KEY_<chainId> holds that
+ * A chain takes part when its EVM_CHAINS_JSON entry lists contracts named quickRounds plus the asset (quickRoundsBTC,
+ * quickRoundsETH, quickRoundsGOLD, quickRoundsSOL, quickRoundsBNB, quickRoundsZEC, quickRoundsHYPE or quickRoundsXRP), and QUICK_ROUNDS_OPERATOR_PRIVATE_KEY_<chainId> holds that
  * chain's own operator key (one key per chain, so a stolen key reaches one chain only). The default chain keeps its
  * existing settings (QUICK_ROUNDS_ADDRESS and the rest) and is never listed here.
  */
