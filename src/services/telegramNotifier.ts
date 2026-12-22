@@ -13,7 +13,7 @@ const MAX_MESSAGE_LENGTH = 3900;
  *  - "validators": validators must vote or check something (vote tables, manual checks, reminders, disputes, Verify);
  *  - "admin": the owner must act (failures, stuck markets, approvals waiting);
  *  - "team": the team group (called the social group before 13 Dec 2026): the evening results recap;
- *  - "channel": the Asset Oracle main channel, where users are: the market of the day and the weekly winners (owner,
+ *  - "channel": the Asset Oracle main channel, where users are: the top trending market and the weekly winners (owner,
  *    13 Dec 2026; the daily "Today's biggest question" post was stopped for good on 19 Dec 2026).
  * Validators and admin have their own chats (TELEGRAM_VALIDATORS_CHAT_ID, TELEGRAM_ADMIN_CHAT_ID) and otherwise use
  * TELEGRAM_CHAT_ID, so a single-group setup keeps working. The team group and the channel never fall back to another
@@ -27,7 +27,7 @@ export const MAINNET_CHANNEL_CHAT_ID = "-1004396188105";
 export type ScheduledPost = "market-of-the-day" | "recap" | "winners";
 
 /**
- * Testnet sends only the market of the day, to the main channel when TELEGRAM_CHANNEL_CHAT_ID is set there; the
+ * Testnet sends only the daily top trending market (the market of the day until 22 Dec 2026), to the main channel when TELEGRAM_CHANNEL_CHAT_ID is set there; the
  * evening recap (team group) and the weekly winners (main channel) are mainnet's alone (owner, 13 Dec 2026). Once
  * mainnet is live, TELEGRAM_CHANNEL_CHAT_ID=off stops testnet's post.
  */

@@ -1,20 +1,19 @@
 // Sends a SAMPLE of the main channel's posts (picture cards with buttons) and the team group's evening recap to the
 // TEAM group only, so the team can check the layout before users see it. Sample data, clearly marked SAMPLE.
-// Usage (GitHub workflow "Telegram post sample"): TOKEN=… CHAT=… SITE=… POSTS=motd|all npx tsx scripts/social-sample.ts
-import { channelCardSvg, marketOfTheDayPost, weeklyWinnersPost, type ChannelPost } from "../src/services/channelPosts.js";
+// Usage (GitHub workflow "Telegram post sample"): TOKEN=… CHAT=… SITE=… POSTS=trending|all npx tsx scripts/social-sample.ts
+import { channelCardSvg, topTrendingPost, weeklyWinnersPost, type ChannelPost } from "../src/services/channelPosts.js";
 import { recapPostText } from "../src/services/engagementRules.js";
 import { renderCardPng } from "../src/services/postCards.js";
 import { replyMarkup } from "../src/services/telegramMessage.js";
 
 const site = process.env.SITE || "https://testnet.assetoracleapp.xyz";
-const which = (process.env.POSTS || "motd").trim().toLowerCase();
+const which = (process.env.POSTS || "trending").trim().toLowerCase();
 const now = Date.now();
 const hours = (count: number) => new Date(now + count * 3_600_000).toISOString();
 const SAMPLE = "🧪 <b>SAMPLE - layout only, not posted to the channel</b>";
 
-const motd = marketOfTheDayPost(
-  { question: "Will Bitcoin close above $100,000 on Monday?", reason: "Most backed market", marketId: "12", category: "Digital Assets", closesAt: hours(9) },
-  { id: "12", question: "Will Bitcoin close above $100,000 on Monday?", category: "Digital Assets", yesPercent: 64, people: 128, pool: 3420, closesAt: hours(9) },
+const trending = topTrendingPost(
+  { id: "12", question: "Will Bitcoin close above $100,000 on Monday?", category: "Digital Assets", yesPercent: 64, people: 128, pool: 3420, closesAt: hours(9), stakes: 19 },
   site, "USDT", now,
 );
 const winners = weeklyWinnersPost("2026-12-07", [
@@ -52,7 +51,8 @@ async function sendCard(chat: string, post: ChannelPost): Promise<void> {
 async function main() {
   const { TOKEN, CHAT } = process.env;
   if (!TOKEN || !CHAT) throw new Error("Telegram secrets missing");
-  if (which === "motd" || which === "all") await sendCard(CHAT, motd);
+  // "motd" is the old name of the daily post's sample, still accepted.
+  if (which === "trending" || which === "motd" || which === "all") await sendCard(CHAT, trending);
   if (which === "all") {
     if (winners) await sendCard(CHAT, winners);
     if (recap) await telegram("sendMessage", JSON.stringify({ chat_id: CHAT, text: `${SAMPLE}\n\n${recap}`, parse_mode: "HTML", disable_web_page_preview: true }));

@@ -6,10 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       posts:
-        description: "motd = market of the day only, all = every post"
+        description: "trending = top trending market only, all = every post"
         type: choice
-        options: [motd, all]
-        default: motd
+        options: [trending, all]
+        default: trending
 
 permissions:
   contents: read
