@@ -109,7 +109,8 @@ async function timedLoop(job: TimedJob): Promise<void> {
     if (times.includes(minute) && slot !== lastSlot) {
       lastSlot = slot;
       const startedAt = new Date();
-      await report(job.name, await runWorker(job), startedAt, 1);
+      // The run's Lagos time goes to the worker, which uses it to pick that time's category.
+      await report(job.name, await runWorker({ ...job, chainEnv: { GENERATOR_RUN_TIME: minute } }), startedAt, 1);
     }
     for (let waited = 0; waited < 15_000 && !stopping; waited += 1000) {
       await new Promise((resolve) => setTimeout(resolve, 1000));

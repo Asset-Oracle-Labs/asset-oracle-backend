@@ -288,3 +288,24 @@ test("an open AssetClaw market (candidate or proposal) holds back the next one",
   assert.equal(times.has("b"), false);
   assert.equal((await lastCandidateTimes([], { query: async () => { throw new Error("no query for no ids"); } })).size, 0);
 });
+
+test("a fixed-time run uses its own category and leaves the rotation cursor alone", async () => {
+  let stateIndex = 3;
+  const statements: string[] = [];
+  db.connect = async () => ({
+    query: async (sql, values = []) => {
+      statements.push(sql.trim());
+      if (sql.includes("SELECT next_category_index")) return { rows: [{ next_category_index: stateIndex }] };
+      if (sql.includes("UPDATE market_generation_state")) stateIndex = Number(values[0]);
+      return { rows: [], rowCount: 1 };
+    },
+    release: () => undefined,
+  });
+
+  const run = await generateWithinNextCategory(async (category) => category, undefined, "Sports");
+  assert.equal(run.category, "Sports");
+  assert.equal(stateIndex, 3);
+  assert.equal(statements.some((sql) => sql.includes("UPDATE market_generation_state")), false);
+  assert.ok(statements.includes("COMMIT"));
+  await assert.rejects(generateWithinNextCategory(async () => "x", undefined, "Weather" as never), /Unknown market generation category/);
+});
