@@ -10,6 +10,7 @@ import { z } from "zod";
 import { marketProposalSchema, manualMarketProposalSchema } from "../services/marketValidation.js";
 import { regionalReading } from "../services/regionalReadings.js";
 import { getTrackRecord } from "../services/trackRecord.js";
+import { checkAnnouncement, listAnnouncements, postAnnouncement, removeAnnouncement } from "../services/announcements.js";
 import { getReferenceOdds, setReferenceLink } from "../services/referenceOdds.js";
 import { getValidatorProfiles } from "../services/validatorProfiles.js";
 import { getFeeRules, getTreasuryReport } from "../services/treasuryFees.js";
@@ -160,6 +161,36 @@ marketsRouter.post("/admin/proposals/:id/headline/session", async (req, res, nex
     if (!market) return res.status(409).json({ error: pinned ? "Only a live market that is still open can be a headline." : "Market not found." });
     // The public list cache lasts 15 seconds, so the change shows almost at once.
     return res.status(200).json({ message: pinned ? "Pinned as a headline market." : "Removed from the headline markets.", market });
+  } catch (error) { return next(error); }
+});
+
+// Public: the owner's announcements, newest first (the site's notification bell, Announcements tab).
+marketsRouter.get("/public/announcements", async (_req, res, next) => {
+  try {
+    res.set("Cache-Control", "public, max-age=60");
+    return res.json({ announcements: await listAnnouncements() });
+  } catch (error) { return next(error); }
+});
+
+// Owner: post an announcement, or take one down with removeId.
+marketsRouter.post("/admin/announcements/session", async (req, res, next) => {
+  try {
+    const parsed = z.object({
+      address: z.string().refine(isAddress, "Invalid wallet address"),
+      title: z.string().max(200).optional(), body: z.string().max(1000).optional(), removeId: z.number().int().positive().optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "A valid wallet and announcement are required." });
+    const { address, title, body, removeId } = parsed.data;
+    if (!await verifyWalletSession(sessionToken(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    if (!isAdminWallet(address)) return res.status(403).json({ error: "Only the owner wallet can post announcements." });
+    if (removeId) {
+      const removed = await removeAnnouncement(removeId);
+      return removed ? res.json({ message: "Announcement removed." }) : res.status(404).json({ error: "Announcement not found." });
+    }
+    const checked = checkAnnouncement(title ?? "", body ?? "");
+    if (!checked.ok) return res.status(400).json({ error: checked.error });
+    const announcement = await postAnnouncement(checked.title, checked.body, address);
+    return res.status(201).json({ message: "Announcement posted.", announcement });
   } catch (error) { return next(error); }
 });
 
