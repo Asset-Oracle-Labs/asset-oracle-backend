@@ -265,7 +265,7 @@ referralsRouter.get("/points-leaderboard", async (req, res, next) => {
 });
 
 /**
- * The Leaderboard page: ?period=week|season|all, ?category=all|crypto|sports|rwa|economics|weather, and an optional
+ * The Leaderboard page: ?period=week|season|all, ?category=all|referral|onchain (or a market category: crypto|sports|rwa|economics|weather), and an optional
  * ?wallet= whose own row comes back as `you` even outside the top 100. Public, like the other boards.
  */
 referralsRouter.get("/points-board", async (req, res, next) => {

@@ -11,8 +11,28 @@ import { withUsernames } from "./profileStore.js";
  */
 export const BOARD_PERIODS = ["week", "season", "all"] as const;
 export type BoardPeriod = (typeof BOARD_PERIODS)[number];
-export const BOARD_CATEGORIES = ["all", "crypto", "sports", "rwa", "economics", "weather"] as const;
+export const BOARD_CATEGORIES = ["all", "referral", "onchain", "crypto", "sports", "rwa", "economics", "weather"] as const;
 export type BoardCategory = (typeof BOARD_CATEGORIES)[number];
+
+/**
+ * The Leaderboard's Referral and On-chain filters (owner, 22 Dec 2026): referral points sit under Referral, every other
+ * point (predictions, streaks, Quick Rounds, votes, proposals and the rest) under On-chain, and All is both. A booster
+ * (HOLDER_BOOST, AMBASSADOR_BOOST) goes with the points it boosted, read from its baseType.
+ */
+export const REFERRAL_POINT_TYPES = ["QUALIFIED_REFERRAL", "REFERRAL_SETTLED", "REFERRAL_REAL", "REFERRAL_TENTH", "JOIN_BONUS"] as const;
+const REFERRAL_TYPE_LIST = REFERRAL_POINT_TYPES.map((type) => `'${type}'`).join(", ");
+const KIND_EXPR = `COALESCE(e.metadata->>'baseType', e.event_type)`;
+const KIND_SQL: Record<"referral" | "onchain", string> = {
+  referral: `${KIND_EXPR} IN (${REFERRAL_TYPE_LIST})`,
+  onchain: `${KIND_EXPR} NOT IN (${REFERRAL_TYPE_LIST})`,
+};
+
+/** Pure: whether a point event (its type and, for a booster, the type it boosted) counts toward a board category. */
+export function countsToward(category: "all" | "referral" | "onchain", eventType: string, baseType?: string | null) {
+  if (category === "all") return true;
+  const isReferral = (REFERRAL_POINT_TYPES as readonly string[]).includes(baseType ?? eventType);
+  return category === "referral" ? isReferral : !isReferral;
+}
 
 const DAY_MS = 86_400_000;
 const LAGOS_OFFSET_MS = 3_600_000; // Lagos is UTC+1 all year.
@@ -45,7 +65,7 @@ export function boardWindows(period: BoardPeriod, now: number): BoardWindows {
 }
 
 /** SQL test on market_proposals `p` for each category; the same split as the site's Home categories. */
-const CATEGORY_SQL: Record<Exclude<BoardCategory, "all">, string> = {
+const CATEGORY_SQL: Record<Exclude<BoardCategory, "all" | "referral" | "onchain">, string> = {
   crypto: `p.category = 'Digital Assets'`,
   sports: `p.category = 'Sports'`,
   // Fintech (the stablecoin app markets) sits under RWA on the site.
@@ -79,7 +99,9 @@ export async function pointsBoard(period: BoardPeriod, category: BoardCategory, 
   const managerExpr = `lower(COALESCE(e.metadata->>'manager', e.metadata->>'managerAddress', NULLIF(split_part(e.metadata->>'baseKey', ':', 2), '')))`;
   const marketExpr = `COALESCE(e.metadata->>'marketId', NULLIF(split_part(e.metadata->>'baseKey', ':', 3), ''))`;
   const filters: string[] = [];
-  if (category !== "all") {
+  if (category === "referral" || category === "onchain") {
+    filters.push(KIND_SQL[category]);
+  } else if (category !== "all") {
     filters.push(`EXISTS (SELECT 1 FROM market_proposals p WHERE p.onchain_market_id = ${marketExpr}
                   AND lower(p.onchain_manager_address) = ${managerExpr} AND ${CATEGORY_SQL[category]})`);
   }
