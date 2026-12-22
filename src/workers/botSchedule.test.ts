@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { BOT_JOBS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, lifecycleJobs, planLifecycleJobs, runTimes, generatorCategoryAt, GENERATOR_CATEGORY_TIMES } from "./botSchedule.js";
+import { BOT_JOBS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, lifecycleJobs, planLifecycleJobs, runTimes, generatorCategoryAt, GENERATOR_CATEGORY_TIMES, generatorRetryTimes, isGeneratorRetryTime } from "./botSchedule.js";
 import { parseEvmChainRegistry } from "../config/chainRegistry.js";
 
 const job = (name: string) => BOT_JOBS.find((item) => item.name === name)!;
@@ -31,8 +31,9 @@ test("every job points at a compiled worker", () => {
 
 test("the generator runs at 06:00–08:30 Lagos time unless the owner sets valid times", () => {
   const generator = TIMED_JOBS.find((item) => item.name === "generator")!;
-  assert.deepEqual(runTimes(generator, {}), ["06:00", "06:30", "07:00", "07:30", "08:00", "08:30"]);
-  assert.deepEqual(runTimes(generator, { BOT_GENERATOR_TIMES: "07:00, 06:00,25:00,bad" }), ["06:00", "07:00"]);
+  assert.deepEqual(runTimes(generator, {}), ["06:00", "06:30", "07:00", "07:30", "08:00", "08:30", "09:30", "11:00", "13:00"]);
+  assert.deepEqual(runTimes(generator, { BOT_GENERATOR_TIMES: "07:00, 06:00,25:00,bad" }), ["06:00", "07:00", "09:30", "11:00", "13:00"]);
+  assert.deepEqual(runTimes(generator, { BOT_GENERATOR_RETRY_TIMES: "none" }), ["06:00", "06:30", "07:00", "07:30", "08:00", "08:30"]);
   assert.equal(jobEnvironment(generator, {}).MARKET_PROPOSAL_GENERATOR_ENABLED, "true");
   assert.match(generator.script, /^dist\/workers\/[A-Za-z]+\.js$/);
 });
@@ -154,11 +155,22 @@ test("each generator run time has its own category, so daily markets close at th
   assert.equal(generatorCategoryAt(undefined, {}), undefined);
   // Every default run time is covered, and every category has a time.
   const generator = TIMED_JOBS.find((job) => job.name === "generator")!;
-  for (const time of runTimes(generator, {})) assert.ok(GENERATOR_CATEGORY_TIMES[time], time);
+  for (const time of runTimes(generator, {})) assert.ok(GENERATOR_CATEGORY_TIMES[time] || isGeneratorRetryTime(time, {}), time);
   assert.deepEqual(new Set(Object.values(GENERATOR_CATEGORY_TIMES)), new Set(["Digital Assets", "Economics", "RWA", "Regional", "Sports"]));
   // The owner's list replaces the defaults; bad entries are ignored.
   const env = { BOT_GENERATOR_CATEGORIES: "06:00=Sports, 07:00=Weather,bad,06:30=RWA" };
   assert.equal(generatorCategoryAt("06:00", env), "Sports");
   assert.equal(generatorCategoryAt("06:30", env), "RWA");
   assert.equal(generatorCategoryAt("07:00", env), undefined);
+});
+
+test("three retry runs follow the morning runs, and the owner can change or switch them off", () => {
+  assert.deepEqual(generatorRetryTimes({}), ["09:30", "11:00", "13:00"]);
+  assert.deepEqual(generatorRetryTimes({ BOT_GENERATOR_RETRY_TIMES: "12:00, 10:00,bad" }), ["10:00", "12:00"]);
+  assert.deepEqual(generatorRetryTimes({ BOT_GENERATOR_RETRY_TIMES: "none" }), []);
+  assert.equal(isGeneratorRetryTime("09:30", {}), true);
+  assert.equal(isGeneratorRetryTime("06:00", {}), false);
+  // A category's own time always stays that category's run.
+  assert.equal(isGeneratorRetryTime("06:00", { BOT_GENERATOR_RETRY_TIMES: "06:00" }), false);
+  assert.equal(isGeneratorRetryTime(undefined, {}), false);
 });

@@ -7,6 +7,7 @@ process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/un
 const { database } = await import("../config/database.js");
 const {
   generateWithinNextCategory,
+  planRetries,
   createMarketCandidateHash,
   saveMarketCandidate,
   isQuestionAlreadyOpen,
@@ -308,4 +309,20 @@ test("a fixed-time run uses its own category and leaves the rotation cursor alon
   assert.equal(statements.some((sql) => sql.includes("UPDATE market_generation_state")), false);
   assert.ok(statements.includes("COMMIT"));
   await assert.rejects(generateWithinNextCategory(async () => "x", undefined, "Weather" as never), /Unknown market generation category/);
+});
+
+test("a retry run tries only what failed today, runs an unfinished category in full, and skips the rest", () => {
+  const runs = new Map<string, string[]>([
+    ["Digital Assets", []],
+    ["Economics", ["fx-usd-ngn"]],
+    ["Sports", ["hl-soccer-home-win", "nhl-home-win"]],
+  ]);
+  const plan = planRetries(["Digital Assets", "Economics", "Regional", "RWA", "Sports"], runs);
+  assert.deepEqual(plan.map((item) => [item.category, item.only ? [...item.only] : "full"]), [
+    ["Economics", ["fx-usd-ngn"]],
+    ["Regional", "full"],
+    ["RWA", "full"],
+    ["Sports", ["hl-soccer-home-win", "nhl-home-win"]],
+  ]);
+  assert.deepEqual(planRetries(["Digital Assets"], new Map([["Digital Assets", []]])), []);
 });

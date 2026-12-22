@@ -284,6 +284,27 @@ export const GENERATOR_CATEGORY_TIMES: Readonly<Record<string, string>> = {
 
 const GENERATOR_CATEGORY_NAMES = new Set(["Digital Assets", "Economics", "Regional", "RWA", "Sports"]);
 
+/**
+ * Owner, 23 Dec 2026: three retry runs after the morning runs. Each tries again only the markets that could not be
+ * made earlier today (a provider down, no price yet) and any category whose run did not finish; a category where
+ * everything worked makes no provider calls. BOT_GENERATOR_RETRY_TIMES overrides (empty list: "none").
+ */
+export const GENERATOR_RETRY_TIMES = ["09:30", "11:00", "13:00"] as const;
+
+/** The retry run times as "HH:MM" (Lagos time). */
+export function generatorRetryTimes(env: NodeJS.ProcessEnv): string[] {
+  const raw = env.BOT_GENERATOR_RETRY_TIMES?.trim();
+  if (raw === undefined || raw === "") return [...GENERATOR_RETRY_TIMES];
+  if (raw.toLowerCase() === "none") return [];
+  const times = raw.split(",").map((value) => value.trim()).filter((value) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value));
+  return times.length > 0 ? [...new Set(times)].sort() : [...GENERATOR_RETRY_TIMES];
+}
+
+/** True when this Lagos time is a retry run (and not also a category's own time). */
+export function isGeneratorRetryTime(minute: string | undefined, env: NodeJS.ProcessEnv): boolean {
+  return minute !== undefined && generatorRetryTimes(env).includes(minute) && generatorCategoryAt(minute, env) === undefined;
+}
+
 /** The category for a generator run at this Lagos time, or undefined to take the next in turn. */
 export function generatorCategoryAt(minute: string | undefined, env: NodeJS.ProcessEnv): string | undefined {
   if (!minute) return undefined;
@@ -301,7 +322,10 @@ export function generatorCategoryAt(minute: string | undefined, env: NodeJS.Proc
 export function runTimes(job: TimedJob, env: NodeJS.ProcessEnv): string[] {
   const configured = (env[job.timesEnv] ?? "").split(",").map((value) => value.trim())
     .filter((value) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value));
-  return configured.length > 0 ? [...new Set(configured)].sort() : [...job.defaultTimes];
+  const times = configured.length > 0 ? configured : [...job.defaultTimes];
+  // The generator's retry runs are added to its times, even when the owner has set BOT_GENERATOR_TIMES.
+  if (job.name === "generator") times.push(...generatorRetryTimes(env));
+  return [...new Set(times)].sort();
 }
 
 /** The current date and minute in Lagos, e.g. { day: "2026-11-18", minute: "06:30" }. */
