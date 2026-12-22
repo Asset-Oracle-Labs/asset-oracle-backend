@@ -81,7 +81,9 @@ test("every template in the live config is valid", () => {
   const live = parseGenerationTemplates(readFileSync(new URL("../../config/market-generation-templates.json", import.meta.url), "utf8"));
   assert.ok(live.length >= 100);
   // Small tokens settle on the 24-hour average; their volume and market-cap markets are gone.
-  assert.ok(live.some((template) => template.id === "wkc-avg-price-above-5"));
+  assert.ok(live.some((template) => template.id === "wkc-avg-price-higher"));
+  // One market per 24-hour token (owner, 22 Dec 2026): the old 3% above and below pair is gone.
+  assert.ok(!live.some((template) => template.id === "wkc-avg-price-above-5" || template.id === "wkc-avg-price-below-5"));
   assert.ok(!live.some((template) => template.id === "wkc-volume" || template.id === "wkc-market-cap"));
   // "Unchanged" markets start from the exact value and are refunded when nothing moved.
   const unchanged = live.filter((template) => template.refundIfUnchanged);

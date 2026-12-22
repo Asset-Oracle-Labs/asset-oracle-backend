@@ -16,16 +16,20 @@ const token = (address: string, symbol: string, liquidityUsd: number, extra: Rec
   address, symbol, liquidityUsd, mainPool: `0x${"9".repeat(40)}`, verified: true, safetyLevel: "high", ...extra,
 });
 
-test("the repository's AssetClaw templates parse: volume, trades, the three Genesis markets and discovery", () => {
+test("the repository's AssetClaw templates parse: one median market each for SHALOM and WNT, the Pulse, whale trades and discovery", () => {
   const raw = readFileSync("config/market-generation-templates.json", "utf8");
   const templates = generator.parseGenerationTemplates(raw);
   const ids = new Set(templates.map((template) => template.id));
-  for (const id of ["shalom-volume-up", "shalom-trades-up", "wnt-volume-up", "wnt-trades-up", "assetclaw-genesis-mint-24h",
-    "assetclaw-chain-pulse-higher", "assetclaw-whale-trade-500-24h", "assetchain-discovered-median-price-higher", "shalom-median-price-higher", "wnt-median-price-higher"]) {
+  for (const id of ["assetclaw-chain-pulse-higher", "assetclaw-whale-trade-500-24h", "assetchain-discovered-median-price-higher", "shalom-median-price-higher", "wnt-median-price-higher"]) {
     assert.ok(ids.has(id), id);
   }
   // Owner, 14 Dec 2026: the Genesis sales markets could be gamed by people holding back; they are gone.
   assert.ok(!ids.has("assetclaw-genesis-sales-any-24h") && !ids.has("assetclaw-genesis-sales-5-7d"));
+  // One market per token (owner, 22 Dec 2026): SHALOM and WNT keep only the median price market; the Genesis mint
+  // market is gone too, so AssetClaw's own markets are the Pulse and whale trades.
+  for (const id of ["shalom-volume-up", "shalom-trades-up", "wnt-volume-up", "wnt-trades-up", "assetclaw-genesis-mint-24h"]) {
+    assert.ok(!ids.has(id), id);
+  }
 });
 
 test("discovery: verified, safe, deep-enough tokens without their own template, deepest first", () => {
@@ -56,16 +60,15 @@ test("discovery: verified, safe, deep-enough tokens without their own template, 
 test("discovered markets count as current templates; others do not", () => {
   const keys = parseTemplateKeys(readFileSync("config/market-generation-templates.json", "utf8"));
   assert.equal(isCurrentTemplateId(`assetchain-discovered-median-price-higher:0x${"b".repeat(40)}`, keys), true);
-  assert.equal(isCurrentTemplateId(`shalom-volume-up:0x${"b".repeat(40)}`, keys), false);
-  assert.equal(isCurrentTemplateId("shalom-volume-up", keys), true);
+  assert.equal(isCurrentTemplateId(`shalom-median-price-higher:0x${"b".repeat(40)}`, keys), false);
+  assert.equal(isCurrentTemplateId("shalom-median-price-higher", keys), true);
+  assert.equal(isCurrentTemplateId("shalom-volume-up", keys), false);
 });
 
 test("AssetClaw markets: every figure is counted after staking closes, and the Pulse line is the Pulse now", () => {
   const raw = readFileSync("config/market-generation-templates.json", "utf8");
   const templates = generator.parseGenerationTemplates(raw).filter((template) => template.sourceId === "assetclaw");
   const byId = new Map(templates.map((template) => [template.id, template]));
-  const mints = byId.get("assetclaw-genesis-mint-24h")!;
-  assert.deepEqual([mints.metric, mints.comparison, mints.targetValue, mints.closeAfterMinutes, mints.stakingCutoffMinutes], ["nft_mints_24h", "AT_LEAST", 1, 2880, 1440]);
   // 19 Dec 2026: the Pulse was 46 while the line was a fixed 30. The line is now the Pulse when the market opens.
   const pulse = byId.get("assetclaw-chain-pulse-higher")!;
   assert.deepEqual([pulse.metric, pulse.comparison, pulse.targetValue, pulse.targetMode, pulse.targetOffsetPercent, pulse.refundIfUnchanged, pulse.stakingCutoffMinutes],
@@ -89,8 +92,7 @@ test("AssetClaw markets: every figure is counted after staking closes, and the P
 test("SHALOM, WNT and AssetClaw's own markets open every day and are tried on every generator run (owner, 22 Dec 2026)", () => {
   const raw = readFileSync("config/market-generation-templates.json", "utf8");
   const templates = generator.parseGenerationTemplates(raw);
-  const daily = ["shalom-median-price-higher", "shalom-volume-up", "shalom-trades-up", "wnt-median-price-higher", "wnt-volume-up",
-    "wnt-trades-up", "assetclaw-genesis-mint-24h", "assetclaw-chain-pulse-higher", "assetclaw-whale-trade-500-24h"];
+  const daily = ["shalom-median-price-higher", "wnt-median-price-higher", "assetclaw-chain-pulse-higher", "assetclaw-whale-trade-500-24h"];
   for (const id of daily) {
     const template = templates.find((item) => item.id === id)!;
     assert.ok(template, id);
@@ -104,4 +106,18 @@ test("SHALOM, WNT and AssetClaw's own markets open every day and are tried on ev
   const discovered = templates.find((template) => template.id === "assetchain-discovered-median-price-higher")!;
   assert.equal(generator.isEveryRunTemplate(discovered), false);
   assert.equal(generator.isEveryRunTemplate({ sourceId: "coingecko", alwaysGenerate: true }), false);
+});
+
+test("24-hour tokens: one market each, their 24-hour average against the last day's, unchanged refunded (owner, 22 Dec 2026)", () => {
+  const raw = readFileSync("config/market-generation-templates.json", "utf8");
+  const templates = generator.parseGenerationTemplates(raw);
+  const averages = templates.filter((template) => template.sourceId === "coingecko" && template.metric === "market_data.average_price_24h.usd");
+  assert.deepEqual(averages.map((template) => template.query.coinId).sort(),
+    ["crepe-2", "giant-token", "ocicat-token", "phoenix-token-2", "tartswap", "water-rabbit", "wiki-cat", "xend-finance"]);
+  for (const template of averages) {
+    assert.equal(generator.isAverageVersusLastDayTemplate(template), true, template.id);
+    assert.deepEqual([template.comparison, template.stakingCutoffMinutes, template.closeAfterMinutes], ["ABOVE", 1440, 2880], template.id);
+    assert.match(template.question, /last-day average of \$\{\{targetValue\}\}/, template.id);
+  }
+  assert.equal(generator.isAverageVersusLastDayTemplate({ sourceId: "coingecko", metric: "market_data.average_price_24h.usd", targetMode: "percent_from_spot", targetOffsetPercent: 3 }), false);
 });
