@@ -10,6 +10,7 @@ import { z } from "zod";
 import { marketProposalSchema, manualMarketProposalSchema } from "../services/marketValidation.js";
 import { regionalReading } from "../services/regionalReadings.js";
 import { getTrackRecord } from "../services/trackRecord.js";
+import { getReferenceOdds, setReferenceLink } from "../services/referenceOdds.js";
 import { getValidatorProfiles } from "../services/validatorProfiles.js";
 import { getFeeRules, getTreasuryReport } from "../services/treasuryFees.js";
 import { getPlatformFeesReport } from "../services/platformFees.js";
@@ -159,6 +160,31 @@ marketsRouter.post("/admin/proposals/:id/headline/session", async (req, res, nex
     if (!market) return res.status(409).json({ error: pinned ? "Only a live market that is still open can be a headline." : "Market not found." });
     // The public list cache lasts 15 seconds, so the change shows almost at once.
     return res.status(200).json({ message: pinned ? "Pinned as a headline market." : "Removed from the headline markets.", market });
+  } catch (error) { return next(error); }
+});
+
+// Owner: link a market to the same question on Polymarket (shown as "For reference" on its page), or unlink it.
+marketsRouter.post("/admin/proposals/:id/reference-odds/session", async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    const parsed = z.object({ address: z.string().refine(isAddress, "Invalid wallet address"), url: z.string().max(500).nullable() }).safeParse(req.body);
+    if (!id.success || !parsed.success) return res.status(400).json({ error: "A valid market, wallet and link are required." });
+    const { address, url } = parsed.data;
+    if (!await verifyWalletSession(sessionToken(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    if (!isAdminWallet(address)) return res.status(403).json({ error: "Only the owner wallet can set reference odds." });
+    const result = await setReferenceLink(id.data, url, address);
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    return res.status(200).json({ message: url ? "Reference odds linked." : "Reference odds removed.", reference: result.odds });
+  } catch (error) { return next(error); }
+});
+
+// Public: a market's reference odds from Polymarket, or null when none is linked or it can't be read right now.
+marketsRouter.get("/public/:id/reference-odds", async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) return res.status(400).json({ error: "Invalid market." });
+    res.set("Cache-Control", "public, max-age=120");
+    return res.json({ reference: await getReferenceOdds(id.data) });
   } catch (error) { return next(error); }
 });
 
