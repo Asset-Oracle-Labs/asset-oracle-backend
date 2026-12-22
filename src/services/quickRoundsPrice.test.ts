@@ -113,3 +113,19 @@ test("Quick Rounds on other chains: never borrows the default chain's operator k
   const listed = quickRoundsOnOtherChains(otherChains, { QUICK_ROUNDS_OPERATOR_PRIVATE_KEY: "0xdefault" } as never);
   assert.equal(listed[0].key, undefined);
 });
+
+test("big moves: the contract checks only the boundary just before, so an older reference needs a second exchange", async () => {
+  const { referenceIsOlder, countAgreeing } = await import("./quickRoundsPrice.js");
+  assert.equal(referenceIsOlder(T - 300, T), false);
+  assert.equal(referenceIsOlder(T - 600, T), true);
+  // Owner's report, 22 Dec 2026: Zcash from $602 to about $690 is a 14.6% move, too big for the 5% limit...
+  assert.equal(priceJumpTooLarge(60_200_000_000n, 69_000_000_000n), true);
+  // ...but Coinbase and Binance agree on it within 0.5%, so it is a real move.
+  assert.equal(countAgreeing([69_000_000_000n, 69_050_000_000n], 69_000_000_000n), 2);
+  // One exchange's glitch is not confirmed by the other.
+  assert.equal(countAgreeing([69_000_000_000n, 60_250_000_000n], 69_000_000_000n), 1);
+  // Mainnet: two of three agreeing is enough; one alone is not.
+  assert.equal(countAgreeing([69_000_000_000n, 69_100_000_000n, 60_200_000_000n], 69_000_000_000n), 2);
+  assert.equal(countAgreeing([69_000_000_000n, 78_000_000_000n, 60_200_000_000n], 69_000_000_000n), 1);
+  assert.equal(countAgreeing([0n, 69_000_000_000n], 69_000_000_000n), 1);
+});

@@ -230,3 +230,64 @@ export async function readQuickPrice(time: number, log: (message: string) => voi
   const binance = binanceUrl(time, asset);
   return { time, price: binanceCloseAt(await getJson(binance), time), source: SOURCE_BINANCE, sourceUrl: binance };
 }
+
+/**
+ * Owner's report, 22 Dec 2026: Zcash really rose about 15% in a quarter of an hour (from about $602 to $690), and the
+ * bot kept refusing every ZEC price for 30 minutes as a "bad reading", so those rounds had no start price and were
+ * refunded. The contract only compares a price with the boundary just before it; when that boundary is blank, it checks
+ * nothing, and the 5% limit came only from the bot's own look-back (deep audit D7), which then held on to a price that
+ * was 15 to 30 minutes old.
+ *
+ * Now, when the boundary just before is blank, a move above 5% is still accepted if a second exchange confirms it:
+ * at least two exchanges must agree on the new price within 0.5% (the same rule as two-source readings). A glitch on
+ * one exchange can't pass that, and a real move is priced again within minutes. When the boundary just before has a
+ * price, the 5% limit stays exactly as it was, because the contract refuses a bigger move there.
+ */
+
+/** Pure: true when the reference price is not the boundary just before `time`, so the contract won't check the move. */
+export function referenceIsOlder(referenceTime: number, time: number): boolean {
+  return time - referenceTime > ROUND_SECONDS;
+}
+
+/** Pure: how many readings are within `maxBps` of `price`. */
+export function countAgreeing(readings: readonly bigint[], price: bigint, maxBps: bigint = TWO_SOURCE_MAX_GAP_BPS): number {
+  if (price <= 0n) return 0;
+  return readings.filter((value) => {
+    if (value <= 0n) return false;
+    const diff = value > price ? value - price : price - value;
+    return diff * 10_000n <= price * maxBps;
+  }).length;
+}
+
+/** Each exchange's close at boundary `time`, read again (Kraken on mainnet only). Failures are logged and left out. */
+export async function readExchangeCloses(
+  time: number,
+  asset: QuickAsset,
+  withKraken: boolean,
+  log: (message: string) => void = console.log,
+): Promise<Array<{ name: string; price: bigint }>> {
+  const sources: Array<[string, string, (body: unknown, time: number) => bigint]> = [
+    ["Coinbase", coinbaseUrl(time, asset), coinbaseCloseAt],
+    ["Binance", binanceUrl(time, asset), binanceCloseAt],
+    ...(withKraken ? [["Kraken", krakenUrl(time, asset), krakenCloseAt] as [string, string, (body: unknown, time: number) => bigint]] : []),
+  ];
+  const results = await Promise.allSettled(sources.map(async ([, url, parse]) => parse(await getJson(url), time)));
+  const closes: Array<{ name: string; price: bigint }> = [];
+  results.forEach((result, index) => {
+    if (result.status === "fulfilled") closes.push({ name: sources[index]![0], price: result.value });
+    else log(`${sources[index]![0]} ${asset} check for ${new Date(time * 1000).toISOString()} failed (${result.reason instanceof Error ? result.reason.message : "unknown"}).`);
+  });
+  return closes;
+}
+
+/** True when at least two exchanges agree on `price` within 0.5%, so a big move is real and not one exchange's glitch. */
+export async function jumpConfirmed(
+  time: number,
+  asset: QuickAsset,
+  price: bigint,
+  withKraken: boolean,
+  log: (message: string) => void = console.log,
+): Promise<{ confirmed: boolean; closes: Array<{ name: string; price: bigint }> }> {
+  const closes = await readExchangeCloses(time, asset, withKraken, log);
+  return { confirmed: countAgreeing(closes.map((item) => item.price), price) >= 2, closes };
+}
