@@ -15,6 +15,7 @@ import { isStakeAfterReferralAttribution } from "../services/referralQualificati
 import { clientIp } from "../services/clientOrigin.js";
 import { attributeReferral, getProfile, hasPredicted, ReferralError, referrerOf, shareCodeOf } from "../services/profileStore.js";
 import { referrerWindow } from "../services/profileRules.js";
+import { BOARD_CATEGORIES, BOARD_PERIODS, pointsBoard, type BoardCategory, type BoardPeriod } from "../services/pointsBoard.js";
 
 const referralsRouter = Router();
 const rpcUrl = getRpcUrl();
@@ -260,6 +261,22 @@ referralsRouter.get("/points-leaderboard", async (req, res, next) => {
     const raw = typeof req.query.season === "string" ? req.query.season.trim() : "";
     const season = raw === "current" ? seasonOf(Date.now()) : /^\d{4}-\d{2}$/.test(raw) ? raw : undefined;
     return res.json({ period: season ? "SEASON" : "ALL_TIME", season: season ?? null, leaderboard: await pointsLeaderboard(season) });
+  } catch (error) { return next(error); }
+});
+
+/**
+ * The Leaderboard page: ?period=week|season|all, ?category=all|crypto|sports|rwa|economics|weather, and an optional
+ * ?wallet= whose own row comes back as `you` even outside the top 100. Public, like the other boards.
+ */
+referralsRouter.get("/points-board", async (req, res, next) => {
+  try {
+    const period = String(req.query.period ?? "week");
+    const category = String(req.query.category ?? "all");
+    const wallet = typeof req.query.wallet === "string" ? req.query.wallet : undefined;
+    if (!(BOARD_PERIODS as readonly string[]).includes(period)) return res.status(400).json({ error: "period must be week, season or all" });
+    if (!(BOARD_CATEGORIES as readonly string[]).includes(category)) return res.status(400).json({ error: "Unknown category" });
+    if (wallet !== undefined && !isAddress(wallet)) return res.status(400).json({ error: "wallet must be a wallet address" });
+    return res.json(await pointsBoard(period as BoardPeriod, category as BoardCategory, wallet));
   } catch (error) { return next(error); }
 });
 
