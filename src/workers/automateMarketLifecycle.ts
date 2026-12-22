@@ -42,7 +42,7 @@ import { ownerOnlyProposalNotes } from "../services/influenceableMarkets.js";
 import { lagosNow, reportUnsettledMarkets, sendDailySummary } from "../services/opsReports.js";
 import { runEngagementJobs } from "../services/engagementJobs.js";
 import { deleteExpiredShareCards } from "../services/shareCards.js";
-import { oddsHistoryEnabled, recordOddsSnapshots } from "../services/crowdOdds.js";
+import { oddsHistoryEnabled, oddsSlot, recordOddsSnapshots } from "../services/crowdOdds.js";
 import { notifyStakers, type MarketEvent } from "../services/personalMarketAlerts.js";
 import { buildPublicationFailureMessage, outcomeLabel } from "../services/notificationMessages.js";
 import {
@@ -446,10 +446,11 @@ async function main(): Promise<void> {
     // Milestone 5: main channel and team group posts, competition winners, watchlist alerts and the Mini App button (never throws).
     if (SCOPE.primary) await runEngagementJobs(Date.now(), { decimals: feeTokenDecimals, symbol: NETWORK.feeToken.symbol });
 
-    // Once an hour (mainnet): record the crowd's odds on every open market, for the developer API's odds history.
+    // Every 10 minutes (mainnet): record the crowd's odds on every open market, for the market chart and the
+    // developer API's odds history.
     if (SCOPE.primary && oddsHistoryEnabled()) {
       try {
-        const hourKey = `odds:${new Date().toISOString().slice(0, 13)}`;
+        const hourKey = `odds:${oddsSlot(Date.now()).toISOString().slice(0, 16)}`;
         const claimed = await database.query("INSERT INTO bot_periodic_tasks (task_key) VALUES ($1) ON CONFLICT (task_key) DO NOTHING", [hourKey]);
         if (claimed.rowCount === 1) {
           const recorded = await recordOddsSnapshots();
