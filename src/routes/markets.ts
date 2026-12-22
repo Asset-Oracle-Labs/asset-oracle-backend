@@ -818,7 +818,7 @@ marketsRouter.get("/onchain/:id/odds-history", async (req, res, next) => {
     res.set("Cache-Control", "public, max-age=300");
     return res.json({
       chainId: publicationChain.chainId,
-      points: await oddsHistory(market.onchainManagerAddress, id, from, to, 400, publicationChain.chainId),
+      points: await oddsHistory(market.onchainManagerAddress, id, from, to, 1000, publicationChain.chainId),
     });
   } catch (error) {
     return next(error);
