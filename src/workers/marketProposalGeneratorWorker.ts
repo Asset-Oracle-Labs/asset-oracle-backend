@@ -9,6 +9,8 @@ import { repositoryConfigJson } from "../services/networkConfig.js";
 import { decideAutomatedMarketProposal } from "../services/marketStore.js";
 import { autoApprovalEnabled, runAutoApproval } from "../services/marketAutoApproval.js";
 import { notifyOwnerBotCouldNotApprove } from "../services/botAlerts.js";
+import { generatorCategoryAt } from "./botSchedule.js";
+import type { MarketProposalInput } from "../services/marketValidation.js";
 
 // Must be unique per worker: evidence = 4242182, resolution verification = 4242183,
 // lifecycle = 42421001. Sharing an ID makes one worker silently skip its run.
@@ -41,7 +43,10 @@ async function main(): Promise<void> {
     return;
   }
   try {
-    const result = await generateNextMarketCandidate();
+    // Each run time has its own category (botSchedule.ts); a run at another time takes the next category in turn.
+    const fixed = generatorCategoryAt(process.env.GENERATOR_RUN_TIME, process.env) as MarketProposalInput["category"] | undefined;
+    if (fixed) console.log(`Run at ${process.env.GENERATOR_RUN_TIME} (Lagos): ${fixed}.`);
+    const result = await generateNextMarketCandidate(fixed);
     console.log("Market proposal generation complete:", result);
     // Owner + bot model: generated markets are promoted and approved here (same checks as a person's promotion);
     // the lifecycle bot then publishes them. Anything that fails is left for the owner, with a Telegram alert.

@@ -58,7 +58,7 @@ type CandidateQueryExecutor = {
   query: (sql: string, values?: unknown[]) => Promise<{ rows: any[]; rowCount?: number | null }>;
 };
 
-const CATEGORIES = ["Digital Assets", "Economics", "Regional", "RWA", "Sports"] as const;
+export const CATEGORIES = ["Digital Assets", "Economics", "Regional", "RWA", "Sports"] as const;
 
 /**
  * Holds the rotation row lock while candidate writes run. The cursor update and
@@ -87,7 +87,13 @@ export function selectNextEnabledCategory(
 export async function generateWithinNextCategory<T>(
   work: (category: MarketProposalInput["category"], client: CandidateQueryExecutor) => Promise<T>,
   enabledCategories: readonly MarketProposalInput["category"][] = CATEGORIES,
+  /** Owner, 22 Dec 2026: each category has its own fixed run time. A run given its category uses it and leaves the
+   * rotation cursor alone; a run without one (a time not in the schedule, or a manual run) takes the next in turn. */
+  fixedCategory?: MarketProposalInput["category"],
 ): Promise<{ category: MarketProposalInput["category"]; result: T }> {
+  if (fixedCategory !== undefined && !CATEGORIES.includes(fixedCategory as typeof CATEGORIES[number])) {
+    throw new Error(`Unknown market generation category: ${fixedCategory}.`);
+  }
   const client = await database.connect();
   try {
     await client.query("BEGIN");
@@ -95,7 +101,9 @@ export async function generateWithinNextCategory<T>(
       "SELECT next_category_index FROM market_generation_state WHERE id=1 FOR UPDATE",
     );
     const index = Number((state.rows[0] as { next_category_index?: number } | undefined)?.next_category_index ?? 0);
-    const selected = selectNextEnabledCategory(index, enabledCategories);
+    const selected = fixedCategory !== undefined
+      ? { category: fixedCategory, index: -1 }
+      : selectNextEnabledCategory(index, enabledCategories);
     // Once a candidate's market window has closed, release its identity so a recurring
     // template can generate a fresh market. Pending, promoted and dismissed candidates
     // all count; before this, only unreviewed candidates were released and each
@@ -110,10 +118,12 @@ export async function generateWithinNextCategory<T>(
     await releaseOldContractCandidates(client);
     const category = selected.category;
     const result = await work(category, client);
-    await client.query(
-      "UPDATE market_generation_state SET next_category_index=$1, updated_at=NOW() WHERE id=1",
-      [(selected.index + 1) % CATEGORIES.length],
-    );
+    if (selected.index >= 0) {
+      await client.query(
+        "UPDATE market_generation_state SET next_category_index=$1, updated_at=NOW() WHERE id=1",
+        [(selected.index + 1) % CATEGORIES.length],
+      );
+    }
     await client.query("COMMIT");
     return { category, result };
   } catch (error) {

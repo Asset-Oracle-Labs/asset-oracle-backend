@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { BOT_JOBS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, lifecycleJobs, planLifecycleJobs, runTimes } from "./botSchedule.js";
+import { BOT_JOBS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, lifecycleJobs, planLifecycleJobs, runTimes, generatorCategoryAt, GENERATOR_CATEGORY_TIMES } from "./botSchedule.js";
 import { parseEvmChainRegistry } from "../config/chainRegistry.js";
 
 const job = (name: string) => BOT_JOBS.find((item) => item.name === name)!;
@@ -141,4 +141,24 @@ test("each job gets a small database pool that gives idle connections back quick
   // A job holds one connection for its lock for the whole run, so it never gets fewer than 2.
   assert.equal(jobEnvironment(job("evidence"), { BOT_JOB_DB_POOL_MAX: "1" }).DB_POOL_MAX, "2");
   for (const item of [...BOT_JOBS, ...TIMED_JOBS]) assert.equal(jobEnvironment(item, {}).DB_POOL_MAX, "3");
+});
+
+test("each generator run time has its own category, so daily markets close at the same time every day", () => {
+  assert.equal(generatorCategoryAt("06:00", {}), "Digital Assets");
+  assert.equal(generatorCategoryAt("06:30", {}), "Economics");
+  assert.equal(generatorCategoryAt("07:00", {}), "RWA");
+  assert.equal(generatorCategoryAt("07:30", {}), "Regional");
+  assert.equal(generatorCategoryAt("08:00", {}), "Sports");
+  assert.equal(generatorCategoryAt("08:30", {}), "Sports");
+  assert.equal(generatorCategoryAt("09:15", {}), undefined, "an unscheduled time takes the next category in turn");
+  assert.equal(generatorCategoryAt(undefined, {}), undefined);
+  // Every default run time is covered, and every category has a time.
+  const generator = TIMED_JOBS.find((job) => job.name === "generator")!;
+  for (const time of runTimes(generator, {})) assert.ok(GENERATOR_CATEGORY_TIMES[time], time);
+  assert.deepEqual(new Set(Object.values(GENERATOR_CATEGORY_TIMES)), new Set(["Digital Assets", "Economics", "RWA", "Regional", "Sports"]));
+  // The owner's list replaces the defaults; bad entries are ignored.
+  const env = { BOT_GENERATOR_CATEGORIES: "06:00=Sports, 07:00=Weather,bad,06:30=RWA" };
+  assert.equal(generatorCategoryAt("06:00", env), "Sports");
+  assert.equal(generatorCategoryAt("06:30", env), "RWA");
+  assert.equal(generatorCategoryAt("07:00", env), undefined);
 });

@@ -1473,7 +1473,7 @@ export function isLagosWeekend(nowMs: number): boolean {
   return day === 0 || day === 6;
 }
 
-export async function generateNextMarketCandidate(): Promise<{
+export async function generateNextMarketCandidate(fixedCategory?: MarketProposalInput["category"]): Promise<{
   category: MarketProposalInput["category"];
   considered: number;
   inserted: number;
@@ -2363,7 +2363,7 @@ export async function generateNextMarketCandidate(): Promise<{
     }
 
     return { considered: selected.length, inserted, duplicates, invalid, priceUnavailable, tooLate, fixturesUnavailable, limited };
-  }, enabledCategories);
+  }, enabledCategories, fixedCategory);
 
   return { category, ...result };
 }

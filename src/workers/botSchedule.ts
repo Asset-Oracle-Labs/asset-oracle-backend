@@ -241,7 +241,8 @@ export function intervalSeconds(job: BotJob, env: NodeJS.ProcessEnv): number {
  * Jobs that run at fixed times of day (Lagos time), not on an interval.
  * - generator: makes the day's market candidates, one category per run, at 06:00–08:30 every 30
  *   minutes (BOT_GENERATOR_TIMES overrides, e.g. "06:00,06:30,07:00"). It skips markets that
- *   already exist, so a repeated run never makes duplicates.
+ *   already exist, so a repeated run never makes duplicates. Each run time has its own category
+ *   (GENERATOR_CATEGORY_TIMES below), so a category's daily markets close at the same time every day.
  */
 export type TimedJob = {
   name: string;
@@ -264,6 +265,37 @@ export const TIMED_JOBS: readonly TimedJob[] = [
     env: { MARKET_PROPOSAL_GENERATOR_ENABLED: "true" },
   },
 ];
+
+/**
+ * Owner, 22 Dec 2026 ("Fix the times"): each category runs at the same Lagos time every day, so its daily markets
+ * close at the same time every day. Before this the categories took turns, and each one ran 30 minutes earlier every
+ * day. 08:30 is a second Sports run, for matches listed after 08:00; markets already made are skipped.
+ * BOT_GENERATOR_CATEGORIES overrides, e.g. "06:00=Digital Assets,06:30=Economics". A run time with no category here
+ * takes the next category in turn, as before.
+ */
+export const GENERATOR_CATEGORY_TIMES: Readonly<Record<string, string>> = {
+  "06:00": "Digital Assets",
+  "06:30": "Economics",
+  "07:00": "RWA",
+  "07:30": "Regional",
+  "08:00": "Sports",
+  "08:30": "Sports",
+};
+
+const GENERATOR_CATEGORY_NAMES = new Set(["Digital Assets", "Economics", "Regional", "RWA", "Sports"]);
+
+/** The category for a generator run at this Lagos time, or undefined to take the next in turn. */
+export function generatorCategoryAt(minute: string | undefined, env: NodeJS.ProcessEnv): string | undefined {
+  if (!minute) return undefined;
+  const configured: Record<string, string> = {};
+  for (const entry of (env.BOT_GENERATOR_CATEGORIES ?? "").split(",")) {
+    const [time, ...rest] = entry.split("=");
+    const category = rest.join("=").trim();
+    if (/^([01]\d|2[0-3]):[0-5]\d$/.test(time?.trim() ?? "") && GENERATOR_CATEGORY_NAMES.has(category)) configured[time.trim()] = category;
+  }
+  const map = Object.keys(configured).length > 0 ? configured : GENERATOR_CATEGORY_TIMES;
+  return map[minute];
+}
 
 /** The job's run times as "HH:MM" (Lagos time): the owner's list if it is valid, else the defaults. */
 export function runTimes(job: TimedJob, env: NodeJS.ProcessEnv): string[] {
