@@ -113,6 +113,7 @@ test("African releases: CBN, SARB, NBS, KNBS and Stats SA markets are Economics,
 });
 
 test("Wealth: lines are set for the coming week (this week on a Monday), in billions with at most two decimals", async () => {
+  process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
   const { lagosWeekMonday, wealthTargetWeek, validLine, lineText, WEALTH_PEOPLE } = await import("./wealthLines.js");
   // Tue 22 Dec 2026 in Lagos: this week started Mon 21 Dec; lines are for Mon 28 Dec.
   assert.equal(lagosWeekMonday(Date.parse("2026-12-22T20:00:00Z")), "2026-12-21");
