@@ -12,17 +12,21 @@ before(async () => {
   generator = await import("./marketProposalGenerator.js");
 });
 
+const DISCOVERY_TEMPLATE = {"id":"assetchain-discovered-median-price-higher","category":"Digital Assets","question":"Will {{symbol}}'s median price rise in the 24h to {{readAt}}?","description":"Resolved from AssetClaw Markets (Asset Chain Swap): the median of {{symbol}}'s 24 hourly closing prices in its main pool over the 24 hours to {{readAt}}, against the 24 hours before that (while staking was open). All 24 hours that decide it come after staking closes ({{stakingClosesAt}}). The median means one trade or a few hours of pumping cannot decide it. Picked automatically among verified Asset Chain tokens with at least the minimum pool liquidity. YES if higher, NO if lower; if exactly the same, everyone is refunded. Data: AssetClaw Markets.","sourceId":"assetclaw","metric":"median_price_change_24h_pct","comparison":"ABOVE","targetValue":0,"query":{"chain":"assetchain"},"closeAfterMinutes":2880,"resolveAfterMinutes":2895,"stakingCutoffMinutes":1440,"discover":{"count":20},"refundIfUnchanged":true};
+
 const token = (address: string, symbol: string, liquidityUsd: number, extra: Record<string, unknown> = {}) => parseAssetClawToken({
   address, symbol, liquidityUsd, mainPool: `0x${"9".repeat(40)}`, verified: true, safetyLevel: "high", ...extra,
 });
 
-test("the repository's AssetClaw templates parse: one median market each for SHALOM and WNT, the Pulse, whale trades and discovery", () => {
+test("the repository's AssetClaw templates parse: one median market each for SHALOM and WNT, the Pulse and whale trades", () => {
   const raw = readFileSync("config/market-generation-templates.json", "utf8");
   const templates = generator.parseGenerationTemplates(raw);
   const ids = new Set(templates.map((template) => template.id));
-  for (const id of ["assetclaw-genesis-sale-24h", "assetclaw-chain-pulse-higher", "assetclaw-whale-trade-500-24h", "assetchain-discovered-median-price-higher", "shalom-median-price-higher", "wnt-median-price-higher"]) {
+  for (const id of ["assetclaw-genesis-sale-24h", "assetclaw-chain-pulse-higher", "assetclaw-whale-trade-500-24h", "shalom-median-price-higher", "wnt-median-price-higher"]) {
     assert.ok(ids.has(id), id);
   }
+  // The discovered-token markets were dropped (owner, 22 Dec 2026).
+  assert.ok(!ids.has("assetchain-discovered-median-price-higher"));
   // Owner, 14 Dec 2026: the Genesis sales markets could be gamed by people holding back; they are gone.
   assert.ok(!ids.has("assetclaw-genesis-sales-any-24h") && !ids.has("assetclaw-genesis-sales-5-7d"));
   // One market per token (owner, 22 Dec 2026): SHALOM and WNT keep only the median price market; the Genesis mint
@@ -33,8 +37,8 @@ test("the repository's AssetClaw templates parse: one median market each for SHA
 });
 
 test("discovery: verified, safe, deep-enough tokens without their own template, deepest first", () => {
-  const raw = readFileSync("config/market-generation-templates.json", "utf8");
-  const template = generator.parseGenerationTemplates(raw).find((item) => item.id === "assetchain-discovered-median-price-higher")!;
+  // The template as it was before the owner dropped discovered tokens (22 Dec 2026); the expansion logic stays.
+  const template = generator.parseGenerationTemplates(JSON.stringify([DISCOVERY_TEMPLATE]))[0]!;
   const shalom = "0xf20f989caf263c513f9183b4fed88f14fc04c8db";
   const tokens = [
     token(shalom, "SHALOM", 90_000),                                        // has its own template
@@ -57,9 +61,11 @@ test("discovery: verified, safe, deep-enough tokens without their own template, 
   assert.deepEqual(generator.expandDiscoveryTemplate(template, [], new Set(), 1000), []);
 });
 
-test("discovered markets count as current templates; others do not", () => {
-  const keys = parseTemplateKeys(readFileSync("config/market-generation-templates.json", "utf8"));
+test("discovered markets count as current only while their template exists; others do not", () => {
+  const keys = parseTemplateKeys(JSON.stringify([DISCOVERY_TEMPLATE, { id: "shalom-median-price-higher", sourceId: "assetclaw", metric: "median_price_change_24h_pct", query: {} }]));
   assert.equal(isCurrentTemplateId(`assetchain-discovered-median-price-higher:0x${"b".repeat(40)}`, keys), true);
+  assert.equal(isCurrentTemplateId(`assetchain-discovered-median-price-higher:0x${"b".repeat(40)}`,
+    parseTemplateKeys(readFileSync("config/market-generation-templates.json", "utf8"))), false);
   assert.equal(isCurrentTemplateId(`shalom-median-price-higher:0x${"b".repeat(40)}`, keys), false);
   assert.equal(isCurrentTemplateId("shalom-median-price-higher", keys), true);
   assert.equal(isCurrentTemplateId("shalom-volume-up", keys), false);
@@ -106,7 +112,7 @@ test("SHALOM, WNT and AssetClaw's own markets open every day and are tried on ev
   // Every AssetClaw template with a token of its own is one of them; discovered tokens keep to their category's turn.
   const own = templates.filter((template) => template.sourceId === "assetclaw" && !template.discover).map((template) => template.id);
   assert.deepEqual(own.sort(), [...daily].sort());
-  const discovered = templates.find((template) => template.id === "assetchain-discovered-median-price-higher")!;
+  const discovered = generator.parseGenerationTemplates(JSON.stringify([DISCOVERY_TEMPLATE]))[0]!;
   assert.equal(generator.isEveryRunTemplate(discovered), false);
   assert.equal(generator.isEveryRunTemplate({ sourceId: "coingecko", alwaysGenerate: true }), false);
 });

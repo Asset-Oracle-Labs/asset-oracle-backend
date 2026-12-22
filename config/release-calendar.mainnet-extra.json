@@ -86,5 +86,69 @@
     "observationDate": "2027-03-24",
     "source": "https://statssa.gov.za/?PPN=P0141&SCH=73994&page_id=2643",
     "note": "P0141 at 10:00 South African time (08:00 UTC)."
+  },
+  {
+    "event": "CBN MPC decision",
+    "at": "2027-05-25T13:00:00Z",
+    "period": "May 2027",
+    "observationDate": "2027-05-25",
+    "source": "https://www.cbn.gov.ng/MonetaryPolicy/calendar.html",
+    "note": "310th meeting (CBN 2027 MPC calendar, day 2). Decision announced on day 2, usually early afternoon Abuja time."
+  },
+  {
+    "event": "CBN MPC decision",
+    "at": "2027-07-20T13:00:00Z",
+    "period": "July 2027",
+    "observationDate": "2027-07-20",
+    "source": "https://www.cbn.gov.ng/MonetaryPolicy/calendar.html",
+    "note": "311th meeting (CBN 2027 MPC calendar, day 2). Decision announced on day 2, usually early afternoon Abuja time."
+  },
+  {
+    "event": "CBN MPC decision",
+    "at": "2027-09-21T13:00:00Z",
+    "period": "September 2027",
+    "observationDate": "2027-09-21",
+    "source": "https://www.cbn.gov.ng/MonetaryPolicy/calendar.html",
+    "note": "312th meeting (CBN 2027 MPC calendar, day 2). Decision announced on day 2, usually early afternoon Abuja time."
+  },
+  {
+    "event": "CBN MPC decision",
+    "at": "2027-11-23T13:00:00Z",
+    "period": "November 2027",
+    "observationDate": "2027-11-23",
+    "source": "https://www.cbn.gov.ng/MonetaryPolicy/calendar.html",
+    "note": "313th meeting (CBN 2027 MPC calendar, day 2). Decision announced on day 2, usually early afternoon Abuja time."
+  },
+  {
+    "event": "KNBS CPI release",
+    "at": "2026-12-31T06:00:00Z",
+    "period": "December 2026",
+    "observationDate": "2026-12-31",
+    "source": "https://www.knbs.or.ke/release-calendar/",
+    "note": "KNBS Advance Release Calendar FY 2026-27 gives the day, not the hour; markets close before 09:00 Nairobi time to be safe."
+  },
+  {
+    "event": "KNBS CPI release",
+    "at": "2027-01-29T06:00:00Z",
+    "period": "January 2027",
+    "observationDate": "2027-01-29",
+    "source": "https://www.knbs.or.ke/release-calendar/",
+    "note": "KNBS Advance Release Calendar FY 2026-27 gives the day, not the hour; markets close before 09:00 Nairobi time to be safe."
+  },
+  {
+    "event": "KNBS CPI release",
+    "at": "2027-02-26T06:00:00Z",
+    "period": "February 2027",
+    "observationDate": "2027-02-26",
+    "source": "https://www.knbs.or.ke/release-calendar/",
+    "note": "KNBS Advance Release Calendar FY 2026-27 gives the day, not the hour; markets close before 09:00 Nairobi time to be safe."
+  },
+  {
+    "event": "KNBS CPI release",
+    "at": "2027-03-31T06:00:00Z",
+    "period": "March 2027",
+    "observationDate": "2027-03-31",
+    "source": "https://www.knbs.or.ke/release-calendar/",
+    "note": "KNBS Advance Release Calendar FY 2026-27 gives the day, not the hour; markets close before 09:00 Nairobi time to be safe."
   }
 ]

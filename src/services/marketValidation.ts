@@ -36,6 +36,13 @@ const resolutionRuleSchema = z.object({
     // Asset Chain token markets: the symbol the contract must report, so a wrong address is refused.
     tokenSymbol: z.string().trim().min(1).max(20).optional(),
     protocol: z.string().trim().min(1).max(100).optional(),
+    // Validator-decided markets: the official page validators read the result from (linked in their vote message).
+    officialUrl: z.string().trim().url().max(300).refine((value) => value.startsWith("https://"), "Use an https address").optional(),
+    // RWA > Wealth: whose net worth, and the line (billions of US dollars) the Support admin set for the week.
+    person: z.string().regex(/^[a-z][a-z-]{1,40}$/).optional(),
+    lineBillions: z.number().positive().max(10_000).optional(),
+    // DeFiLlama yields pool (one savings or staking rate), a UUID.
+    poolId: z.string().trim().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).optional(),
     date: z.string().date().optional(),
     league: z.number().int().positive().optional(),
     season: z.number().int().min(1900).max(2200).optional(),
@@ -139,7 +146,7 @@ const marketProposalShape = z.object({
   question: z.string().trim().min(15, "The question must contain at least 15 characters").max(240, "The question cannot exceed 240 characters"),
   description: z.string().trim().min(20, "Provide at least 20 characters of description").max(2000, "The description cannot exceed 2000 characters"),
   category: z.enum(["Digital Assets", "Sports", "Economics", "RWA", "Regional"]),
-  sport: z.enum(["football", "basketball", "tennis", "american-football", "cricket", "mma", "rugby", "formula-1"]).optional(),
+  sport: z.enum(["football", "basketball", "tennis", "american-football", "cricket", "mma", "rugby", "formula-1", "hockey"]).optional(),
   closesAt: z.string().datetime({ offset: true, message: "Use a valid ISO 8601 closing date with timezone" }),
   resolvesAt: z.string().datetime({ offset: true, message: "Use a valid ISO 8601 resolution date with timezone" }),
   resolutionRule: resolutionRuleSchema,
@@ -185,6 +192,7 @@ function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, opt
       const metric = market.resolutionRule.metric.trim();
       if (metric === "price") return ["chain", "tokenAddress"];
       if (metric === "rwa_total_tvl") return [];
+      if (metric === "pool_apy") return ["poolId"];
       return ["protocol"];
     })(),
     sportmonks: ["date"],
@@ -198,6 +206,9 @@ function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, opt
     livetennisapi: ["matchId"],
     "api-mma": ["matchId"],
     "api-rugby": ["matchId"],
+    "highlightly-soccer": ["matchId"],
+    "highlightly-nhl": ["matchId"],
+    "highlightly-ncaab": ["matchId"],
     cricketdata: ["matchId", "externalId"],
     "jolpica-f1": market.resolutionRule.metric.trim() === "constructor_ahead" ? ["season", "round", "constructorId", "versusConstructorId"] : ["season", "round", "driverId"],
     // Tokenized stocks use the RWA slug; treasury funds listed as coins use the coin slug.

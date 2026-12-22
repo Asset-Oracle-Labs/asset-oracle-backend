@@ -208,6 +208,38 @@ export async function defiLlamaRwaOverview(slug?: string) {
   return { ...result, data: summarizeProtocols(result.data, slug) };
 }
 
+// ---------- DeFiLlama yields: one pool's APY (savings and staking rates) ----------
+
+const POOL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type PoolApyReading = { pool_apy: number; pool_id: string; observed_at: string; points: number };
+
+/**
+ * Pure: the newest daily APY DeFiLlama filed for a pool at or before a time. DeFiLlama's yields chart has one point a
+ * day per pool (percent, e.g. 3.8 for 3.8%); a point older than three days is refused as stale.
+ */
+export function pickPoolApy(chart: unknown, poolId: string, atMs: number): PoolApyReading {
+  const points = Array.isArray(chart) ? chart : Array.isArray((chart as { data?: unknown })?.data) ? (chart as { data: unknown[] }).data : null;
+  if (!points) throw new Error("DeFiLlama returned an unexpected yields chart.");
+  let best: { at: number; apy: number } | null = null;
+  for (const point of points) {
+    if (!point || typeof point !== "object") continue;
+    const at = Date.parse(String((point as { timestamp?: unknown }).timestamp ?? ""));
+    const apy = Number((point as { apy?: unknown }).apy);
+    if (!Number.isFinite(at) || !Number.isFinite(apy) || at > atMs) continue;
+    if (!best || at > best.at) best = { at, apy };
+  }
+  if (!best) throw new Error("DeFiLlama has no yield reading for this pool before the observation time.");
+  if (atMs - best.at > 3 * 86_400_000) throw new Error("DeFiLlama's newest yield reading for this pool is more than three days old.");
+  return { pool_apy: Number(best.apy.toFixed(4)), pool_id: poolId, observed_at: new Date(best.at).toISOString(), points: points.length };
+}
+
+export async function defiLlamaPoolApy(poolId: string, atMs: number = Date.now()) {
+  if (!POOL_ID.test(poolId)) throw new Error("Invalid DeFiLlama pool id.");
+  const result = await getJsonPaced<unknown>("defillama", new URL(`https://yields.llama.fi/chart/${poolId}`));
+  return { ...result, data: pickPoolApy(result.data, poolId, Math.min(atMs, Date.now())) };
+}
+
 // ---------- DeFiLlama: current values used to set price-relative targets ----------
 
 export type DefiLlamaSpotRequest = {
@@ -216,6 +248,7 @@ export type DefiLlamaSpotRequest = {
   chain?: string;
   tokenAddress?: string;
   protocol?: string;
+  poolId?: string;
 };
 
 /** One batch price call plus at most one protocol-list call cover every template that needs a current value. */
@@ -242,6 +275,14 @@ export async function fetchDefiLlamaSpots(requests: DefiLlamaSpotRequest[]): Pro
       } catch {
         // This template gets no current value and is skipped for the run.
       }
+    }
+  }
+  for (const request of requests.filter((item) => item.metric === "pool_apy" && item.poolId)) {
+    try {
+      const reading = await defiLlamaPoolApy(request.poolId!);
+      if (reading.data.pool_apy > 0) spots.set(request.id, reading.data.pool_apy);
+    } catch {
+      // No current rate: this template is skipped for the run.
     }
   }
   return spots;

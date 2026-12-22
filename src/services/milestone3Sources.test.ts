@@ -18,7 +18,7 @@ after(() => {
 
 test("tokenized stocks are CoinGecko xStock price markets that open on weekdays only", () => {
   const all = JSON.parse(readFileSync("config/market-generation-templates.json", "utf8")) as Array<Record<string, unknown>>;
-  const stocks = all.filter((template) => template.category === "RWA" && template.sourceId === "coingecko");
+  const stocks = all.filter((template) => template.category === "RWA" && template.sourceId === "coingecko" && String(template.id).includes("xstock"));
   // Tesla, Nvidia, Apple, S&P 500, SpaceX and Nasdaq 100, above and below.
   assert.equal(stocks.length, 12);
   for (const template of stocks) {

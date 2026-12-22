@@ -17,6 +17,10 @@ import {
   closeMarketFlag, closeSupportCase, createMarketFlag, createSupportCase, explainMarketState, flagsForMarket, FLAG_REASONS,
   listMarketFlags, listSupportCases, PRECHECK_VERDICTS, precheckView, proposalChecks, quickRoundsHistory, saveProposalCheck,
 } from "../services/supportDesk.js";
+import {
+  FORBES_REAL_TIME_URL, isWealthPerson, lineText, saveWealthLine, validLine, WEALTH_PEOPLE, wealthLinesForWeek, wealthTargetWeek,
+  type WealthPersonKey,
+} from "../services/wealthLines.js";
 
 /**
  * Support Admin page API (owner's request, 12 Dec 2026). Every call needs a verified wallet session, and the wallet
@@ -274,6 +278,51 @@ router.post("/cases/:id/close/session", async (req, res) => {
     if (!closed) return res.status(409).json({ error: "This case is already closed." });
     return res.json({ message: "Case closed.", case: closed });
   } catch (error) { return fail(res, error, "Couldn't close this case."); }
+});
+
+// ---------------------------------------------------------------- Wealth lines (owner, 22 Dec 2026)
+
+/**
+ * 10. RWA > Wealth: the Support admin sets each person's net-worth line (billions of US dollars) for the coming week.
+ * The markets open on Monday morning (Lagos) from these lines and validators settle them on Friday night from Forbes
+ * Real-Time Billionaires. A person left blank gets no market that week.
+ */
+router.post("/wealth-lines/list/session", async (req, res) => {
+  const access = await authorize(req, res); if (!access) return;
+  try {
+    const week = wealthTargetWeek(Date.now());
+    return res.json({ week, forbesUrl: FORBES_REAL_TIME_URL, lines: await wealthLinesForWeek(week) });
+  } catch (error) { return fail(res, error, "Couldn't load this week's Wealth lines."); }
+});
+
+router.post("/wealth-lines/session", async (req, res) => {
+  const access = await authorize(req, res); if (!access) return;
+  const parsed = z.object({
+    week: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    lines: z.array(z.object({ personKey: z.string(), lineBillions: z.union([z.number(), z.string(), z.null()]) })).min(1).max(WEALTH_PEOPLE.length),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Send the week and each person's line in billions of US dollars." });
+  const week = wealthTargetWeek(Date.now());
+  if (parsed.data.week !== week) return res.status(409).json({ error: `Lines can only be set for the week starting ${week}. Reload the page.` });
+  const changes: Array<{ personKey: WealthPersonKey; line: number | null }> = [];
+  for (const entry of parsed.data.lines) {
+    if (!isWealthPerson(entry.personKey)) return res.status(400).json({ error: "One of the people isn't on the Wealth list." });
+    const blank = entry.lineBillions === null || (typeof entry.lineBillions === "string" && entry.lineBillions.trim() === "");
+    const line = blank ? null : validLine(entry.lineBillions);
+    if (!blank && line === null) return res.status(400).json({ error: "Each line must be a number of billions above 0, with at most two decimals, such as 28.6." });
+    changes.push({ personKey: entry.personKey, line });
+  }
+  try {
+    for (const change of changes) await saveWealthLine(week, change.personKey, change.line, access.wallet);
+    const lines = await wealthLinesForWeek(week);
+    await notifyOnce(`support-wealth-lines:${week}:${Date.now()}`, adminCard({
+      icon: "💰", title: "Support set the Wealth lines",
+      facts: [["Week", week], ["By", shortAddress(access.wallet)]],
+      lines: lines.map((line) => `${line.name}: ${line.lineBillions === null ? "no market" : lineText(line.lineBillions)}`),
+      action: "The markets open on Monday morning from these lines.",
+    }), "admin").catch(() => undefined);
+    return res.json({ message: "Saved. The markets open on Monday morning from these lines.", week, lines });
+  } catch (error) { return fail(res, error, "Couldn't save the Wealth lines."); }
 });
 
 export default router;

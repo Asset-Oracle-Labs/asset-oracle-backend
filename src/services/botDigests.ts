@@ -322,7 +322,22 @@ export function buildVoteDigest(items: VoteItem[]): string {
   ].filter((line, index, all) => line !== "" || index < all.length - 1), "Validators", getMentionGroups().validators);
 }
 
-export type DecideItem = { marketId: string; question: string; voteByMs: number };
+export type DecideItem = { marketId: string; question: string; voteByMs: number; officialUrl?: string | null };
+
+/**
+ * The official page validators read a validator-decided market from (owner, 22 Dec 2026: every such vote message
+ * carries the link, e.g. NBS, the CBN or Forbes real-time). Only a plain https address is passed on.
+ */
+export function officialSourceUrl(query: unknown): string | null {
+  const value = query && typeof query === "object" ? (query as { officialUrl?: unknown }).officialUrl : undefined;
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "https:" && !url.username && !url.password ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Markets that no data provider reads (human-validation, official-release): they are under Review & vote with no
@@ -335,11 +350,15 @@ export function buildDecideDigest(items: DecideItem[]): string {
     { header: "Market", width: 26 },
   ];
   const rows = items.map((item) => [`#${item.marketId}`, formatShortLagos(item.voteByMs), item.question]);
+  const links = items.flatMap((item) => item.officialUrl
+    ? [`#${escapeHtml(item.marketId)}: <a href="${escapeHtml(item.officialUrl)}">check the official source</a>`]
+    : []);
   return withMentions([
     `<b>🗳️ ${items.length} ${plural(items.length, "market needs", "markets need")} your decision</b>`,
     "No data provider covers these. Open Review &amp; vote on the Validators page, check the official source named in each market and vote.",
     "",
     tableBlock(columns, rows),
+    ...(links.length > 0 ? ["", ...links] : []),
     `${votesRule()} Vote before the deadline, or the market becomes refundable. Times are Lagos time.`,
   ], "Validators", getMentionGroups().validators);
 }

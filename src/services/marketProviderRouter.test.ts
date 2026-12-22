@@ -7,11 +7,11 @@ test("selects only digital asset providers for Digital Assets markets", () => {
 });
 
 test("selects only RWA providers for RWA markets", () => {
-  assert.deepEqual(selectProvidersForMarket({ category: "RWA" }), ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe", "coingecko"]);
+  assert.deepEqual(selectProvidersForMarket({ category: "RWA" }), ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe", "coingecko", "fred", "official-release"]);
 });
 
 test("selects football-data, api-nba and api-american-football for Sports markets", () => {
-  assert.deepEqual(selectProvidersForMarket({ category: "Sports" }), ["football-data", "api-nba", "api-american-football", "livetennisapi", "api-mma", "api-rugby", "cricketdata", "jolpica-f1"]);
+  assert.deepEqual(selectProvidersForMarket({ category: "Sports" }), ["football-data", "api-nba", "api-american-football", "livetennisapi", "api-mma", "api-rugby", "cricketdata", "jolpica-f1", "highlightly-soccer", "highlightly-nhl", "highlightly-ncaab"]);
   assert.deepEqual(selectProvidersForMarket({ category: "Sports", sourceId: "API-American-Football" }), ["api-american-football"]);
   assert.deepEqual(selectProvidersForMarket({ category: "Sports", sourceId: "API-NBA" }), ["api-nba"]);
   assert.deepEqual(selectProvidersForMarket({ category: "Sports", sourceId: "Football-Data" }), ["football-data"]);
@@ -33,7 +33,7 @@ test("a market sourceId narrows execution to one approved provider", () => {
 });
 
 test("rejects providers outside the market category allowlist", () => {
-  assert.throws(() => selectProvidersForMarket({ category: "RWA", sourceId: "fred" }), /not approved/);
+  assert.throws(() => selectProvidersForMarket({ category: "RWA", sourceId: "bls" }), /not approved/);
   assert.throws(() => selectProvidersForMarket({ category: "Sports", sourceId: "fred" }), /not approved/);
   assert.throws(() => selectProvidersForMarket({ category: "Sports", sourceId: "api-football" }), /not approved/);
   assert.throws(() => selectProvidersForMarket({ category: "Sports", sourceId: "sportmonks" }), /not approved/);

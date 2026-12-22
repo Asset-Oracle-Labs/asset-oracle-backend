@@ -25,10 +25,10 @@ after(() => {
   else process.env.DATABASE_URL = originalDatabaseUrl;
 });
 
-test("the repository's templates parse, including the four NFL templates (owner, 16 Dec 2026)", () => {
+test("the repository's templates parse, including the two NFL templates (points markets dropped, 22 Dec 2026)", () => {
   const templates = generator.parseGenerationTemplates(readFileSync("config/market-generation-templates.json", "utf8"));
   const nfl = templates.filter((template) => template.sourceId === "api-american-football");
-  assert.deepEqual(nfl.map((template) => template.id).sort(), ["nfl-home-points", "nfl-home-win", "nfl-ht-leader", "nfl-total-points"]);
+  assert.deepEqual(nfl.map((template) => template.id).sort(), ["nfl-home-win", "nfl-ht-leader"]);
   for (const template of nfl) assert.equal(template.sport, "american-football");
 });
 

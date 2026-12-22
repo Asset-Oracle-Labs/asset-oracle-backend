@@ -23,7 +23,7 @@ export const LONG_SPORTS_CHALLENGE_PERIOD_SECONDS = 21600;
  */
 export const FRED_CHALLENGE_PERIOD_SECONDS = 86400;
 
-const SPORTS_SOURCES = new Set(["football-data", "api-nba", "api-football", "api-american-football", "livetennisapi", "api-mma", "api-rugby", "cricketdata", "jolpica-f1"]);
+const SPORTS_SOURCES = new Set(["football-data", "api-nba", "api-football", "api-american-football", "livetennisapi", "api-mma", "api-rugby", "cricketdata", "jolpica-f1", "highlightly-soccer", "highlightly-nhl", "highlightly-ncaab"]);
 
 export function isSportsSource(sourceId: string | null | undefined): boolean {
   return SPORTS_SOURCES.has(String(sourceId ?? "").trim().toLowerCase());

@@ -36,6 +36,11 @@ import { TENNIS_PAGE_LIMIT, tennisUpcomingMatches } from "./tennisProvider.js";
 import { selectExtraFixtures, type ExtraFixture } from "./extraSports.js";
 import { MMA_SOURCE, mmaFightsOnDate, parseMmaFight } from "./mmaFights.js";
 import { RUGBY_SOURCE, parseRugbyGame, rugbyGamesOnDate } from "./rugbyGames.js";
+import { currentWealthLine, lineText } from "./wealthLines.js";
+import {
+  HIGHLIGHTLY_NCAAB_SOURCE, HIGHLIGHTLY_NHL_SOURCE, HIGHLIGHTLY_SOCCER_COMPETITIONS, HIGHLIGHTLY_SOCCER_SOURCE,
+  ncaabGamesOn, nhlGamesOn, parseNcaabGames, parseNhlGames, parseSoccerMatches, soccerLeagueId, soccerMatchesOn,
+} from "./highlightly.js";
 import { CRICKET_SOURCE, cricketLine, cricketSeriesInfo, cricketSeriesList, featuredCricketSeries, parseCricketMatch } from "./cricketMatches.js";
 import { F1_SOURCE, f1ConstructorStandings, f1DriverStandings, f1Fixtures, f1Schedule, parseF1ConstructorStandings, parseF1DriverStandings, parseF1Schedule, type F1Constructor, type F1Driver, type F1Race } from "./formulaOne.js";
 import { loadReleaseCalendar, mergeReleaseCalendars, nextRelease, type OfficialRelease } from "./officialReleaseCalendar.js";
@@ -140,7 +145,7 @@ const fixtureSettingsSchema = z.object({
 export type FixtureSettings = Required<z.infer<typeof fixtureSettingsSchema>>;
 
 /** Sports sources that have match templates, and the sport each one serves. */
-const FIXTURE_SPORT_BY_SOURCE: Record<string, "football" | "basketball" | "american-football" | "tennis" | "cricket" | "mma" | "rugby" | "formula-1"> = {
+const FIXTURE_SPORT_BY_SOURCE: Record<string, "football" | "basketball" | "american-football" | "tennis" | "cricket" | "mma" | "rugby" | "formula-1" | "hockey"> = {
   "football-data": "football",
   "api-nba": "basketball",
   [NFL_SOURCE]: "american-football",
@@ -149,11 +154,17 @@ const FIXTURE_SPORT_BY_SOURCE: Record<string, "football" | "basketball" | "ameri
   [MMA_SOURCE]: "mma",
   [RUGBY_SOURCE]: "rugby",
   [F1_SOURCE]: "formula-1",
+  [HIGHLIGHTLY_SOCCER_SOURCE]: "football",
+  [HIGHLIGHTLY_NHL_SOURCE]: "hockey",
+  [HIGHLIGHTLY_NCAAB_SOURCE]: "basketball",
 };
-/** Sports added 16 Dec 2026 (owner): loaded and chosen through the shared fixture list (extraSports.ts). */
-const EXTRA_SPORT_SOURCES = new Set([CRICKET_SOURCE, MMA_SOURCE, RUGBY_SOURCE, F1_SOURCE]);
+/**
+ * Sports added 16 Dec 2026 (owner): loaded and chosen through the shared fixture list (extraSports.ts). Highlightly
+ * (22 Dec 2026): the extra soccer competitions and NHL games go the same way.
+ */
+const EXTRA_SPORT_SOURCES = new Set([CRICKET_SOURCE, MMA_SOURCE, RUGBY_SOURCE, F1_SOURCE, HIGHLIGHTLY_SOCCER_SOURCE, HIGHLIGHTLY_NHL_SOURCE, HIGHLIGHTLY_NCAAB_SOURCE]);
 /** Sources whose markets run long or publish results later: the long sports window. */
-const LONG_FIXTURE_SOURCES = new Set([NFL_SOURCE, TENNIS_SOURCE, CRICKET_SOURCE, MMA_SOURCE, F1_SOURCE]);
+const LONG_FIXTURE_SOURCES = new Set([NFL_SOURCE, TENNIS_SOURCE, CRICKET_SOURCE, MMA_SOURCE, F1_SOURCE, HIGHLIGHTLY_NHL_SOURCE, HIGHLIGHTLY_NCAAB_SOURCE]);
 
 /**
  * Defaults depend on the metric. The match-result markets (winner, draw) cover every match that has a big
@@ -189,6 +200,11 @@ export function normalizeFixtureSettings(
       [MMA_SOURCE]: [96, 3, 5, 240, 255],
       [RUGBY_SOURCE]: [72, 4, 5, 115, 125],
       [F1_SOURCE]: [96, 3, 10, 180, 195],
+      // Soccer: about 2 hours with half-time and stoppages; NHL: about 2.5 hours, overtime and shootout included.
+      [HIGHLIGHTLY_SOCCER_SOURCE]: [48, 8, 5, 125, 140],
+      [HIGHLIGHTLY_NHL_SOURCE]: [48, 4, 5, 200, 215],
+      // College basketball: two 20-minute halves, about 2 hours with overtime.
+      [HIGHLIGHTLY_NCAAB_SOURCE]: [48, 3, 5, 150, 165],
     };
     const [lookahead, perDay, close, observe, resolve] = timing[source]!;
     return {
@@ -264,7 +280,7 @@ const generationTemplateSchema = z.object({
   category: z.enum(["Digital Assets", "Sports", "Economics", "RWA", "Regional"]),
   question: z.string().trim().min(15).max(240),
   description: z.string().trim().min(20).max(2000),
-  sport: z.enum(["football", "basketball", "tennis", "american-football", "cricket", "mma", "rugby", "formula-1"]).optional(),
+  sport: z.enum(["football", "basketball", "tennis", "american-football", "cricket", "mma", "rugby", "formula-1", "hockey"]).optional(),
   dateOffsetDays: z.number().int().min(1).max(30).optional(),
   sourceId: z.string().trim().min(1).max(80),
   metric: z.string().trim().min(1).max(200),
@@ -305,6 +321,9 @@ const generationTemplateSchema = z.object({
   // A "day" window template opens only on this Lagos weekday (0 Sunday to 6 Saturday), for a market about the next
   // day: AfriFlux keeps to one market a week per app, so its free credits last (owner, 14 Dec 2026).
   openOnLagosWeekday: z.number().int().min(0).max(6).optional(),
+  // RWA > Wealth (owner, 22 Dec 2026): the line ({{line}} in the text) is the one the Support admin set for this week
+  // for this person; with no line set, no market opens. Validator-decided (official-release) with a weekly close.
+  supportLine: z.object({ key: z.string().regex(/^[a-z][a-z-]{1,40}$/) }).strict().optional(),
   // AssetClaw pool templates only: instead of one token, the bot picks the deepest verified Asset Chain tokens that pass
   // the thin-pool guard (and have no template of their own) and makes this market for each, up to `count`. The
   // question and description may use {{symbol}}; the query has no tokenAddress.
@@ -359,7 +378,14 @@ const generationTemplateSchema = z.object({
     // A count over a week (or month, or year) that starts while staking is open can be all but settled before it closes.
     context.addIssue({ code: "custom", path: ["window"], message: "USGS, NASA FIRMS, Wikipedia and AfriFlux templates count one whole day after staking closes: window \"day\"." });
   }
-  if (template.openOnLagosWeekday !== undefined && template.window !== "day") {
+  if (template.supportLine !== undefined) {
+    if (template.sourceId.trim().toLowerCase() !== "official-release" || template.metric.trim() !== "market-outcome" || template.comparison !== "EQUALS"
+        || template.targetValue !== 1 || template.targetMode !== undefined || template.release !== undefined || template.fixtures !== undefined
+        || !template.question.includes("{{line}}") || typeof template.query.officialUrl !== "string") {
+      context.addIssue({ code: "custom", path: ["supportLine"], message: "Support-line templates are validator-decided (official-release, market-outcome, EQUALS 1), name {{line}} and link query.officialUrl." });
+    }
+  }
+  if (template.openOnLagosWeekday !== undefined && template.window !== "day" && template.supportLine === undefined) {
     context.addIssue({ code: "custom", path: ["openOnLagosWeekday"], message: "openOnLagosWeekday is for \"day\" window templates." });
   }
   if (template.stakingCutoffMinutes !== undefined && template.stakingCutoffMinutes > 0) {
@@ -606,6 +632,7 @@ function supportsDynamicTarget(template: { sourceId: string; metric: string; que
   if (source === "defillama") {
     if (metric === "price") return typeof template.query.chain === "string" && typeof template.query.tokenAddress === "string";
     if (metric === "tvl") return typeof template.query.protocol === "string";
+    if (metric === "pool_apy") return typeof template.query.poolId === "string";
     return metric === "rwa_total_tvl";
   }
   // The target is a percentage of the latest raw value, so a FRED unit transformation would mix scales.
@@ -994,7 +1021,7 @@ const SAMPLE_MATCH: Pick<FootballMatch, "home" | "away" | "competitionName" | "k
  * Every CoinGecko coin, and every CoinMarketCap RWA asset, still shares one request per run.
  */
 // Digital Assets and Economics include the mainnet weekly range ladders (five price levels per asset).
-const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 100, RWA: 40, Economics: 80, Regional: 120, Sports: 60 };
+const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 100, RWA: 60, Economics: 80, Regional: 120, Sports: 60 };
 
 /**
  * Sources switched off until the owner pays for them. Empty since 16 Dec 2026: tennis runs on the Live Tennis API free
@@ -1070,7 +1097,9 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
           }
       : isDynamicTemplate(template)
         ? { value: 1, question: applyTargetToText(template.question, 1), description: applyTargetToText(template.description, 1) }
-        : { value: template.targetValue ?? 0, question: template.question, description: template.description };
+        : template.supportLine
+          ? { value: template.targetValue ?? 0, question: template.question.replaceAll("{{line}}", lineText(100)), description: template.description.replaceAll("{{line}}", lineText(100)) }
+          : { value: template.targetValue ?? 0, question: template.question, description: template.description };
     // Validation always uses relative times, so it passes at any hour of the day.
     const validationTimes: MarketTimes = template.fixtures
       ? resolveFixtureTimes(now + 24 * 3_600_000, normalizeFixtureSettings(template.fixtures, template.metric.trim(), template.sourceId))
@@ -1235,6 +1264,58 @@ async function loadRugbyGames(now: number, lookaheadHours: number): Promise<Extr
     } catch (error) {
       failures++;
       console.error(`Could not read rugby games for ${date}:`, error instanceof Error ? error.message : "Unknown error");
+    }
+  }
+  return failures === dates.length ? null : [...games.values()];
+}
+
+/**
+ * Highlightly soccer (owner, 22 Dec 2026): Europa League, Conference League, FA Cup (big clubs only), NPFL and CAF
+ * Champions League over the look-ahead: each competition's league id once per process, then one request per
+ * competition per date. A competition Highlightly does not list is skipped and logged.
+ */
+async function loadHighlightlySoccer(now: number, lookaheadHours: number): Promise<ExtraFixture[] | null> {
+  const fixtures = new Map<number, ExtraFixture>();
+  const dates = lookaheadDates(now, lookaheadHours);
+  let reads = 0, failures = 0;
+  for (const competition of HIGHLIGHTLY_SOCCER_COMPETITIONS) {
+    let leagueId: number | null;
+    try {
+      leagueId = await soccerLeagueId(competition);
+    } catch (error) {
+      failures++;
+      console.error(`Could not look up the Highlightly league for ${competition.key}:`, error instanceof Error ? error.message : "Unknown error");
+      continue;
+    }
+    if (leagueId === null) {
+      console.warn(`Highlightly lists no league for ${competition.key}; it gets no markets.`);
+      continue;
+    }
+    for (const date of dates) {
+      reads++;
+      try {
+        for (const fixture of parseSoccerMatches((await soccerMatchesOn(leagueId, date)).data, competition)) fixtures.set(fixture.id, fixture);
+      } catch (error) {
+        failures++;
+        console.error(`Could not read Highlightly ${competition.key} matches for ${date}:`, error instanceof Error ? error.message : "Unknown error");
+      }
+    }
+  }
+  return reads > 0 && failures >= reads ? null : [...fixtures.values()];
+}
+
+/** NHL or college basketball games over the look-ahead from Highlightly (one request per date). */
+async function loadHighlightlyGames(now: number, lookaheadHours: number, college: boolean): Promise<ExtraFixture[] | null> {
+  const games = new Map<number, ExtraFixture>();
+  const dates = lookaheadDates(now, lookaheadHours);
+  let failures = 0;
+  for (const date of dates) {
+    try {
+      const parsed = college ? parseNcaabGames((await ncaabGamesOn(date)).data) : parseNhlGames((await nhlGamesOn(date)).data);
+      for (const game of parsed) games.set(game.id, game);
+    } catch (error) {
+      failures++;
+      console.error(`Could not read ${college ? "college basketball" : "NHL"} games for ${date}:`, error instanceof Error ? error.message : "Unknown error");
     }
   }
   return failures === dates.length ? null : [...games.values()];
@@ -1581,6 +1662,7 @@ export async function generateNextMarketCandidate(): Promise<{
           chain: typeof template.query.chain === "string" ? template.query.chain : undefined,
           tokenAddress: typeof template.query.tokenAddress === "string" ? template.query.tokenAddress : undefined,
           protocol: typeof template.query.protocol === "string" ? template.query.protocol : undefined,
+          poolId: typeof template.query.poolId === "string" ? template.query.poolId : undefined,
         })));
         for (const [id, value] of spots) spotByTemplate.set(id, value);
       } catch (error) {
@@ -1828,6 +1910,22 @@ export async function generateNextMarketCandidate(): Promise<{
         };
         proposalTemplate = { ...template, query: { ...template.query, snapshot } as GenerationTemplate["query"] };
       }
+      // RWA > Wealth: the Support admin's line for this week; none set, no market.
+      if (template.supportLine) {
+        let line: number | null = null;
+        try {
+          line = await currentWealthLine(template.supportLine.key, now);
+        } catch (error) {
+          console.error(`Could not read the Wealth line for ${template.id}:`, error instanceof Error ? error.message : "Unknown error");
+        }
+        if (line === null) {
+          console.log(`No Wealth line set this week for ${template.supportLine.key}; ${template.id} skipped.`);
+          priceUnavailable++;
+          continue;
+        }
+        target = { ...target, question: target.question.replaceAll("{{line}}", lineText(line)), description: target.description.replaceAll("{{line}}", lineText(line)) };
+        proposalTemplate = { ...proposalTemplate, query: { ...proposalTemplate.query, person: template.supportLine.key, lineBillions: line } as GenerationTemplate["query"] };
+      }
       // AfriFlux head-to-head (fixed line of 0): both apps must be big enough this week (deep audit D1), one credit each.
       if (template.sourceId.trim().toLowerCase() === AFRIFLUX_SOURCE && typeof template.query.versusVenue === "string") {
         let bigEnough = false;
@@ -1923,6 +2021,9 @@ export async function generateNextMarketCandidate(): Promise<{
         let pending = extraCache.get(cacheKey);
         if (!pending) {
           pending = extraSource === MMA_SOURCE ? loadMmaFights(now, settings.lookaheadHours)
+            : extraSource === HIGHLIGHTLY_SOCCER_SOURCE ? loadHighlightlySoccer(now, settings.lookaheadHours)
+            : extraSource === HIGHLIGHTLY_NHL_SOURCE ? loadHighlightlyGames(now, settings.lookaheadHours, false)
+            : extraSource === HIGHLIGHTLY_NCAAB_SOURCE ? loadHighlightlyGames(now, settings.lookaheadHours, true)
             : extraSource === RUGBY_SOURCE ? loadRugbyGames(now, settings.lookaheadHours)
               : extraSource === CRICKET_SOURCE ? loadCricketMatches()
                 : loadF1Weekends(now, settings.lookaheadHours);
