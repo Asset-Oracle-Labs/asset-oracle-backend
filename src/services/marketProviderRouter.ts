@@ -8,7 +8,7 @@ export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly st
   // (livetennisapi). API-Football and Sportmonks stay disabled for now.
   // Highlightly (22 Dec 2026): extra soccer competitions and NHL games. Rugby, cricket and F1 have no new templates
   // (owner, 22 Dec 2026) but stay allowed so markets already open can settle.
-  Sports: ["football-data", "api-nba", "api-american-football", "livetennisapi", "api-mma", "api-rugby", "cricketdata", "jolpica-f1", "highlightly-soccer", "highlightly-nhl"],
+  Sports: ["football-data", "api-nba", "api-american-football", "livetennisapi", "api-mma", "api-rugby", "cricketdata", "jolpica-f1", "highlightly-soccer", "highlightly-nhl", "highlightly-ncaab"],
   // World Bank stays allowed so any market already open on it can still resolve; new templates do not use it.
   // BLS: official US releases (CPI, jobs, PPI), settled on the published figure.
   // official-release: validator-decided markets on official announcements from the release calendar.

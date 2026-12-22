@@ -9,7 +9,7 @@ import {
   defiLlamaProtocolTvl, fredObservations, imfDataMapper, openMeteoHistorical,
   sportmonksFixturesByDate, worldBankIndicator, gdeltArticlesInWindow,
 } from "./dataProviders.js";
-import { HIGHLIGHTLY_NHL_SOURCE, HIGHLIGHTLY_SOCCER_SOURCE, nhlGame, soccerMatch } from "./highlightly.js";
+import { HIGHLIGHTLY_NCAAB_SOURCE, HIGHLIGHTLY_NHL_SOURCE, HIGHLIGHTLY_SOCCER_SOURCE, ncaabGame, nhlGame, soccerMatch } from "./highlightly.js";
 import { defiLlamaCoinPriceAt, defiLlamaCoingeckoPriceAt, defiLlamaPoolApy, defiLlamaRwaOverview, dexscreenerBestPair } from "./rwaDataProviders.js";
 import { isPointUsdPrice, pricesAgree, type Comparison } from "./priceSecondSource.js";
 import { exchangeRateLatest, frankfurterCovers, frankfurterRate, ratesAgree } from "./exchangeRateProvider.js";
@@ -150,6 +150,10 @@ export async function fetchRuleEvidence(input: {
     case HIGHLIGHTLY_NHL_SOURCE:
       if (!query.matchId) throw new Error("NHL evidence requires query.matchId.");
       result = await nhlGame(query.matchId);
+      break;
+    case HIGHLIGHTLY_NCAAB_SOURCE:
+      if (!query.matchId) throw new Error("College basketball evidence requires query.matchId.");
+      result = await ncaabGame(query.matchId);
       break;
     case "cricketdata":
       if (!query.externalId) throw new Error("Cricket evidence requires query.externalId.");
@@ -387,7 +391,7 @@ export async function fetchRuleEvidence(input: {
     throw new Error("The tennis match has no settled result for this market yet (not finished, walkover, retirement for a games or sets market, or cancelled); no evidence was recorded.");
   }
   if ((selected === "api-mma" || selected === "api-rugby" || selected === "cricketdata" || selected === "jolpica-f1"
-    || selected === HIGHLIGHTLY_SOCCER_SOURCE || selected === HIGHLIGHTLY_NHL_SOURCE) && normalizedValue === null) {
+    || selected === HIGHLIGHTLY_SOCCER_SOURCE || selected === HIGHLIGHTLY_NHL_SOURCE || selected === HIGHLIGHTLY_NCAAB_SOURCE) && normalizedValue === null) {
     throw new Error("The event has no final result for this market yet (not finished, postponed or cancelled); no evidence was recorded.");
   }
   if (selected === "api-american-football" && normalizedValue === null) {

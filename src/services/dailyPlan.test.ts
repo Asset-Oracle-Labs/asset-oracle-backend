@@ -15,10 +15,10 @@ test("there is no daily limit unless set; a number sets one, 0 switches it off",
 
 test("only daily markets share the limit: sports, weekly, monthly, yearly and release markets do not", () => {
   const byId = (id: string) => all.find((template) => template.id === id)!;
-  assert.equal(isDailyTemplate(byId("btc-above-spot-plus-2")), true);
+  assert.equal(isDailyTemplate(byId("tesla-xstock-above-spot-plus-2")), true);
   assert.equal(isDailyTemplate(byId("weather-temp-lagos")), true);
   assert.equal(isDailyTemplate(byId("quake-world-m6-day")), false);
-  assert.equal(isDailyTemplate(byId("btc-year-end-above-today")), false);
+  assert.equal(isDailyTemplate(byId("usd-ngn-year-end-above-today")), false);
   // A 24-hour figure read a day after staking closes is still a daily market (staking is open for a day).
   assert.equal(isDailyTemplate(byId("shalom-median-price-higher")), true);
   for (const template of all.filter((item) => item.category === "Sports")) assert.equal(isDailyTemplate(template), false);
@@ -33,8 +33,9 @@ test("one question per asset per day, alternating direction, and SHALOM and WNT 
     const firstTwo = plan.slice(0, 2).map((template) => String(template.query?.tokenSymbol ?? ""));
     assert.deepEqual([...firstTwo].sort(), ["SHALOM", "WNT"]);
   }
-  const btc = (day: number) => planDailyTemplates(crypto, day, 7).find((template) => String(template.query?.coinId) === "bitcoin")!.id;
-  assert.notEqual(btc(20000), btc(20001), "the direction alternates by day");
+  const rwa = all.filter((template) => template.category === "RWA");
+  const tesla = (day: number) => planDailyTemplates(rwa, day, 7).find((template) => String(template.query?.coinId) === "tesla-xstock")!.id;
+  assert.notEqual(tesla(20000), tesla(20001), "the direction alternates by day");
 });
 
 test("every daily asset gets a turn over the rotation", () => {

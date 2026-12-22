@@ -9,14 +9,19 @@ import { asRecord, plainTeam, type ExtraFixture } from "./extraSports.js";
  *  - Football API (soccer.highlightly.net): the soccer competitions football-data.org's free plan lacks: Europa League,
  *    Conference League, the FA Cup (big matches only), Nigeria's NPFL and the CAF Champions League.
  *  - NHL API (nhl.highlightly.net): NHL games for the Home page's Hockey tab.
+ *  - NBA and College Basketball API (nba.highlightly.net, league NCAA): college games for the Basketball tab, the
+ *    biggest few a day (the NBA itself stays on API-Sports).
  * Requests are spaced 3 seconds apart and an identical request within two minutes shares one response. Per run:
  * one league lookup per competition (cached for the process) and one request per competition per day of the look-ahead
  * for soccer (5 x 3 = 15), one per day for the NHL (3); each settled market reads its match once.
  */
 export const HIGHLIGHTLY_SOCCER_SOURCE = "highlightly-soccer";
 export const HIGHLIGHTLY_NHL_SOURCE = "highlightly-nhl";
+/** College basketball (owner, 22 Dec 2026): NCAA games from Highlightly's NBA and College Basketball API. */
+export const HIGHLIGHTLY_NCAAB_SOURCE = "highlightly-ncaab";
 export const HIGHLIGHTLY_SOCCER_METRICS = ["home_win", "away_win", "both_teams_score", "clean_sheet"] as const;
 export const HIGHLIGHTLY_NHL_METRICS = ["home_win", "away_win", "overtime"] as const;
+export const HIGHLIGHTLY_NCAAB_METRICS = ["home_win", "away_win"] as const;
 
 const REQUEST_TIMEOUT_MS = 20_000;
 const MAX_BODY_BYTES = 5_000_000;
@@ -25,6 +30,7 @@ const CACHE_TTL_MS = 120_000;
 const BASE_URL: Record<string, string> = {
   [HIGHLIGHTLY_SOCCER_SOURCE]: "https://soccer.highlightly.net",
   [HIGHLIGHTLY_NHL_SOURCE]: "https://nhl.highlightly.net",
+  [HIGHLIGHTLY_NCAAB_SOURCE]: "https://nba.highlightly.net",
 };
 
 let nextRequestSlot = 0;
@@ -164,6 +170,16 @@ export function nhlGamesOn(date: string) {
   return get<unknown>(HIGHLIGHTLY_NHL_SOURCE, "/matches", { league: "NHL", date, timezone: "Etc/UTC", limit: "100" });
 }
 
+export function ncaabGamesOn(date: string) {
+  if (!validIsoDate(date)) throw new Error("Invalid college basketball date.");
+  return get<unknown>(HIGHLIGHTLY_NCAAB_SOURCE, "/matches", { league: "NCAA", date, timezone: "Etc/UTC", limit: "100" });
+}
+
+export function ncaabGame(gameId: number) {
+  if (!Number.isInteger(gameId) || gameId < 1) throw new Error("Invalid college basketball game ID.");
+  return get<unknown>(HIGHLIGHTLY_NCAAB_SOURCE, `/matches/${gameId}`, {});
+}
+
 export function nhlGame(gameId: number) {
   if (!Number.isInteger(gameId) || gameId < 1) throw new Error("Invalid NHL game ID.");
   return get<unknown>(HIGHLIGHTLY_NHL_SOURCE, `/matches/${gameId}`, {});
@@ -228,13 +244,28 @@ export function parseSoccerMatches(raw: unknown, competition: SoccerCompetition)
 
 /** Pure: upcoming NHL games as fixtures. */
 export function parseNhlGames(raw: unknown): ExtraFixture[] {
+  return parseLeagueGames(raw, "NHL", () => 0);
+}
+
+/**
+ * College basketball has hundreds of games a week, so only games between ranked or well-known programmes rank high:
+ * a game gets a point for each team on this list, and the generator keeps the few best a day.
+ */
+const BIG_COLLEGE_PROGRAMMES = /\b(duke|north carolina|kentucky|kansas|gonzaga|ucla|uconn|connecticut|villanova|michigan state|michigan|arizona|houston|purdue|baylor|tennessee|auburn|alabama|florida|texas|indiana|louisville|syracuse|marquette|creighton|iowa state|illinois|wisconsin|st\.? john'?s|arkansas|ohio state)\b/i;
+
+/** Pure: upcoming college basketball games as fixtures, big programmes first. */
+export function parseNcaabGames(raw: unknown): ExtraFixture[] {
+  return parseLeagueGames(raw, "NCAA", (home, away) => Number(BIG_COLLEGE_PROGRAMMES.test(home)) + Number(BIG_COLLEGE_PROGRAMMES.test(away)));
+}
+
+function parseLeagueGames(raw: unknown, wantedLeague: string, interest: (home: string, away: string) => number): ExtraFixture[] {
   const fixtures: ExtraFixture[] = [];
   for (const item of listOf(raw)) {
     const game = asRecord(item);
     if (!game || typeof game.id !== "number" || !Number.isInteger(game.id) || game.id <= 0) continue;
     const league = game.league;
-    const leagueName = typeof league === "string" ? league : typeof asRecord(league)?.name === "string" ? String(asRecord(league)!.name) : "NHL";
-    if (!/^nhl$/i.test(leagueName.trim())) continue;
+    const leagueName = typeof league === "string" ? league : typeof asRecord(league)?.name === "string" ? String(asRecord(league)!.name) : wantedLeague;
+    if (leagueName.trim().toUpperCase() !== wantedLeague) continue;
     const start = Date.parse(String(game.date ?? ""));
     if (!Number.isFinite(start)) continue;
     const state = asRecord(game.state);
@@ -244,14 +275,35 @@ export function parseNhlGames(raw: unknown): ExtraFixture[] {
     fixtures.push({
       id: game.id,
       kickoff: new Date(start).toISOString(),
-      competitionName: "NHL",
+      competitionName: wantedLeague === "NCAA" ? "College basketball" : wantedLeague,
       home: plainTeam(home.name, home.logo),
       away: plainTeam(away.name, away.logo),
-      priority: -start / 1000,
+      priority: interest(home.name, away.name) * 1_000_000_000_000 - start / 1000,
       query: {},
     });
   }
   return fixtures;
+}
+
+/**
+ * Pure: a game's final score and its per-period scores. Highlightly gives either "3 - 1" strings (current,
+ * firstPeriod...) or, for basketball, a list of period points per team (homeTeam: [..], awayTeam: [..]).
+ */
+export function gameScores(score: unknown): { final: [number, number]; periods: Array<[number, number]> } | null {
+  const record = asRecord(score);
+  if (!record) return null;
+  const homeList = record.homeTeam, awayList = record.awayTeam;
+  if (Array.isArray(homeList) && Array.isArray(awayList) && homeList.length === awayList.length && homeList.length > 0) {
+    const numbers = (list: unknown[]) => list.map(Number);
+    const home = numbers(homeList), away = numbers(awayList);
+    if ([...home, ...away].some((value) => !Number.isFinite(value) || value < 0)) return null;
+    const sum = (list: number[]) => list.reduce((total, value) => total + value, 0);
+    return { final: [sum(home), sum(away)], periods: home.map((value, index) => [value, away[index]!] as [number, number]) };
+  }
+  const final = parseScore(record.current);
+  if (!final) return null;
+  const periods = [record.firstPeriod, record.secondPeriod, record.thirdPeriod].map(parseScore);
+  return { final, periods: periods.every((period) => period !== null) ? periods as Array<[number, number]> : [] };
 }
 
 /** Pure: "3 - 1" (home - away) as two numbers, or null. */
@@ -269,9 +321,9 @@ export function highlightlySoccerMetricValue(raw: unknown, metric: string): numb
   const match = matchObject(raw);
   const state = asRecord(match?.state);
   if (String(state?.description ?? "").trim() !== "Finished") return null;
-  const score = parseScore(asRecord(state?.score)?.current);
-  if (!score) return null;
-  const [home, away] = score;
+  const scores = gameScores(state?.score);
+  if (!scores) return null;
+  const [home, away] = scores.final;
   if (metric === "home_win") return home > away ? 1 : 0;
   if (metric === "away_win") return away > home ? 1 : 0;
   if (metric === "both_teams_score") return home > 0 && away > 0 ? 1 : 0;
@@ -287,17 +339,30 @@ export function highlightlyNhlMetricValue(raw: unknown, metric: string): number 
   const game = matchObject(raw);
   const state = asRecord(game?.state);
   if (String(state?.description ?? "").trim() !== "Finished") return null;
-  const scores = asRecord(state?.score);
-  const final = parseScore(scores?.current);
-  if (!final) return null;
-  const [home, away] = final;
+  const scores = gameScores(state?.score);
+  if (!scores) return null;
+  const [home, away] = scores.final;
   if (metric === "home_win") return home > away ? 1 : home < away ? 0 : null;
   if (metric === "away_win") return away > home ? 1 : away < home ? 0 : null;
   if (metric === "overtime") {
-    const periods = [scores?.firstPeriod, scores?.secondPeriod, scores?.thirdPeriod].map(parseScore);
-    if (periods.some((period) => period === null)) return null;
-    const [regHome, regAway] = (periods as Array<[number, number]>).reduce(([h, a], [ph, pa]) => [h + ph, a + pa], [0, 0]);
+    const regulation = scores.periods.slice(0, 3);
+    if (regulation.length < 3) return null;
+    const [regHome, regAway] = regulation.reduce(([h, a], [ph, pa]) => [h + ph, a + pa], [0, 0]);
     return regHome === regAway ? 1 : 0;
   }
+  return null;
+}
+
+/** Pure: a finished college basketball game's winner, overtime included. Null until "Finished". */
+export function highlightlyNcaabMetricValue(raw: unknown, metric: string): number | null {
+  const game = matchObject(raw);
+  const state = asRecord(game?.state);
+  if (String(state?.description ?? "").trim() !== "Finished") return null;
+  const scores = gameScores(state?.score);
+  if (!scores) return null;
+  const [home, away] = scores.final;
+  if (home === away) return null;
+  if (metric === "home_win") return home > away ? 1 : 0;
+  if (metric === "away_win") return away > home ? 1 : 0;
   return null;
 }

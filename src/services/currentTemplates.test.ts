@@ -17,12 +17,14 @@ test("football: the match-card markets are current; draw is not", () => {
 
 test("NBA: the match-card markets are current", () => {
   assert.equal(matchesCurrentTemplate({ sourceId: "api-nba", metric: "home_win", query: { gameId: 1 } }, templates), true);
-  assert.equal(matchesCurrentTemplate({ sourceId: "api-nba", metric: "total_points", query: { gameId: 1 } }, templates), true);
+  // Points markets were dropped (owner, 22 Dec 2026): the free plan cannot set their line.
+  assert.equal(matchesCurrentTemplate({ sourceId: "api-nba", metric: "total_points", query: { gameId: 1 } }, templates), false);
   assert.equal(matchesCurrentTemplate({ sourceId: "api-nba", metric: "away_win", query: { gameId: 1 } }, templates), true);
 });
 
 test("removed coin and RWA markets are not current", () => {
-  assert.equal(matchesCurrentTemplate({ sourceId: "coingecko", metric: "market_data.current_price.usd", query: { coinId: "bitcoin", vsCurrency: "usd", snapshot: 1 } }, templates), true);
+  // Bitcoin's daily and weekly price markets were dropped (owner, 22 Dec 2026); tokenized stocks stay.
+  assert.equal(matchesCurrentTemplate({ sourceId: "coingecko", metric: "market_data.current_price.usd", query: { coinId: "tesla-xstock", vsCurrency: "usd", snapshot: 1 } }, templates), true);
   assert.equal(matchesCurrentTemplate({ sourceId: "coingecko", metric: "market_data.current_price.usd", query: { coinId: "wicrypt", vsCurrency: "usd" } }, templates), false);
   assert.equal(matchesCurrentTemplate({ sourceId: "defillama", metric: "change_7d", query: {} }, templates), false);
   assert.equal(isCurrentTemplateId("shalom-market-cap", templates), false);

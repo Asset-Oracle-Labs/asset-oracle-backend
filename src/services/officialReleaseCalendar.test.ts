@@ -74,12 +74,20 @@ test("FRED markets wait 1 hour after the vote like every new market; 24 hours st
   assert.equal(isAcceptedChallengePeriod(FRED_CHALLENGE_PERIOD_SECONDS, null), true);
 });
 
-test("Milestone 3: no validator-decided Regional release templates remain (every market fetches its own evidence)", () => {
+test("no Regional release templates; the owner's African Economics releases are validator-decided with a source link (22 Dec 2026)", () => {
   for (const file of ["config/market-generation-templates.json", "config/market-generation-templates.mainnet-extra.json"]) {
     const all = JSON.parse(readFileSync(file, "utf8")) as Array<Record<string, unknown>>;
-    assert.equal(all.filter((template) => template.sourceId === "official-release").length, 0, file);
+    const official = all.filter((template) => template.sourceId === "official-release");
+    for (const template of official) {
+      // Wealth (RWA): weekly net-worth markets on Forbes; everything else is an Economics release.
+      assert.equal(template.category, String(template.id).startsWith("wealth-") ? "RWA" : "Economics", String(template.id));
+      assert.match(String((template.query as { officialUrl?: string }).officialUrl), /^https:\/\//, String(template.id));
+    }
     assert.equal(all.filter((template) => template.sourceId === "coinmarketcap-rwa").length, 0, file);
   }
+  const extra = JSON.parse(readFileSync("config/market-generation-templates.mainnet-extra.json", "utf8")) as Array<Record<string, unknown>>;
+  assert.deepEqual(extra.filter((template) => template.sourceId === "official-release").map((template) => template.id).sort(),
+    ["cbn-mpc-rate-hold", "knbs-ke-inflation-higher", "nbs-ng-inflation-higher", "sarb-mpc-rate-cut", "statssa-za-inflation-higher"]);
 });
 
 test("validator-decided sources: no provider, 1-hour wait after the vote", async () => {

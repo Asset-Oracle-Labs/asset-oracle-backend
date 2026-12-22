@@ -9,8 +9,9 @@ import { TENNIS_MATCH_METRICS, tennisMetricValue } from "./tennisMatches.js";
 import { MMA_FIGHT_METRICS, mmaMetricValue } from "./mmaFights.js";
 import { RUGBY_GAME_METRICS, rugbyMetricValue } from "./rugbyGames.js";
 import {
-  HIGHLIGHTLY_NHL_METRICS, HIGHLIGHTLY_NHL_SOURCE, HIGHLIGHTLY_SOCCER_METRICS, HIGHLIGHTLY_SOCCER_SOURCE,
-  highlightlyNhlMetricValue, highlightlySoccerMetricValue,
+  HIGHLIGHTLY_NCAAB_METRICS, HIGHLIGHTLY_NCAAB_SOURCE, HIGHLIGHTLY_NHL_METRICS, HIGHLIGHTLY_NHL_SOURCE,
+  HIGHLIGHTLY_SOCCER_METRICS, HIGHLIGHTLY_SOCCER_SOURCE, highlightlyNcaabMetricValue, highlightlyNhlMetricValue,
+  highlightlySoccerMetricValue,
 } from "./highlightly.js";
 import { CRICKET_MATCH_METRICS, cricketMetricValue } from "./cricketMatches.js";
 import { F1_METRICS, f1MetricValue } from "./formulaOne.js";
@@ -79,6 +80,7 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
     // Highlightly (22 Dec 2026): extra soccer competitions (regular-time result) and NHL games (final score).
     [HIGHLIGHTLY_SOCCER_SOURCE]: [...HIGHLIGHTLY_SOCCER_METRICS],
     [HIGHLIGHTLY_NHL_SOURCE]: [...HIGHLIGHTLY_NHL_METRICS],
+    [HIGHLIGHTLY_NCAAB_SOURCE]: [...HIGHLIGHTLY_NCAAB_METRICS],
     cricketdata: [...CRICKET_MATCH_METRICS],
     "jolpica-f1": [...F1_METRICS],
     // CoinMarketCap RWA: one tokenized asset's latest quote, prepared by the CoinMarketCap RWA provider.
@@ -146,6 +148,7 @@ export function extractMetricValue(provider: string, data: unknown, metric: stri
   if (provider === "api-rugby") return rugbyMetricValue(data, metric);
   if (provider === HIGHLIGHTLY_SOCCER_SOURCE) return highlightlySoccerMetricValue(data, metric);
   if (provider === HIGHLIGHTLY_NHL_SOURCE) return highlightlyNhlMetricValue(data, metric);
+  if (provider === HIGHLIGHTLY_NCAAB_SOURCE) return highlightlyNcaabMetricValue(data, metric);
   if (provider === "cricketdata") return cricketMetricValue(data, metric);
   if (provider === "jolpica-f1") return f1MetricValue(data, metric, query);
   if (provider === "api-football" && metric === "response.length") {
