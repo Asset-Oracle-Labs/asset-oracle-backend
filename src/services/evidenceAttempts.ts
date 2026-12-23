@@ -3,6 +3,7 @@ import { initializeMarketEvidenceStore } from "./marketEvidenceStore.js";
 import { evidenceWindowEndsAt } from "../workers/marketEvidencePolicy.js";
 import { currentContractCondition } from "./currentContract.js";
 import { VALIDATOR_DECIDED_SQL_LIST } from "./validatorDecided.js";
+import { readManyPools, type MarketPools } from "./crowdOdds.js";
 
 let columnReady: Promise<void> | null = null;
 
@@ -46,13 +47,45 @@ export type EvidenceStatus = {
   lastAttemptedAt: string | null;
   lastError: string | null;
   windowEndsAt: string;
+  /**
+   * The market is already settled, refunded or cancelled on chain, so there is nothing left to collect, even with no
+   * evidence stored (for example one the validators decided by hand). False when the chain could not be read.
+   */
+  finishedOnChain: boolean;
 };
+
+/** Contract statuses SETTLED, REFUNDABLE and CANCELLED: the market needs no evidence any more. */
+const FINISHED_STATUSES: ReadonlySet<number> = new Set([3, 4, 5]);
+
+/** Pure: whether a market's on-chain state says it is finished. */
+export function isFinishedOnChain(pools: Pick<MarketPools, "status"> | null | undefined): boolean {
+  return !!pools && FINISHED_STATUSES.has(pools.status);
+}
+
+type ChainRef = { key: string; chainId: number; manager: `0x${string}`; marketId: string };
+
+/** Reads the on-chain status of the given markets; a market whose read fails is left out (not finished). */
+async function finishedMarkets(refs: ChainRef[]): Promise<Set<string>> {
+  const groups = new Map<string, ChainRef[]>();
+  for (const ref of refs) groups.set(`${ref.chainId}:${ref.manager}`, [...(groups.get(`${ref.chainId}:${ref.manager}`) ?? []), ref]);
+  const out = new Set<string>();
+  for (const items of groups.values()) {
+    try {
+      const pools = await readManyPools(items[0].manager, items.map((item) => item.marketId), 6, items[0].chainId);
+      for (const item of items) if (isFinishedOnChain(pools.get(item.marketId))) out.add(item.key);
+    } catch (error) {
+      console.warn("Could not read market statuses for the evidence screen:", error instanceof Error ? error.message : "unknown error");
+    }
+  }
+  return out;
+}
 
 /** Where every recent provider-backed market stands, for the owner's screen. */
 export async function listEvidenceStatuses(): Promise<EvidenceStatus[]> {
   await ensureAttemptColumns();
   const result = await database.query(
     `SELECT p.id, p.category, p."resolvesAt", p."resolutionRule",
+            p.onchain_market_id, p.onchain_manager_address, p.onchain_chain_id,
             s.last_attempted_at, s.last_error,
             (SELECT COUNT(*) FROM market_data_evidence e WHERE e.proposal_id = p.id)::int AS evidence_count
        FROM market_proposals p
@@ -65,7 +98,8 @@ export async function listEvidenceStatuses(): Promise<EvidenceStatus[]> {
       ORDER BY p."resolvesAt" ASC
       LIMIT 300`,
   );
-  return result.rows.map((row) => {
+  const now = Date.now();
+  const rows = result.rows.map((row) => {
     const rule = typeof row.resolutionRule === "string" ? JSON.parse(row.resolutionRule) : row.resolutionRule;
     const windowEnd = evidenceWindowEndsAt({
       status: "APPROVED",
@@ -73,12 +107,25 @@ export async function listEvidenceStatuses(): Promise<EvidenceStatus[]> {
       resolvesAt: new Date(row.resolvesAt).toISOString(),
       resolutionRule: rule,
     });
-    return {
-      proposalId: row.id as string,
-      hasEvidence: Number(row.evidence_count) > 0,
-      lastAttemptedAt: row.last_attempted_at ? new Date(row.last_attempted_at).toISOString() : null,
-      lastError: (row.last_error as string | null) ?? null,
-      windowEndsAt: new Date(windowEnd).toISOString(),
-    };
+    return { row, windowEnd };
   });
+  // Only markets that would show as "Needs you" (no evidence, bot's time over) are checked on chain.
+  const refs: ChainRef[] = [];
+  for (const { row, windowEnd } of rows) {
+    const marketId = String(row.onchain_market_id ?? "").trim();
+    const manager = String(row.onchain_manager_address ?? "").trim().toLowerCase();
+    const chainId = Number(row.onchain_chain_id);
+    if (Number(row.evidence_count) > 0 || now <= windowEnd) continue;
+    if (!/^[1-9][0-9]*$/.test(marketId) || !/^0x[0-9a-f]{40}$/.test(manager) || !Number.isSafeInteger(chainId) || chainId <= 0) continue;
+    refs.push({ key: row.id as string, chainId, manager: manager as `0x${string}`, marketId });
+  }
+  const finished = refs.length > 0 ? await finishedMarkets(refs) : new Set<string>();
+  return rows.map(({ row, windowEnd }) => ({
+    proposalId: row.id as string,
+    hasEvidence: Number(row.evidence_count) > 0,
+    lastAttemptedAt: row.last_attempted_at ? new Date(row.last_attempted_at).toISOString() : null,
+    lastError: (row.last_error as string | null) ?? null,
+    windowEndsAt: new Date(windowEnd).toISOString(),
+    finishedOnChain: finished.has(row.id as string),
+  }));
 }
