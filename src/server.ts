@@ -68,6 +68,7 @@ import { initializeSubmissionQuoteStore } from "./services/submissionQuoteStore.
 import { NETWORK, assertNetworkReady, getAllowedOrigins } from "./config/network.js";
 import { loadFeeTokenDecimals } from "./services/feeToken.js";
 import { trustProxySetting } from "./services/clientOrigin.js";
+import { checkSecurityEventSpike, flushSecurityEvents, initializeSecurityEventStore, securityEventTap, unknownPathHandler } from "./services/securityEvents.js";
 import { scanPlatformFees } from "./services/platformFees.js";
 import { startBotQuietWatch } from "./services/botQuietAlert.js";
 import { startBotKeepAwake } from "./services/botKeepAwake.js";
@@ -100,6 +101,9 @@ let startupReady = false;
 const allowedFrontendOrigins = getAllowedOrigins();
 
 app.disable("x-powered-by");
+// Counts blocked scans and attacks (unknown paths, 429s, refused owner sign-ins, bad signatures) for the owner's
+// Security page. Mounted first so it sees every response; it stores hashed addresses only. See services/securityEvents.ts.
+app.use(securityEventTap);
 // Compress JSON and text responses (gzip/brotli) to cut bandwidth; see middleware/compressResponses.ts.
 app.use(compressResponses());
 // Proxies in front of the app (TRUST_PROXY; default 1, Render). See services/clientOrigin.ts.
@@ -157,7 +161,7 @@ app.use((req, res, next) => {
   const limiter = isDeveloperDataPath(req.path) ? developerDataLimiter : developerHostLimiter;
   limiter(req, res, (error?: unknown) => {
     if (error) return next(error);
-    developerRouter(req, res, () => res.status(404).json({ error: "Endpoint not found" }));
+    developerRouter(req, res, () => unknownPathHandler(req, res));
   });
 });
 
@@ -241,7 +245,7 @@ app.use("/api/admin/chains", chainAdminRouter);
 // Share cards: stored by signed-in wallets (PNG body), each with its own page to download or share for 10 days.
 app.use("/api/share-cards", shareCardsApiRouter);
 app.use("/s", shareCardPagesRouter);
-app.use((_req, res) => res.status(404).json({ error: "Endpoint not found" }));
+app.use(unknownPathHandler);
 app.use(errorHandler);
 
 const STARTUP_RETRY_MS = 30_000;
@@ -287,6 +291,7 @@ async function startServer(): Promise<void> {
     await initializeShareCardStore();
     await initializeEngagementStore();
     await initializeOwlletStore();
+    await initializeSecurityEventStore();
     logOwlletReadiness();
 
     try {
@@ -342,6 +347,10 @@ startBotQuietWatch();
 
 // Keep a bot service on a free plan awake (it sleeps after 15 minutes with no visits). Off unless BOT_KEEPALIVE_URL is set.
 startBotKeepAwake();
+
+// Security page: save the blocked-request counts every minute, and tell the admin group when an hour jumps.
+setInterval(() => { void flushSecurityEvents(); }, 60_000).unref();
+setInterval(() => { void checkSecurityEventSpike(); }, 15 * 60_000).unref();
 
 // Owner's fees page: keep reading new fee events from every chain in the background, so the page is ready when opened.
 // PLATFORM_FEES_BACKGROUND=off stops it (the page then reads them when opened).

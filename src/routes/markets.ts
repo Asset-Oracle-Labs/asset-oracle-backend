@@ -41,6 +41,7 @@ import {
 import { verifyPublicationEvidence } from "../services/publicationVerification.js";
 import { getOwnerHealth } from "../services/ownerHealth.js";
 import { getOwnerSecurity } from "../services/ownerSecurity.js";
+import { getSecurityEventSummary } from "../services/securityEvents.js";
 import { createPaidSubmissionQuote } from "../services/paidSubmissionQuote.js";
 import { getPaidSubmissionConfig } from "../services/paidSubmissionConfig.js";
 import { NETWORK, getPaymentConfirmations, getRpcUrl, proposalFeeAtomic } from "../config/network.js";
@@ -307,7 +308,12 @@ marketsRouter.post("/admin/security/session", async (req, res, next) => {
     if (!await verifyWalletSession(sessionToken(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
     if (!isAdminWallet(address)) return res.status(403).json({ error: "Only the owner wallet can see the security page." });
     res.setHeader("Cache-Control", "no-store");
-    return res.status(200).json(await getOwnerSecurity());
+    // Blocked scans and attacks on this backend (owner, 23 Dec 2026). A failed read leaves the rest of the page.
+    const attacks = await getSecurityEventSummary().catch((error) => {
+      console.warn("Security page: blocked-request counts unavailable:", error instanceof Error ? error.message.slice(0, 120) : "unknown error");
+      return null;
+    });
+    return res.status(200).json({ ...await getOwnerSecurity(), attacks });
   } catch (error) { return next(error); }
 });
 
