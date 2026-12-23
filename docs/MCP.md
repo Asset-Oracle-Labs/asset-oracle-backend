@@ -80,8 +80,14 @@ signs once on the site. These four tools are listed only once a chain's `EVM_CHA
 | `submit_agent_action` | Takes the agent's signature, checks again, countersigns with the rules key and sends it from the relayer. |
 
 The agent's key stays with the person's agent; this server never sees it. The rules check is the site's own (market
-open, stake limits, caps on movable markets and on Base, the wallet's daily limit or break) plus a sell-price band: a
-sell or cash-out more than 20 points below the crowd's odds on that side is refused. Settings per chain:
+open, stake limits, caps on movable markets and on Base, the wallet's daily limit or break) plus price limits. A unit
+of a side is worth about `(total staked - settlement fee) / total staked` at the crowd's odds; a sale or cash-out below
+80% of that, or a buy order or fill above it plus 2% (or at 1 or more), is refused, on every path including a
+hand-built intent sent straight to `submit_agent_action`. The person also sets their own lowest sell price and highest
+buy price in the allowance, and the contract refuses anything outside them whatever is signed. Intents name the grant
+they were signed under and may be at most 15 minutes from expiry. Each agent key may send 20 actions a minute and each
+person's agents 120 an hour. A person who linked Telegram hears the first time an agent fills someone else's order,
+and when an agent spends more than half a day's budget. Settings per chain:
 `AGENT_RULES_SIGNER_PRIVATE_KEY_<chainId>` (the contract's rules signer) and `AGENT_RELAYER_PRIVATE_KEY_<chainId>` (a
 gas-only wallet). Both belong on the API service, never on the bot service. See
 [NEXT-CONTRACT-AUDIT-PACK.md](NEXT-CONTRACT-AUDIT-PACK.md).
