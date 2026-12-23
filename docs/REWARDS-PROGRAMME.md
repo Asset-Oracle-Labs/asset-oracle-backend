@@ -53,7 +53,9 @@ Posting is off until all of these are set:
 When on, for each calculated week: move the pot's credit out of Markets (`withdrawFor`), post the root and total,
 then return the part of the week's pot share that nobody earned to the treasury. The week is claimable 24 hours
 later from the earner's own wallet (site: Ambassador dashboard, Claim). During those 24 hours the owner or guardian
-can cancel the week on the pot; at any time they can freeze one wallet.
+can cancel the week on the pot; at any time they can freeze one wallet, giving a reason that the pot logs. A wallet
+still frozen when a week's 180-day claim window ends loses that week's unclaimed share, which goes back to the pot.
+The programme's terms should say this.
 
 ## API
 

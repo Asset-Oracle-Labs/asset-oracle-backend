@@ -5,7 +5,7 @@ import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { EVM_CHAINS } from "../config/chainRegistry.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
-import { dueBoundaries, guardReference, jumpConfirmed, MAX_MOVE_BPS, priceJumpTooLarge, referenceIsOlder, configuredQuickAssets, quickRoundsOnOtherChains, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, ROUND_SECONDS, sourceName, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
+import { dueBoundaries, guardReference, jumpConfirmed, MAX_MOVE_BPS, priceJumpTooLarge, referenceIsOlder, configuredQuickAssets, quickRoundsOnOtherChains, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, recordInBatchOrSingly, ROUND_SECONDS, sourceName, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
 import { adminCard } from "../services/adminMessages.js";
 import { checkRecordedPrices, rememberOwnPrices, sendWithoutSavedNote } from "../services/quickRoundsPriceWatch.js";
 
@@ -144,6 +144,8 @@ async function runAsset(
   }
 
   const ready: QuickPrice[] = [];
+  // Boundaries with no earlier price to compare against (a restart after a long gap): recorded unchecked, so alerted.
+  const unchecked = new Set<number>();
   // Each new price is compared with the newest earlier price (already on-chain, or read in this run), normally the
   // boundary 5 minutes before it.
   const known = new Map<number, bigint>();
@@ -160,6 +162,7 @@ async function runAsset(
       // Deep audit D7: if the boundary just before is blank, compare with the newest earlier price (within 30 minutes),
       // because the contract checks nothing in that case.
       const reference = await guardReference(time, previousPrice);
+      if (!reference) unchecked.add(time);
       const previous = reference?.price ?? 0n;
       let confirmedJump = false;
       if (priceJumpTooLarge(previous, reading.price) && referenceIsOlder(reference!.time, time)) {
@@ -224,23 +227,45 @@ async function runAsset(
     }
     console.warn(`Quick Rounds ${asset}: sending the ${list} UTC price(s) without a database note, because a boundary is close to being refunded. The note is kept on this server for the check.`);
   }
-  const hash = await walletClient.writeContract({
-    account: walletClient.account!,
-    chain: walletClient.chain,
-    address: contract,
-    abi,
-    functionName: "recordPrices",
-    args: [ready.map((item) => BigInt(item.time)), ready.map((item) => item.price), ready.map((item) => item.source)],
-  });
-  const receipt = await publicClient.waitForTransactionReceipt({ hash, confirmations: 1 });
-  for (const item of ready) {
-    console.log(
-      `Quick Rounds ${asset}: ${receipt.status === "success" ? "recorded" : "FAILED to record"} ${new Date(item.time * 1000).toISOString()} ` +
-        `= ${Number(item.price) / 1e8} USD (${sourceName(item.source)}) tx ${hash}`,
-    );
+  const send = async (batch: readonly QuickPrice[]) => {
+    const hash = await walletClient.writeContract({
+      account: walletClient.account!,
+      chain: walletClient.chain,
+      address: contract,
+      abi,
+      functionName: "recordPrices",
+      args: [batch.map((item) => BigInt(item.time)), batch.map((item) => item.price), batch.map((item) => item.source)],
+    });
+    const receipt = await publicClient.waitForTransactionReceipt({ hash, confirmations: 1 });
+    for (const item of batch) {
+      console.log(
+        `Quick Rounds ${asset}: ${receipt.status === "success" ? "recorded" : "FAILED to record"} ${new Date(item.time * 1000).toISOString()} ` +
+          `= ${Number(item.price) / 1e8} USD (${sourceName(item.source)}) tx ${hash}`,
+      );
+    }
+    return receipt.status === "success";
+  };
+  // Final review L6: one refused boundary no longer holds back the rest; each is retried on its own.
+  const { recorded: sent, refused } = await recordInBatchOrSingly(ready, send);
+  for (const item of sent.filter((entry) => unchecked.has(entry.time))) {
+    const when = new Date(item.time * 1000).toISOString().slice(11, 16);
+    await notifyOnce(
+      `quick-rounds-unchecked:${alertKey}${item.time}`,
+      adminCard({
+        icon: "⚠️", title: `Quick Rounds: ${label} price for ${when} UTC recorded with nothing to compare against`,
+        lines: ["There was no price in the half hour before, so this one wasn't checked against an earlier price. It becomes the reference for the next prices."],
+        facts: [["Price", `${Number(item.price) / 1e8} USD`], ["Source", sourceName(item.source)]],
+        action: "Check it against an exchange. If it's wrong, pause Quick Rounds for this asset.",
+        tagOwner: true,
+      }),
+      "admin",
+    ).catch(() => undefined);
   }
-  if (receipt.status !== "success") throw new Error(`${asset} recordPrices reverted: ${hash}`);
-  if (ready.length > 1) console.log(`Quick Rounds ${asset}: caught up ${ready.length} boundaries (${ROUND_SECONDS / 60}-minute rounds).`);
+  if (refused.length > 0) {
+    const list = refused.map((item) => new Date(item.time * 1000).toISOString().slice(11, 16)).join(", ");
+    throw new Error(`${asset} recordPrices refused for ${list} UTC${sent.length > 0 ? ` (${sent.length} other boundaries recorded)` : ""}`);
+  }
+  if (sent.length > 1) console.log(`Quick Rounds ${asset}: caught up ${sent.length} boundaries (${ROUND_SECONDS / 60}-minute rounds).`);
 }
 
 main()

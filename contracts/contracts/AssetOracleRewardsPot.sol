@@ -31,6 +31,9 @@ contract AssetOracleRewardsPot is Ownable2Step, ReentrancyGuard {
     uint256 public constant CLAIM_DELAY = 24 hours;
     uint256 public constant CLAIM_WINDOW = 180 days;
     uint256 public constant MAX_BATCH = 52;
+    /// @notice A new treasury takes effect only this long after it is announced, so a wrong or hostile change can be
+    ///         seen and cancelled before any money can go there.
+    uint256 public constant TREASURY_DELAY = 48 hours;
 
     struct Week {
         bytes32 root;
@@ -44,6 +47,9 @@ contract AssetOracleRewardsPot is Ownable2Step, ReentrancyGuard {
     /// @notice The token paid out (USDT on mainnet). Fixed at deployment.
     IERC20 public immutable token;
     address public treasury;
+    /// @notice A treasury announced by the owner, and when it can take effect (zero when none is pending).
+    address public pendingTreasury;
+    uint64 public treasuryChangeAt;
     /// @notice Posts weekly roots and may return the unallocated balance to the treasury. Cannot move money elsewhere.
     address public poster;
     /// @notice May freeze a wallet or cancel a week during its 24-hour wait, like the owner.
@@ -60,9 +66,12 @@ contract AssetOracleRewardsPot is Ownable2Step, ReentrancyGuard {
     event WeekCancelled(uint256 indexed weekId, uint256 released);
     event WeekClosed(uint256 indexed weekId, uint256 released);
     event Claimed(uint256 indexed weekId, address indexed account, uint256 amount);
-    event FrozenSet(address indexed account, bool frozen);
+    event FrozenSet(address indexed account, bool frozen, string reason);
     event ReturnedToTreasury(address indexed treasury, uint256 amount);
     event TreasurySet(address indexed treasury);
+    event TreasuryChangeAnnounced(address indexed treasury, uint64 effectiveAt);
+    event TreasuryChangeCancelled(address indexed treasury);
+    event OtherTokenSwept(address indexed token, address indexed treasury, uint256 amount);
     event PosterSet(address indexed poster);
     event GuardianSet(address indexed guardian);
 
@@ -76,6 +85,8 @@ contract AssetOracleRewardsPot is Ownable2Step, ReentrancyGuard {
     error AmountTooLarge();
     error OwnershipCannotBeRenounced();
     error LengthMismatch();
+    error TooEarly();
+    error ReasonRequired();
 
     constructor(address initialOwner, address token_, address treasury_, address poster_, address guardian_)
         Ownable(initialOwner)
@@ -104,10 +115,33 @@ contract AssetOracleRewardsPot is Ownable2Step, ReentrancyGuard {
 
     // ----- Settings (owner) -----
 
-    function setTreasury(address treasury_) external onlyOwner {
+    /// @notice Announce a new treasury. It takes effect with `applyTreasury` once TREASURY_DELAY has passed.
+    function announceTreasury(address treasury_) external onlyOwner {
         if (treasury_ == address(0)) revert InvalidAddress();
-        treasury = treasury_;
-        emit TreasurySet(treasury_);
+        pendingTreasury = treasury_;
+        uint64 effectiveAt = uint64(block.timestamp + TREASURY_DELAY);
+        treasuryChangeAt = effectiveAt;
+        emit TreasuryChangeAnnounced(treasury_, effectiveAt);
+    }
+
+    /// @notice Put an announced treasury in place after the delay. Anyone may call it.
+    function applyTreasury() external {
+        address next = pendingTreasury;
+        if (next == address(0)) revert InvalidAddress();
+        if (block.timestamp < treasuryChangeAt) revert TooEarly();
+        treasury = next;
+        pendingTreasury = address(0);
+        treasuryChangeAt = 0;
+        emit TreasurySet(next);
+    }
+
+    /// @notice Drop an announced treasury before it takes effect. The owner or the guardian may.
+    function cancelTreasuryChange() external onlyOwnerOrGuardian {
+        address next = pendingTreasury;
+        if (next == address(0)) revert InvalidAddress();
+        pendingTreasury = address(0);
+        treasuryChangeAt = 0;
+        emit TreasuryChangeCancelled(next);
     }
 
     function setPoster(address poster_) external onlyOwner {
@@ -123,6 +157,16 @@ contract AssetOracleRewardsPot is Ownable2Step, ReentrancyGuard {
     }
 
     // ----- Balances -----
+
+    /// @notice Send any other token sent here (for example a second stablecoin's share of fees) to the treasury. The
+    ///         pot pays only its own token, so anything else would otherwise be stuck. Anyone may call it.
+    function sweepOtherToken(IERC20 other) external nonReentrant {
+        if (address(other) == address(token)) revert NotAllowed();
+        uint256 amount = other.balanceOf(address(this));
+        if (amount == 0) revert AmountTooLarge();
+        other.safeTransfer(treasury, amount);
+        emit OtherTokenSwept(address(other), treasury, amount);
+    }
 
     /// @notice What the pot holds that no posted week has allocated: the part nobody earned yet.
     function unallocated() public view returns (uint256) {
@@ -172,9 +216,12 @@ contract AssetOracleRewardsPot is Ownable2Step, ReentrancyGuard {
     }
 
     /// @notice Stop (or allow again) claims by one wallet. Other wallets are not affected.
-    function setFrozen(address account, bool frozen_) external onlyOwnerOrGuardian {
+    /// @notice Freeze or unfreeze one wallet's claims. A freeze must give its reason, which is kept in the event log.
+    ///         A wallet frozen past a week's 180-day window loses that week's unclaimed share when the week is closed.
+    function setFrozen(address account, bool frozen_, string calldata reason) external onlyOwnerOrGuardian {
+        if (frozen_ && bytes(reason).length == 0) revert ReasonRequired();
         frozen[account] = frozen_;
-        emit FrozenSet(account, frozen_);
+        emit FrozenSet(account, frozen_, reason);
     }
 
     /// @notice True when `weekId` can be claimed now (posted, 24 hours passed, not cancelled or closed).

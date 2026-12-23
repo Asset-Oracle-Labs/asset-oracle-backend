@@ -54,7 +54,11 @@ Tests: `cd contracts && npx hardhat test` (141 passing: 90 existing, 35 in `test
 - **`AssetOracleRewardsPot` (new):** one per token. The poster (bot wallet) posts each week's earnings as a Merkle
   root with the week's total (`postWeek`), never more than the pot's unallocated balance. A week is claimable 24 hours
   after posting; during those 24 hours the owner or the guardian can `cancelWeek`. The owner or guardian can
-  `setFrozen` one wallet at any time without affecting others. Each earner claims with their own wallet (`claim`,
+  `setFrozen` one wallet at any time without affecting others; a freeze must give a reason, which the `FrozenSet`
+  event keeps. A wallet still frozen when a week's 180 days end loses that week's unclaimed share (the programme's
+  terms say so). A new treasury is announced with `announceTreasury` and takes effect through `applyTreasury` only
+  48 hours later; the owner or guardian can `cancelTreasuryChange` before then. Any other token sent to the pot can
+  be moved to the treasury with `sweepOtherToken`. Each earner claims with their own wallet (`claim`,
   `claimMany`), once per week, and a week can never pay out more than its total. Money leaves the pot only through
   those claims or `returnToTreasury` (owner or poster, unallocated balance only, only to the treasury). After 180
   days anyone can `closeWeek`, which makes that week's unclaimed balance unallocated again. Leaves match

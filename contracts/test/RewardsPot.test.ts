@@ -200,12 +200,15 @@ describe("Rewards update: fees and the rewards pot", function () {
       await funded(f, USDT(10));
       const w = week(f);
       await f.pot.connect(f.bot).postWeek(WEEK, w.root, w.total);
-      await expect(f.pot.connect(f.bot).setFrozen(f.alice.address, true)).to.be.revertedWithCustomError(f.pot, "NotAllowed");
-      await f.pot.connect(f.guardian).setFrozen(f.alice.address, true);
+      await expect(f.pot.connect(f.bot).setFrozen(f.alice.address, true, "test")).to.be.revertedWithCustomError(f.pot, "NotAllowed");
+      // A freeze must say why, and the reason is logged.
+      await expect(f.pot.connect(f.guardian).setFrozen(f.alice.address, true, "")).to.be.revertedWithCustomError(f.pot, "ReasonRequired");
+      await expect(f.pot.connect(f.guardian).setFrozen(f.alice.address, true, "referrals under review"))
+        .to.emit(f.pot, "FrozenSet").withArgs(f.alice.address, true, "referrals under review");
       await time.increase(DAY);
       await expect(f.pot.connect(f.alice).claim(WEEK, USDT(5), w.proof(0))).to.be.revertedWithCustomError(f.pot, "AccountFrozen");
       await f.pot.connect(f.bob).claim(WEEK, USDT(3), w.proof(1));
-      await f.pot.connect(f.owner).setFrozen(f.alice.address, false);
+      await f.pot.connect(f.owner).setFrozen(f.alice.address, false, "");
       await f.pot.connect(f.alice).claim(WEEK, USDT(5), w.proof(0));
     });
 
@@ -263,13 +266,41 @@ describe("Rewards update: fees and the rewards pot", function () {
       await expect(f.pot.connect(f.bob).claim(WEEK, USDT(3), w.proof(1))).to.be.revertedWithCustomError(f.pot, "NotClaimable");
     });
 
+    it("final review L7: a new treasury takes effect only 48 hours after it is announced, and can be cancelled", async function () {
+      const f = await fixture();
+      await funded(f, USDT(10));
+      await expect(f.pot.connect(f.guardian).announceTreasury(f.carol.address)).to.be.revertedWithCustomError(f.pot, "OwnableUnauthorizedAccount");
+      await f.pot.announceTreasury(f.carol.address);
+      await expect(f.pot.applyTreasury()).to.be.revertedWithCustomError(f.pot, "TooEarly");
+      // Until then the unallocated balance can still only go to the old treasury.
+      await f.pot.connect(f.bot).returnToTreasury(USDT(1));
+      expect(await f.usdt.balanceOf(f.treasury.address)).to.equal(USDT(1));
+      await f.pot.connect(f.guardian).cancelTreasuryChange();
+      await time.increase(2 * DAY);
+      await expect(f.pot.applyTreasury()).to.be.revertedWithCustomError(f.pot, "InvalidAddress");
+      await f.pot.announceTreasury(f.carol.address);
+      await time.increase(2 * DAY);
+      await expect(f.pot.connect(f.outsider).applyTreasury()).to.emit(f.pot, "TreasurySet").withArgs(f.carol.address);
+      expect(await f.pot.treasury()).to.equal(f.carol.address);
+    });
+
+    it("final review L8: another token sent to the pot goes to the treasury, never the pot's own", async function () {
+      const f = await fixture();
+      await funded(f, USDT(10));
+      const other = await (await ethers.getContractFactory("MockStablecoin")).deploy("USD Coin", "USDC", 6);
+      await other.mint(await potAddress(f), USDT(7));
+      await f.pot.connect(f.outsider).sweepOtherToken(await other.getAddress());
+      expect(await other.balanceOf(f.treasury.address)).to.equal(USDT(7));
+      await expect(f.pot.sweepOtherToken(await f.usdt.getAddress())).to.be.revertedWithCustomError(f.pot, "NotAllowed");
+      await expect(f.pot.sweepOtherToken(await other.getAddress())).to.be.revertedWithCustomError(f.pot, "AmountTooLarge");
+    });
+
     it("settings: owner only, no zero addresses, ownership cannot be renounced", async function () {
       const f = await fixture();
       await expect(f.pot.connect(f.guardian).setPoster(f.alice.address)).to.be.revertedWithCustomError(f.pot, "OwnableUnauthorizedAccount");
       await expect(f.pot.setPoster(ethers.ZeroAddress)).to.be.revertedWithCustomError(f.pot, "InvalidAddress");
       await f.pot.setPoster(f.alice.address);
       await f.pot.setGuardian(f.bob.address);
-      await f.pot.setTreasury(f.carol.address);
       expect(await f.pot.poster()).to.equal(f.alice.address);
       await expect(f.pot.renounceOwnership()).to.be.revertedWithCustomError(f.pot, "OwnershipCannotBeRenounced");
     });
