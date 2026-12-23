@@ -40,6 +40,7 @@ import {
 } from "../services/walletAuth.js";
 import { verifyPublicationEvidence } from "../services/publicationVerification.js";
 import { getOwnerHealth } from "../services/ownerHealth.js";
+import { getOwnerSecurity } from "../services/ownerSecurity.js";
 import { createPaidSubmissionQuote } from "../services/paidSubmissionQuote.js";
 import { getPaidSubmissionConfig } from "../services/paidSubmissionConfig.js";
 import { NETWORK, getPaymentConfirmations, getRpcUrl, proposalFeeAtomic } from "../config/network.js";
@@ -293,6 +294,20 @@ marketsRouter.post("/admin/health/session", async (req, res, next) => {
     if (!await verifyWalletSession(sessionToken(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
     if (!isAdminWallet(address)) return res.status(403).json({ error: "Only the owner wallet can see the health page." });
     return res.status(200).json(await getOwnerHealth());
+  } catch (error) { return next(error); }
+});
+
+// Owner security page (Admin → Settings → Security): audit findings and, per chain, owners, pauses, agent gateways,
+// pending changes, disputes, Quick Rounds prices and rewards weeks. Read-only; owner wallet only.
+marketsRouter.post("/admin/security/session", async (req, res, next) => {
+  try {
+    const parsed = z.object({ address: z.string().refine(isAddress, "Invalid wallet address") }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "A valid owner wallet address is required." });
+    const { address } = parsed.data;
+    if (!await verifyWalletSession(sessionToken(req), address)) return res.status(401).json({ error: "Wallet session expired. Verify your wallet again." });
+    if (!isAdminWallet(address)) return res.status(403).json({ error: "Only the owner wallet can see the security page." });
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(200).json(await getOwnerSecurity());
   } catch (error) { return next(error); }
 });
 
