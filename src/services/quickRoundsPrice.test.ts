@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { binanceCloseAt, coinbaseCloseAt, dueBoundaries, guardReference, priceJumpTooLarge, quickRoundsOnOtherChains, ROUND_SECONDS, toPrice8 } from "./quickRoundsPrice.js";
+import { binanceCloseAt, coinbaseCloseAt, dueBoundaries, guardReference, priceJumpTooLarge, quickRoundsOnOtherChains, recordInBatchOrSingly, ROUND_SECONDS, toPrice8 } from "./quickRoundsPrice.js";
 
 const T = 1_796_000_100; // a 5-minute boundary (divisible by 300)
 
@@ -128,4 +128,17 @@ test("big moves: the contract checks only the boundary just before, so an older 
   assert.equal(countAgreeing([69_000_000_000n, 69_100_000_000n, 60_200_000_000n], 69_000_000_000n), 2);
   assert.equal(countAgreeing([69_000_000_000n, 78_000_000_000n, 60_200_000_000n], 69_000_000_000n), 1);
   assert.equal(countAgreeing([0n, 69_000_000_000n], 69_000_000_000n), 1);
+});
+
+test("quick rounds: a refused batch is retried one boundary at a time, so one bad price doesn't hold back the rest", async () => {
+  const sent: number[][] = [];
+  const send = async (batch: readonly number[]) => {
+    sent.push([...batch]);
+    if (batch.includes(2)) throw new Error("PriceOutOfRange");
+    return true;
+  };
+  assert.deepEqual(await recordInBatchOrSingly([1, 2, 3], send), { recorded: [1, 3], refused: [2] });
+  assert.deepEqual(sent, [[1, 2, 3], [1], [2], [3]]);
+  assert.deepEqual(await recordInBatchOrSingly([1, 3], async () => true), { recorded: [1, 3], refused: [] });
+  assert.deepEqual(await recordInBatchOrSingly([2], async () => false), { recorded: [], refused: [2] });
 });

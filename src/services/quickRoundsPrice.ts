@@ -291,3 +291,23 @@ export async function jumpConfirmed(
   const closes = await readExchangeCloses(time, asset, withKraken, log);
   return { confirmed: countAgreeing(closes.map((item) => item.price), price) >= 2, closes };
 }
+
+/**
+ * Sends boundaries' prices in one transaction, and if that one is refused, again one at a time, so a single refused
+ * boundary doesn't hold back the others (final review L6). `send` returns true when its transaction succeeded and
+ * may throw; a throw counts as a refusal.
+ */
+export async function recordInBatchOrSingly<T>(
+  items: readonly T[], send: (batch: readonly T[]) => Promise<boolean>,
+): Promise<{ recorded: T[]; refused: T[] }> {
+  const attempt = async (batch: readonly T[]) => {
+    try { return await send(batch); } catch { return false; }
+  };
+  if (items.length === 0) return { recorded: [], refused: [] };
+  if (await attempt(items)) return { recorded: [...items], refused: [] };
+  if (items.length === 1) return { recorded: [], refused: [...items] };
+  const recorded: T[] = [];
+  const refused: T[] = [];
+  for (const item of items) (await attempt([item]) ? recorded : refused).push(item);
+  return { recorded, refused };
+}
