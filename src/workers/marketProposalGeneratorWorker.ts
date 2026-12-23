@@ -12,6 +12,7 @@ import { decideAutomatedMarketProposal } from "../services/marketStore.js";
 import { autoApprovalEnabled, runAutoApproval } from "../services/marketAutoApproval.js";
 import { notifyOwnerBotCouldNotApprove } from "../services/botAlerts.js";
 import { generatorCategoryAt, isGeneratorRetryTime, lagosClock } from "./botSchedule.js";
+import { captureConsole, saveGeneratorRunLog } from "../services/generatorRunLog.js";
 import type { MarketProposalInput } from "../services/marketValidation.js";
 
 // Must be unique per worker: evidence = 4242182, resolution verification = 4242183,
@@ -44,8 +45,13 @@ async function main(): Promise<void> {
     console.log("Another proposal generator is running; exiting.");
     return;
   }
+  // Everything this run prints is also kept in the database for 14 days (secrets blanked), so the reason a market
+  // could not be made can be read without the host's log viewer (owner, 23 Dec 2026).
+  const capture = captureConsole();
+  const startedAt = new Date();
+  const runTime = process.env.GENERATOR_RUN_TIME;
+  const runKind = isGeneratorRetryTime(runTime, process.env) ? "retry" : generatorCategoryAt(runTime, process.env) ?? "rotation";
   try {
-    const runTime = process.env.GENERATOR_RUN_TIME;
     const today = lagosClock().day;
     if (isGeneratorRetryTime(runTime, process.env)) {
       // Retry run (owner, 23 Dec 2026): only what could not be made earlier today, and any category whose run did not
@@ -96,7 +102,13 @@ async function main(): Promise<void> {
     } else {
       console.log("Automatic approval is paused (MARKET_AUTO_APPROVE_ENABLED=false); generated markets wait for the owner.");
     }
+  } catch (error) {
+    console.error("Market proposal generator failed:", error instanceof Error ? error.message : "Unknown error");
+    throw error;
   } finally {
+    capture.stop();
+    await saveGeneratorRunLog({ network: NETWORK.name, startedAt, runTime, kind: runKind, lines: capture.lines })
+      .catch((error) => console.error("Could not save the generator run log:", error instanceof Error ? error.message : "Unknown error"));
     await client.query("SELECT pg_advisory_unlock($1)", [LOCK_ID]).catch(() => undefined);
     client.release();
     await database.end();

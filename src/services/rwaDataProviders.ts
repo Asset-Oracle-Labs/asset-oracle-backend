@@ -171,6 +171,18 @@ export type ProtocolSummary = {
 };
 
 /** Pure: total value locked across every protocol DeFiLlama files under the RWA category, plus one protocol if asked. */
+/** Pure: up to eight listed protocols whose slug shares the first word of the wanted one, with their value locked. */
+export function similarProtocolSlugs(list: unknown, slug: string | undefined): string {
+  const word = String(slug ?? "").split("-")[0]?.toLowerCase();
+  if (!word || !Array.isArray(list)) return "none";
+  const matches = list
+    .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
+    .filter((item) => typeof item.slug === "string" && item.slug.toLowerCase().includes(word))
+    .slice(0, 8)
+    .map((item) => `${String(item.slug)} (${Number(item.tvl)})`);
+  return matches.length > 0 ? matches.join(", ") : "none";
+}
+
 export function summarizeProtocols(list: unknown, slug?: string): ProtocolSummary {
   if (!Array.isArray(list)) throw new Error("DeFiLlama returned an unexpected protocol list.");
   let total = 0;
@@ -272,8 +284,11 @@ export async function fetchDefiLlamaSpots(requests: DefiLlamaSpotRequest[]): Pro
         const summary = summarizeProtocols(result.data, request.metric === "tvl" ? request.protocol : undefined);
         const value = request.metric === "tvl" ? summary.tvl : summary.rwa_total_tvl;
         if (value !== undefined && Number.isFinite(value) && value > 0) spots.set(request.id, value);
-      } catch {
-        // This template gets no current value and is skipped for the run.
+        else console.log(`DeFiLlama ${request.protocol ?? "RWA total"}: value locked is ${value}; template ${request.id} skipped.`);
+      } catch (error) {
+        // This template gets no current value and is skipped for the run. The log names close matches, so a renamed
+        // protocol can be found (owner, 23 Dec 2026: the generator's run log).
+        console.log(`DeFiLlama ${request.protocol}: ${error instanceof Error ? error.message : "unknown error"} Close matches: ${similarProtocolSlugs(result.data, request.protocol)}.`);
       }
     }
   }

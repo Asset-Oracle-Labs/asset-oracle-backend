@@ -58,7 +58,11 @@ async function fetchOnce<T>(provider: string, url: URL): Promise<DataSourceResul
         lastError = new Error(`${provider} returned HTTP ${response.status}.`);
         continue;
       }
-      if (!response.ok) throw new Error(`${provider} returned HTTP ${response.status}.`);
+      if (!response.ok) {
+        // The start of Highlightly's own answer says why (for example a plan that doesn't include this sport).
+        const reason = (await response.text().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 200);
+        throw new Error(`${provider} returned HTTP ${response.status}${reason ? `: ${reason}` : ""}.`);
+      }
       const body = await response.text();
       if (Buffer.byteLength(body, "utf8") > MAX_BODY_BYTES) throw new Error(`${provider} response exceeded the 5 MB limit.`);
       let data: T;
@@ -144,8 +148,10 @@ export function soccerLeagueId(competition: SoccerCompetition): Promise<number |
       for (const name of competition.names) {
         const params: Record<string, string> = { leagueName: name };
         if (competition.countryCode) params.countryCode = competition.countryCode;
-        const id = pickLeagueId((await get<unknown>(HIGHLIGHTLY_SOCCER_SOURCE, "/leagues", params)).data, competition);
+        const answer = (await get<unknown>(HIGHLIGHTLY_SOCCER_SOURCE, "/leagues", params)).data;
+        const id = pickLeagueId(answer, competition);
         if (id !== null) return id;
+        console.log(`Highlightly leagues for "${name}"${competition.countryCode ? ` (${competition.countryCode})` : ""}: ${leagueNames(answer)}.`);
       }
       return null;
     })();
@@ -365,4 +371,30 @@ export function highlightlyNcaabMetricValue(raw: unknown, metric: string): numbe
   if (metric === "home_win") return home > away ? 1 : 0;
   if (metric === "away_win") return away > home ? 1 : 0;
   return null;
+}
+
+/**
+ * Pure: a one-line summary of a Highlightly list answer for the generator's run log: how many items it listed and,
+ * for the first one, the league and state fields as Highlightly wrote them (so a name or status mismatch shows).
+ */
+export function describeListing(raw: unknown): string {
+  const list = listOf(raw);
+  const root = asRecord(raw);
+  const top = root && !Array.isArray(raw) ? ` top-level keys: ${Object.keys(root).slice(0, 10).join(", ")};` : "";
+  const first = asRecord(list[0]);
+  if (!first) return `0 items listed;${top}`;
+  const league = first.league;
+  const leagueText = typeof league === "string" ? league : JSON.stringify(asRecord(league) ? { name: asRecord(league)!.name, id: asRecord(league)!.id } : league ?? null);
+  const state = asRecord(first.state);
+  return `${list.length} items listed;${top} first: league=${String(leagueText).slice(0, 120)}, state=${JSON.stringify(state ? { description: state.description } : first.state ?? null).slice(0, 120)}, date=${String(first.date ?? "").slice(0, 40)}, keys: ${Object.keys(first).slice(0, 15).join(", ")}`;
+}
+
+/** Pure: the names (with country codes) of up to ten leagues in a /leagues answer, for the run log. */
+export function leagueNames(raw: unknown): string {
+  const names = listOf(raw).map((item) => {
+    const league = asRecord(item);
+    const country = asRecord(league?.country);
+    return league && typeof league.name === "string" ? `${league.name}${typeof country?.code === "string" ? ` [${country.code}]` : ""}` : null;
+  }).filter((name): name is string => name !== null);
+  return names.length > 0 ? names.slice(0, 10).join("; ") : "none";
 }
