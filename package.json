@@ -17,7 +17,8 @@
     "automate:market-lifecycle": "node dist/workers/automateMarketLifecycle.js",
     "automate:market-evidence": "node dist/workers/marketEvidenceWorker.js",
     "automate:market-resolution-verification": "node dist/workers/marketResolutionVerificationWorker.js",
-    "automate:market-proposals": "node dist/workers/marketProposalGeneratorWorker.js"
+    "automate:market-proposals": "node dist/workers/marketProposalGeneratorWorker.js",
+    "watch:rewards-pot": "node dist/workers/rewardsPotWatcher.js"
   },
   "dependencies": {
     "@resvg/resvg-js": "2.6.2",
