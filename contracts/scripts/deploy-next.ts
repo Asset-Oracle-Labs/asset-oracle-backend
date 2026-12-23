@@ -1,0 +1,35 @@
+import "dotenv/config";
+import { writeFileSync } from "node:fs";
+import { ethers, network } from "hardhat";
+import { deployNextSet } from "./deployNextLib";
+import { assertNextRunOnChain, readNextRun } from "./next-config";
+
+/**
+ * Deploys the next contract set on Asset Chain mainnet, or rehearses it on Enugu testnet (review section 7, item 7).
+ *   npx hardhat run scripts/deploy-next.ts --network enugu       (NEXT_DEPLOY_CONFIRM=rehearse-next-set-on-enugu-42421)
+ *   npx hardhat run scripts/deploy-next.ts --network assetchain  (NEXT_DEPLOY_CONFIRM=deploy-next-set-to-asset-chain-42420)
+ * Every input is listed in next-config.ts. Writes the addresses to next-set-<chainId>.json for check-next.ts.
+ */
+async function main() {
+  const { chainId } = await ethers.provider.getNetwork();
+  const run = readNextRun(chainId);
+  if (process.env.NEXT_DEPLOY_CONFIRM?.trim() !== run.confirmation) {
+    throw new Error(`Refusing: set NEXT_DEPLOY_CONFIRM=${run.confirmation} for this run only. Nothing was sent.`);
+  }
+  const [deployer] = await ethers.getSigners();
+  if (!deployer) throw new Error("No deployer key. Set DEPLOYER_PRIVATE_KEY. Nothing was sent.");
+  const decimals = await assertNextRunOnChain(run, deployer.address);
+  console.log(`Deploying the next set on ${run.network} (${network.name}, chain ${chainId}) from ${deployer.address}.`);
+  console.log(`Timelock admin: ${run.input.ownerWallet}, canceller: ${run.input.potGuardian}. Quick Rounds: ${run.input.quickRoundsAssets.join(", ")}.`);
+  const addresses = await deployNextSet({ ...run.input, deployer, decimals });
+  const file = `next-set-${chainId}.json`;
+  writeFileSync(file, JSON.stringify({ chainId: Number(chainId), decimals, ...addresses }, null, 2));
+  console.log(`Addresses written to ${file}:`);
+  console.log(JSON.stringify(addresses, null, 2));
+  console.log("NEXT: the owner's wallet calls acceptOwnerships on the timelock with the list above, then run scripts/check-next.ts with NEXT_SET_FILE and NEXT_OWNERSHIP_ACCEPTED=yes.");
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exitCode = 1;
+});
