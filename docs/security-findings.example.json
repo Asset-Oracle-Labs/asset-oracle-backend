@@ -1,0 +1,37 @@
+{
+  "audit": { "reportDate": "1 January 2027", "commit": "0000000", "verdict": "Example only" },
+  "findings": [
+    {
+      "id": "EX-H1",
+      "severity": "HIGH",
+      "component": "Example component",
+      "title": "An example finding, open, with two fix steps",
+      "status": "OPEN",
+      "owner": "Asset Oracle",
+      "steps": [
+        { "label": "First fix step", "done": true },
+        { "label": "Second fix step", "done": false }
+      ],
+      "reproTest": "EX-H1"
+    },
+    {
+      "id": "EX-L1",
+      "severity": "LOW",
+      "component": "Example component",
+      "title": "An example finding the auditor confirmed fixed",
+      "status": "FIXED",
+      "steps": [],
+      "fixLink": "https://github.com/Asset-Oracle-Labs/asset-oracle-backend/pull/1",
+      "verifiedAt": "0000000"
+    }
+  ],
+  "keyHolders": [
+    { "role": "Owner of every contract", "holder": "Example holder", "target": "Multisig behind a timelock", "state": "todo" }
+  ],
+  "signOff": [
+    { "step": "Example sign-off step", "owner": "Asset Oracle", "done": false }
+  ],
+  "plannedChanges": [
+    { "chainId": 42420, "contract": "Markets", "next": "0x000000000000000000000000000000000000dEaD", "note": "Example: ownership to the timelock" }
+  ]
+}
