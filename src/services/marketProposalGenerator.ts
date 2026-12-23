@@ -39,7 +39,7 @@ import { RUGBY_SOURCE, parseRugbyGame, rugbyGamesOnDate } from "./rugbyGames.js"
 import { currentWealthLine, lineText } from "./wealthLines.js";
 import {
   HIGHLIGHTLY_NCAAB_SOURCE, HIGHLIGHTLY_NHL_SOURCE, HIGHLIGHTLY_SOCCER_COMPETITIONS, HIGHLIGHTLY_SOCCER_SOURCE,
-  ncaabGamesOn, nhlGamesOn, parseNcaabGames, parseNhlGames, parseSoccerMatches, soccerLeagueId, soccerMatchesOn,
+  describeListing, ncaabGamesOn, nhlGamesOn, parseNcaabGames, parseNhlGames, parseSoccerMatches, soccerLeagueId, soccerMatchesOn,
 } from "./highlightly.js";
 import { CRICKET_SOURCE, cricketLine, cricketSeriesInfo, cricketSeriesList, featuredCricketSeries, parseCricketMatch } from "./cricketMatches.js";
 import { F1_SOURCE, f1ConstructorStandings, f1DriverStandings, f1Fixtures, f1Schedule, parseF1ConstructorStandings, parseF1DriverStandings, parseF1Schedule, type F1Constructor, type F1Driver, type F1Race } from "./formulaOne.js";
@@ -1288,13 +1288,16 @@ async function loadHighlightlySoccer(now: number, lookaheadHours: number): Promi
       continue;
     }
     if (leagueId === null) {
-      console.warn(`Highlightly lists no league for ${competition.key}; it gets no markets.`);
+      console.warn(`Highlightly lists no league for ${competition.key} (looked for ${competition.names.join(" / ")}); it gets no markets.`);
       continue;
     }
     for (const date of dates) {
       reads++;
       try {
-        for (const fixture of parseSoccerMatches((await soccerMatchesOn(leagueId, date)).data, competition)) fixtures.set(fixture.id, fixture);
+        const answer = (await soccerMatchesOn(leagueId, date)).data;
+        const parsed = parseSoccerMatches(answer, competition);
+        console.log(`Highlightly ${competition.key} (league ${leagueId}) ${date}: ${describeListing(answer)}; ${parsed.length} kept.`);
+        for (const fixture of parsed) fixtures.set(fixture.id, fixture);
       } catch (error) {
         failures++;
         console.error(`Could not read Highlightly ${competition.key} matches for ${date}:`, error instanceof Error ? error.message : "Unknown error");
@@ -1311,7 +1314,9 @@ async function loadHighlightlyGames(now: number, lookaheadHours: number, college
   let failures = 0;
   for (const date of dates) {
     try {
-      const parsed = college ? parseNcaabGames((await ncaabGamesOn(date)).data) : parseNhlGames((await nhlGamesOn(date)).data);
+      const answer = (college ? await ncaabGamesOn(date) : await nhlGamesOn(date)).data;
+      const parsed = college ? parseNcaabGames(answer) : parseNhlGames(answer);
+      console.log(`Highlightly ${college ? "college basketball" : "NHL"} ${date}: ${describeListing(answer)}; ${parsed.length} kept.`);
       for (const game of parsed) games.set(game.id, game);
     } catch (error) {
       failures++;
