@@ -22,11 +22,28 @@ export function evidenceWindowMs(category?: string, env: NodeJS.ProcessEnv = pro
   return minutes * 60_000;
 }
 
+/**
+ * A FRED market about one day (query.start and query.end set, the observeFredDay templates) keeps being tried for this
+ * long after its time. FRED files a daily series such as DGS10, DGS2 or VIXCLS the next business day at about 3:15 PM
+ * US Central (about 21:15 UTC), some 8 hours after these markets' 13:30 UTC result time, so a 2-hour window always
+ * ended before FRED had the figure (23 Dec 2026, market #1759). 20 hours reaches 09:30 UTC the day after, still a day
+ * inside the validators' time.
+ */
+export const FRED_DAY_EVIDENCE_WINDOW_MS = 20 * 3_600_000;
+
+/** Pure: whether a rule reads FRED for one fixed day. */
+export function isFredDayRule(rule: EvidenceCandidate["resolutionRule"]): boolean {
+  if (String(rule?.sourceId ?? "").trim().toLowerCase() !== "fred") return false;
+  const query = rule?.query;
+  return typeof query?.start === "string" && query.start.length > 0 && typeof query?.end === "string" && query.end.length > 0;
+}
+
 /** The moment the bot stops trying for a market: the later of its observation and resolution time, plus the window. */
 export function evidenceWindowEndsAt(proposal: EvidenceCandidate, env: NodeJS.ProcessEnv = process.env): number {
   const resolves = Date.parse(String(proposal.resolvesAt));
   const observation = Date.parse(String(proposal.resolutionRule?.observationTime ?? ""));
-  return Math.max(resolves, Number.isFinite(observation) ? observation : resolves) + evidenceWindowMs(proposal.category, env);
+  const window = Math.max(evidenceWindowMs(proposal.category, env), isFredDayRule(proposal.resolutionRule) ? FRED_DAY_EVIDENCE_WINDOW_MS : 0);
+  return Math.max(resolves, Number.isFinite(observation) ? observation : resolves) + window;
 }
 
 /**
@@ -56,7 +73,7 @@ export type EvidenceCandidate = {
   status: string;
   category?: string;
   resolvesAt: string | Date;
-  resolutionRule?: { sourceId?: string; observationTime?: string };
+  resolutionRule?: { sourceId?: string; observationTime?: string; query?: Record<string, unknown> };
 };
 
 /**

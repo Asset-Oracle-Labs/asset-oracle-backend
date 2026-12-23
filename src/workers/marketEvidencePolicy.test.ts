@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EVIDENCE_GRACE_MS, selectEvidenceEligibleProposals, selectEvidenceMissedProposals, evidenceWindowMs } from "./marketEvidencePolicy.js";
+import { EVIDENCE_GRACE_MS, FRED_DAY_EVIDENCE_WINDOW_MS, evidenceWindowEndsAt, isFredDayRule, selectEvidenceEligibleProposals, selectEvidenceMissedProposals, evidenceWindowMs } from "./marketEvidencePolicy.js";
 
 test("evidence selection includes approved manual and automated proposals until resolution", () => {
   const now = Date.parse("2026-11-12T12:00:00.000Z");
@@ -71,4 +71,32 @@ test("tomorrow's weather, air and app-flow markets wait for their result time; e
   assert.equal(evidenceReadyAt(price), Date.parse("2026-12-13T05:30:00.000Z"));
   assert.equal(isPrematureEvidence(price, "2026-12-13T05:31:00.000Z"), false);
   assert.equal(selectEvidenceEligibleProposals([{ ...air, resolutionRule: { ...air.resolutionRule, sourceId: "afriflux" } }], Date.parse("2026-12-13T12:00:00.000Z")).length, 0);
+});
+
+test("a FRED one-day market keeps being tried until FRED files the day, not only 2 hours", () => {
+  // Market #1759 (23 Dec 2026): DGS10 for Tue 22 Dec, read from 23 Dec 12:00 UTC, result 13:30 UTC. FRED filed it at
+  // about 21:15 UTC that day, long after the old 2-hour window (15:30 UTC) had closed.
+  const proposal = {
+    id: "dgs10",
+    status: "APPROVED",
+    category: "Economics",
+    resolvesAt: "2026-12-23T13:30:00.000Z",
+    resolutionRule: { sourceId: "fred", observationTime: "2026-12-23T12:00:00.000Z", query: { seriesId: "DGS10", start: "2026-12-22", end: "2026-12-22" } },
+  };
+  assert.equal(new Date(evidenceWindowEndsAt(proposal, {})).toISOString(), "2026-12-24T09:30:00.000Z");
+  assert.equal(selectEvidenceEligibleProposals([proposal], Date.parse("2026-12-23T21:20:00Z")).length, 1);
+  assert.equal(selectEvidenceMissedProposals([proposal], Date.parse("2026-12-23T21:20:00Z")).length, 0);
+  assert.equal(selectEvidenceMissedProposals([proposal], Date.parse("2026-12-24T09:31:00Z")).length, 1);
+  assert.equal(FRED_DAY_EVIDENCE_WINDOW_MS, 20 * 3_600_000);
+});
+
+test("other FRED markets and other sources keep the normal window", () => {
+  const latest = { status: "APPROVED", category: "Economics", resolvesAt: "2026-12-23T13:30:00.000Z", resolutionRule: { sourceId: "fred", observationTime: "2026-12-23T12:00:00.000Z", query: { seriesId: "DGS10" } } };
+  assert.equal(new Date(evidenceWindowEndsAt(latest, {})).toISOString(), "2026-12-23T15:30:00.000Z");
+  const other = { ...latest, resolutionRule: { ...latest.resolutionRule, sourceId: "coingecko", query: { start: "2026-12-22", end: "2026-12-22" } } };
+  assert.equal(new Date(evidenceWindowEndsAt(other, {})).toISOString(), "2026-12-23T15:30:00.000Z");
+  assert.equal(isFredDayRule({ sourceId: "FRED", query: { start: "2026-12-22", end: "2026-12-22" } }), true);
+  assert.equal(isFredDayRule({ sourceId: "fred", query: { start: "2026-12-22" } }), false);
+  // An owner setting longer than 20 hours still wins.
+  assert.equal(new Date(evidenceWindowEndsAt({ ...latest, resolutionRule: { ...latest.resolutionRule, query: { start: "2026-12-22", end: "2026-12-22" } } }, { MARKET_EVIDENCE_ECONOMICS_WINDOW_MINUTES: "1800" })).toISOString(), "2026-12-24T19:30:00.000Z");
 });
