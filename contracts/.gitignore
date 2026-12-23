@@ -4,3 +4,4 @@ cache/
 coverage/
 .env
 typechain-types/
+next-set-*.json

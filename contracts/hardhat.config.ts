@@ -15,21 +15,20 @@ const customExplorerApi = process.env.CUSTOM_CHAIN_EXPLORER_API_URL?.trim();
 const config: HardhatUserConfig = {
   solidity: {
     version: "0.8.28",
+    // The next contract set builds with these exact settings (final review, 22 Dec 2026: 0.8.28, viaIR, 200 runs, and
+    // the paris EVM set explicitly so a Hardhat upgrade can't change it). test/BuildSettings.test.ts checks them.
     settings: {
       optimizer: { enabled: true, runs: 200 },
-      viaIR: true
+      viaIR: true,
+      evmVersion: "paris"
     },
-    // Markets V5 (testnet), V6 (mainnet), V7 (next) and Verify are optimised for size so they stay under the 24 KB contract limit.
+    // Markets V5 (testnet), V6 (mainnet) and the first Verify are deployed already: their settings stay exactly as built.
     overrides: {
       "contracts/AssetOracleMarketManagerV5.sol": {
         version: "0.8.28",
         settings: { optimizer: { enabled: true, runs: 1 }, viaIR: true }
       },
       "contracts/AssetOracleMarketManagerV6.sol": {
-        version: "0.8.28",
-        settings: { optimizer: { enabled: true, runs: 1 }, viaIR: true }
-      },
-      "contracts/AssetOracleMarketManagerV7.sol": {
         version: "0.8.28",
         settings: { optimizer: { enabled: true, runs: 1 }, viaIR: true }
       },
