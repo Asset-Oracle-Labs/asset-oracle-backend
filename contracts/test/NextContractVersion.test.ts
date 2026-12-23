@@ -1,6 +1,7 @@
 // The next contract version (not deployed): Markets V7, Verify V2, Quick Rounds V2, position exchange V2, parlay V2,
 // proposal fee escrow V2 and the Agent Allowance contract. Covers what is new: actions in a person's name through an
-// allowance they signed, audit fixes D2, D7, D9, D10 and D11, and the 21 Dec 2026 external review's AOA-01 to AOA-04. Behaviour that is unchanged is covered by the
+// allowance they signed, audit fixes D2, D7, D9, D10 and D11, the 21 Dec 2026 external review's AOA-01 to AOA-04, and the
+// 22 Dec 2026 final review's allowance findings (price limits, signed intents tied to their grant, parlay picks). Behaviour that is unchanged is covered by the
 // existing V5, V6, Quick Rounds and escrow tests.
 import { expect } from "chai";
 import { artifacts, ethers } from "hardhat";
@@ -68,19 +69,25 @@ async function fixture() {
 
   const limits = (over: Partial<Record<string, bigint | number>> = {}) => ({
     dailyBudget: USDT(5_000), perAction: USDT(1_000), perMarket: USDT(2_000), actions: ALL_ACTIONS,
-    maxActionsPerDay: 1_440, validUntil: now + 30 * DAY, ...over,
+    maxActionsPerDay: 1_440, validUntil: now + 30 * DAY, minSellPriceBps: 5_000, maxBuyPriceBps: 9_500, ...over,
   });
   const domain = { name: "Asset Oracle Agent Allowance", version: "1", chainId: (await ethers.provider.getNetwork()).chainId, verifyingContract: gw };
   const types = { Intent: [
     { name: "user", type: "address" }, { name: "agent", type: "address" }, { name: "action", type: "uint8" },
     { name: "marketId", type: "uint256" }, { name: "data", type: "bytes" }, { name: "maxSpend", type: "uint256" },
-    { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint64" },
+    { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint64" }, { name: "epoch", type: "uint64" },
+    { name: "grantId", type: "uint64" },
   ] };
   let nextNonce = 1;
-  const intent = async (user: { address: string }, action: number, marketId: number, data: string, maxSpend = USDT(100_000), over: Record<string, unknown> = {}) => ({
-    user: user.address, agent: agent.address, action, marketId, data, maxSpend, nonce: nextNonce++,
-    deadline: (await time.latest()) + HOUR, ...over,
-  });
+  /** An intent under the person's current grant to the agent (its epoch and grant id read from the contract). */
+  const intent = async (user: { address: string }, action: number, marketId: number, data: string, maxSpend = USDT(100_000), over: Record<string, unknown> = {}) => {
+    const base: Record<string, unknown> = {
+      user: user.address, agent: agent.address, action, marketId, data, maxSpend, nonce: nextNonce++,
+      deadline: (await time.latest()) + HOUR, ...over,
+    };
+    const view = await gateway.allowanceOf(base.user as string, base.agent as string);
+    return { ...base, epoch: view.epoch, grantId: view.grantId, ...over } as Record<string, unknown> & { nonce: number };
+  };
   const sign = async (i: Record<string, unknown>, agentKey: Signer = agent, rulesKey: Signer = rules) =>
     [await agentKey.signTypedData(domain, types, i), await rulesKey.signTypedData(domain, types, i)] as const;
   const run = async (i: Record<string, unknown>, agentKey: Signer = agent, rulesKey: Signer = rules) => {
@@ -237,11 +244,16 @@ describe("Next contract version", function () {
       for (const bad of [
         { dailyBudget: USDT(10_001) }, { perAction: USDT(5_001) }, { perMarket: 0 }, { actions: 0 }, { actions: 1 << 8 },
         { maxActionsPerDay: 0 }, { validUntil: now }, { validUntil: now + 181 * DAY },
+        // Selling or buying positions needs a price limit, at most one token per unit.
+        { minSellPriceBps: 0 }, { minSellPriceBps: 10_001 }, { maxBuyPriceBps: 0 }, { maxBuyPriceBps: 10_001 },
+        { actions: 1 << A.FILL_BUY, minSellPriceBps: 0 }, { actions: 1 << A.FILL_SELL, maxBuyPriceBps: 0 },
       ]) {
         await expect(f.gateway.connect(f.alice).grant(f.agent.address, f.limits(bad))).to.be.revertedWithCustomError(f.gateway, "InvalidLimits");
       }
       await expect(f.gateway.connect(f.alice).grant(f.alice.address, f.limits())).to.be.revertedWithCustomError(f.gateway, "InvalidAddress");
       await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ dailyBudget: USDT(10_000), perAction: USDT(10_000) }));
+      // Without selling or buying positions, the price limits aren't needed.
+      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ actions: 1 << A.STAKE, minSellPriceBps: 0, maxBuyPriceBps: 0 }));
     });
 
     it("a lowered chain ceiling holds existing allowances to it", async function () {
@@ -618,6 +630,82 @@ describe("Next contract version", function () {
       await expect(f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(600)))))
         .to.be.revertedWithCustomError(f.gateway, "OverLimit");
       await f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(500)))); // 1,530 exactly
+    });
+
+    it("final review H1: a sale below the person's lowest sell price is refused on-chain", async function () {
+      const f = await fixture();
+      // Alice holds 300 YES of a 300/700 market and lets her agent sell, at no less than 0.80 a unit.
+      await f.manager.connect(f.alice).stake(f.id, true, USDT(300));
+      await f.manager.connect(f.bob).stake(f.id, false, USDT(700));
+      await f.manager.connect(f.alice).setPositionOperator(await f.exchange.getAddress(), true);
+      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ minSellPriceBps: 8_000 }));
+      // The thief's buy order at 0.10: cashing Alice out into it is refused, whatever the rules service signed.
+      await f.exchange.connect(f.carol).placeBuy(f.id, true, USDT(300), 100_000n);
+      const cashOut = coder.encode(["uint256", "uint256"], [1, USDT(300)]);
+      await expect(f.run(await f.intent(f.alice, A.FILL_BUY, f.id, cashOut))).to.be.revertedWithCustomError(f.gateway, "PriceOutOfBounds");
+      await expect(f.run(await f.intent(f.alice, A.PLACE_SELL, f.id, coder.encode(["bool", "uint256", "uint256"], [true, USDT(300), 100_000n]))))
+        .to.be.revertedWithCustomError(f.gateway, "PriceOutOfBounds");
+      expect((await f.manager.positions(f.id, f.alice.address)).yes).to.equal(USDT(300));
+      // At the limit, the sale goes through.
+      await f.exchange.connect(f.carol).placeBuy(f.id, true, USDT(10), 800_000n);
+      await f.run(await f.intent(f.alice, A.FILL_BUY, f.id, coder.encode(["uint256", "uint256"], [2, USDT(10)])));
+      expect((await f.manager.positions(f.id, f.alice.address)).yes).to.equal(USDT(290));
+    });
+
+    it("final review H2: a purchase above the person's highest buy price is refused on-chain", async function () {
+      const f = await fixture();
+      await f.manager.connect(f.carol).stake(f.id, true, USDT(10));
+      await f.manager.connect(f.carol).setPositionOperator(await f.exchange.getAddress(), true);
+      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ maxBuyPriceBps: 9_000 }));
+      // The thief offers one unit at 1,000 USDT: buying it through Alice's allowance is refused.
+      await f.exchange.connect(f.carol).placeSell(f.id, true, USDT(1), USDT(1_000));
+      const before = await f.usdt.balanceOf(f.alice.address);
+      await expect(f.run(await f.intent(f.alice, A.FILL_SELL, f.id, coder.encode(["uint256", "uint256"], [1, USDT(1)]))))
+        .to.be.revertedWithCustomError(f.gateway, "PriceOutOfBounds");
+      // A buy order above the limit is refused too, even one built by hand.
+      await expect(f.run(await f.intent(f.alice, A.PLACE_BUY, f.id, coder.encode(["bool", "uint256", "uint256"], [true, USDT(10), 950_000n]))))
+        .to.be.revertedWithCustomError(f.gateway, "PriceOutOfBounds");
+      expect(await f.usdt.balanceOf(f.alice.address)).to.equal(before);
+      await f.run(await f.intent(f.alice, A.PLACE_BUY, f.id, coder.encode(["bool", "uint256", "uint256"], [true, USDT(10), 900_000n])));
+    });
+
+    it("final review M1: intents signed before revokeAll or revoke don't work after a new grant", async function () {
+      const f = await fixture();
+      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits());
+      const beforeRevokeAll = await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(10)));
+      const [a1, r1] = await f.sign(beforeRevokeAll);
+      await f.gateway.connect(f.alice).revokeAll();
+      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits());
+      await expect(f.gateway.connect(f.bot).execute(beforeRevokeAll as never, a1, r1)).to.be.revertedWithCustomError(f.gateway, "NoAllowance");
+
+      const beforeRevoke = await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(10)));
+      const [a2, r2] = await f.sign(beforeRevoke);
+      await f.gateway.connect(f.alice).revoke(f.agent.address);
+      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits());
+      await expect(f.gateway.connect(f.bot).execute(beforeRevoke as never, a2, r2)).to.be.revertedWithCustomError(f.gateway, "NoAllowance");
+      // An intent signed under the new grant works.
+      await f.run(await f.intent(f.alice, A.STAKE, f.id, f.stakeData(true, USDT(10))));
+    });
+
+    it("final review L2: a parlay's stake counts against every market it picks", async function () {
+      const f = await fixture();
+      await f.gateway.connect(f.alice).grant(f.agent.address, f.limits({ perMarket: USDT(150) }));
+      await f.run(await f.intent(f.alice, A.STAKE, f.id2, f.stakeData(true, USDT(50)))); // 51 in market 2
+      const data = coder.encode(["uint256[]", "bool[]", "uint256"], [[f.id, f.id2], [true, true], USDT(100)]);
+      await expect(f.run(await f.intent(f.alice, A.PARLAY, f.id, data))).to.be.revertedWithCustomError(f.gateway, "OverLimit");
+      const small = coder.encode(["uint256[]", "bool[]", "uint256"], [[f.id, f.id2], [true, true], USDT(90)]);
+      await f.run(await f.intent(f.alice, A.PARLAY, f.id, small));
+      expect(await f.gateway.spentOnMarket(f.alice.address, f.agent.address, f.id2)).to.equal(USDT(51) + USDT(91.8));
+    });
+
+    it("final review L3: the exchange and parlay must settle in the allowance's token", async function () {
+      const f = await fixture();
+      const other = await (await ethers.getContractFactory("MockStablecoin")).deploy("Other", "OTH", 6);
+      const otherExchange = await (await ethers.getContractFactory("AssetOraclePositionExchangeV2"))
+        .deploy(f.owner.address, await f.manager.getAddress(), await other.getAddress(), f.treasury.address);
+      const Gateway = await ethers.getContractFactory("AssetOracleAgentAllowance");
+      await expect(Gateway.deploy(f.owner.address, await f.usdt.getAddress(), await f.manager.getAddress(), await otherExchange.getAddress(),
+        await f.parlay.getAddress(), [], f.rules.address, USDT(10_000))).to.be.revertedWithCustomError(f.gateway, "InvalidAddress");
     });
 
     it("D10: paying first for someone else's proposal ID no longer blocks them", async function () {

@@ -20,6 +20,8 @@ interface IAgentQuickRounds {
 }
 
 interface IAgentExchange {
+    function token() external view returns (IERC20);
+    function unit() external view returns (uint256);
     function costOf(uint256 amount, uint256 price) external view returns (uint256);
     function orders(uint256 orderId) external view returns (
         address maker, uint256 marketId, bool yesSide, bool isSell, uint256 amount, uint256 price, uint256 deposit
@@ -32,6 +34,7 @@ interface IAgentExchange {
 }
 
 interface IAgentParlay {
+    function token() external view returns (IERC20);
     function createFor(address account, uint256[] calldata marketIds, bool[] calldata sides, uint256 stake) external returns (uint256);
 }
 
@@ -92,7 +95,7 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
     bytes32 internal constant VERSION_HASH = keccak256("1");
 
     bytes32 public constant INTENT_TYPEHASH = keccak256(
-        "Intent(address user,address agent,uint8 action,uint256 marketId,bytes data,uint256 maxSpend,uint256 nonce,uint64 deadline)"
+        "Intent(address user,address agent,uint8 action,uint256 marketId,bytes data,uint256 maxSpend,uint256 nonce,uint64 deadline,uint64 epoch,uint64 grantId)"
     );
 
     struct Limits {
@@ -102,6 +105,8 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
         uint32 actions; // bit (1 << action) for each permitted action
         uint32 maxActionsPerDay; // most actions per UTC day
         uint64 validUntil; // unix seconds
+        uint16 minSellPriceBps; // lowest price for selling a position (PLACE_SELL, FILL_BUY), in basis points of one token per unit
+        uint16 maxBuyPriceBps; // highest price for buying a position (PLACE_BUY, FILL_SELL), in basis points of one token per unit
     }
 
     struct Grant {
@@ -120,12 +125,16 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
         uint256 maxSpend; // most USDT this action may take from the user
         uint256 nonce; // any unused number; each (user, nonce) works once
         uint64 deadline; // unix seconds after which the intent is refused
+        uint64 epoch; // the person's epochOf when signed; revokeAll moves it on, so older intents stop working
+        uint64 grantId; // the grant this intent was signed under; a new grant to the same agent does not revive it
     }
 
     IERC20 public immutable token;
     IAgentMarkets public immutable markets;
     IAgentExchange public immutable exchange;
     IAgentParlay public immutable parlay;
+    /// @notice One whole position unit on the exchange (10**decimals), the base for the price limits.
+    uint256 public immutable priceUnit;
     mapping(address => bool) public isQuickRounds;
     address[] internal quickRoundsList;
 
@@ -167,6 +176,7 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
     error InvalidIntent();
     error AgentsPaused();
     error BalanceChanged();
+    error PriceOutOfBounds();
 
     constructor(
         address initialOwner,
@@ -180,11 +190,14 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
     ) Ownable(initialOwner) {
         if (initialOwner == address(0) || token_.code.length == 0 || markets_.code.length == 0 || exchange_.code.length == 0
             || parlay_.code.length == 0 || rulesSigner_ == address(0)) revert InvalidAddress();
+        // Every target must settle in the same token, or an action would pull one token and pay in another.
+        if (address(IAgentExchange(exchange_).token()) != token_ || address(IAgentParlay(parlay_).token()) != token_) revert InvalidAddress();
         if (quickRounds_.length > MAX_QUICK_ROUNDS) revert InvalidAddress();
         token = IERC20(token_);
         markets = IAgentMarkets(markets_);
         exchange = IAgentExchange(exchange_);
         parlay = IAgentParlay(parlay_);
+        priceUnit = IAgentExchange(exchange_).unit();
         for (uint256 i = 0; i < quickRounds_.length; i++) {
             address qr = quickRounds_[i];
             if (qr.code.length == 0 || isQuickRounds[qr] || address(IAgentQuickRounds(qr).token()) != token_) revert InvalidAddress();
@@ -210,6 +223,12 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
                 || limits.actions >= (uint32(1) << ACTION_COUNT) || limits.maxActionsPerDay == 0
                 || limits.validUntil <= block.timestamp || limits.validUntil > block.timestamp + MAX_DURATION
         ) revert InvalidLimits();
+        // Selling a position or buying one needs a price limit the person chose, so a misused agent key can't sell
+        // their positions for next to nothing or buy worthless ones at any price.
+        uint32 sells = (uint32(1) << ACTION_PLACE_SELL) | (uint32(1) << ACTION_FILL_BUY);
+        uint32 buys = (uint32(1) << ACTION_PLACE_BUY) | (uint32(1) << ACTION_FILL_SELL);
+        if (limits.actions & sells != 0 && (limits.minSellPriceBps == 0 || limits.minSellPriceBps > BPS)) revert InvalidLimits();
+        if (limits.actions & buys != 0 && (limits.maxBuyPriceBps == 0 || limits.maxBuyPriceBps > BPS)) revert InvalidLimits();
         uint64 id = ++grantCount;
         grants[msg.sender][agent] = Grant(limits, epochOf[msg.sender], id, true);
         emit AllowanceGranted(msg.sender, agent, id, limits);
@@ -252,6 +271,9 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
         if (block.timestamp > intent.deadline) revert Expired();
         Grant storage g = grants[intent.user][intent.agent];
         if (!g.active || g.epoch != epochOf[intent.user]) revert NoAllowance();
+        // The intent names the epoch and grant it was signed under, so nothing signed before a revoke works again
+        // after a new grant to the same agent.
+        if (intent.epoch != g.epoch || intent.grantId != g.id) revert NoAllowance();
         Limits memory limits = g.limits;
         if (block.timestamp > limits.validUntil) revert Expired();
         if (intent.action >= ACTION_COUNT || limits.actions & (uint32(1) << intent.action) == 0) revert ActionNotAllowed();
@@ -270,6 +292,7 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
         if (++actionsOnDay[intent.user][intent.agent][day] > limits.maxActionsPerDay) revert OverLimit();
 
         // Work out the cost and check every limit before anything moves.
+        _checkPrice(intent, limits);
         uint256 spent = costOf(intent);
         if (spent > 0) {
             if (spent > intent.maxSpend || spent > limits.perAction) revert OverLimit();
@@ -277,10 +300,12 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
             uint256 today = spentOnDay[intent.user][intent.agent][day] + spent;
             if (today > dailyCap) revert OverLimit();
             spentOnDay[intent.user][intent.agent][day] = today;
-            if (intent.marketId != 0) {
-                uint256 onMarket = spentOnMarket[intent.user][intent.agent][intent.marketId] + spent;
-                if (onMarket > limits.perMarket) revert OverLimit();
-                spentOnMarket[intent.user][intent.agent][intent.marketId] = onMarket;
+            if (intent.action == ACTION_PARLAY) {
+                // A parlay's stake counts against every market it picks, not only the first.
+                (uint256[] memory marketIds,,) = abi.decode(intent.data, (uint256[], bool[], uint256));
+                for (uint256 i = 0; i < marketIds.length; i++) _addToMarket(intent, marketIds[i], spent, limits.perMarket);
+            } else if (intent.marketId != 0) {
+                _addToMarket(intent, intent.marketId, spent, limits.perMarket);
             }
         }
 
@@ -288,6 +313,31 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
         _act(intent, spent);
         if (token.balanceOf(address(this)) != balanceBefore) revert BalanceChanged();
         emit AgentAction(intent.user, intent.agent, intent.action, intent.marketId, spent, intent.nonce);
+    }
+
+    function _addToMarket(Intent calldata intent, uint256 marketId, uint256 spent, uint256 perMarket) internal {
+        uint256 onMarket = spentOnMarket[intent.user][intent.agent][marketId] + spent;
+        if (onMarket > perMarket) revert OverLimit();
+        spentOnMarket[intent.user][intent.agent][marketId] = onMarket;
+    }
+
+    /// @dev Sales (PLACE_SELL at the intent's price, FILL_BUY at the order's price) must be at or above the person's
+    ///      lowest sell price; purchases (PLACE_BUY, FILL_SELL) at or below their highest buy price.
+    function _checkPrice(Intent calldata intent, Limits memory limits) internal view {
+        uint8 action = intent.action;
+        uint256 price;
+        if (action == ACTION_PLACE_BUY || action == ACTION_PLACE_SELL) {
+            (,, price) = abi.decode(intent.data, (bool, uint256, uint256));
+        } else if (action == ACTION_FILL_SELL || action == ACTION_FILL_BUY) {
+            (uint256 orderId,) = abi.decode(intent.data, (uint256, uint256));
+            (,,,,, price,) = exchange.orders(orderId);
+        } else {
+            return;
+        }
+        bool selling = action == ACTION_PLACE_SELL || action == ACTION_FILL_BUY;
+        if (selling ? price * BPS < uint256(limits.minSellPriceBps) * priceUnit : price * BPS > uint256(limits.maxBuyPriceBps) * priceUnit) {
+            revert PriceOutOfBounds();
+        }
     }
 
     /// @notice The USDT an intent would take from the person (0 for actions that spend nothing). Reverts on an intent
@@ -389,7 +439,7 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
     function intentDigest(Intent calldata intent) public view returns (bytes32) {
         bytes32 structHash = keccak256(abi.encode(
             INTENT_TYPEHASH, intent.user, intent.agent, intent.action, intent.marketId, keccak256(intent.data),
-            intent.maxSpend, intent.nonce, intent.deadline
+            intent.maxSpend, intent.nonce, intent.deadline, intent.epoch, intent.grantId
         ));
         return keccak256(abi.encodePacked("\x19\x01", domainSeparator(), structHash));
     }
@@ -401,7 +451,7 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
 
     /// @notice `user`'s allowance for `agent`, whether it can act now, and what it has spent today.
     function allowanceOf(address user, address agent) external view returns (
-        Limits memory limits, bool usable, uint64 grantId, uint256 spentToday, uint256 actionsToday
+        Limits memory limits, bool usable, uint64 grantId, uint256 spentToday, uint256 actionsToday, uint64 epoch
     ) {
         Grant storage g = grants[user][agent];
         limits = g.limits;
@@ -410,6 +460,7 @@ contract AssetOracleAgentAllowance is Ownable2Step, ReentrancyGuard {
         uint256 day = block.timestamp / 1 days;
         spentToday = spentOnDay[user][agent][day];
         actionsToday = actionsOnDay[user][agent][day];
+        epoch = g.epoch;
     }
 
     function quickRoundsContracts() external view returns (address[] memory) {

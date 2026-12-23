@@ -27,8 +27,10 @@ export const AGENT_ALLOWANCE_ABI = [
     { name: "limits", type: "tuple", components: [
       { name: "dailyBudget", type: "uint128" }, { name: "perAction", type: "uint128" }, { name: "perMarket", type: "uint128" },
       { name: "actions", type: "uint32" }, { name: "maxActionsPerDay", type: "uint32" }, { name: "validUntil", type: "uint64" },
+      { name: "minSellPriceBps", type: "uint16" }, { name: "maxBuyPriceBps", type: "uint16" },
     ] },
     { name: "usable", type: "bool" }, { name: "grantId", type: "uint64" }, { name: "spentToday", type: "uint256" }, { name: "actionsToday", type: "uint256" },
+    { name: "epoch", type: "uint64" },
   ] },
   { type: "function", name: "ceiling", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "uint256" }] },
   { type: "function", name: "rulesSigner", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "address" }] },
@@ -37,6 +39,7 @@ export const AGENT_ALLOWANCE_ABI = [
     { name: "intent", type: "tuple", components: [
       { name: "user", type: "address" }, { name: "agent", type: "address" }, { name: "action", type: "uint8" }, { name: "marketId", type: "uint256" },
       { name: "data", type: "bytes" }, { name: "maxSpend", type: "uint256" }, { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint64" },
+      { name: "epoch", type: "uint64" }, { name: "grantId", type: "uint64" },
     ] },
     { name: "agentSignature", type: "bytes" }, { name: "rulesSignature", type: "bytes" },
   ], outputs: [] },
@@ -47,15 +50,28 @@ export const INTENT_TYPES = {
     { name: "user", type: "address" }, { name: "agent", type: "address" }, { name: "action", type: "uint8" },
     { name: "marketId", type: "uint256" }, { name: "data", type: "bytes" }, { name: "maxSpend", type: "uint256" },
     { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint64" },
+    // The grant the intent belongs to: a revoke followed by a new grant leaves earlier intents unusable.
+    { name: "epoch", type: "uint64" }, { name: "grantId", type: "uint64" },
   ],
 } as const;
 
 export type Intent = {
   user: Address; agent: Address; action: number; marketId: bigint; data: Hex; maxSpend: bigint; nonce: bigint; deadline: bigint;
+  epoch: bigint; grantId: bigint;
 };
 
 /** How long a prepared intent stays valid: long enough for an agent to sign it, short enough not to linger. */
 export const INTENT_LIFETIME_SECONDS = 10 * 60;
+/** The furthest ahead a submitted intent's deadline may be. Anything later is refused before countersigning. */
+export const MAX_INTENT_AHEAD_SECONDS = 15 * 60;
+
+/** Pure: why an intent's deadline can't be countersigned at `nowMs`, or null when it is fine. */
+export function deadlineProblem(deadline: bigint, nowMs: number): string | null {
+  const now = Math.floor(nowMs / 1000);
+  if (Number(deadline) <= now) return "This intent has expired. Prepare it again.";
+  if (Number(deadline) > now + MAX_INTENT_AHEAD_SECONDS) return "This intent's deadline is too far ahead. Prepare it again with prepare_agent_action.";
+  return null;
+}
 
 const DATA_TYPES: Record<AgentAction, readonly { type: string }[]> = {
   STAKE: [{ type: "bool" }, { type: "uint256" }],
@@ -96,6 +112,7 @@ export function serializeIntent(intent: Intent) {
   return {
     user: intent.user, agent: intent.agent, action: intent.action, marketId: intent.marketId.toString(), data: intent.data,
     maxSpend: intent.maxSpend.toString(), nonce: intent.nonce.toString(), deadline: intent.deadline.toString(),
+    epoch: intent.epoch.toString(), grantId: intent.grantId.toString(),
   };
 }
 
@@ -119,7 +136,7 @@ export function parseIntent(raw: unknown): Intent {
   if (!/^0x([0-9a-fA-F]{2}){0,4096}$/.test(data)) throw new Error("The intent's data must be hex.");
   return {
     user: addr("user"), agent: addr("agent"), action, marketId: num("marketId"), data: data as Hex,
-    maxSpend: num("maxSpend"), nonce: num("nonce"), deadline: num("deadline"),
+    maxSpend: num("maxSpend"), nonce: num("nonce"), deadline: num("deadline"), epoch: num("epoch"), grantId: num("grantId"),
   };
 }
 
@@ -145,10 +162,10 @@ export function agentSetup(chainId: number, env: NodeJS.ProcessEnv = process.env
 }
 
 export async function readAllowance(chainId: number, gateway: Address, user: Address, agent: Address) {
-  const [limits, usable, grantId, spentToday, actionsToday] = await createEvmPublicClient(chainId).readContract({
+  const [limits, usable, grantId, spentToday, actionsToday, epoch] = await createEvmPublicClient(chainId).readContract({
     address: gateway, abi: AGENT_ALLOWANCE_ABI, functionName: "allowanceOf", args: [user, agent],
   });
-  return { limits, usable, grantId, spentToday, actionsToday };
+  return { limits, usable, grantId, spentToday, actionsToday, epoch };
 }
 
 /** True when `signature` is the agent's signature over the intent on this chain and contract. */
@@ -189,11 +206,108 @@ export async function relay(setup: AgentSetup, intent: Intent, agentSignature: H
   return { hash, status: receipt.status, blockNumber: receipt.blockNumber };
 }
 
-/** Pure: the lowest price the rules service accepts for selling a side, from the crowd's odds on it. */
-export const SELL_PRICE_BAND = 0.2;
-export function lowestFairSellPrice(sidePool: bigint, otherPool: bigint): number {
+const BPS = 10_000n;
+/** The rules service refuses a sale below this share of a unit's fair price. */
+export const SELL_FLOOR_SHARE_BPS = 8_000n;
+/** The rules service refuses a purchase above a unit's fair price plus this margin (and never at 1 or more). */
+export const BUY_MARGIN_BPS = 200n;
+
+/**
+ * Pure: what one unit of a side is worth at the crowd's own odds, in token units. A unit pays
+ * (total - settlement fee) / sidePool when the side wins, and the crowd puts that at sidePool / total, so the unit is
+ * worth (total - fee) / total, where the fee is the settlement share of the other side. Close to 1 at any odds.
+ */
+export function fairUnitPrice(sidePool: bigint, otherPool: bigint, settlementFeeBps: bigint, unit: bigint): bigint {
   const total = sidePool + otherPool;
-  if (total === 0n) return 0.01;
-  const odds = Number(sidePool * 1_000_000n / total) / 1_000_000;
-  return Math.max(0.01, Math.round((odds - SELL_PRICE_BAND) * 100) / 100);
+  if (total === 0n) return (unit * (BPS - settlementFeeBps)) / BPS;
+  const fee = (otherPool * settlementFeeBps) / BPS;
+  return ((total - fee) * unit) / total;
+}
+
+/** Pure: the lowest price the rules service countersigns for selling a unit (a share of the fair price, rounded up). */
+export function lowestSellPrice(fair: bigint): bigint {
+  return (fair * SELL_FLOOR_SHARE_BPS + BPS - 1n) / BPS;
+}
+
+/** Pure: the highest price the rules service countersigns for buying a unit (fair plus a margin, below 1). */
+export function highestBuyPrice(fair: bigint, unit: bigint): bigint {
+  const cap = (fair * (BPS + BUY_MARGIN_BPS)) / BPS;
+  return cap < unit ? cap : unit - 1n;
+}
+
+/** Pure: a price limit from the person's allowance (basis points of one token per unit) in token units. */
+export function priceFromBps(bps: number | bigint, unit: bigint): bigint {
+  return (BigInt(bps) * unit) / BPS;
+}
+
+/**
+ * How many actions the rules service sends for one agent key, and for one person, before it waits. Asset Oracle's
+ * relayer pays the gas for each, so this keeps one allowance from running up its costs (in addition to the
+ * person's own daily action limit on-chain).
+ */
+export const AGENT_RATE_LIMITS = {
+  perAgentPerMinute: 20,
+  perPersonPerHour: 120,
+} as const;
+
+type Hit = { count: number; resetAt: number };
+
+/** Pure state: fixed-window counters by key. `take` returns false once a key is over its limit for the window. */
+export class WindowCounter {
+  private readonly hits = new Map<string, Hit>();
+  constructor(private readonly windowMs: number, private readonly max: number) {}
+  take(key: string, now: number): boolean {
+    let hit = this.hits.get(key);
+    if (!hit || hit.resetAt <= now) {
+      hit = { count: 0, resetAt: now + this.windowMs };
+      this.hits.set(key, hit);
+    }
+    hit.count += 1;
+    if (this.hits.size > 20_000) {
+      for (const [k, v] of this.hits) if (v.resetAt <= now) this.hits.delete(k);
+    }
+    return hit.count <= this.max;
+  }
+}
+
+const perAgent = new WindowCounter(60_000, AGENT_RATE_LIMITS.perAgentPerMinute);
+const perPerson = new WindowCounter(60 * 60_000, AGENT_RATE_LIMITS.perPersonPerHour);
+
+/** Counts one submitted action; returns a plain reason when the agent key or the person is over the limit. */
+export function takeAgentRateLimit(chainId: number, user: Address, agent: Address, now: number): string | null {
+  const agentOk = perAgent.take(`${chainId}:${agent.toLowerCase()}`, now);
+  const personOk = perPerson.take(`${chainId}:${user.toLowerCase()}`, now);
+  if (!agentOk) return `This agent key has sent ${AGENT_RATE_LIMITS.perAgentPerMinute} actions in the last minute. Wait a minute and try again.`;
+  if (!personOk) return `This wallet's agents have sent ${AGENT_RATE_LIMITS.perPersonPerHour} actions in the last hour. Wait and try again later.`;
+  return null;
+}
+
+/**
+ * Pure: the personal alerts an action should send the person, each with a key so it goes at most once: the first time
+ * an agent fills someone else's order, and the first time in a UTC day an agent spends more than half its budget.
+ */
+export function agentAlertsFor(input: {
+  chainId: number; user: Address; agent: Address; action: AgentAction; spentToday: bigint; dailyBudget: bigint; nowMs: number;
+  summary: string; chainName: string;
+}): { key: string; text: string }[] {
+  const ending = input.agent.slice(-6);
+  const user = input.user.toLowerCase();
+  const agent = input.agent.toLowerCase();
+  const alerts: { key: string; text: string }[] = [];
+  if (input.action === "FILL_SELL" || input.action === "FILL_BUY") {
+    alerts.push({
+      key: `agent-first-fill:${input.chainId}:${user}:${agent}`,
+      text: `Your agent key ending ${ending} filled someone else's order for the first time on ${input.chainName}: ${input.summary}. ` +
+        "If you didn't expect this, end the allowance from Agents, Allowance on Asset Oracle.",
+    });
+  }
+  if (input.dailyBudget > 0n && input.spentToday * 2n > input.dailyBudget) {
+    const day = Math.floor(input.nowMs / 86_400_000);
+    alerts.push({
+      key: `agent-half-budget:${input.chainId}:${user}:${agent}:${day}`,
+      text: `Your agent key ending ${ending} has spent more than half of today's budget on ${input.chainName}. ` +
+        "If you didn't expect this, end the allowance from Agents, Allowance on Asset Oracle.",
+    });
+  }
+  return alerts;
 }

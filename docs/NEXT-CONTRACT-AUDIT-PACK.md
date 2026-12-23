@@ -138,8 +138,10 @@ in the source), and `hasPosition` reads storage directly. 92 bytes remain.
 
 ## Threat model (what to try)
 
-- A stolen agent key: limited by the countersignature, the person's limits, and the rules service's sell-price band
-  (a sell or cash-out far below the crowd's odds is refused, so a thief can't dump positions to themselves cheaply).
+- A stolen agent key: limited by the countersignature, the person's limits, and price limits on both sides. On-chain,
+  the allowance's `minSellPriceBps` and `maxBuyPriceBps` bound every sale (PLACE_SELL, FILL_BUY) and purchase
+  (PLACE_BUY, FILL_SELL) whatever is signed. Off-chain, the rules service refuses sales below 80% of a unit's fair price
+  at the crowd's odds and purchases above it plus 2%.
 - A stolen rules key: useless without an agent signature from a key someone granted (and the rules key itself can
   never be an agent, AOA-03).
 - Owner compromise: can pause, lower or raise the ceiling, and change the rules signer; check it can't move funds.

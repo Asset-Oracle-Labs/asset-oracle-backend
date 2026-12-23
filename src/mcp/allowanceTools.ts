@@ -5,10 +5,12 @@ import { influenceRoom, marketInfluence } from "../services/influenceableMarkets
 import { chainStakeCaps } from "../services/bridgedStablecoin.js";
 import { configuredQuickAssets, QUICK_ASSET_LIST, QUICK_ASSETS, type QuickAsset } from "../services/quickRoundsPrice.js";
 import {
-  AGENT_ACTIONS, INTENT_LIFETIME_SECONDS, actionNumber, agentSetup, agentSigned, countersign, decodeActionData, encodeActionData,
-  lowestFairSellPrice, parseIntent, randomNonce, readAllowance, relay, serializeIntent, typedDataForAgent,
+  AGENT_ACTIONS, INTENT_LIFETIME_SECONDS, actionNumber, agentAlertsFor, agentSetup, agentSigned, countersign, deadlineProblem,
+  decodeActionData, encodeActionData, fairUnitPrice, highestBuyPrice, lowestSellPrice, parseIntent, priceFromBps, randomNonce,
+  readAllowance, relay, serializeIntent, takeAgentRateLimit, typedDataForAgent,
   type AgentAction, type AgentSetup, type Intent,
 } from "../services/agentAllowance.js";
+import { linkedChats, sendPersonalAlertOnce } from "../services/telegramLinks.js";
 import { NETWORK } from "../config/network.js";
 import { ToolError, type McpTool, type ToolContext } from "./protocol.js";
 import { QUICK_BET_MAX, QUICK_BET_MIN, STAKE_MAX, STAKE_MIN, bettingRound, chainParam, link, parseTokenAmount } from "./actions.js";
@@ -59,24 +61,95 @@ async function openMarket(setup: AgentSetup, marketId: bigint, now: number) {
   return { manager, listed, market };
 }
 
+/** The market contract's fees, read from the chain so a fee change can't leave the rules service behind. */
+const FEE_ABI = [
+  { type: "function", name: "tradingFeeBps", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "uint256" }] },
+  { type: "function", name: "settlementFeeBps", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "uint256" }] },
+  { type: "function", name: "marketSettlementFeeBps", stateMutability: "view", inputs: [{ name: "marketId", type: "uint256" }], outputs: [{ name: "", type: "uint256" }] },
+  { type: "function", name: "stablecoins", stateMutability: "view", inputs: [{ name: "kind", type: "uint8" }], outputs: [
+    { name: "token", type: "address" }, { name: "decimals", type: "uint8" }, { name: "enabled", type: "bool" },
+  ] },
+] as const;
+
+type Client = ReturnType<typeof createEvmPublicClient>;
+
+/** Pure: the trading fee on a stake, rounded up as the contract does. */
+export function tradingFee(stake: bigint, feeBps: bigint): bigint {
+  return (stake * feeBps + 9_999n) / 10_000n;
+}
+
+async function tradingFeeBpsOn(client: Client, manager: Address): Promise<bigint> {
+  try {
+    return await client.readContract({ address: manager, abi: FEE_ABI, functionName: "tradingFeeBps" });
+  } catch {
+    throw new ToolError("The market contract's trading fee couldn't be read. Try again shortly.");
+  }
+}
+
+/** The settlement fee a market was created with (falls back to the contract's current fee on older contracts). */
+async function settlementFeeBpsOf(client: Client, manager: Address, marketId: bigint): Promise<bigint> {
+  try {
+    const own = await client.readContract({ address: manager, abi: FEE_ABI, functionName: "marketSettlementFeeBps", args: [marketId] });
+    if (own > 0n) return own;
+  } catch { /* older contract */ }
+  try {
+    return await client.readContract({ address: manager, abi: FEE_ABI, functionName: "settlementFeeBps" });
+  } catch {
+    return 500n;
+  }
+}
+
+/** True when the market settles in the action chain's own settlement token (read from that chain's contract). */
+async function settlesIn(client: Client, manager: Address, stablecoin: number, tokenAddress: string): Promise<boolean> {
+  try {
+    const [address, , enabled] = await client.readContract({ address: manager, abi: FEE_ABI, functionName: "stablecoins", args: [stablecoin] });
+    return enabled && getAddress(address) === getAddress(tokenAddress);
+  } catch {
+    return false;
+  }
+}
+
+/** The person's own price limits from their allowance, in token units. */
+export type PriceLimits = { minSellPriceBps: number; maxBuyPriceBps: number };
+
 /**
  * The rules check: the same checks the site and the prepare_ tools make for a person's own action, run on what the
  * contract will actually do (decoded from the intent's data). Returns a plain summary, or throws a ToolError.
  */
-export async function checkIntent(setup: AgentSetup, intent: Intent, now: number): Promise<{ summary: string; spend: string; spendUnits: bigint }> {
+export async function checkIntent(
+  setup: AgentSetup, intent: Intent, now: number, limits?: PriceLimits,
+): Promise<{ summary: string; spend: string; spendUnits: bigint }> {
   const action = AGENT_ACTIONS[intent.action] as AgentAction;
   const token = usdt(setup);
   const tokens = (units: bigint) => `${formatUnits(units, token.decimals)} ${token.symbol}`;
   const values = decodeActionData(action, intent.data);
   const play = async (units: bigint) => checkPlaySettings(intent.user, Number(formatUnits(units, token.decimals)), token.decimals);
-  if (Number(intent.deadline) * 1000 <= now) throw new ToolError("This intent has expired. Prepare it again.");
+  const late = deadlineProblem(intent.deadline, now);
+  if (late) throw new ToolError(late);
   const client = createEvmPublicClient(setup.chain.chainId);
+  const unit = 10n ** BigInt(token.decimals);
+  const { manager: chainManager } = actionChain(setup.chain.chainId);
+  /** The fair price of a unit of this side, and the rules' sell floor and buy cap around it. */
+  const bounds = async (market: { totalYes: bigint; totalNo: bigint }, yesSide: boolean) => {
+    const fee = await settlementFeeBpsOf(client, chainManager, intent.marketId);
+    const fair = fairUnitPrice(yesSide ? market.totalYes : market.totalNo, yesSide ? market.totalNo : market.totalYes, fee, unit);
+    const floor = lowestSellPrice(fair);
+    const cap = highestBuyPrice(fair, unit);
+    const personFloor = limits ? priceFromBps(limits.minSellPriceBps, unit) : 0n;
+    const personCap = limits ? priceFromBps(limits.maxBuyPriceBps, unit) : cap;
+    return { floor: floor > personFloor ? floor : personFloor, cap: cap < personCap ? cap : personCap };
+  };
+  const tooLow = (price: bigint, floor: bigint) =>
+    new ToolError(`That price, ${formatUnits(price, token.decimals)}, is below what a unit is worth at the crowd's odds. The rules allow selling at ${formatUnits(floor, token.decimals)} or more.`);
+  const tooHigh = (price: bigint, cap: bigint) =>
+    new ToolError(`That price, ${formatUnits(price, token.decimals)}, is above what a unit is worth at the crowd's odds. The rules allow buying at ${formatUnits(cap, token.decimals)} or less.`);
 
   switch (action) {
     case "STAKE": {
       const [yesSide, stake] = values as [boolean, bigint];
       const { manager, listed, market } = await openMarket(setup, intent.marketId, now);
-      if (Number(market.stablecoin) !== NETWORK.feeToken.stablecoinIndex) throw new ToolError("This market settles in a different token.");
+      // The action chain's own settlement token, read from that chain's contract (not the default chain's index).
+      if (!await settlesIn(client, manager, Number(market.stablecoin), token.address)) throw new ToolError("This market settles in a different token.");
       const whole = Number(formatUnits(stake, token.decimals));
       if (whole < STAKE_MIN || whole > STAKE_MAX) throw new ToolError(`A stake is ${STAKE_MIN} to ${STAKE_MAX.toLocaleString("en-US")} ${token.symbol}.`);
       await play(stake);
@@ -91,7 +164,8 @@ export async function checkIntent(setup: AgentSetup, intent: Intent, now: number
           if (caps && whole > influenceRoom(caps, walletTokens, marketTokens)) throw new ToolError(`Market ${intent.marketId} has a cap on Asset Oracle that this stake would pass.`);
         }
       }
-      return { summary: `Stake ${tokens(stake)} on ${yesSide ? "YES" : "NO"} in market ${intent.marketId}: "${market.question}"`, spend: tokens(stake + (stake + 99n) / 100n), spendUnits: stake + (stake + 99n) / 100n };
+      const spendUnits = stake + tradingFee(stake, await tradingFeeBpsOn(client, manager));
+      return { summary: `Stake ${tokens(stake)} on ${yesSide ? "YES" : "NO"} in market ${intent.marketId}: "${market.question}"`, spend: tokens(spendUnits), spendUnits };
     }
     case "QUICK_BET": {
       const [contract, round, up, amount] = values as [Address, bigint, boolean, bigint];
@@ -110,13 +184,15 @@ export async function checkIntent(setup: AgentSetup, intent: Intent, now: number
     case "PLACE_SELL": {
       const [yesSide, amount, price] = values as [boolean, bigint, bigint];
       const { market } = await openMarket(setup, intent.marketId, now);
-      const unit = 10n ** BigInt(token.decimals);
       const priceText = formatUnits(price, token.decimals);
+      // Checked here on every path, so a hand-built intent sent straight to submit_agent_action gets the same checks.
+      if (price <= 0n || price >= unit) throw new ToolError("Price must be above 0 and below 1.");
+      const { floor, cap } = await bounds(market, yesSide);
       if (action === "PLACE_SELL") {
-        const floor = lowestFairSellPrice(yesSide ? market.totalYes : market.totalNo, yesSide ? market.totalNo : market.totalYes);
-        if (Number(priceText) < floor) throw new ToolError(`That sell price is far below the crowd's odds on this side. The rules allow ${floor} or more.`);
+        if (price < floor) throw tooLow(price, floor);
         return { summary: `Offer ${tokens(amount)} of ${yesSide ? "YES" : "NO"} in market ${intent.marketId} at ${priceText} each`, spend: `0 ${token.symbol}`, spendUnits: 0n };
       }
+      if (price > cap) throw tooHigh(price, cap);
       const cost = (amount * price + unit - 1n) / unit;
       await play(cost);
       return { summary: `Place a buy order for ${tokens(amount)} of ${yesSide ? "YES" : "NO"} in market ${intent.marketId} at ${priceText} each`, spend: tokens(cost), spendUnits: cost };
@@ -128,13 +204,14 @@ export async function checkIntent(setup: AgentSetup, intent: Intent, now: number
       const [, marketId, yesSide, isSell, , price] = await client.readContract({ address: exchange, abi: EXCHANGE_ABI, functionName: "orders", args: [orderId] });
       if (marketId !== intent.marketId || isSell !== (action === "FILL_SELL")) throw new ToolError(`Order ${orderId} isn't that kind of order on market ${intent.marketId}.`);
       const { market } = await openMarket(setup, intent.marketId, now);
-      const unit = 10n ** BigInt(token.decimals);
       const priceText = formatUnits(price, token.decimals);
+      const { floor, cap } = await bounds(market, yesSide);
       if (action === "FILL_BUY") {
-        const floor = lowestFairSellPrice(yesSide ? market.totalYes : market.totalNo, yesSide ? market.totalNo : market.totalYes);
-        if (Number(priceText) < floor) throw new ToolError(`That buy order's price is far below the crowd's odds on this side. The rules allow cashing out at ${floor} or more.`);
+        if (price < floor) throw tooLow(price, floor);
         return { summary: `Cash out ${tokens(amount)} of ${yesSide ? "YES" : "NO"} in market ${intent.marketId} into order ${orderId} at ${priceText}`, spend: `0 ${token.symbol}`, spendUnits: 0n };
       }
+      // The order's own on-chain price, with a ceiling: "fill order N" can't pay any price the order's maker set.
+      if (price > cap) throw tooHigh(price, cap);
       const cost = (amount * price + unit - 1n) / unit;
       await play(cost);
       return { summary: `Buy ${tokens(amount)} of ${yesSide ? "YES" : "NO"} in market ${intent.marketId} from order ${orderId} at ${priceText}`, spend: tokens(cost), spendUnits: cost };
@@ -154,7 +231,8 @@ export async function checkIntent(setup: AgentSetup, intent: Intent, now: number
       const problem = parlayProblem(picks, now);
       if (problem) throw new ToolError(problem);
       await play(stake);
-      return { summary: `Start a ${marketIds.length}-pick parlay with ${tokens(stake)} (markets ${marketIds.join(", ")})`, spend: tokens(stake + (stake + 99n) / 100n), spendUnits: stake + (stake + 99n) / 100n };
+      const spendUnits = stake + tradingFee(stake, await tradingFeeBpsOn(client, chainManager));
+      return { summary: `Start a ${marketIds.length}-pick parlay with ${tokens(stake)} (markets ${marketIds.join(", ")})`, spend: tokens(spendUnits), spendUnits };
     }
   }
 }
@@ -177,6 +255,7 @@ const getAgentAllowance: McpTool = {
         dailyBudget: amount(limits.dailyBudget), perAction: amount(limits.perAction), perMarket: amount(limits.perMarket),
         actions: AGENT_ACTIONS.filter((_, i) => (limits.actions & (1 << i)) !== 0),
         maxActionsPerDay: limits.maxActionsPerDay, endsAt: new Date(Number(limits.validUntil) * 1000).toISOString(),
+        lowestSellPrice: limits.minSellPriceBps / 10_000, highestBuyPrice: limits.maxBuyPriceBps / 10_000,
       },
       today: { spent: amount(spentToday), actions: Number(actionsToday) },
     };
@@ -270,8 +349,9 @@ const prepareAgentAction: McpTool = {
     const draft: Intent = {
       user: wallet, agent, action: actionNumber(action), marketId, data: encodeActionData(action, values),
       maxSpend: 0n, nonce: randomNonce(), deadline: BigInt(Math.floor(context.now / 1000) + INTENT_LIFETIME_SECONDS),
+      epoch: allowance.epoch, grantId: allowance.grantId,
     };
-    const check = await checkIntent(setup, draft, context.now);
+    const check = await checkIntent(setup, draft, context.now, allowance.limits);
     // The intent caps its own spend at what the check worked out, so a changed price on the chain can't take more.
     const intent = { ...draft, maxSpend: check.spendUnits };
     return {
@@ -303,7 +383,12 @@ const submitAgentAction: McpTool = {
     if (!await agentSigned(setup.chain.chainId, setup.gateway, intent, signature)) throw new ToolError("The signature isn't the agent key's signature over this intent on this chain.");
     const allowance = await readAllowance(setup.chain.chainId, setup.gateway, intent.user, intent.agent);
     if (!allowance.usable) throw new ToolError("This wallet's allowance for this agent can't act now (ended, cancelled or paused).");
-    const check = await checkIntent(setup, intent, context.now);
+    if (intent.epoch !== allowance.epoch || intent.grantId !== allowance.grantId) {
+      throw new ToolError("This intent was signed under an earlier allowance, which has since ended. Prepare it again.");
+    }
+    const check = await checkIntent(setup, intent, context.now, allowance.limits);
+    const limited = takeAgentRateLimit(setup.chain.chainId, intent.user, intent.agent, context.now);
+    if (limited) throw new ToolError(limited);
     const rulesSignature = await countersign(setup, intent);
     let sent;
     try {
@@ -312,6 +397,7 @@ const submitAgentAction: McpTool = {
       const reason = error instanceof Error ? (error as { shortMessage?: string }).shortMessage ?? error.message : "unknown";
       throw new ToolError(`The contract refused this action, so nothing was sent: ${reason.slice(0, 200)}. Check the allowance's limits with get_agent_allowance.`);
     }
+    if (sent.status === "success") void alertPerson(setup, intent, check.summary, context.now);
     return {
       chainId: setup.chain.chainId, done: sent.status === "success", summary: check.summary, spent: check.spend,
       transaction: sent.hash, explorer: `${setup.chain.explorerUrl}/tx/${sent.hash}`,
@@ -319,5 +405,23 @@ const submitAgentAction: McpTool = {
     };
   },
 };
+
+/** Tells the person on Telegram, when they linked it, about an agent's first fill and a day over half its budget. Never throws. */
+async function alertPerson(setup: AgentSetup, intent: Intent, summary: string, now: number): Promise<void> {
+  try {
+    const alerts = agentAlertsFor({
+      chainId: setup.chain.chainId, chainName: setup.chain.name, user: intent.user, agent: intent.agent,
+      action: AGENT_ACTIONS[intent.action] as AgentAction, summary, nowMs: now,
+      ...await readAllowance(setup.chain.chainId, setup.gateway, intent.user, intent.agent)
+        .then((after) => ({ spentToday: after.spentToday, dailyBudget: after.limits.dailyBudget })),
+    });
+    if (alerts.length === 0) return;
+    const chatId = (await linkedChats([intent.user])).get(intent.user.toLowerCase());
+    if (!chatId) return;
+    for (const alert of alerts) await sendPersonalAlertOnce(alert.key, chatId, alert.text);
+  } catch (error) {
+    console.warn("Could not send an agent allowance alert:", error instanceof Error ? error.message.slice(0, 120) : "unknown error");
+  }
+}
 
 export const ALLOWANCE_TOOLS: readonly McpTool[] = [getAgentAllowance, prepareAgentAllowance, prepareAgentAction, submitAgentAction];
