@@ -74,3 +74,21 @@ The programme's terms should say this.
 
 The dashboard never shows a referral's stake amounts: only username, state (active, quiet 7+ days, waiting for first
 predictions, flagged), last active date, prediction count and what they earned the ambassador this week.
+
+## The pot watcher (AUD-M7)
+
+`.github/workflows/rewards-pot-watcher.yml` runs every 30 minutes on GitHub, outside Render, and checks each week posted
+to a pot during its 24-hour cancel window against the database (the stored root and total, and a root rebuilt from the
+stored earners). A week that doesn't match is reported to the admin Telegram group every hour until it is cancelled.
+Set up the `rewards-pot-watcher` environment with:
+
+| Kind | Name | What |
+| --- | --- | --- |
+| Secret | `DATABASE_URL` | The database's external address, for a read-only user (`SELECT` on `rewards_weeks` and `rewards_earnings`). |
+| Secret | `TELEGRAM_BOT_TOKEN` | The bot that posts admin alerts. |
+| Variable | `TELEGRAM_ADMIN_CHAT_ID` | The admin group. |
+| Variable | `NETWORK`, `EVM_CHAINS_JSON`, `REWARDS_POT_ADDRESS`, `ASSET_ORACLE_MARKET_MANAGER_ADDRESS`, `ASSET_ORACLE_NEW_CONTRACT_VERIFIED` | The same values as the mainnet backend, so it finds the pots. |
+| Secret (optional) | `POT_WATCHER_GUARDIAN_PRIVATE_KEY` | Only if the pot's guardian is a key kept for the watcher: it then cancels a wrong week itself. |
+
+Until `DATABASE_URL` is set, the workflow does nothing. The pot's poster key (`REWARDS_POSTER_PRIVATE_KEY_<chainId>`)
+is its own key, never the bot wallet's.
