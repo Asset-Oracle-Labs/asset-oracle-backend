@@ -21,6 +21,7 @@ import {
 import { collectMarketEvidence } from "../services/marketEvidenceCollector.js";
 import { proposalsNeedingNoResult } from "../services/marketNoResult.js";
 import { ensureSchema } from "../services/schemaSetup.js";
+import { flushProviderCallCounts } from "../services/providerCallCounter.js";
 
 // Testnet keeps its historical lock number; mainnet gets its own so the two never block each other on a shared database.
 const LOCK_ID = NETWORK.name === "testnet" ? 4242182 : 4242182 + 100_000;
@@ -174,6 +175,7 @@ async function main(): Promise<void> {
   } finally {
     await lockClient.query("SELECT pg_advisory_unlock($1)", [LOCK_ID]).catch(() => undefined);
     lockClient.release();
+    await flushProviderCallCounts();
     await database.end();
   }
 }

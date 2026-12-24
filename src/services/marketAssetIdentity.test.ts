@@ -71,3 +71,30 @@ test("a missing text and no coin or protocol yields no identity without any requ
   assert.equal(await getMarketAssetIdentity({}), null);
   assert.equal(calls, 0);
 });
+
+test("a logo saved in the database this week is used without asking CoinGecko (restarts and a second server)", async () => {
+  let calls = 0;
+  globalThis.fetch = (async () => { calls++; return new Response("[]"); }) as typeof fetch;
+  const saved = db.query;
+  db.query = async (sql: string, values?: unknown[]) => {
+    if (/SELECT name, logo_url, updated_at/.test(sql) && values?.[0] === "coin:tether") {
+      return { rows: [{ name: "Tether", logo_url: "https://coin-images.coingecko.com/coins/images/325/large/Tether.png", updated_at: new Date(Date.now() - 3 * 86_400_000) }] };
+    }
+    return { rows: [] };
+  };
+  try {
+    const identity = await getMarketAssetIdentity({ coinId: "tether" });
+    assert.equal(identity?.name, "Tether");
+    assert.equal(calls, 0, "a stored logo from this week must not cost a CoinGecko request");
+  } finally {
+    db.query = saved;
+  }
+});
+
+test("a coin CoinGecko answers for without a logo is not asked about again on the next page view", async () => {
+  let calls = 0;
+  globalThis.fetch = (async () => { calls++; return new Response("[]", { status: 200 }); }) as typeof fetch;
+  assert.equal(await getMarketAssetIdentity({ coinId: "not-a-coingecko-coin" }), null);
+  assert.equal(await getMarketAssetIdentity({ coinId: "not-a-coingecko-coin" }), null);
+  assert.equal(calls, 1, "the answer that there is no logo must be remembered");
+});

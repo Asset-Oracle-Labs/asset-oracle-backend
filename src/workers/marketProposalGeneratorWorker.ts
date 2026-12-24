@@ -13,6 +13,7 @@ import { autoApprovalEnabled, runAutoApproval } from "../services/marketAutoAppr
 import { notifyOwnerBotCouldNotApprove } from "../services/botAlerts.js";
 import { generatorCategoryAt, isGeneratorRetryTime, lagosClock } from "./botSchedule.js";
 import { captureConsole, saveGeneratorRunLog } from "../services/generatorRunLog.js";
+import { describeCalls, flushProviderCallCounts, providerCallsToday } from "../services/providerCallCounter.js";
 import { openMeteoRequestCount } from "../services/regionalProviders.js";
 import type { MarketProposalInput } from "../services/marketValidation.js";
 
@@ -108,11 +109,14 @@ async function main(): Promise<void> {
     throw error;
   } finally {
     if (openMeteoRequestCount() > 0) console.log(`Open-Meteo requests this run: ${openMeteoRequestCount()}.`);
+    // The day's CoinGecko requests so far, by program and kind (owner, 24 Dec 2026), kept in the run record.
+    console.log(describeCalls("CoinGecko", await providerCallsToday("coingecko")));
     capture.stop();
     await saveGeneratorRunLog({ network: NETWORK.name, startedAt, runTime, kind: runKind, lines: capture.lines })
       .catch((error) => console.error("Could not save the generator run log:", error instanceof Error ? error.message : "Unknown error"));
     await client.query("SELECT pg_advisory_unlock($1)", [LOCK_ID]).catch(() => undefined);
     client.release();
+    await flushProviderCallCounts();
     await database.end();
   }
 }

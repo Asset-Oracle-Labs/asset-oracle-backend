@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { coingeckoSeries, coingeckoVsCurrency, feedForMarket, parseTrendRequest, thin, trendFromCoinGecko, trendFromReadings } from "./marketTrends.js";
+import { coingeckoSeries, coingeckoVsCurrency, dayTrendFromSparkline, feedForMarket, parseTrendRequest, thin, trendFromCoinGecko, trendFromReadings } from "./marketTrends.js";
 import type { DataFeed } from "./dataFeedCatalog.js";
 
 test("each market draws its own series", () => {
@@ -72,4 +72,18 @@ test("trendFromReadings draws stored readings oldest first", () => {
   assert.deepEqual(chart?.trend, [1489, 1500, 1532.4]);
   assert.equal(chart?.change24h, 2.91);
   assert.equal(trendFromReadings([{ value: 1, observedAt: "2026-12-20T00:00:00Z" }]), null);
+});
+
+test("a price chart is the last day of CoinGecko's 7-day sparkline, ending on the current price", () => {
+  // 169 hourly prices over 7 days: the last day is the last 25.
+  const sparkline = Array.from({ length: 169 }, (_, index) => 100 + index);
+  const chart = dayTrendFromSparkline(sparkline, 300, 12.345);
+  assert.ok(chart);
+  assert.equal(chart.trend[0], 244);
+  assert.equal(chart.trend.at(-1), 300);
+  assert.equal(chart.trend.length, 26);
+  assert.equal(chart.change24h, 12.35, "CoinGecko's own 24-hour change is kept");
+  assert.equal(dayTrendFromSparkline([], null, null), null);
+  assert.equal(dayTrendFromSparkline([5], null, null), null);
+  assert.deepEqual(dayTrendFromSparkline([1, 2], null, null), { trend: [1, 2], change24h: 100 });
 });

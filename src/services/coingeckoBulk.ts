@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { countProviderCall } from "./providerCallCounter.js";
+
 const IMAGE_HOSTS = new Set(["assets.coingecko.com", "coin-images.coingecko.com"]);
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 2_000_000;
@@ -18,6 +21,8 @@ export type CoinMarketRow = {
   change24h: number | null;
   /** About 28 prices across the last 7 days, only when the trend was requested. */
   trend: number[] | null;
+  /** Every price of CoinGecko's 7-day sparkline (about one an hour, oldest first), only when the trend was requested. */
+  sparkline?: number[] | null;
 };
 
 function safeCoinImage(value: unknown): string | null {
@@ -52,11 +57,27 @@ export function downsampleTrend(values: readonly unknown[], max = MAX_TREND_POIN
 export async function fetchCoinMarketsByIds(
   coinIds: readonly string[],
   vsCurrency = "usd",
-  options: { withTrend?: boolean } = {},
+  options: { withTrend?: boolean; caller?: string } = {},
 ): Promise<Map<string, CoinMarketRow>> {
+  return (await fetchCoinMarketsSnapshot(coinIds, vsCurrency, options)).rows;
+}
+
+/** The same one request, with the record of the provider's answer (link without the key, time, hash of the body). */
+export type CoinMarketsSnapshot = {
+  rows: Map<string, CoinMarketRow>;
+  sourceUrl: string;
+  retrievedAt: string;
+  contentHash: string;
+};
+
+export async function fetchCoinMarketsSnapshot(
+  coinIds: readonly string[],
+  vsCurrency = "usd",
+  options: { withTrend?: boolean; caller?: string } = {},
+): Promise<CoinMarketsSnapshot> {
   const ids = [...new Set(coinIds.map((id) => id.trim().toLowerCase()).filter(Boolean))];
   const result = new Map<string, CoinMarketRow>();
-  if (ids.length === 0) return result;
+  if (ids.length === 0) return { rows: result, sourceUrl: "", retrievedAt: new Date().toISOString(), contentHash: "" };
   if (ids.length > 100 || ids.some((id) => !/^[a-z0-9-]{1,100}$/.test(id))) {
     throw new Error("Invalid CoinGecko coin IDs.");
   }
@@ -78,6 +99,7 @@ export async function fetchCoinMarketsByIds(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
+    countProviderCall("coingecko", options.caller ?? "markets");
     const response = await fetch(url, {
       headers: {
         accept: "application/json",
@@ -108,6 +130,9 @@ export async function fetchCoinMarketsByIds(
         : null;
       const sparkline = record.sparkline_in_7d as { price?: unknown } | null | undefined;
       const trend = options.withTrend && Array.isArray(sparkline?.price) ? downsampleTrend(sparkline.price) : null;
+      const sparklinePrices = options.withTrend && Array.isArray(sparkline?.price)
+        ? sparkline.price.filter((value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0)
+        : null;
       const positive = (value: unknown): number | null =>
         typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
       result.set(record.id.toLowerCase(), {
@@ -119,9 +144,15 @@ export async function fetchCoinMarketsByIds(
         currentPrice: price,
         change24h: change,
         trend,
+        ...(options.withTrend ? { sparkline: sparklinePrices } : {}),
       });
     }
-    return result;
+    return {
+      rows: result,
+      sourceUrl: url.toString(),
+      retrievedAt: new Date().toISOString(),
+      contentHash: createHash("sha256").update(body).digest("hex"),
+    };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       throw new Error("CoinGecko request timed out.");

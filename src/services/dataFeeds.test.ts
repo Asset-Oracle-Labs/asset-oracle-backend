@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { keccak256, toBytes } from "viem";
 import { DATA_FEEDS, findDataFeed } from "./dataFeedCatalog.js";
-import { BLS_RETRY_MINUTES_WITHOUT_KEY, RETRY_MINUTES, dataFingerprint, dataPayload, feedDue, feedNumber, parseHistoryRange, refreshMinutesFor } from "./dataFeeds.js";
+import { BLS_RETRY_MINUTES_WITHOUT_KEY, RETRY_MINUTES, coinFeedValue, dataFingerprint, dataPayload, feedDue, feedNumber, parseHistoryRange, refreshMinutesFor } from "./dataFeeds.js";
 import { selectProvidersForMarket } from "./marketProviderRouter.js";
 
 test("feed IDs are unique, lowercase and URL-safe, and every feed's provider is allowed for its category", () => {
@@ -104,4 +104,17 @@ test("a failed BLS feed waits 6 hours without a BLS key, and 30 minutes with one
   assert.equal(feedDue(feed, failed(BLS_RETRY_MINUTES_WITHOUT_KEY - 1), now, {}), false);
   assert.equal(feedDue(feed, failed(BLS_RETRY_MINUTES_WITHOUT_KEY), now, {}), true);
   assert.equal(feedDue(feed, failed(RETRY_MINUTES), now, { BLS_API_KEY: "key" }), true);
+});
+
+test("a CoinGecko feed reads its figure from the one request for every coin", () => {
+  const row = { currentPrice: 1.001, marketCap: 2_000_000, totalVolume: 50_000 };
+  assert.equal(coinFeedValue("market_data.current_price.usd", row), 1.001);
+  assert.equal(coinFeedValue("market_data.market_cap.usd", row), 2_000_000);
+  assert.equal(coinFeedValue("market_data.total_volume.usd", row), 50_000);
+  assert.equal(coinFeedValue("market_data.circulating_supply.usd", row), null);
+  assert.equal(coinFeedValue("market_data.total_volume.usd", { ...row, totalVolume: null }), null);
+  // Every CoinGecko feed in the catalogue is one the single request can serve.
+  for (const feed of DATA_FEEDS.filter((item) => item.sourceId === "coingecko")) {
+    assert.notEqual(coinFeedValue(feed.metric, row), null, feed.id);
+  }
 });

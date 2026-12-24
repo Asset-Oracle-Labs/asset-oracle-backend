@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { supplyFromMarketCap } from "./coinQuote.js";
+import { countProviderCall } from "./providerCallCounter.js";
 
 export type DataSourceResult<T = unknown> = {
   provider: string;
@@ -47,6 +48,8 @@ async function getJson<T>(provider: string, url: URL, headers: Record<string, st
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PROVIDER_REQUEST_TIMEOUT_MS);
     try {
+      // Every request sent with our CoinGecko key is counted per day (the free plan has a monthly allowance).
+      if (provider === "coingecko") countProviderCall("coingecko", /market_chart\/range/.test(url.pathname) ? "history" : "markets");
       const response = await fetch(url, { headers: { accept: "application/json", ...headers }, signal: controller.signal });
       const contentLength = Number(response.headers.get("content-length") || 0);
       if (contentLength > 5000000) throw new Error(`${provider} response exceeded the 5 MB limit.`);
