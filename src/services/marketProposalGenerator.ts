@@ -1784,7 +1784,11 @@ export async function generateNextMarketCandidate(
           if (source === "usgs") {
             weekTotal = (await usgsCount(week.startDate, week.endDate, Number(template.query.minMagnitude), regionBbox(template.query))).data.count;
           } else if (source === "nasa-firms") {
-            if (!firmsMapKey()) continue;
+            if (!firmsMapKey()) {
+              // Said once per template, so the run log shows why the fire markets are skipped (24 Dec 2026).
+              console.log(`NASA FIRMS key is ${process.env.NASA_FIRMS_MAP_KEY?.trim() ? "set but not in the expected form (16 to 64 letters and digits)" : "not set"}; ${template.id} skipped.`);
+              continue;
+            }
             weekTotal = (await firmsCount(String(template.query.country), week.startDate, 7)).data.count;
           } else if (source === "wikipedia") {
             weekTotal = (await wikipediaViews(String(template.query.article), week.startDate, week.endDate)).data.views;

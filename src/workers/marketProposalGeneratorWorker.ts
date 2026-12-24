@@ -13,6 +13,7 @@ import { autoApprovalEnabled, runAutoApproval } from "../services/marketAutoAppr
 import { notifyOwnerBotCouldNotApprove } from "../services/botAlerts.js";
 import { generatorCategoryAt, isGeneratorRetryTime, lagosClock } from "./botSchedule.js";
 import { captureConsole, saveGeneratorRunLog } from "../services/generatorRunLog.js";
+import { openMeteoRequestCount } from "../services/regionalProviders.js";
 import type { MarketProposalInput } from "../services/marketValidation.js";
 
 // Must be unique per worker: evidence = 4242182, resolution verification = 4242183,
@@ -106,6 +107,7 @@ async function main(): Promise<void> {
     console.error("Market proposal generator failed:", error instanceof Error ? error.message : "Unknown error");
     throw error;
   } finally {
+    if (openMeteoRequestCount() > 0) console.log(`Open-Meteo requests this run: ${openMeteoRequestCount()}.`);
     capture.stop();
     await saveGeneratorRunLog({ network: NETWORK.name, startedAt, runTime, kind: runKind, lines: capture.lines })
       .catch((error) => console.error("Could not save the generator run log:", error instanceof Error ? error.message : "Unknown error"));

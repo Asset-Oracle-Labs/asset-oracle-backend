@@ -276,7 +276,20 @@ export async function fetchDefiLlamaSpots(requests: DefiLlamaSpotRequest[]): Pro
       if (Number.isFinite(price) && price > 0) spots.set(request.id, price);
     }
   }
-  const protocolRequests = requests.filter((request) => request.metric === "tvl" || request.metric === "rwa_total_tvl");
+  // One protocol's value locked (owner, 24 Dec 2026): read from DeFiLlama's own protocol figure, the same one the
+  // evidence collector settles on. The protocol list gave Ondo's value as 0, so its markets were never made.
+  for (const request of requests.filter((item) => item.metric === "tvl" && item.protocol)) {
+    try {
+      if (!/^[a-z0-9_-]+$/i.test(request.protocol!)) throw new Error("Invalid protocol slug.");
+      const result = await getJsonPaced<unknown>("defillama", new URL(`https://api.llama.fi/tvl/${encodeURIComponent(request.protocol!)}`));
+      const value = Number(result.data);
+      if (Number.isFinite(value) && value > 0) spots.set(request.id, value);
+      else console.log(`DeFiLlama ${request.protocol}: value locked is ${String(result.data).slice(0, 60)}; template ${request.id} skipped.`);
+    } catch (error) {
+      console.log(`DeFiLlama ${request.protocol}: ${error instanceof Error ? error.message : "unknown error"}; template ${request.id} skipped.`);
+    }
+  }
+  const protocolRequests = requests.filter((request) => request.metric === "rwa_total_tvl");
   if (protocolRequests.length > 0) {
     const result = await getJsonPaced<unknown>("defillama", new URL("https://api.llama.fi/protocols"));
     for (const request of protocolRequests) {
