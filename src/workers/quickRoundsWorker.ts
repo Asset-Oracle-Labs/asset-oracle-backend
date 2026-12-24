@@ -240,7 +240,7 @@ async function runAsset(
     for (const item of batch) {
       console.log(
         `Quick Rounds ${asset}: ${receipt.status === "success" ? "recorded" : "FAILED to record"} ${new Date(item.time * 1000).toISOString()} ` +
-          `= ${Number(item.price) / 1e8} USD (${sourceName(item.source)}) tx ${hash}`,
+          `= ${Number(item.price) / 1e8} USD (${sourceName(item.source, asset)}) tx ${hash}`,
       );
     }
     return receipt.status === "success";
@@ -254,7 +254,7 @@ async function runAsset(
       adminCard({
         icon: "⚠️", title: `Quick Rounds: ${label} price for ${when} UTC recorded with nothing to compare against`,
         lines: ["There was no price in the half hour before, so this one wasn't checked against an earlier price. It becomes the reference for the next prices."],
-        facts: [["Price", `${Number(item.price) / 1e8} USD`], ["Source", sourceName(item.source)]],
+        facts: [["Price", `${Number(item.price) / 1e8} USD`], ["Source", sourceName(item.source, asset)]],
         action: "Check it against an exchange. If it's wrong, pause Quick Rounds for this asset.",
         tagOwner: true,
       }),
