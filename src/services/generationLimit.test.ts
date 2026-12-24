@@ -28,8 +28,9 @@ test("templates fall into the groups the site shows (owner's market sets, 22 Dec
   // One "supply grows" market a week per stablecoin: USDT, USDC, cNGN, ZARP, KESm and GHSm.
   assert.equal(groups.get("Digital Assets:stablecoin"), 6);
   // One market per token (owner, 22 Dec 2026): 8 tokens' 24-hour average against the last day's + SHALOM and WNT
-  // median higher-or-lower (2) + Genesis sales over 24 hours, the Asset Chain Pulse and whale trade markets (3).
-  assert.equal(groups.get("Digital Assets:regional"), 13);
+  // median higher-or-lower (2) + Genesis sales over 24 hours, the Asset Chain Pulse and whale trade markets (3) +
+  // the Asset Chain network day markets: transactions, DEX volume and value locked (3, 25 Dec 2026).
+  assert.equal(groups.get("Digital Assets:regional"), 16);
   assert.equal(quotaGroupOf({ id: "x", category: "Digital Assets", sourceId: "coingecko", query: { coinId: "xend-finance" } }), "Digital Assets:regional");
   assert.equal(quotaGroupOf({ id: "x", category: "Sports", sourceId: "livetennisapi" }), "Sports:tennis");
 });

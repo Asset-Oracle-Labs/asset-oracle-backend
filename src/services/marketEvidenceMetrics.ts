@@ -2,6 +2,7 @@ import { CMC_COIN_METRICS, CMC_RWA_METRICS } from "./coinmarketcapRwa.js";
 import { RWAPIPE_METRICS } from "./rwaPipe.js";
 import { ASSETCLAW_METRICS } from "./assetClaw.js";
 import { ASSET_CHAIN_POOL_METRICS } from "./assetChainPool.js";
+import { ASSET_CHAIN_NETWORK_METRICS, ASSET_CHAIN_NETWORK_SOURCE } from "./assetChainNetwork.js";
 import { FOOTBALL_MATCH_METRICS, footballDataMetricValue } from "./footballDataMatches.js";
 import { NBA_GAME_METRICS, nbaMetricValue } from "./nbaGames.js";
 import { NFL_GAME_METRICS, nflMetricValue } from "./nflGames.js";
@@ -58,6 +59,9 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
     // Asset Chain: transfers and supply from the token; market cap, price and volume in USD from its Uniswap V3 pool.
     assetchain: ["transfers_24h", "total_supply", ...ASSET_CHAIN_POOL_METRICS],
     defillama: [...DEFILLAMA_METRICS],
+    // Asset Chain network (25 Dec 2026): one UTC day's transactions (explorer), DEX volume or
+    // value locked (DefiLlama).
+    [ASSET_CHAIN_NETWORK_SOURCE]: [...ASSET_CHAIN_NETWORK_METRICS],
     gdelt: ["articles.length"],
     fred: ["observations.0.value"],
     // Validator-decided official announcements (release calendar): YES or NO, from the publisher's own release.

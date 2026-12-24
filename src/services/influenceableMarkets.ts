@@ -9,6 +9,8 @@
  * - Asset Chain token pool readings (price, volume, market cap) and token transfer counts: a thin pool or cheap
  *   transfers move them.
  * - Wikipedia page views: traffic bots can add views.
+ * - Asset Chain network figures: cheap transactions add to the day's count, trading with oneself adds DEX volume, and
+ *   parking money in the chain's few pools moves its value locked.
  *
  * The caps are enforced by the website and the agent connector before a stake is prepared. The contracts don't know
  * about them, so a stake sent straight to the contract can still pass; the caps keep ordinary play small on these
@@ -48,6 +50,9 @@ export function influenceKind(rule: { sourceId?: unknown; metric?: unknown } | n
   if (source === "afriflux") return "deposits";
   if (source === "wikipedia") return "page-views";
   if (source === "assetclaw") return ASSETCLAW_ACTIVITY_METRICS.test(metric) ? "own-trading" : "thin-price";
+  // Asset Chain network markets (25 Dec 2026): cheap transactions add to the count; trading with oneself adds DEX
+  // volume; parking money in the chain's pools moves its value locked.
+  if (source === "assetchain-network") return metric === "dex_volume_usd" ? "own-trading" : metric === "tvl_usd" ? "deposits" : "transfers";
   if (source === "assetchain") {
     if (ASSET_CHAIN_POOL_PRICE_METRICS.has(metric)) return "thin-price";
     if (ASSET_CHAIN_POOL_ACTIVITY_METRICS.has(metric)) return "own-trading";

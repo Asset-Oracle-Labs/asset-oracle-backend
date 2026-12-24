@@ -16,6 +16,10 @@ test("markets on numbers a player can move are recognised (deep audit D1)", () =
   assert.equal(influenceKind({ sourceId: "assetchain", metric: "price_usd" }), "thin-price");
   assert.equal(influenceKind({ sourceId: "assetchain", metric: "volume_24h_usd" }), "own-trading");
   assert.equal(influenceKind({ sourceId: "assetchain", metric: "transfers_24h" }), "transfers");
+  // Asset Chain network day markets (25 Dec 2026).
+  assert.equal(influenceKind({ sourceId: "assetchain-network", metric: "transactions" }), "transfers");
+  assert.equal(influenceKind({ sourceId: "assetchain-network", metric: "dex_volume_usd" }), "own-trading");
+  assert.equal(influenceKind({ sourceId: "assetchain-network", metric: "tvl_usd" }), "deposits");
 });
 
 test("ordinary markets carry no label", () => {

@@ -223,6 +223,7 @@ function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, opt
     usgs: ["startDate", "endDate", "minMagnitude"],
     "nasa-firms": ["country", "startDate", "endDate"],
     wikipedia: ["article", "startDate", "endDate"],
+    "assetchain-network": ["startDate", "endDate"],
     afriflux: ["venue", "startDate"],
   };
   const missing = (requiredQueryFields[sourceId] ?? []).filter((field) => !query || query[field as keyof typeof query] === undefined);

@@ -3,7 +3,7 @@ import test from "node:test";
 import { selectProvidersForMarket } from "./marketProviderRouter.js";
 
 test("selects only digital asset providers for Digital Assets markets", () => {
-  assert.deepEqual(selectProvidersForMarket({ category: "Digital Assets" }), ["coingecko", "assetchain", "assetclaw"]);
+  assert.deepEqual(selectProvidersForMarket({ category: "Digital Assets" }), ["coingecko", "assetchain", "assetclaw", "assetchain-network"]);
 });
 
 test("selects only RWA providers for RWA markets", () => {
