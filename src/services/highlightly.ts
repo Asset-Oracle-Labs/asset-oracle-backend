@@ -108,12 +108,16 @@ export type SoccerCompetition = {
   priority: number;
   /** FA Cup (owner, 22 Dec 2026): only matches with a big club. */
   bigClubsOnly?: boolean;
+  /** Country codes or names that count as this competition's country when Highlightly is searched without one. */
+  countryAliases?: readonly string[];
 };
 
 export const HIGHLIGHTLY_SOCCER_COMPETITIONS: readonly SoccerCompetition[] = [
   { key: "europa", names: ["UEFA Europa League", "Europa League"], priority: 8 },
   { key: "conference", names: ["UEFA Conference League", "UEFA Europa Conference League", "Conference League"], priority: 6 },
-  { key: "fa-cup", names: ["FA Cup"], countryCode: "GB", priority: 7, bigClubsOnly: true },
+  // FA Cup (24 Dec 2026): searching with the GB country code found nothing, so the search also runs without a country
+  // and accepts England's codes or name.
+  { key: "fa-cup", names: ["FA Cup", "The FA Cup", "England FA Cup"], countryCode: "GB", countryAliases: ["GB", "GB-ENG", "EN", "ENG", "ENGLAND", "UNITED KINGDOM"], priority: 7, bigClubsOnly: true },
   { key: "npfl", names: ["NPFL", "Nigeria Premier Football League", "Premier League", "Professional League"], countryCode: "NG", priority: 6 },
   { key: "caf-cl", names: ["CAF Champions League"], priority: 7 },
 ];
@@ -131,11 +135,21 @@ export function pickLeagueId(raw: unknown, competition: SoccerCompetition): numb
       if (!league || typeof league.id !== "number" || typeof league.name !== "string") continue;
       if (league.name.trim().toLowerCase() !== wanted.toLowerCase()) continue;
       const country = asRecord(league.country);
-      if (competition.countryCode && typeof country?.code === "string" && country.code.toUpperCase() !== competition.countryCode) continue;
+      if (competition.countryCode && !countryMatches(country, competition)) continue;
       return league.id;
     }
   }
   return null;
+}
+
+/** Pure: whether a league's country is the competition's (its code, or one of its aliases by code or name). */
+function countryMatches(country: Record<string, unknown> | null, competition: SoccerCompetition): boolean {
+  if (!country) return true;
+  const wanted = new Set([competition.countryCode ?? "", ...(competition.countryAliases ?? [])].map((value) => value.toUpperCase()).filter(Boolean));
+  const code = typeof country.code === "string" ? country.code.toUpperCase() : "";
+  const name = typeof country.name === "string" ? country.name.toUpperCase() : "";
+  if (!code && !name) return true;
+  return wanted.has(code) || wanted.has(name);
 }
 
 const leagueIds = new Map<string, Promise<number | null>>();
@@ -145,13 +159,17 @@ export function soccerLeagueId(competition: SoccerCompetition): Promise<number |
   let pending = leagueIds.get(competition.key);
   if (!pending) {
     pending = (async () => {
-      for (const name of competition.names) {
-        const params: Record<string, string> = { leagueName: name };
-        if (competition.countryCode) params.countryCode = competition.countryCode;
+      // With the country first; a competition with aliases is searched again without one (its aliases then decide).
+      const searches: Array<{ name: string; country?: string }> = [];
+      for (const name of competition.names) searches.push({ name, country: competition.countryCode });
+      if (competition.countryAliases) for (const name of competition.names) searches.push({ name });
+      for (const search of searches) {
+        const params: Record<string, string> = { leagueName: search.name };
+        if (search.country) params.countryCode = search.country;
         const answer = (await get<unknown>(HIGHLIGHTLY_SOCCER_SOURCE, "/leagues", params)).data;
         const id = pickLeagueId(answer, competition);
         if (id !== null) return id;
-        console.log(`Highlightly leagues for "${name}"${competition.countryCode ? ` (${competition.countryCode})` : ""}: ${leagueNames(answer)}.`);
+        console.log(`Highlightly leagues for "${search.name}"${search.country ? ` (${search.country})` : ""}: ${leagueNames(answer)}.`);
       }
       return null;
     })();

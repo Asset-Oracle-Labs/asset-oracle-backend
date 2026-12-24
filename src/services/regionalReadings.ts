@@ -23,7 +23,8 @@ export type RegionalReading = {
   readAt: string;
 };
 
-const TTL_MS = 20 * 60_000;
+// An hour (was 20 minutes): the site's readings used up Open-Meteo's free daily allowance (owner, 24 Dec 2026).
+const TTL_MS = 60 * 60_000;
 const cache = new Map<string, { at: number; reading: Promise<RegionalReading | null> }>();
 
 function today(nowMs: number): string { return new Date(nowMs).toISOString().slice(0, 10); }

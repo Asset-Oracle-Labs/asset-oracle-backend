@@ -42,7 +42,50 @@ function checkCoordinates(latitude: number, longitude: number): void {
   }
 }
 
+/**
+ * Open-Meteo use (owner, 24 Dec 2026): the free daily allowance ran out before the 07:30 run, so the air-quality and
+ * river markets could not be made. Each answer is now reused for an hour (the data changes hourly at most), and once
+ * a host says its daily limit is reached it is not asked again until the limit resets at 00:00 UTC, so failed requests
+ * stop using the allowance up too.
+ */
+const OPEN_METEO_CACHE_MS = 60 * 60_000;
+const openMeteoCache = new Map<string, { expires: number; value: Promise<{ text: string; sourceUrl: string; retrievedAt: string }> }>();
+const openMeteoDailyLimitUntil = new Map<string, number>();
+let openMeteoRequests = 0;
+
+/** How many requests this process has sent to Open-Meteo (cached answers not counted), for the run log. */
+export function openMeteoRequestCount(): number { return openMeteoRequests; }
+
+/** Pure: the next 00:00 UTC after a time, when Open-Meteo's daily allowance resets. */
+export function nextUtcMidnight(nowMs: number): number {
+  const day = new Date(nowMs);
+  return Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1);
+}
+
 async function getText(provider: string, url: URL, redact: string[] = []): Promise<{ text: string; sourceUrl: string; retrievedAt: string }> {
+  if (provider !== "open-meteo") return fetchText(provider, url, redact);
+  const now = Date.now();
+  const blockedUntil = openMeteoDailyLimitUntil.get(url.host) ?? 0;
+  if (now < blockedUntil) {
+    throw new Error(`open-meteo returned HTTP 429 (daily limit reached earlier; not asked again until ${new Date(blockedUntil).toISOString().slice(11, 16)} UTC).`);
+  }
+  const key = url.toString();
+  for (const [cachedKey, entry] of openMeteoCache) if (entry.expires <= now) openMeteoCache.delete(cachedKey);
+  const hit = openMeteoCache.get(key);
+  if (hit) return hit.value;
+  openMeteoRequests++;
+  const value = fetchText(provider, url, redact);
+  openMeteoCache.set(key, { expires: now + OPEN_METEO_CACHE_MS, value });
+  value.catch((error) => {
+    if (openMeteoCache.get(key)?.value === value) openMeteoCache.delete(key);
+    if (error instanceof Error && /HTTP 429\b/.test(error.message) && /daily/i.test(error.message)) {
+      openMeteoDailyLimitUntil.set(url.host, nextUtcMidnight(Date.now()));
+    }
+  });
+  return value;
+}
+
+async function fetchText(provider: string, url: URL, redact: string[] = []): Promise<{ text: string; sourceUrl: string; retrievedAt: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
