@@ -13,8 +13,13 @@ export const SETTLE_DELAY_SECONDS = 90;
 export const PRICE_DEADLINE_SECONDS = 30 * 60;
 export const LAST_TRY_SECONDS = PRICE_DEADLINE_SECONDS - 60;
 
-export type QuickAsset = "BTC" | "ETH" | "GOLD" | "SOL" | "BNB" | "ZEC" | "HYPE" | "XRP";
-export const QUICK_ASSETS: Record<QuickAsset, { name: string; coinbase: string; binance: string; kraken: string; envAddress: string }> = {
+export type QuickAsset = "BTC" | "ETH" | "GOLD" | "SOL" | "BNB" | "ZEC" | "HYPE" | "XRP" | "PI";
+/**
+ * Each asset's pair on each exchange. "" means the exchange doesn't list it. okx and bitget are used only by assets that
+ * Coinbase and Binance don't list (Pi): those are always priced as the middle of the exchanges that do list them.
+ */
+export type QuickAssetPairs = { name: string; coinbase: string; binance: string; kraken: string; okx?: string; bitget?: string; envAddress: string };
+export const QUICK_ASSETS: Record<QuickAsset, QuickAssetPairs> = {
   BTC: { name: "Bitcoin", coinbase: "BTC-USD", binance: "BTCUSDT", kraken: "XBTUSD", envAddress: "QUICK_ROUNDS_ADDRESS" },
   ETH: { name: "Ethereum", coinbase: "ETH-USD", binance: "ETHUSDT", kraken: "ETHUSD", envAddress: "QUICK_ROUNDS_ETH_ADDRESS" },
   GOLD: { name: "Gold (PAXG)", coinbase: "PAXG-USD", binance: "PAXGUSDT", kraken: "PAXGUSD", envAddress: "QUICK_ROUNDS_GOLD_ADDRESS" },
@@ -26,9 +31,17 @@ export const QUICK_ASSETS: Record<QuickAsset, { name: string; coinbase: string; 
   ZEC: { name: "Zcash", coinbase: "ZEC-USD", binance: "ZECUSDT", kraken: "ZECUSD", envAddress: "QUICK_ROUNDS_ZEC_ADDRESS" },
   HYPE: { name: "Hyperliquid (HYPE)", coinbase: "HYPE-USD", binance: "HYPEUSDT", kraken: "HYPEUSD", envAddress: "QUICK_ROUNDS_HYPE_ADDRESS" },
   XRP: { name: "XRP", coinbase: "XRP-USD", binance: "XRPUSDT", kraken: "XRPUSD", envAddress: "QUICK_ROUNDS_XRP_ADDRESS" },
+  // Owner, 24 Dec 2026: Pi Network on testnet. Coinbase and Binance don't list Pi, so every Pi price is the middle of
+  // Kraken (PI/USD), OKX (PI/USDT) and Bitget (PI/USDT); at least two must answer and agree within 0.5%.
+  PI: { name: "Pi Network", coinbase: "", binance: "", kraken: "PIUSD", okx: "PI-USDT", bitget: "PIUSDT", envAddress: "QUICK_ROUNDS_PI_ADDRESS" },
 };
 
-/** "BTC, ETH, GOLD, SOL, BNB, ZEC, HYPE or XRP", for messages that list the Quick Rounds assets. */
+/** Pure: true for an asset that Coinbase or Binance doesn't list, so it is always priced as a middle of several exchanges. */
+export function usesOtherExchanges(asset: QuickAsset): boolean {
+  return QUICK_ASSETS[asset].coinbase === "" || QUICK_ASSETS[asset].binance === "";
+}
+
+/** "BTC, ETH, GOLD, SOL, BNB, ZEC, HYPE, XRP or PI", for messages that list the Quick Rounds assets. */
 export const QUICK_ASSET_LIST = (() => {
   const keys = Object.keys(QUICK_ASSETS);
   return `${keys.slice(0, -1).join(", ")} or ${keys[keys.length - 1]}`;
@@ -37,7 +50,7 @@ export const QUICK_ASSET_LIST = (() => {
 /**
  * Pure: Quick Rounds on other chains (next contract version: the same five assets on BNB Chain and Base, same settings).
  * A chain takes part when its EVM_CHAINS_JSON entry lists contracts named quickRounds plus the asset (quickRoundsBTC,
- * quickRoundsETH, quickRoundsGOLD, quickRoundsSOL, quickRoundsBNB, quickRoundsZEC, quickRoundsHYPE or quickRoundsXRP), and QUICK_ROUNDS_OPERATOR_PRIVATE_KEY_<chainId> holds that
+ * quickRoundsETH, quickRoundsGOLD, quickRoundsSOL, quickRoundsBNB, quickRoundsZEC, quickRoundsHYPE, quickRoundsXRP or quickRoundsPI), and QUICK_ROUNDS_OPERATOR_PRIVATE_KEY_<chainId> holds that
  * chain's own operator key (one key per chain, so a stolen key reaches one chain only). The default chain keeps its
  * existing settings (QUICK_ROUNDS_ADDRESS and the rest) and is never listed here.
  */
@@ -110,9 +123,21 @@ export async function guardReference(
 }
 export type QuickPrice = { time: number; price: bigint; source: 1 | 2 | 3; sourceUrl: string };
 
+/** Pure: the exchanges that list `asset`, in the order they are read. */
+export function exchangeNames(asset: QuickAsset): string[] {
+  const pairs = QUICK_ASSETS[asset];
+  return ([["Coinbase", pairs.coinbase], ["Binance", pairs.binance], ["Kraken", pairs.kraken], ["OKX", pairs.okx ?? ""], ["Bitget", pairs.bitget ?? ""]] as const)
+    .filter(([, pair]) => pair !== "")
+    .map(([name]) => name);
+}
+
 /** Pure: the source's name for logs and alerts. */
-export function sourceName(source: number): string {
-  return source === SOURCE_MEDIAN ? "middle of Coinbase, Binance and Kraken" : source === SOURCE_BINANCE ? "Binance" : "Coinbase";
+export function sourceName(source: number, asset: QuickAsset = "BTC"): string {
+  if (source === SOURCE_MEDIAN) {
+    const names = exchangeNames(asset);
+    return `middle of ${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  }
+  return source === SOURCE_BINANCE ? "Binance" : "Coinbase";
 }
 
 /**
@@ -167,7 +192,7 @@ export function binanceCloseAt(body: unknown, time: number): bigint {
   return toPrice8(String(candle[4]));
 }
 
-async function getJson(url: string): Promise<unknown> {
+export async function getJson(url: string): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
@@ -203,13 +228,54 @@ export function krakenUrl(time: number, asset: QuickAsset = "BTC"): string {
   return `https://api.kraken.com/0/public/OHLC?pair=${QUICK_ASSETS[asset].kraken}&interval=1&since=${time - 180}`;
 }
 
-/** Mainnet: the middle of Coinbase, Binance and Kraken at boundary `time` (read at the same time). */
-export async function readMedianQuickPrice(time: number, log: (message: string) => void = console.log, asset: QuickAsset = "BTC"): Promise<QuickPrice> {
-  const sources: Array<[string, string, (body: unknown, time: number) => bigint]> = [
-    ["Coinbase", coinbaseUrl(time, asset), coinbaseCloseAt],
-    ["Binance", binanceUrl(time, asset), binanceCloseAt],
-    ["Kraken", krakenUrl(time, asset), krakenCloseAt],
+/** OKX candles: data = [[openTime ms, open, high, low, close, ...], ...], newest first. The candle opening at T-60 closes at T. */
+export function okxCloseAt(body: unknown, time: number): bigint {
+  const record = body as { code?: unknown; data?: unknown } | null;
+  if (!record || String(record.code) !== "0" || !Array.isArray(record.data)) throw new Error("OKX returned an unexpected response.");
+  const candle = record.data.find((row) => Array.isArray(row) && Number(row[0]) === (time - 60) * 1000) as unknown[] | undefined;
+  if (!candle) throw new Error(`OKX has no 1-minute candle ending at ${new Date(time * 1000).toISOString()}.`);
+  return toPrice8(String(candle[4]));
+}
+
+export function okxUrl(time: number, asset: QuickAsset): string {
+  // `after` returns candles that open before the given time, newest first.
+  return `https://www.okx.com/api/v5/market/history-candles?instId=${QUICK_ASSETS[asset].okx}&bar=1m&after=${time * 1000}&limit=3`;
+}
+
+/** Bitget candles: data = [[openTime ms, open, high, low, close, ...], ...]. The candle opening at T-60 closes at T. */
+export function bitgetCloseAt(body: unknown, time: number): bigint {
+  const record = body as { code?: unknown; data?: unknown } | null;
+  if (!record || String(record.code) !== "00000" || !Array.isArray(record.data)) throw new Error("Bitget returned an unexpected response.");
+  const candle = record.data.find((row) => Array.isArray(row) && Number(row[0]) === (time - 60) * 1000) as unknown[] | undefined;
+  if (!candle) throw new Error(`Bitget has no 1-minute candle ending at ${new Date(time * 1000).toISOString()}.`);
+  return toPrice8(String(candle[4]));
+}
+
+export function bitgetUrl(time: number, asset: QuickAsset): string {
+  return `https://api.bitget.com/api/v2/spot/market/candles?symbol=${QUICK_ASSETS[asset].bitget}&granularity=1min&endTime=${time * 1000}&limit=5`;
+}
+
+type PriceSource = [string, string, (body: unknown, time: number) => bigint];
+
+/**
+ * Pure: the exchanges to read for `asset` at boundary `time`. An asset listed on Coinbase and Binance uses those two,
+ * plus Kraken when `withKraken` (mainnet). An asset they don't list (Pi) uses every exchange that lists it.
+ */
+export function priceSources(time: number, asset: QuickAsset, withKraken: boolean = true): PriceSource[] {
+  const pairs = QUICK_ASSETS[asset];
+  const all: Array<PriceSource | null> = [
+    pairs.coinbase ? ["Coinbase", coinbaseUrl(time, asset), coinbaseCloseAt] : null,
+    pairs.binance ? ["Binance", binanceUrl(time, asset), binanceCloseAt] : null,
+    pairs.kraken && (withKraken || usesOtherExchanges(asset)) ? ["Kraken", krakenUrl(time, asset), krakenCloseAt] : null,
+    pairs.okx ? ["OKX", okxUrl(time, asset), okxCloseAt] : null,
+    pairs.bitget ? ["Bitget", bitgetUrl(time, asset), bitgetCloseAt] : null,
   ];
+  return all.filter((item): item is PriceSource => item !== null);
+}
+
+/** The middle of the exchanges that list `asset` at boundary `time` (read at the same time): mainnet, and Pi everywhere. */
+export async function readMedianQuickPrice(time: number, log: (message: string) => void = console.log, asset: QuickAsset = "BTC"): Promise<QuickPrice> {
+  const sources = priceSources(time, asset, true);
   const results = await Promise.allSettled(sources.map(async ([, url, parse]) => parse(await getJson(url), time)));
   const readings: bigint[] = [];
   results.forEach((result, index) => {
@@ -221,6 +287,8 @@ export async function readMedianQuickPrice(time: number, log: (message: string) 
 
 /** The price at boundary `time`: Coinbase first, Binance if Coinbase fails (testnet; mainnet uses readMedianQuickPrice). */
 export async function readQuickPrice(time: number, log: (message: string) => void = console.log, asset: QuickAsset = "BTC"): Promise<QuickPrice> {
+  // Pi isn't on Coinbase or Binance, so it is always the middle of the exchanges that list it.
+  if (usesOtherExchanges(asset)) return readMedianQuickPrice(time, log, asset);
   const coinbase = coinbaseUrl(time, asset);
   try {
     return { time, price: coinbaseCloseAt(await getJson(coinbase), time), source: SOURCE_COINBASE, sourceUrl: coinbase };
@@ -266,11 +334,7 @@ export async function readExchangeCloses(
   withKraken: boolean,
   log: (message: string) => void = console.log,
 ): Promise<Array<{ name: string; price: bigint }>> {
-  const sources: Array<[string, string, (body: unknown, time: number) => bigint]> = [
-    ["Coinbase", coinbaseUrl(time, asset), coinbaseCloseAt],
-    ["Binance", binanceUrl(time, asset), binanceCloseAt],
-    ...(withKraken ? [["Kraken", krakenUrl(time, asset), krakenCloseAt] as [string, string, (body: unknown, time: number) => bigint]] : []),
-  ];
+  const sources = priceSources(time, asset, withKraken);
   const results = await Promise.allSettled(sources.map(async ([, url, parse]) => parse(await getJson(url), time)));
   const closes: Array<{ name: string; price: bigint }> = [];
   results.forEach((result, index) => {

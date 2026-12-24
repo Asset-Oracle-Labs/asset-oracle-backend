@@ -11,7 +11,7 @@ test("Zcash, HYPE and XRP are Quick Rounds assets with their own contract settin
   assert.match(binanceUrl(1_800_000_000, "ZEC"), /symbol=ZECUSDT/);
   assert.match(krakenUrl(1_800_000_000, "XRP"), /pair=XRPUSD/);
   assert.match(coinbaseUrl(1_800_000_000, "HYPE"), /HYPE-USD/);
-  assert.equal(QUICK_ASSET_LIST, "BTC, ETH, GOLD, SOL, BNB, ZEC, HYPE or XRP");
+  assert.equal(QUICK_ASSET_LIST, "BTC, ETH, GOLD, SOL, BNB, ZEC, HYPE, XRP or PI");
 });
 
 test("a new asset is switched on only once its contract address is set", () => {

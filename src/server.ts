@@ -33,6 +33,7 @@ import profilesRouter from "./routes/profiles.js";
 import ambassadorsRouter from "./routes/ambassadors.js";
 import rewardsRouter from "./routes/rewards.js";
 import statsRouter from "./routes/stats.js";
+import { createQuickRoundsCandlesRouter } from "./routes/quickRoundsCandles.js";
 import dataSourcesRouter from "./routes/dataSources.js";
 import telegramRouter from "./routes/telegram.js";
 import owlletRouter, { owlletWebhookHandler } from "./routes/owllet.js";
@@ -202,6 +203,7 @@ app.use("/api/owllet/admin", createRateLimiter({ windowMs: 60_000, max: 30 }));
 app.use("/api/support", createRateLimiter({ windowMs: 60_000, max: 60, message: "Too many requests. Wait a minute and try again." }));
 // The home page statistics make several chain reads; every visitor can share one answer for 30 seconds.
 app.use("/api/stats/dashboard", createPublicMarketsCache({ ttlMs: 30_000 }));
+app.use("/api/quick-rounds/candles", createRateLimiter({ windowMs: 60_000, max: 120 }));
 // Approving and publishing a market are owner-only; this runs before the markets router.
 app.use("/api/markets", ownerOnlyActionGuard);
 app.use("/api/markets", marketsRouter);
@@ -236,6 +238,8 @@ app.get("/api/geo", geoHandler);
 app.get("/api/fx", fxHandler);
 // The developer API (keys and /v1 data) also runs here, so the website needs no second server.
 app.use("/api/developer", developerRouter);
+// Quick Rounds chart prices for Pi, which the browser can't read from the exchanges itself.
+app.use("/api/quick-rounds/candles", createQuickRoundsCandlesRouter());
 
 app.get("/", (_req, res) => {
   res.json({ name: "Asset Oracle API", status: "online", message: "Real-world truth, on-chain." });
