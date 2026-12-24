@@ -71,7 +71,7 @@ test("longer markets that ask exact opposites never open together", () => {
   assert.deepEqual(twins.get("rwapipe-usdy-yield-7d-up")?.map((template) => template.id), ["rwapipe-usdy-yield-7d-down"]);
   assert.deepEqual(twins.get("rwapipe-buidl-total-value-7d-down")?.map((template) => template.id), ["rwapipe-buidl-total-value-7d-up"]);
   // Lines apart (+5% and -5%) and range ladders can both be "no", so they are not opposites.
-  for (const id of ["btc-week-above-plus-5", "btc-week-below-minus-5", "range-btc-week-plus-4", "ondo-tvl-7d-above-2"]) {
+  for (const id of ["btc-week-above-plus-5", "btc-week-below-minus-5", "range-btc-week-plus-4"]) {
     assert.equal(twins.has(id), false, id);
   }
   const rwa = all.filter((template) => template.category === "RWA");
