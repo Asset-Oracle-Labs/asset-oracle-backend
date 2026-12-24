@@ -68,6 +68,20 @@ export function feedDue(feed: Pick<DataFeed, "sourceId">, state: FeedState | und
   return now - since >= refreshMinutesFor(feed.sourceId, env) * 60_000;
 }
 
+/**
+ * Pure: a CoinGecko feed's figure from a /coins/markets row (current price, market cap or 24-hour volume in US
+ * dollars), or null when the row lacks it or the feed reads something else.
+ */
+export function coinFeedValue(
+  metric: string,
+  row: { currentPrice: number | null; marketCap: number | null; totalVolume: number | null },
+): number | null {
+  if (metric === "market_data.current_price.usd") return row.currentPrice;
+  if (metric === "market_data.market_cap.usd") return row.marketCap;
+  if (metric === "market_data.total_volume.usd") return row.totalVolume;
+  return null;
+}
+
 /** A provider value as a finite number, or null. */
 export function feedNumber(value: unknown): number | null {
   const candidate = typeof value === "number" ? value

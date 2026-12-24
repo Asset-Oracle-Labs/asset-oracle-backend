@@ -21,6 +21,7 @@ import { VERIFY_VOTING_WINDOW_MS, isResolutionStillUseful, shouldAskForManualChe
 import { sendDigestOnce } from "../services/botAlerts.js";
 import { proposalsNeedingNoResult, proposalsNeedingNoResultByChain } from "../services/marketNoResult.js";
 import { ensureSchema } from "../services/schemaSetup.js";
+import { flushProviderCallCounts } from "../services/providerCallCounter.js";
 
 // Keep the historical testnet lock; derive a separate lock for every other chain.
 const LOCK_ID = NETWORK.name === "testnet" ? 4_442_183 : NETWORK.chainId * 1000 + 2_183;
@@ -275,6 +276,7 @@ async function main(): Promise<void> {
   } finally {
     await lockClient.query("SELECT pg_advisory_unlock($1)", [LOCK_ID]).catch(() => undefined);
     lockClient.release();
+    await flushProviderCallCounts();
     await database.end();
   }
 }

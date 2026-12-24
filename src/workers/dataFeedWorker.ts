@@ -16,6 +16,9 @@ import { safeReason } from "../services/evidenceAttempts.js";
 import type { MarketProposalInput } from "../services/marketValidation.js";
 import { imfDataMapper } from "../services/dataProviders.js";
 import { imfYearDated } from "../services/economicsData.js";
+import { fetchCoinMarketsSnapshot, type CoinMarketsSnapshot } from "../services/coingeckoBulk.js";
+import { coinFeedValue } from "../services/dataFeeds.js";
+import { describeCalls, flushProviderCallCounts, providerCallsToday } from "../services/providerCallCounter.js";
 
 /**
  * Asset Oracle Data worker. Each run reads every feed that is due (see dataFeeds.ts for the timing) with the same
@@ -59,9 +62,40 @@ async function readImfYearFeed(feed: DataFeed, nowMs = Date.now()): Promise<Data
   };
 }
 
-async function readFeed(feed: DataFeed, observationTime: string, cache: Map<string, RuleEvidence>): Promise<DataReading> {
+/**
+ * Owner, 24 Dec 2026 (CoinGecko: 80% of the month's free credits used): every CoinGecko feed due in a run is read with
+ * ONE request (/coins/markets for all their coins, which gives price, market cap and 24-hour volume together), instead
+ * of one request per coin. A coin missing from that answer is read on its own, as before. These feeds are Asset
+ * Oracle Data only; no market is settled from them.
+ */
+async function readCoinGeckoBatch(due: readonly DataFeed[]): Promise<CoinMarketsSnapshot | null> {
+  const coins = [...new Set(due.filter((feed) => feed.sourceId === "coingecko" && !feed.monthly && !feed.reader &&
+    String(feed.query.vsCurrency ?? "usd").toLowerCase() === "usd").map((feed) => String(feed.query.coinId ?? "").toLowerCase()).filter(Boolean))];
+  if (coins.length === 0) return null;
+  try {
+    return await fetchCoinMarketsSnapshot(coins.slice(0, 100), "usd", { caller: "data-feeds" });
+  } catch (error) {
+    console.warn("Asset Oracle Data: one CoinGecko request for every coin failed; reading each coin on its own.", safeReason(error));
+    return null;
+  }
+}
+
+function readingFromBatch(feed: DataFeed, batch: CoinMarketsSnapshot | null, observationTime: string): DataReading | null {
+  if (!batch || feed.sourceId !== "coingecko" || String(feed.query.vsCurrency ?? "usd").toLowerCase() !== "usd") return null;
+  const row = batch.rows.get(String(feed.query.coinId ?? "").toLowerCase());
+  const value = row ? coinFeedValue(feed.metric, row) : null;
+  if (value === null) return null;
+  return {
+    feedId: feed.id, value, unit: feed.unit, provider: "coingecko", sourceUrl: batch.sourceUrl,
+    observedAt: observationTime, retrievedAt: batch.retrievedAt, contentHash: batch.contentHash,
+  };
+}
+
+async function readFeed(feed: DataFeed, observationTime: string, cache: Map<string, RuleEvidence>, batch: CoinMarketsSnapshot | null = null): Promise<DataReading> {
   if (feed.monthly) return readMonthlyFeed(feed);
   if (feed.reader === "imf-year") return readImfYearFeed(feed);
+  const fromBatch = readingFromBatch(feed, batch, observationTime);
+  if (fromBatch) return fromBatch;
   const key = readingKey(feed);
   let reading = cache.get(key);
   if (!reading) {
@@ -156,12 +190,13 @@ async function main(): Promise<void> {
     // A minute in the past: provider readers refuse an observation time in the future.
     const observationTime = new Date(startedAt - 60_000).toISOString();
     const cache = new Map<string, RuleEvidence>();
+    const coingeckoBatch = await readCoinGeckoBatch(due);
     let saved = 0;
     let failed = 0;
     for (const feed of due) {
       if (Date.now() - startedAt > RUN_BUDGET_MS) break;
       try {
-        await saveDataReading(await readFeed(feed, observationTime, cache));
+        await saveDataReading(await readFeed(feed, observationTime, cache, coingeckoBatch));
         saved++;
       } catch (error) {
         failed++;
@@ -171,9 +206,11 @@ async function main(): Promise<void> {
     const sports = await collectSportsResults(states, startedAt);
     const pruned = await pruneOldDataValues();
     console.log("Asset Oracle Data run complete:", { due: due.length, saved, failed, sports, pruned });
+    if (due.some((feed) => feed.sourceId === "coingecko")) console.log(describeCalls("CoinGecko", await providerCallsToday("coingecko")));
   } finally {
     await lockClient.query("SELECT pg_advisory_unlock($1)", [LOCK_ID]).catch(() => undefined);
     lockClient.release();
+    await flushProviderCallCounts();
     await database.end();
   }
 }

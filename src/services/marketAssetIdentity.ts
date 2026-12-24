@@ -16,6 +16,15 @@ type ProtocolIndex = {
 const COIN_TTL_MS = 24 * 60 * 60 * 1000;
 /** A failed lookup is remembered briefly, so a provider outage or rate limit is not hammered on every page view. */
 const FAILURE_TTL_MS = 10 * 60 * 1000;
+/**
+ * CoinGecko (owner, 24 Dec 2026: 80% of the month's free credits used). A coin logo saved in the database in the last
+ * week is used as it is, so a restart or a second server asks CoinGecko again only once a week; logos rarely change.
+ * A coin CoinGecko answered for without a logo (an id it does not list, such as an Asset Chain token's) is asked about
+ * once a day, not every 10 minutes; a failed request (rate limit, outage) waits 30 minutes.
+ */
+const COIN_STORED_FRESH_MS = 7 * 24 * 60 * 60 * 1000;
+const COIN_NO_LOGO_TTL_MS = 24 * 60 * 60 * 1000;
+const COIN_FAILURE_TTL_MS = 30 * 60 * 1000;
 const PROTOCOL_TTL_MS = 6 * 60 * 60 * 1000;
 /** Lookups requested in the same moment (one page of markets) are sent to CoinGecko as one request. */
 const BATCH_DELAY_MS = 10;
@@ -90,6 +99,40 @@ async function readStored(key: string): Promise<MarketAssetIdentity> {
   }
 }
 
+/** A stored logo (or the mark that CoinGecko has none) with the time it was saved, or null. */
+async function readStoredRecord(key: string): Promise<{ identity: MarketAssetIdentity; savedAt: number } | null> {
+  try {
+    if (!await ensureStore()) return null;
+    const result = await database.query<{ name: string; logo_url: string; updated_at: Date | string }>(
+      "SELECT name, logo_url, updated_at FROM market_asset_identity_cache WHERE cache_key = $1",
+      [key],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    const savedAt = new Date(row.updated_at).getTime();
+    if (!Number.isFinite(savedAt)) return null;
+    const logoUrl = safeHttpsImage(row.logo_url);
+    return { identity: logoUrl ? { name: row.name, logoUrl } : null, savedAt };
+  } catch (error) {
+    warnThrottled("store-read", "Could not read the stored logo cache.", error);
+    return null;
+  }
+}
+
+/** Remembers in the database that CoinGecko lists no logo for this coin, so other servers and restarts skip it. */
+async function writeNoLogo(coinId: string): Promise<void> {
+  try {
+    if (!await ensureStore()) return;
+    await database.query(
+      `INSERT INTO market_asset_identity_cache (cache_key, name, logo_url, updated_at) VALUES ($1, $2, '', NOW())
+       ON CONFLICT (cache_key) DO UPDATE SET updated_at = NOW()`,
+      [`coin-none:${coinId}`, coinId],
+    );
+  } catch (error) {
+    warnThrottled("store-write", "Could not save a missing logo to the stored cache.", error);
+  }
+}
+
 async function writeStored(key: string, identity: NonNullable<MarketAssetIdentity>): Promise<void> {
   try {
     if (!await ensureStore()) return;
@@ -119,7 +162,7 @@ async function flushCoinQueue(): Promise<void> {
   }
   for (const [id, resolve] of batch) {
     let value: MarketAssetIdentity = null;
-    let ttl = FAILURE_TTL_MS;
+    let ttl = COIN_FAILURE_TTL_MS;
     try {
       const row = fetched?.get(id);
       if (row?.imageUrl) {
@@ -129,6 +172,11 @@ async function flushCoinQueue(): Promise<void> {
       } else {
         // Provider failed or has no logo: fall back to the last good one, in memory then in the database.
         value = coinCache.get(id)?.value ?? await readStored(`coin:${id}`);
+        if (fetched) {
+          // CoinGecko answered and has no logo for this coin: ask again tomorrow, not in 10 minutes.
+          ttl = COIN_NO_LOGO_TTL_MS;
+          if (!value) void writeNoLogo(id);
+        }
       }
     } catch {
       value = null;
@@ -148,9 +196,35 @@ function requestCoin(key: string): Promise<MarketAssetIdentity> {
   return promise;
 }
 
+const inflightStored = new Map<string, Promise<MarketAssetIdentity | undefined>>();
+
+/** A logo saved in the last week (or the mark that CoinGecko lists none for a day), or undefined to ask CoinGecko. */
+function storedCoinIdentity(key: string): Promise<MarketAssetIdentity | undefined> {
+  const existing = inflightStored.get(key);
+  if (existing) return existing;
+  const promise = (async () => {
+    const now = Date.now();
+    const stored = await readStoredRecord(`coin:${key}`);
+    if (stored?.identity && now - stored.savedAt < COIN_STORED_FRESH_MS) {
+      coinCache.set(key, { value: stored.identity, expiresAt: Math.min(now + COIN_TTL_MS, stored.savedAt + COIN_STORED_FRESH_MS) });
+      return stored.identity;
+    }
+    const none = await readStoredRecord(`coin-none:${key}`);
+    if (none && now - none.savedAt < COIN_NO_LOGO_TTL_MS) {
+      coinCache.set(key, { value: null, expiresAt: none.savedAt + COIN_NO_LOGO_TTL_MS });
+      return null;
+    }
+    return undefined;
+  })().finally(() => inflightStored.delete(key));
+  inflightStored.set(key, promise);
+  return promise;
+}
+
 async function getCoinIdentity(key: string): Promise<MarketAssetIdentity> {
   const cached = coinCache.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
+  const stored = await storedCoinIdentity(key);
+  if (stored !== undefined) return stored;
   return requestCoin(key);
 }
 

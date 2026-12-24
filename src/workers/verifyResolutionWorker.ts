@@ -13,6 +13,7 @@ import {
 } from "../services/verifyResolutionStore.js";
 import { deliverDueCallbacks, queueCallbacks } from "../services/verifyCallbacks.js";
 import { adminCard } from "../services/adminMessages.js";
+import { flushProviderCallCounts } from "../services/providerCallCounter.js";
 
 /**
  * Asset Oracle Verify worker (pilot). Each run:
@@ -120,6 +121,7 @@ async function main(): Promise<void> {
   } finally {
     await lockClient.query("SELECT pg_advisory_unlock($1)", [LOCK_ID]).catch(() => undefined);
     lockClient.release();
+    await flushProviderCallCounts();
     await database.end();
   }
 }
