@@ -34,8 +34,8 @@ test("RWA additions: gold, silver, oil, US petrol and four savings rates, weekly
     assert.equal(template.closeAfterMinutes, 10080);
     assert.equal(template.refundIfUnchanged, true);
   }
-  const ondo = templates.find((item) => item.id === "ondo-tvl-7d-above-2")!;
-  assert.deepEqual(ondo.query, { protocol: "ondo-yield-assets" });
+  // Ondo's DeFiLlama markets were removed (owner, 24 Dec 2026): DeFiLlama no longer reports a value for Ondo.
+  assert.equal(templates.some((item) => String(item.id).startsWith("ondo-tvl-")), false);
 });
 
 test("DeFiLlama yields: the newest daily APY at or before the time, refused when stale", () => {

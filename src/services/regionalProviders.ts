@@ -92,7 +92,11 @@ async function fetchText(provider: string, url: URL, redact: string[] = []): Pro
     const response = await fetch(url, { headers: { accept: "application/json, text/csv", "user-agent": USER_AGENT }, signal: controller.signal });
     if (!response.ok) {
       // A rate limit says which limit it hit (minute, hour or day), so the log shows whether waiting helps.
-      const reason = response.status === 429 ? limitReason(await response.text().catch(() => "")) : "";
+      // Any other refusal keeps the start of the provider's own answer, so the run log shows why (owner, 24 Dec 2026:
+      // NASA FIRMS answered HTTP 400 with no reason shown). The answer passes through the same redaction as the URL.
+      const body = await response.text().catch(() => "");
+      let reason = response.status === 429 ? limitReason(body) : body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+      for (const secret of redact) if (secret) reason = reason.split(secret).join("[REDACTED]");
       throw new Error(`${provider} returned HTTP ${response.status}${reason ? ` (${reason})` : ""}.`);
     }
     const text = await response.text();
