@@ -1,5 +1,6 @@
 import { fetchAssetClawHistoryTrend, fetchAssetClawMainPools, fetchAssetClawTrend, fetchAssetClawUsdCandleTrend } from "./assetClaw.js";
 import { loadCurrentTemplateKeys } from "./currentTemplates.js";
+import { DATA_FEEDS, type DataFeed } from "./dataFeedCatalog.js";
 
 /**
  * The last day of a market's real data, for the card's chart: CoinGecko (price,
@@ -134,7 +135,49 @@ async function assetClawTrend(token: string): Promise<Trend | null> {
 
 export type TrendRequest =
   | { source: "coingecko"; coinId: string; metric: string }
-  | { source: "assetclaw"; token: string };
+  | { source: "assetclaw"; token: string }
+  | { source: "feed"; sourceId: string; metric: string; query: Record<string, string> };
+
+/**
+ * Owner's request (24 Dec 2026): RWA and Economics cards draw the same mini chart as crypto cards. Their history is
+ * the readings Asset Oracle Data already keeps (data_feed_values), so the chart costs no provider request: a market
+ * gets one when an Asset Oracle Data feed reads the same provider, figure and query.
+ */
+export const FEED_CHART_SOURCES = new Set(["defillama", "exchangerate", "fred", "world-bank", "coinmarketcap-rwa", "rwapipe"]);
+/** How far back a feed chart reaches: a week holds enough of the daily series (exchange rates, FRED) to draw a line. */
+export const FEED_CHART_DAYS = 7;
+const FEED_CACHE_MS = 10 * 60_000;
+
+/** Pure: the Asset Oracle Data feed that reads the same figure as a market, or null. Extra market query keys are ignored. */
+export function feedForMarket(
+  request: { sourceId: string; metric: string; query: Record<string, string> },
+  feeds: readonly DataFeed[] = DATA_FEEDS,
+): DataFeed | null {
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  return feeds.find((feed) => same(feed.sourceId, request.sourceId) && feed.metric === request.metric &&
+    Object.entries(feed.query).every(([key, value]) => typeof request.query[key] === "string" && same(request.query[key], value))) ?? null;
+}
+
+/** Pure: a chart from stored readings (any order), oldest first, or null with fewer than two. */
+export function trendFromReadings(readings: { value: number; observedAt: string | Date }[]): Trend | null {
+  const values = [...readings]
+    .map((reading) => ({ value: Number(reading.value), at: new Date(reading.observedAt).getTime() }))
+    .filter((reading) => Number.isFinite(reading.value) && Number.isFinite(reading.at))
+    .sort((a, b) => a.at - b.at)
+    .map((reading) => reading.value);
+  if (values.length < 2) return null;
+  const change = values[0] !== 0 ? ((values.at(-1)! - values[0]) / Math.abs(values[0])) * 100 : null;
+  return { trend: thin(values), change24h: change === null ? null : Number(change.toFixed(2)) };
+}
+
+async function feedTrend(feed: DataFeed): Promise<Trend | null> {
+  // Loaded here, so the pure helpers in this file can be tested without a database.
+  const { dataHistory } = await import("./dataFeedStore.js");
+  const to = new Date();
+  const from = new Date(to.getTime() - FEED_CHART_DAYS * 86_400_000);
+  const readings = await dataHistory(feed.id, from, to, 500);
+  return trendFromReadings(readings);
+}
 
 /** Pure: a valid request from query parameters, or null. */
 export function parseTrendRequest(query: Record<string, unknown>): TrendRequest | null {
@@ -149,6 +192,21 @@ export function parseTrendRequest(query: Record<string, unknown>): TrendRequest 
     const token = String(query.token ?? "").trim().toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(token)) return null;
     return { source, token };
+  }
+  if (source === "feed") {
+    // The market's own provider, figure and query (as "q.<key>" parameters), matched to an Asset Oracle Data feed.
+    const sourceId = String(query.sourceId ?? "").trim().toLowerCase();
+    const metric = String(query.metric ?? "").trim();
+    if (!FEED_CHART_SOURCES.has(sourceId) || !metric || metric.length > 120) return null;
+    // Only plain query keys are kept (a market's query also carries words the feed does not read); the match needs
+    // every key of the feed's own query, so a key dropped here can only mean no chart.
+    const fields: Record<string, string> = {};
+    for (const [key, value] of Object.entries(query)) {
+      if (!key.startsWith("q.") || Object.keys(fields).length >= 12) continue;
+      const name = key.slice(2);
+      if (/^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(name) && typeof value === "string" && value.length <= 120) fields[name] = value;
+    }
+    return { source, sourceId, metric, query: fields };
   }
   return null;
 }
@@ -168,13 +226,17 @@ export async function getMarketTrend(request: TrendRequest): Promise<Trend | nul
     console.warn(`Card chart: AssetClaw token ${request.token} is not in the current market templates.`);
     return null;
   }
+  const feed = request.source === "feed" ? feedForMarket(request) : null;
+  if (request.source === "feed" && !feed) return null;
   const key = request.source === "coingecko"
     ? `cg:${request.coinId}:${coingeckoSeries(request.metric)}:${coingeckoVsCurrency(request.metric)}`
-    : `ac:${request.token}`;
+    : request.source === "assetclaw" ? `ac:${request.token}` : `feed:${feed!.id}`;
   const now = Date.now();
   const known = cache.get(key);
-  if (known && now - known.at < (known.failed ? FAILED_CACHE_MS : CACHE_MS)) return known.value;
-  const value = (request.source === "coingecko" ? coingeckoTrend(request.coinId, request.metric) : assetClawTrend(request.token))
+  const keepMs = known?.failed ? FAILED_CACHE_MS : request.source === "feed" ? FEED_CACHE_MS : CACHE_MS;
+  if (known && now - known.at < keepMs) return known.value;
+  const value = (request.source === "coingecko" ? coingeckoTrend(request.coinId, request.metric)
+    : request.source === "assetclaw" ? assetClawTrend(request.token) : feedTrend(feed!))
     .catch((error) => {
       // Shown in the server log, so a missing chart has a reason (a missing key, no pool, AssetClaw down…).
       console.warn(`Card chart for ${key} failed:`, error instanceof Error ? error.message : "Unknown error");
