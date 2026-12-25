@@ -93,7 +93,7 @@ const resolutionRuleSchema = z.object({
     // RWA Pipe markets: the fund symbol, such as "BUIDL", read across all of its chains.
     fundSymbol: z.string().regex(/^[A-Z0-9]{2,12}$/).optional(),
     // Milestone 3 Regional: the Open-Meteo kind and place name; USGS magnitude and optional region box (with its
-    // name); Wikipedia page (and, for head-to-head markets, the page it is compared with). NASA FIRMS uses country.
+    // name); Wikipedia page (and, for head-to-head markets, the page it is compared with).
     kind: z.enum(["temperature_max", "precipitation", "pm2_5", "wave_height", "river_discharge"]).optional(),
     city: z.string().trim().min(2).max(60).optional(),
     region: z.string().trim().min(2).max(60).optional(),
@@ -221,7 +221,6 @@ function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, opt
       : ["chain", "tokenAddress"],
     gdelt: ["search", "timespan"], "open-meteo": ["latitude", "longitude", "startDate", "endDate"],
     usgs: ["startDate", "endDate", "minMagnitude"],
-    "nasa-firms": ["country", "startDate", "endDate"],
     wikipedia: ["article", "startDate", "endDate"],
     "assetchain-network": ["startDate", "endDate"],
     afriflux: ["venue", "startDate"],

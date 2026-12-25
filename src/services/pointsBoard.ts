@@ -71,8 +71,8 @@ const CATEGORY_SQL: Record<Exclude<BoardCategory, "all" | "referral" | "onchain"
   // Fintech (the stablecoin app markets) sits under RWA on the site.
   rwa: `(p.category = 'RWA' OR lower(p."resolutionRule"->>'sourceId') = 'afriflux')`,
   economics: `p.category = 'Economics'`,
-  // Weather on the site: Open-Meteo (temperature, rain, wind, air, sea, rivers), NASA FIRMS wildfires and USGS earthquakes.
-  weather: `(p.category = 'Regional' AND lower(p."resolutionRule"->>'sourceId') IN ('open-meteo', 'nasa-firms', 'usgs'))`,
+  // Weather on the site: Open-Meteo (temperature, rain, wind, air, sea, rivers) and USGS earthquakes.
+  weather: `(p.category = 'Regional' AND lower(p."resolutionRule"->>'sourceId') IN ('open-meteo', 'usgs'))`,
 };
 
 export type BoardTotals = { wallet: string; total: number; previous: number; lastWeek: number };

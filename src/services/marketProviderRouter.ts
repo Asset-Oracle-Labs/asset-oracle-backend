@@ -23,8 +23,8 @@ export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly st
   // official-release: Wealth net-worth markets, decided by validators from Forbes real-time (lines set by Support).
   RWA: ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe", "coingecko", "fred", "official-release"],
   // Regional factual markets: GDELT for screened reporting; Open-Meteo for weather; World Bank and FX for published data.
-  // Milestone 3: USGS earthquakes, NASA FIRMS satellite fires and Wikipedia page views (all automatic, with history).
-  Regional: ["gdelt", "open-meteo", "world-bank", "exchangerate", "official-release", "usgs", "nasa-firms", "wikipedia", "afriflux"],
+  // Milestone 3: USGS earthquakes and Wikipedia page views (all automatic, with history).
+  Regional: ["gdelt", "open-meteo", "world-bank", "exchangerate", "official-release", "usgs", "wikipedia", "afriflux"],
 };
 
 export type ProviderSelection = {

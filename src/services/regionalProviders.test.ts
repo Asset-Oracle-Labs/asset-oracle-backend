@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import test, { after, before } from "node:test";
 import {
-  addDays, countFirmsRows, firmsChunks, limitReason, lineFromRecent, openMeteoDailyValues, openMeteoFallbackUrl, openMeteoUrl,
+  addDays, limitReason, lineFromRecent, openMeteoDailyValues, openMeteoFallbackUrl, openMeteoUrl,
   parseUsgsCount, sumPageViews, usgsCountUrl, wikipediaUrl,
 } from "./regionalProviders.js";
 
@@ -42,13 +42,6 @@ test("Open-Meteo: city heat and rain fall back to the historical-forecast host; 
   assert.equal(limitReason("Too Many Requests"), "");
 });
 
-test("FIRMS: a week is read as 5 days and then 2, never more than 5 per request", () => {
-  assert.deepEqual(firmsChunks("2026-12-07", 7), [{ start: "2026-12-07", days: 5 }, { start: "2026-12-12", days: 2 }]);
-  assert.deepEqual(firmsChunks("2026-12-30", 5), [{ start: "2026-12-30", days: 5 }]);
-  assert.deepEqual(firmsChunks("2026-12-01", 10), [{ start: "2026-12-01", days: 5 }, { start: "2026-12-06", days: 5 }]);
-  assert.deepEqual(firmsChunks("2026-12-28", 1), [{ start: "2026-12-28", days: 1 }]);
-});
-
 test("lines come from recent values, rounded, never hard-coded", () => {
   assert.equal(lineFromRecent([31, 32, 33.4], "temperature_max"), 32);
   assert.equal(lineFromRecent([0, 0, 0.2], "precipitation"), 1);
@@ -56,14 +49,12 @@ test("lines come from recent values, rounded, never hard-coded", () => {
   assert.equal(lineFromRecent([1, 2], "temperature_max"), null);
 });
 
-test("USGS, FIRMS and Wikipedia parsing", () => {
+test("USGS and Wikipedia parsing", () => {
   const url = usgsCountUrl("2026-12-01", "2026-12-07", 5, { minLatitude: -35, maxLatitude: 38, minLongitude: -26, maxLongitude: 60 });
   assert.equal(url.searchParams.get("endtime"), "2026-12-07T23:59:59");
   assert.equal(url.searchParams.get("minlatitude"), "-35");
   assert.equal(parseUsgsCount({ count: 12, maxAllowed: 20000 }), 12);
   assert.equal(parseUsgsCount({}), null);
-  assert.equal(countFirmsRows("latitude,longitude,bright_ti4\n9.1,7.2,330\n9.3,7.4,340\n"), 2);
-  assert.throws(() => countFirmsRows("Invalid MAP_KEY."));
   assert.deepEqual(sumPageViews({ items: [{ views: 10 }, { views: 5 }] }), { views: 15, days: 2 });
   assert.ok(wikipediaUrl("Burna_Boy", "2026-12-01", "2026-12-07").pathname.endsWith("/Burna_Boy/daily/2026120100/2026120700"));
   assert.throws(() => wikipediaUrl("bad/page", "2026-12-01", "2026-12-07"));
@@ -83,13 +74,13 @@ test("window periods: tomorrow, the rest of the month, the rest of the year, and
   assert.equal(generator.windowMarketTimes({ closeAfterMinutes: 10080, resolveAfterMinutes: 11580 }, "2026-12-07", Date.parse("2026-12-07T21:00:00Z")), null);
 });
 
-test("every Regional template passes the generator's checks: 20 cities x 3, waves, river, quakes, fires, Wikipedia", () => {
+test("every Regional template passes the generator's checks: 20 cities x 3, waves, river, quakes, Wikipedia (no fire markets: removed 25 Dec 2026)", () => {
   const all = JSON.parse(readFileSync("config/market-generation-templates.json", "utf8")) as Array<Record<string, unknown>>;
   const regional = all.filter((template) => template.category === "Regional");
-  assert.equal(regional.length, 77);
-  assert.equal(generator.parseGenerationTemplates(JSON.stringify(regional)).length, 77);
+  assert.equal(regional.length, 72);
+  assert.equal(generator.parseGenerationTemplates(JSON.stringify(regional)).length, 72);
   const count = (source: string) => regional.filter((template) => template.sourceId === source).length;
-  assert.deepEqual([count("open-meteo"), count("usgs"), count("nasa-firms"), count("wikipedia")], [63, 3, 5, 6]);
+  assert.deepEqual([count("open-meteo"), count("usgs"), count("nasa-firms"), count("wikipedia")], [63, 3, 0, 6]);
   // Counts are about one whole day after staking closes (19 Dec 2026), never a week that is already under way.
   for (const template of regional.filter((item) => item.sourceId !== "open-meteo")) assert.equal(template.window, "day", String(template.id));
   // No line is hard-coded except "at least one" and head-to-head markets.
