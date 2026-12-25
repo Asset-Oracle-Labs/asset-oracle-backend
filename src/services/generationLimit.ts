@@ -63,7 +63,7 @@ export function dailyPerGroupLimit(env: NodeJS.ProcessEnv = process.env): number
 export function quotaGroupOf(template: QuotaTemplate): string {
   const source = template.sourceId.trim().toLowerCase();
   if (template.category === "Digital Assets") {
-    if (source === "dexscreener" || source === "assetchain" || source === "assetclaw") return "Digital Assets:regional";
+    if (source === "dexscreener" || source === "assetchain" || source === "assetclaw" || source === "assetchain-network") return "Digital Assets:regional";
     const coinId = typeof template.query?.coinId === "string" ? template.query.coinId.trim().toLowerCase() : "";
     if (REGIONAL_COIN_IDS.has(coinId)) return "Digital Assets:regional";
     if (STABLECOIN_IDS.has(coinId)) return "Digital Assets:stablecoin";

@@ -1,4 +1,5 @@
 import { afrifluxDayLine, afrifluxKey, afrifluxPairBigEnough } from "./afrifluxProvider.js";
+import { ASSET_CHAIN_NETWORK_SOURCE, assetChainNetworkWeekLine, isAssetChainNetworkMetric } from "./assetChainNetwork.js";
 import { categoryQuotaFor, dailyPerCategoryLimit, dailyPerGroupLimit, groupQuotaFor, isDailyTemplate, lagosDayIndex, oppositeTwins, planDailyTemplates, rotateTemplatesForDay, UNLIMITED_PER_CATEGORY } from "./generationLimit.js";
 import {
   ASSETCLAW_POOL_METRICS, assetClawTokenEligible, fetchAssetClawListingSnapshot, fetchGenesisCardSnapshot, fetchAssetClawTokenInfo, fetchAssetClawTokenList,
@@ -96,7 +97,7 @@ const AFRIFLUX_TEMPLATE_METRICS = ["inflow_usd", "inflow_lead"];
 /** Markets about one whole UTC day (tomorrow): close at 23:30 the night before, read after the day ends. */
 const DAY_SOURCES = new Set([WEATHER_SOURCE]);
 /** Sources whose markets count something over one whole UTC day (window "day"). */
-const WINDOW_SOURCES = new Set(["usgs", "nasa-firms", "wikipedia", AFRIFLUX_SOURCE]);
+const WINDOW_SOURCES = new Set(["usgs", "nasa-firms", "wikipedia", AFRIFLUX_SOURCE, ASSET_CHAIN_NETWORK_SOURCE]);
 
 /** Pure: a metric worked out over the 24 hours before its reading (so that whole day must come after staking). */
 export function readsOverLastDay(metric: string): boolean {
@@ -372,11 +373,11 @@ const generationTemplateSchema = z.object({
   const periodPriceSource = PERIOD_PRICE_SOURCES.has(template.sourceId.trim().toLowerCase());
   if (template.window !== undefined && !windowSource
       && !(periodPriceSource && template.window !== "day" && template.targetMode === "percent_from_spot")) {
-    context.addIssue({ code: "custom", path: ["window"], message: "window is for USGS, NASA FIRMS, Wikipedia and AfriFlux templates (day), and for month or year price markets (CoinGecko, ExchangeRate-API, RWA Pipe) with percent_from_spot." });
+    context.addIssue({ code: "custom", path: ["window"], message: "window is for USGS, NASA FIRMS, Wikipedia, AfriFlux and Asset Chain network templates (day), and for month or year price markets (CoinGecko, ExchangeRate-API, RWA Pipe) with percent_from_spot." });
   }
   if (windowSource && template.window !== "day") {
     // A count over a week (or month, or year) that starts while staking is open can be all but settled before it closes.
-    context.addIssue({ code: "custom", path: ["window"], message: "USGS, NASA FIRMS, Wikipedia and AfriFlux templates count one whole day after staking closes: window \"day\"." });
+    context.addIssue({ code: "custom", path: ["window"], message: "USGS, NASA FIRMS, Wikipedia, AfriFlux and Asset Chain network templates count one whole day after staking closes: window \"day\"." });
   }
   if (template.supportLine !== undefined) {
     if (template.sourceId.trim().toLowerCase() !== "official-release" || template.metric.trim() !== "market-outcome" || template.comparison !== "EQUALS"
@@ -569,7 +570,7 @@ const generationTemplateSchema = z.object({
       context.addIssue({ code: "custom", path: ["targetValue"], message: "Omit targetValue when targetMode is percent_from_spot; it is calculated from the live value." });
     }
     if (!supportsDynamicTarget(template)) {
-      context.addIssue({ code: "custom", path: ["targetMode"], message: "percent_from_spot currently supports CoinGecko templates with query.coinId, DeFiLlama price, tvl or rwa_total_tvl templates, FRED templates with query.seriesId (without units), ExchangeRate-API templates with query.base and query.quote, and Asset Chain token templates with query.tokenAddress (transfers_24h or total_supply)." });
+      context.addIssue({ code: "custom", path: ["targetMode"], message: "percent_from_spot currently supports CoinGecko templates with query.coinId, DeFiLlama price, tvl or rwa_total_tvl templates, Asset Chain network day templates, FRED templates with query.seriesId (without units), ExchangeRate-API templates with query.base and query.quote, and Asset Chain token templates with query.tokenAddress (transfers_24h or total_supply)." });
     }
     // "Will it grow / be higher?" markets start from the exact value now: the short question may leave the long exact
     // number to the description (19 Dec 2026: "899,890,624.667549 USD" in a question).
@@ -646,6 +647,9 @@ function supportsDynamicTarget(template: { sourceId: string; metric: string; que
   // AssetClaw's Asset Chain Pulse: the line is the Pulse when the market opens.
   if (source === "assetclaw" && metric === "chain_pulse") return true;
   if (source === "usgs" || source === "nasa-firms") return metric === "count";
+  // Asset Chain network day markets: the line comes from the 7 days before (average transactions and value locked,
+  // median DEX volume).
+  if (source === ASSET_CHAIN_NETWORK_SOURCE) return isAssetChainNetworkMetric(metric);
   if (source === "wikipedia") return metric === "views" && typeof template.query.article === "string";
   if (source === "coinmarketcap-rwa") {
     if (metric === "market_cap") return typeof template.query.cmcSlug === "string";
@@ -1777,6 +1781,11 @@ export async function generateNextMarketCandidate(
           if (!afrifluxKey()) continue;
           value = await afrifluxDayLine(String(template.query.venue), String(template.query.startDate), template.targetOffsetPercent ?? 0);
           if (value === null || value <= 0) continue;
+        } else if (source === ASSET_CHAIN_NETWORK_SOURCE) {
+          // Asset Chain network day markets: the daily average of transactions or value locked, or the median day of DEX
+          // volume, over the 7 days before the market's day, rounded like every one-day count line.
+          const week = lineWeekBefore(String(template.query.startDate));
+          value = dailyCountLine(await assetChainNetworkWeekLine(template.metric, week.startDate, week.endDate), template.comparison);
         } else if (WINDOW_SOURCES.has(source)) {
           // One-day count markets: the line is the daily average of the 7 days before the market's day.
           const week = lineWeekBefore(String(template.query.startDate));

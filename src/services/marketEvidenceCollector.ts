@@ -11,6 +11,7 @@ import {
 } from "./dataProviders.js";
 import { HIGHLIGHTLY_NCAAB_SOURCE, HIGHLIGHTLY_NHL_SOURCE, HIGHLIGHTLY_SOCCER_SOURCE, ncaabGame, nhlGame, soccerMatch } from "./highlightly.js";
 import { defiLlamaCoinPriceAt, defiLlamaCoingeckoPriceAt, defiLlamaPoolApy, defiLlamaRwaOverview, dexscreenerBestPair } from "./rwaDataProviders.js";
+import { ASSET_CHAIN_NETWORK_SOURCE, assetChainNetworkEvidence } from "./assetChainNetwork.js";
 import { isPointUsdPrice, pricesAgree, type Comparison } from "./priceSecondSource.js";
 import { exchangeRateLatest, frankfurterCovers, frankfurterRate, ratesAgree } from "./exchangeRateProvider.js";
 import { afrifluxDayEvidence, afrifluxPeriodEvidence } from "./afrifluxProvider.js";
@@ -324,6 +325,11 @@ export async function fetchRuleEvidence(input: {
       }
       break;
     }
+    case ASSET_CHAIN_NETWORK_SOURCE:
+      if (!query.startDate || !query.endDate) throw new Error("Asset Chain network evidence requires query.startDate and query.endDate.");
+      // Throws (no evidence, market waits) until the day is over and the source has filed it.
+      result = await assetChainNetworkEvidence(rule.metric, query.startDate, query.endDate);
+      break;
     default:
       throw new Error("No collector is implemented for this provider.");
   }

@@ -99,7 +99,7 @@ export async function sendLargeStakeAlerts(scope: {
        JOIN market_proposals p ON p.id = cp.proposal_id
       WHERE cp.chain_id = $1 AND lower(cp.manager_address) = $2
         AND p."closesAt" > NOW() - INTERVAL '2 days'
-        AND lower(p."resolutionRule"->>'sourceId') IN ('afriflux', 'assetclaw', 'assetchain', 'wikipedia')
+        AND lower(p."resolutionRule"->>'sourceId') IN ('afriflux', 'assetclaw', 'assetchain', 'assetchain-network', 'wikipedia')
       ORDER BY cp.published_at DESC LIMIT 200`,
     [scope.chainId, manager],
   );

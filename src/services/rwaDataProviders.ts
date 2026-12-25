@@ -44,7 +44,7 @@ function retryDelayMs(response: Response, attempt: number): number {
   return Math.min(MAX_RETRY_DELAY_MS, 2_000 * 2 ** attempt);
 }
 
-async function getJsonPaced<T>(provider: string, url: URL): Promise<DataSourceResult<T>> {
+export async function getJsonPaced<T>(provider: string, url: URL): Promise<DataSourceResult<T>> {
   let lastError: unknown;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     await waitForTurn(provider);
