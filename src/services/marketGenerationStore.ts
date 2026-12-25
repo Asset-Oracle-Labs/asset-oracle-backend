@@ -502,12 +502,45 @@ export async function categoryRunsForDay(network: string, lagosDay: string): Pro
  * Pure: what a retry run does for each category. A category with no finished run today runs in full; one with
  * failed templates tries only those; one where everything worked is left alone (no provider calls at all).
  */
-export function planRetries(categories: readonly string[], runs: ReadonlyMap<string, readonly string[]>): Array<{ category: string; only?: Set<string> }> {
+export function planRetries(
+  categories: readonly string[],
+  runs: ReadonlyMap<string, readonly string[]>,
+  newTemplates: ReadonlyMap<string, readonly string[]> = new Map(),
+): Array<{ category: string; only?: Set<string> }> {
   const plan: Array<{ category: string; only?: Set<string> }> = [];
   for (const category of categories) {
     const failed = runs.get(category);
-    if (failed === undefined) plan.push({ category });
-    else if (failed.length > 0) plan.push({ category, only: new Set(failed) });
+    if (failed === undefined) { plan.push({ category }); continue; }
+    // Market types added after the category's run today (owner, 25 Dec 2026: the Asset Chain markets were merged an
+    // hour after the Digital Assets run) are tried too, so they need not wait for tomorrow.
+    const only = new Set([...failed, ...(newTemplates.get(category) ?? [])]);
+    if (only.size > 0) plan.push({ category, only });
   }
   return plan;
+}
+
+/**
+ * Pure: per category, the templates that have never made a market (no candidate at all, under any status): new market
+ * types. Discovery templates make their markets under other ids, so they are left out.
+ */
+export function neverMadeTemplatesByCategory(
+  templates: ReadonlyArray<{ id: string; category: string; discover?: boolean }>,
+  made: ReadonlySet<string>,
+): Map<string, string[]> {
+  const byCategory = new Map<string, string[]>();
+  for (const template of templates) {
+    if (template.discover || made.has(template.id)) continue;
+    byCategory.set(template.category, [...(byCategory.get(template.category) ?? []), template.id]);
+  }
+  return byCategory;
+}
+
+/** Which of these template ids have ever made a market candidate. */
+export async function templatesEverMade(templateIds: readonly string[]): Promise<Set<string>> {
+  if (templateIds.length === 0) return new Set();
+  const result = await database.query(
+    "SELECT DISTINCT template_id FROM market_generation_candidates WHERE template_id = ANY($1::text[])",
+    [templateIds],
+  );
+  return new Set((result.rows as Array<{ template_id: string }>).map((row) => String(row.template_id)));
 }

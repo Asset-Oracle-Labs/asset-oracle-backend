@@ -4,7 +4,8 @@ import { database } from "../config/database.js";
 import { initializeMarketGenerationStore } from "../services/marketGenerationStore.js";
 import { generateNextMarketCandidate } from "../services/marketProposalGenerator.js";
 import {
-  CATEGORIES, categoryRunsForDay, expireRemovedTemplateCandidates, listPendingMarketCandidates, planRetries, recordCategoryRun, reviewMarketCandidate,
+  CATEGORIES, categoryRunsForDay, expireRemovedTemplateCandidates, listPendingMarketCandidates, neverMadeTemplatesByCategory, planRetries,
+  recordCategoryRun, reviewMarketCandidate, templatesEverMade,
 } from "../services/marketGenerationStore.js";
 import { loadCurrentTemplateKeys, TEMPLATES_FILE } from "../services/currentTemplates.js";
 import { repositoryConfigJson } from "../services/networkConfig.js";
@@ -30,6 +31,30 @@ function loadRepositoryTemplates(): void {
   if (!json) return;
   process.env.MARKET_GENERATION_TEMPLATES_JSON = json;
   console.log(`Using market templates from ${TEMPLATES_FILE}${NETWORK.name === "mainnet" ? " with the mainnet extras" : ""}.`);
+}
+
+/**
+ * Market types that have never made a market, by category (owner, 25 Dec 2026): a retry tries them too, so a type added
+ * after its category's run today opens the same day. An unreadable list or database just leaves them for tomorrow.
+ */
+async function newTemplatesByCategory(): Promise<Map<string, string[]>> {
+  try {
+    const raw = repositoryConfigJson(TEMPLATES_FILE, NETWORK.name) ?? process.env.MARKET_GENERATION_TEMPLATES_JSON?.trim();
+    if (!raw) return new Map();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return new Map();
+    const templates = parsed.flatMap((item) => {
+      const t = item as { id?: unknown; category?: unknown; discover?: unknown };
+      return typeof t.id === "string" && typeof t.category === "string" ? [{ id: t.id, category: t.category, discover: Boolean(t.discover) }] : [];
+    });
+    const made = await templatesEverMade(templates.map((template) => template.id));
+    const byCategory = neverMadeTemplatesByCategory(templates, made);
+    for (const [category, ids] of byCategory) console.log(`New market types in ${category} not made yet: ${ids.join(", ")}.`);
+    return byCategory;
+  } catch (error) {
+    console.error("Could not look for new market types:", error instanceof Error ? error.message : "Unknown error");
+    return new Map();
+  }
 }
 
 async function main(): Promise<void> {
@@ -58,7 +83,7 @@ async function main(): Promise<void> {
     if (isGeneratorRetryTime(runTime, process.env)) {
       // Retry run (owner, 23 Dec 2026): only what could not be made earlier today, and any category whose run did not
       // finish. A category where everything worked is left alone, so this makes no provider calls for it.
-      const plan = planRetries(CATEGORIES, await categoryRunsForDay(NETWORK.name, today));
+      const plan = planRetries(CATEGORIES, await categoryRunsForDay(NETWORK.name, today), await newTemplatesByCategory());
       console.log(plan.length === 0
         ? `Retry run at ${runTime} (Lagos): every category's markets were made today; nothing to retry.`
         : `Retry run at ${runTime} (Lagos): ${plan.map((item) => `${item.category} (${item.only ? `${item.only.size} market type(s)` : "full run"})`).join(", ")}.`);
