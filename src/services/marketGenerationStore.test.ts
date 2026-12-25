@@ -7,6 +7,7 @@ process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/un
 const { database } = await import("../config/database.js");
 const {
   generateWithinNextCategory,
+  neverMadeTemplatesByCategory,
   planRetries,
   createMarketCandidateHash,
   saveMarketCandidate,
@@ -325,4 +326,22 @@ test("a retry run tries only what failed today, runs an unfinished category in f
     ["Sports", ["hl-soccer-home-win", "nhl-home-win"]],
   ]);
   assert.deepEqual(planRetries(["Digital Assets"], new Map([["Digital Assets", []]])), []);
+});
+
+test("a retry also tries market types added after the category's run today (owner, 25 Dec 2026)", () => {
+  const templates = [
+    { id: "shalom-median-price-higher", category: "Digital Assets" },
+    { id: "assetchain-transactions-day", category: "Digital Assets" },
+    { id: "assetchain-discovered", category: "Digital Assets", discover: true },
+    { id: "fx-usd-ngn", category: "Economics" },
+  ];
+  const fresh = neverMadeTemplatesByCategory(templates, new Set(["shalom-median-price-higher", "fx-usd-ngn"]));
+  assert.deepEqual([...fresh], [["Digital Assets", ["assetchain-transactions-day"]]]);
+  const runs = new Map([["Digital Assets", []], ["Economics", ["fx-usd-ngn"]]]);
+  const plan = planRetries(["Digital Assets", "Economics", "Regional"], runs, fresh);
+  assert.deepEqual(plan.map((item) => [item.category, item.only ? [...item.only] : "full"]), [
+    ["Digital Assets", ["assetchain-transactions-day"]],
+    ["Economics", ["fx-usd-ngn"]],
+    ["Regional", "full"],
+  ]);
 });
