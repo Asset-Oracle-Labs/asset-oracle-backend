@@ -283,7 +283,8 @@ const prepareAgentAllowance: McpTool = {
     return {
       action: "agent_allowance", chainId: setup.chain.chainId, agent: getAddress(String(args.agent)), signLink,
       costs: "Gas only, for two confirmations in the person's wallet: a USDT approval up to their budget, and the allowance itself. Nothing is spent until the agent acts.",
-      nextStep: "Give the person the signLink. They choose every limit there and confirm in their own wallet. They can cancel it any time from the same page.",
+      pairing: "Because the link carries the agent key, the page shows a pairing message with a one-time code. Sign that exact text with the agent key (EIP-191 personal_sign) and give the person the 0x signature to paste there. Signing it moves no money; the page won't use a key from a link without it.",
+      nextStep: "Give the person the signLink. When the page shows a pairing message, sign it with the agent key and give them the signature. They choose every limit there and confirm in their own wallet. They can cancel it any time from the same page.",
     };
   },
 };
