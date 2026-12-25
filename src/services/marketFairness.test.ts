@@ -18,7 +18,7 @@ after(() => {
   else process.env.DATABASE_URL = originalDatabaseUrl;
 });
 
-const COUNT_SOURCES = new Set(["usgs", "nasa-firms", "wikipedia", "afriflux"]);
+const COUNT_SOURCES = new Set(["usgs", "wikipedia", "afriflux"]);
 
 for (const network of ["testnet", "mainnet"] as const) {
   test(`${network}: no market can be settled while staking is open`, () => {

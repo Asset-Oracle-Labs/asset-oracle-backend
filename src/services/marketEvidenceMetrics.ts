@@ -106,9 +106,8 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
       // Milestone 3: a day's mean PM2.5, highest waves and river flow.
       "daily.pm2_5_mean.0", "daily.wave_height_max.0", "daily.river_discharge.0",
     ],
-    // Earthquakes (USGS) and satellite fire detections (NASA FIRMS) in a period; Wikipedia views in a period.
+    // Earthquakes (USGS) in a period; Wikipedia views in a period.
     usgs: ["count"],
-    "nasa-firms": ["count"],
     wikipedia: ["views", "views_lead"],
     // AfriFlux: one product's money in (US dollars) or depositing wallets on one complete UTC day.
     afriflux: ["inflow_usd", "wallets", "inflow_lead"],

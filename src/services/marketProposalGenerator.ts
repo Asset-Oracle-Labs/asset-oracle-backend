@@ -63,7 +63,7 @@ import {
 import { applyTargetToText, computeDynamicTarget, TARGET_PLACEHOLDER } from "./dynamicThreshold.js";
 import { usableLogoUrl } from "./logoPlaceholder.js";
 import {
-  OPEN_METEO_KINDS, OPEN_METEO_KIND_METRIC, addDays, firmsCount, firmsMapKey, openMeteoRecentLine, usgsCount, wikipediaViews,
+  OPEN_METEO_KINDS, OPEN_METEO_KIND_METRIC, addDays, openMeteoRecentLine, usgsCount, wikipediaViews,
   type OpenMeteoKind,
 } from "./regionalProviders.js";
 
@@ -97,7 +97,7 @@ const AFRIFLUX_TEMPLATE_METRICS = ["inflow_usd", "inflow_lead"];
 /** Markets about one whole UTC day (tomorrow): close at 23:30 the night before, read after the day ends. */
 const DAY_SOURCES = new Set([WEATHER_SOURCE]);
 /** Sources whose markets count something over one whole UTC day (window "day"). */
-const WINDOW_SOURCES = new Set(["usgs", "nasa-firms", "wikipedia", AFRIFLUX_SOURCE, ASSET_CHAIN_NETWORK_SOURCE]);
+const WINDOW_SOURCES = new Set(["usgs", "wikipedia", AFRIFLUX_SOURCE, ASSET_CHAIN_NETWORK_SOURCE]);
 
 /** Pure: a metric worked out over the 24 hours before its reading (so that whole day must come after staking). */
 export function readsOverLastDay(metric: string): boolean {
@@ -308,7 +308,7 @@ const generationTemplateSchema = z.object({
   alwaysGenerate: z.boolean().optional(),
   // Opens Monday to Friday only (Lagos time), for markets on things that trade only on weekdays (tokenized stocks).
   weekdaysOnly: z.boolean().optional(),
-  // Count markets (USGS earthquakes, NASA FIRMS fires, Wikipedia views, AfriFlux): "day", tomorrow's whole UTC day.
+  // Count markets (USGS earthquakes, Wikipedia views, AfriFlux): "day", tomorrow's whole UTC day.
   // Staking closes at 23:30 UTC the night before, so nothing that is counted has happened while people can still stake
   // (19 Dec 2026: a week counted from the day the market opened let late stakers see most of the answer).
   // Month-end and year-end price markets (CoinGecko, ExchangeRate-API, RWA Pipe) read the value at 23:30 UTC on the
@@ -373,11 +373,11 @@ const generationTemplateSchema = z.object({
   const periodPriceSource = PERIOD_PRICE_SOURCES.has(template.sourceId.trim().toLowerCase());
   if (template.window !== undefined && !windowSource
       && !(periodPriceSource && template.window !== "day" && template.targetMode === "percent_from_spot")) {
-    context.addIssue({ code: "custom", path: ["window"], message: "window is for USGS, NASA FIRMS, Wikipedia, AfriFlux and Asset Chain network templates (day), and for month or year price markets (CoinGecko, ExchangeRate-API, RWA Pipe) with percent_from_spot." });
+    context.addIssue({ code: "custom", path: ["window"], message: "window is for USGS, Wikipedia, AfriFlux and Asset Chain network templates (day), and for month or year price markets (CoinGecko, ExchangeRate-API, RWA Pipe) with percent_from_spot." });
   }
   if (windowSource && template.window !== "day") {
     // A count over a week (or month, or year) that starts while staking is open can be all but settled before it closes.
-    context.addIssue({ code: "custom", path: ["window"], message: "USGS, NASA FIRMS, Wikipedia, AfriFlux and Asset Chain network templates count one whole day after staking closes: window \"day\"." });
+    context.addIssue({ code: "custom", path: ["window"], message: "USGS, Wikipedia, AfriFlux and Asset Chain network templates count one whole day after staking closes: window \"day\"." });
   }
   if (template.supportLine !== undefined) {
     if (template.sourceId.trim().toLowerCase() !== "official-release" || template.metric.trim() !== "market-outcome" || template.comparison !== "EQUALS"
@@ -646,7 +646,7 @@ function supportsDynamicTarget(template: { sourceId: string; metric: string; que
   if (source === AFRIFLUX_SOURCE) return typeof template.query.venue === "string" && metric === "inflow_usd";
   // AssetClaw's Asset Chain Pulse: the line is the Pulse when the market opens.
   if (source === "assetclaw" && metric === "chain_pulse") return true;
-  if (source === "usgs" || source === "nasa-firms") return metric === "count";
+  if (source === "usgs") return metric === "count";
   // Asset Chain network day markets: the line comes from the 7 days before (average transactions and value locked,
   // median DEX volume).
   if (source === ASSET_CHAIN_NETWORK_SOURCE) return isAssetChainNetworkMetric(metric);
@@ -1769,7 +1769,7 @@ export async function generateNextMarketCandidate(
         );
       }
     }
-    // Milestone 3 Regional lines: a place's recent average (Open-Meteo) or the previous period's count (USGS, FIRMS, Wikipedia).
+    // Milestone 3 Regional lines: a place's recent average (Open-Meteo) or the previous period's count (USGS, Wikipedia).
     for (const template of dynamicTemplates) {
       const source = template.sourceId.trim().toLowerCase();
       try {
@@ -1792,13 +1792,6 @@ export async function generateNextMarketCandidate(
           let weekTotal: number | null = null;
           if (source === "usgs") {
             weekTotal = (await usgsCount(week.startDate, week.endDate, Number(template.query.minMagnitude), regionBbox(template.query))).data.count;
-          } else if (source === "nasa-firms") {
-            if (!firmsMapKey()) {
-              // Said once per template, so the run log shows why the fire markets are skipped (24 Dec 2026).
-              console.log(`NASA FIRMS key is ${process.env.NASA_FIRMS_MAP_KEY?.trim() ? "set but not in the expected form (16 to 64 letters and digits)" : "not set"}; ${template.id} skipped.`);
-              continue;
-            }
-            weekTotal = (await firmsCount(String(template.query.country), week.startDate, 7)).data.count;
           } else if (source === "wikipedia") {
             weekTotal = (await wikipediaViews(String(template.query.article), week.startDate, week.endDate)).data.views;
           }
