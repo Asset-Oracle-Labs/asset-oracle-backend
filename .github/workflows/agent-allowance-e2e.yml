@@ -1,0 +1,59 @@
+name: Agent Allowance End-to-End
+
+# Final audit AUD-M6: the connector's prepare_agent_action and submit_agent_action tools prepare, sign and execute a
+# STAKE and a PARLAY against the next contract set on a local Hardhat node, so a fee or contract change that breaks
+# agent actions fails here. Test file: src/mcp/allowanceTools.e2e.ts.
+
+on:
+  pull_request:
+    paths:
+      - "contracts/contracts/**"
+      - "src/mcp/allowanceTools*.ts"
+      - "src/services/agentAllowance*.ts"
+      - "src/mcp/common.ts"
+      - ".github/workflows/agent-allowance-e2e.yml"
+  push:
+    branches: [main]
+    paths:
+      - "contracts/contracts/**"
+      - "src/mcp/allowanceTools*.ts"
+      - "src/services/agentAllowance*.ts"
+      - "src/mcp/common.ts"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: Agent STAKE and PARLAY on a local chain
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Install backend dependencies
+        run: npm ci --include=dev --no-audit --no-fund
+      - name: Install and compile the contracts
+        working-directory: contracts
+        run: |
+          npm ci --no-audit --no-fund
+          npm run compile
+      - name: Start a local Hardhat node
+        working-directory: contracts
+        run: |
+          nohup npx hardhat node --hostname 127.0.0.1 --port 8545 > /tmp/hardhat-node.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf -X POST -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' http://127.0.0.1:8545 && exit 0
+            sleep 2
+          done
+          cat /tmp/hardhat-node.log
+          exit 1
+      - name: Prepare, sign and execute agent actions
+        env:
+          AGENT_E2E_RPC_URL: http://127.0.0.1:8545
+        run: npm run test:agent-e2e
