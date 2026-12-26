@@ -1,5 +1,9 @@
 # Mainnet set (approved 7 December 2026)
 
+> **Retired on Asset Chain (26 Dec 2026).** Asset Chain mainnet now runs the next set (Markets V7 and the rest, see
+> [NEXT-SET-DEPLOY.md](NEXT-SET-DEPLOY.md)). This set still sits on BNB Chain and Base, which show "coming soon" on the
+> site until each is released.
+
 Everything here is for mainnet. The live testnet keeps its own contracts and is not touched.
 
 ## Contracts

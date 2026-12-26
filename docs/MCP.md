@@ -92,10 +92,10 @@ and control, can sign without opening the site. The signLink, every check and th
   person's, so direct signing skips it. That is why mainnet leaves this off unless `MCP_RAW_TRANSACTIONS=true` is set.
   Play limits and stake caps are still enforced off-chain only, by the site and this connector, not by the contracts.
 
-## Agent allowances (next contract version, not deployed)
+## Agent allowances (Asset Chain mainnet)
 
-With the next contract version, an agent can act without a wallet tap per action, inside an allowance the person
-signs once on the site. These four tools are listed only once a chain's `EVM_CHAINS_JSON` entry has
+On Asset Chain mainnet (Agent Allowance `0x7b9e7089110204F74Fe97e9202CDE12Aa0334b3B`, deployed 26 Dec 2026 with Markets
+V7), an agent can act without a wallet tap per action, inside an allowance the person signs once on the site. These four tools are listed only once a chain's `EVM_CHAINS_JSON` entry has
 `contracts.agentAllowance`:
 
 | Tool | What it does |

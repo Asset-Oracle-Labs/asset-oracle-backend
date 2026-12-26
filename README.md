@@ -2,8 +2,12 @@
 
 API, background workers and smart contracts for **Asset Oracle**, a prediction-market and real-world-data oracle on Asset Chain.
 
-> **Mainnet and testnet are both live.** Mainnet runs Markets V6 on Asset Chain (`42420`), BNB Chain (`56`) and Base
-> (`8453`) with USDT ([docs/MAINNET-V6.md](docs/MAINNET-V6.md)); testnet runs on the Asset Chain **Enugu testnet** (`42421`).
+> **Mainnet and testnet are both live.** Mainnet is open on Asset Chain (`42420`) with USDT, on the contract set
+> deployed on 26 Dec 2026 (Markets V7, Verify V2, exchange V2, parlay V2, ten Quick Rounds V2 contracts, Agent
+> Allowance, rewards pot), owned by a 48-hour owner timelock ([docs/NEXT-SET-DEPLOY.md](docs/NEXT-SET-DEPLOY.md)).
+> Its Quick Rounds are paused for now. BNB Chain (`56`) and Base (`8453`) still hold the first mainnet set (Markets V6,
+> [docs/MAINNET-V6.md](docs/MAINNET-V6.md)) and show "coming soon" on the site. Testnet runs on the Asset Chain
+> **Enugu testnet** (`42421`).
 > See [docs/MAINNET-READINESS-GATE.md](docs/MAINNET-READINESS-GATE.md) before any real-value deployment.
 
 - Public documentation (user guides, contracts, developer API): https://docs.assetoracleapp.xyz
@@ -23,8 +27,10 @@ API, background workers and smart contracts for **Asset Oracle**, a prediction-m
 | Quick Rounds (Solana) | `0x3CdDDDeDddAEBd8099838D7335daE66005A7129A` | Same contract, SOL prices. Block 4609441. |
 | Quick Rounds (BNB) | `0x8E5D1C8b89f1e9f5eD61c788F1Dce2D4903b4b6f` | Same contract, BNB prices. Deployed 11 Dec 2026, block 4622909. |
 
-Owner on testnet: `0x3d3724d20d9d5db5a40819869057b37465a0c67d`. Mainnet runs Markets V6 on Asset Chain, BNB Chain and
-Base: see [docs/MAINNET-V6.md](docs/MAINNET-V6.md). Older contracts (markets V3 and V4, the first Quick Rounds contract)
+Owner on testnet: `0x3d3724d20d9d5db5a40819869057b37465a0c67d`. Testnet also runs Quick Rounds on Zcash, HYPE, XRP
+and Pi Network (addresses in each service's `QUICK_ROUNDS_<ASSET>_ADDRESS`). Mainnet addresses for every chain are on
+the site's [Verified contracts](https://github.com/Asset-Oracle-Labs/asset-oracle/blob/main/docs/verified-contracts.md)
+page; on Asset Chain the first set (Markets V6 and the first Quick Rounds contracts) is retired. Older contracts (markets V3 and V4, the first Quick Rounds contract)
 are retired and their source has been removed from this repository.
 
 ## How it runs
@@ -45,7 +51,7 @@ Both backend services share one Postgres database. Details: [docs/BOT_SERVICE.md
 | `src/routes/` | HTTP routes: markets, wallet sign-in, paid submissions, evidence, referrals, stats, Telegram, Verify, data sources, health. |
 | `src/services/` | Business logic and Postgres stores, data-provider integrations, on-chain verification, indexers. |
 | `src/workers/` | The bot: `botSupervisor.ts` runs the jobs in `botSchedule.ts` (lifecycle, resolution, evidence, Telegram, Verify, Data, Quick Rounds, generator). |
-| `contracts/` | Hardhat workspace: `AssetOracleVerify`, `AssetOracleMarketManagerV6` (mainnet), `AssetOracleMarketManagerV5` (testnet), position exchange, parlays, results, `QuickRounds`, proposal-fee escrows, tests. |
+| `contracts/` | Hardhat workspace: `AssetOracleVerify`, `AssetOracleMarketManagerV7` (Asset Chain mainnet), `AssetOracleMarketManagerV6` (BNB Chain and Base), `AssetOracleMarketManagerV5` (testnet), position exchange, parlays, results, `QuickRounds`, proposal-fee escrows, tests. |
 | `config/` | Market generation templates (`market-generation-templates.json`). |
 | `scripts/` | Operational, audit and dry-run scripts. |
 | `docs/` | Internal runbooks and design notes (public docs live in the frontend repo's `docs/`). |
@@ -130,13 +136,13 @@ Paid-submission quotes and intents persist their originating `chain_id`; existin
 
 ## Operations (testnet)
 
-**Wallets that pay testnet gas (RWA).** Keep each above 5 RWA, the Quick Rounds bot above 10 (it pays for five assets).
+**Wallets that pay testnet gas (RWA).** Keep each above 5 RWA, the Quick Rounds bot above 10 (it pays for every asset).
 The bot also warns the admin group when one runs low.
 
 | Wallet | Address |
 | --- | --- |
 | Markets bot | `0xc476bcbbF4ebF0D11AfA513B19b70e1f1A1Af39E` |
-| Quick Rounds bot (all five assets) | `0x70431659dac1d538ccf8f7402c43e272bd2c458b` |
+| Quick Rounds bot (every asset) | `0x70431659dac1d538ccf8f7402c43e272bd2c458b` |
 | Validator V1 | `0xe2d80c543b5f83a1ed75c0e334ae56007cffcf9c` |
 | Validator V2 | `0x9b829cedfaded274dbe89e2495f4816e1195a49d` |
 | Validator V3 | `0x6253307f3c54076d13e4561f2210728fd6668096` |
