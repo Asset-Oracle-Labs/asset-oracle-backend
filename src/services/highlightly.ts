@@ -19,6 +19,8 @@ export const HIGHLIGHTLY_SOCCER_SOURCE = "highlightly-soccer";
 export const HIGHLIGHTLY_NHL_SOURCE = "highlightly-nhl";
 /** College basketball (owner, 22 Dec 2026): NCAA games from Highlightly's NBA and College Basketball API. */
 export const HIGHLIGHTLY_NCAAB_SOURCE = "highlightly-ncaab";
+/** NBA games for match cards (owner, 26 Dec 2026): the same API and allowance as college basketball, league NBA. */
+export const HIGHLIGHTLY_NBA_SOURCE = "highlightly-nba";
 export const HIGHLIGHTLY_SOCCER_METRICS = ["home_win", "away_win", "both_teams_score", "clean_sheet"] as const;
 export const HIGHLIGHTLY_NHL_METRICS = ["home_win", "away_win", "overtime"] as const;
 export const HIGHLIGHTLY_NCAAB_METRICS = ["home_win", "away_win"] as const;
@@ -31,6 +33,7 @@ const BASE_URL: Record<string, string> = {
   [HIGHLIGHTLY_SOCCER_SOURCE]: "https://soccer.highlightly.net",
   [HIGHLIGHTLY_NHL_SOURCE]: "https://nhl.highlightly.net",
   [HIGHLIGHTLY_NCAAB_SOURCE]: "https://nba.highlightly.net",
+  [HIGHLIGHTLY_NBA_SOURCE]: "https://nba.highlightly.net",
 };
 
 let nextRequestSlot = 0;
@@ -204,6 +207,16 @@ export function ncaabGame(gameId: number) {
   return get<unknown>(HIGHLIGHTLY_NCAAB_SOURCE, `/matches/${gameId}`, {});
 }
 
+export function nbaGamesOn(date: string) {
+  if (!validIsoDate(date)) throw new Error("Invalid NBA date.");
+  return get<unknown>(HIGHLIGHTLY_NBA_SOURCE, "/matches", { league: "NBA", date, timezone: "Etc/UTC", limit: "100" });
+}
+
+export function nbaGame(gameId: number) {
+  if (!Number.isInteger(gameId) || gameId < 1) throw new Error("Invalid NBA game ID.");
+  return get<unknown>(HIGHLIGHTLY_NBA_SOURCE, `/matches/${gameId}`, {});
+}
+
 export function nhlGame(gameId: number) {
   if (!Number.isInteger(gameId) || gameId < 1) throw new Error("Invalid NHL game ID.");
   return get<unknown>(HIGHLIGHTLY_NHL_SOURCE, `/matches/${gameId}`, {});
@@ -278,6 +291,11 @@ export function parseNhlGames(raw: unknown): ExtraFixture[] {
 const BIG_COLLEGE_PROGRAMMES = /\b(duke|north carolina|kentucky|kansas|gonzaga|ucla|uconn|connecticut|villanova|michigan state|michigan|arizona|houston|purdue|baylor|tennessee|auburn|alabama|florida|texas|indiana|louisville|syracuse|marquette|creighton|iowa state|illinois|wisconsin|st\.? john'?s|arkansas|ohio state)\b/i;
 
 /** Pure: upcoming college basketball games as fixtures, big programmes first. */
+/** Pure: not-started NBA games in a Highlightly list answer (every game is of interest; soonest first). */
+export function parseNbaGames(raw: unknown): ExtraFixture[] {
+  return parseLeagueGames(raw, "NBA", () => 0);
+}
+
 export function parseNcaabGames(raw: unknown): ExtraFixture[] {
   return parseLeagueGames(raw, "NCAA", (home, away) => Number(BIG_COLLEGE_PROGRAMMES.test(home)) + Number(BIG_COLLEGE_PROGRAMMES.test(away)));
 }

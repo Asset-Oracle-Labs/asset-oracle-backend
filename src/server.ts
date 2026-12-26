@@ -28,6 +28,7 @@ import paidSubmissionsRouter from "./routes/paidSubmissions.js";
 import proposalReviewRouter from "./routes/proposalReview.js";
 import validatorEvidenceRouter from "./routes/validatorEvidence.js";
 import verifyValidatorsRouter from "./routes/verifyValidators.js";
+import matchCardsRouter from "./routes/matchCards.js";
 import referralsRouter from "./routes/referrals.js";
 import profilesRouter from "./routes/profiles.js";
 import ambassadorsRouter from "./routes/ambassadors.js";
@@ -215,6 +216,7 @@ app.use("/api/proposal-review", proposalReviewRouter);
 app.use("/api/validator-evidence", validatorEvidenceRouter);
 // Asset Oracle Verify: validators review and vote on partner questions (answers 503 while Verify is off).
 app.use("/api/verify-validators", verifyValidatorsRouter);
+app.use("/api/match-cards", createRateLimiter({ windowMs: 60_000, max: 120 }), matchCardsRouter);
 app.use("/api/market-evidence", marketEvidenceRouter);
 app.use("/api/market-candidates", marketCandidatesRouter);
 app.use("/api/referrals", referralsRouter);

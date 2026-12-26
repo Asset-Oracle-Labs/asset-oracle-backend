@@ -19,7 +19,8 @@
     "automate:market-resolution-verification": "node dist/workers/marketResolutionVerificationWorker.js",
     "automate:market-proposals": "node dist/workers/marketProposalGeneratorWorker.js",
     "watch:rewards-pot": "node dist/workers/rewardsPotWatcher.js",
-    "test:agent-e2e": "tsx --test src/mcp/allowanceTools.e2e.ts"
+    "test:agent-e2e": "tsx --test src/mcp/allowanceTools.e2e.ts",
+    "test:match-cards-e2e": "tsx --test src/services/matchCardKeeper.e2e.ts"
   },
   "dependencies": {
     "@resvg/resvg-js": "2.6.2",
