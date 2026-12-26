@@ -129,6 +129,13 @@ test("template parser allows up to 100 Digital Assets templates", () => {
   assert.throws(() => parseGenerationTemplates(JSON.stringify(digital(101))), /maximum of 100 templates/i);
 });
 
+test("template parser puts no cap on RWA templates of its own (owner, 26 Dec 2026)", () => {
+  const rwa = (length: number) => Array.from({ length }, (_, index) => ({ ...validTemplate, category: "RWA", id: `rwa-${index}` }));
+  assert.doesNotThrow(() => parseGenerationTemplates(JSON.stringify(rwa(300))));
+  // The whole list still has a limit, so a runaway file is refused.
+  assert.throws(() => parseGenerationTemplates(JSON.stringify(rwa(1001))), /Invalid market generation template/i);
+});
+
 test("template parser accepts football match templates for the top leagues", () => {
   const goals = {
     ...footballTemplate,
