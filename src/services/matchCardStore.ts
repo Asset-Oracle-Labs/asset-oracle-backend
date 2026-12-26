@@ -152,3 +152,13 @@ export async function dismissReplacedCandidates(sources: readonly string[]): Pro
   );
   return result.rowCount ?? 0;
 }
+
+/** Whether a card with this on-chain number is on this contract (and open to comments: not pending or failed). */
+export async function matchCardExists(chainId: number, contract: string, onchainCardId: string): Promise<boolean> {
+  if (!/^\d{1,30}$/.test(onchainCardId)) return false;
+  const result = await database.query(
+    `SELECT 1 FROM match_cards WHERE chain_id = $1 AND contract = $2 AND onchain_card_id = $3 AND status NOT IN ('PENDING','FAILED') LIMIT 1`,
+    [chainId, contract.toLowerCase(), onchainCardId],
+  );
+  return (result.rowCount ?? 0) > 0;
+}

@@ -116,20 +116,24 @@ export async function listWatch(wallet: string) {
 
 // ---------------------------------------------------------------- comments
 
-export async function listComments(marketId: string) {
+/**
+ * A market's comments. `manager` picks the contract: the markets contract by default, or the match cards contract,
+ * whose cards keep their comments under their card number (owner, 26 Dec 2026).
+ */
+export async function listComments(marketId: string, manager: string = currentManager()) {
   await initializeEngagementStore();
   const rows = await database.query<{ id: string; wallet: string; body: string; created_at: Date }>(
     "SELECT id::text, wallet, body, created_at FROM market_comments WHERE manager = $1 AND market_id = $2 AND hidden = FALSE ORDER BY created_at DESC LIMIT 100",
-    [currentManager(), marketId],
+    [manager.toLowerCase(), marketId],
   );
   await refreshKnownValidators();
   return rows.rows.map((row) => ({ id: row.id, wallet: row.wallet, body: row.body, createdAt: new Date(row.created_at).toISOString(), team: isTeamWallet(row.wallet) }));
 }
 
 /** Posts a comment; at most one every 30 seconds and 20 a day per wallet. */
-export async function addComment(wallet: string, marketId: string, body: string): Promise<{ id: string }> {
+export async function addComment(wallet: string, marketId: string, body: string, card?: { manager: string; exists: (cardId: string) => Promise<boolean> }): Promise<{ id: string }> {
   await initializeEngagementStore();
-  if (!(await marketsWithStakes([marketId])).has(marketId)) throw new Error("Market not found.");
+  if (card ? !(await card.exists(marketId)) : !(await marketsWithStakes([marketId])).has(marketId)) throw new Error("Market not found.");
   const recent = await database.query<{ last: Date | null; today: string }>(
     "SELECT MAX(created_at) AS last, COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '24 hours')::text AS today FROM market_comments WHERE wallet = $1",
     [wallet],
@@ -139,7 +143,7 @@ export async function addComment(wallet: string, marketId: string, body: string)
   if (Number(recent.rows[0]?.today ?? 0) >= 20) throw new Error("You've reached today's limit of 20 comments.");
   const inserted = await database.query<{ id: string }>(
     "INSERT INTO market_comments (manager, market_id, wallet, body) VALUES ($1, $2, $3, $4) RETURNING id::text",
-    [currentManager(), marketId, wallet, body],
+    [card ? card.manager.toLowerCase() : currentManager(), marketId, wallet, body],
   );
   return { id: inserted.rows[0].id };
 }
@@ -159,16 +163,18 @@ export async function setCommentHidden(moderator: string, commentId: string, hid
 }
 
 /** For moderators: reported or recently hidden comments first, then the newest. */
-export async function moderationQueue() {
+export async function moderationQueue(cardsManager: string | null = null) {
   await initializeEngagementStore();
-  const rows = await database.query<{ id: string; market_id: string; wallet: string; body: string; created_at: Date; hidden: boolean; hidden_by: string | null; reports: number }>(
-    `SELECT id::text, market_id::text, wallet, body, created_at, hidden, hidden_by, reports FROM market_comments
-      WHERE manager = $1 ORDER BY (reports > 0 OR hidden) DESC, created_at DESC LIMIT 100`,
-    [currentManager()],
+  const rows = await database.query<{ id: string; manager: string; market_id: string; wallet: string; body: string; created_at: Date; hidden: boolean; hidden_by: string | null; reports: number }>(
+    `SELECT id::text, manager, market_id::text, wallet, body, created_at, hidden, hidden_by, reports FROM market_comments
+      WHERE manager = $1 OR manager = $2 ORDER BY (reports > 0 OR hidden) DESC, created_at DESC LIMIT 100`,
+    [currentManager(), (cardsManager ?? "").toLowerCase()],
   );
+  const isCard = (row: { manager?: string }) => Boolean(cardsManager) && row.manager === cardsManager!.toLowerCase();
   const markets = await marketsWithStakes([...new Set(rows.rows.map((row) => row.market_id))]);
   return rows.rows.map((row) => ({
-    id: row.id, marketId: row.market_id, question: markets.get(row.market_id)?.question ?? `Market #${row.market_id}`,
+    id: row.id, marketId: row.market_id,
+    question: isCard(row) ? `Match card #${row.market_id}` : markets.get(row.market_id)?.question ?? `Market #${row.market_id}`,
     wallet: row.wallet, body: row.body, createdAt: new Date(row.created_at).toISOString(), hidden: row.hidden, hiddenBy: row.hidden_by, reports: row.reports,
   }));
 }
