@@ -8,6 +8,7 @@ import { referralExclusion, refreshKnownValidators } from "../services/referralE
 import { createReferralCodeValue, fingerprintIp } from "../services/referralStore.js";
 import { getPointsSummary, seasonOf, TIERS } from "../services/pointsStore.js";
 import { pointsLeaderboard, referralLeaderboard, totalLeaderboard } from "../services/leaderboards.js";
+import { testnetPointsExport } from "../services/testnetCarryover.js";
 import { adjustPoints, DAILY_CAP } from "../services/pointsEngine.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
@@ -252,6 +253,16 @@ referralsRouter.post("/review/session", async (req, res, next) => {
     const approved = updated.rows[0] as { invited_wallet: string; first_prediction_tx: string };
     await awardQualifiedReferralPoints(approved.invited_wallet, approved.first_prediction_tx);
     return res.json({ status: "QUALIFIED", message: "Referral approved, awarded 5 points, and included in the all-time leaderboard." });
+  } catch (error) { return next(error); }
+});
+
+/** Testnet only: every wallet's all-time testnet points, read by mainnet every few minutes (testnetCarryover.ts). */
+referralsRouter.get("/points-export", async (_req, res, next) => {
+  try {
+    const body = await testnetPointsExport();
+    if (!body) return res.status(404).json({ error: "Only the testnet backend publishes its points list." });
+    res.setHeader("Cache-Control", "public, max-age=60");
+    return res.json(body);
   } catch (error) { return next(error); }
 });
 
