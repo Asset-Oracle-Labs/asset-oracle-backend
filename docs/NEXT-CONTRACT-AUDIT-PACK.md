@@ -180,8 +180,9 @@ in the source), and `hasPosition` reads storage directly. 92 bytes remain.
   allowance up on the site, not on each action.
 - Gas for relayed actions is paid by Asset Oracle's relayer; whether to charge it back is an open decision.
 - Deployment scripts: `contracts/scripts/deploy-next.ts` and `check-next.ts` (#676), with the fix review's conditions below.
-- Backend changes still needed at deployment: the proposal escrow reads in `src/services/*` and `src/mcp/proposalTools.ts`
-  must look payments up by `paymentKey(payer, proposalId)`; the market tools must read Markets V7 on each chain.
+- Proposal escrow reads: `src/services/proposalEscrowPayment.ts` reads both the live escrow's key and V2's
+  `paymentKey(payer, proposalId)`, and counts only the entry the proposer paid (fix review AUD-I5; its own pull
+  request). Still needed at deployment: the market tools must read Markets V7 on each chain.
 - Asset Chain's support for EIP-7702 or ERC-4337 is unconfirmed; this design doesn't depend on it.
 
 ## Fix review of 26 December 2026 (report 1.1): deployment conditions
