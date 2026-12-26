@@ -69,4 +69,52 @@ router.get("/:id", async (req, res, next) => {
   }
 });
 
+/**
+ * A card's team crest, passed through so the site can draw it on a downloadable slip (owner, 26 Dec 2026). A canvas
+ * can only be saved when every picture on it came with CORS headers, which the providers' image hosts don't send.
+ * Only the crest stored on the card is fetched (https, a provider's image host), images only, at most 512 KB.
+ */
+const CREST_LIMIT = 512 * 1024;
+/** The image hosts the sports providers use for crests. Any other host gets no crest, and the slip shows initials. */
+const CREST_HOSTS = /^(crests\.football-data\.org|upload\.wikimedia\.org|media\.api-sports\.io|([a-z0-9-]+\.)*highlightly\.net)$/i;
+
+export function crestUrlAllowed(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > 300) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password && !url.port && CREST_HOSTS.test(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+router.get("/:id/crest/:side", async (req, res, next) => {
+  try {
+    const contract = matchCardSettings().contract;
+    const side = req.params.side;
+    if (!contract || (side !== "home" && side !== "away")) return res.status(404).json({ error: "Not found.", code: "NOT_FOUND" });
+    ready ??= initializeMatchCardStore();
+    await ready;
+    const row = await getMatchCard(NETWORK.chainId, contract, String(req.params.id));
+    const event = row?.event as Record<string, unknown> | undefined;
+    const source = event?.[side === "home" ? "homeCrest" : "awayCrest"];
+    if (!row || !crestUrlAllowed(source)) return res.status(404).json({ error: "No crest.", code: "NOT_FOUND" });
+    const response = await fetch(source, { redirect: "error", signal: AbortSignal.timeout(8_000) });
+    const type = response.headers.get("content-type") ?? "";
+    if (!response.ok || !/^image\/(png|jpeg|webp|gif|svg\+xml)\b/i.test(type)) return res.status(404).json({ error: "No crest.", code: "NOT_FOUND" });
+    const body = Buffer.from(await response.arrayBuffer());
+    if (body.length > CREST_LIMIT) return res.status(404).json({ error: "No crest.", code: "NOT_FOUND" });
+    res.setHeader("Content-Type", type.split(";")[0]!);
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    // An SVG crest is only ever drawn as a picture; don't let it run as a page.
+    res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    return res.send(body);
+  } catch (error) {
+    if (error instanceof Error && (error.name === "TimeoutError" || error.name === "TypeError")) return res.status(404).json({ error: "No crest.", code: "NOT_FOUND" });
+    return next(error);
+  }
+});
+
 export default router;
