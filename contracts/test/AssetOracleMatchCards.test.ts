@@ -44,11 +44,14 @@ const text = (i: number) => ({
 async function openCard(f: F, count = 3, groups?: number[], lockIn = DAY, challenge = 4 * HOUR) {
   const lock = (await time.latest()) + lockIn;
   const t = Array.from({ length: count }, (_, i) => text(i));
-  await f.cards.connect(f.creator).createCard(
-    await f.token.getAddress(), lock, challenge,
-    t.map((x) => x.q), t.map((x) => x.r), t.map((x) => x.s), groups ?? t.map(() => 0),
-  );
-  return { cardId: await f.cards.cardCount(), lock };
+  await f.cards.connect(f.creator).createCard(await f.token.getAddress(), lock, challenge);
+  const cardId = await f.cards.cardCount();
+  const g = groups ?? t.map(() => 0);
+  for (let i = 0; i < count; i += 40) {
+    const part = t.slice(i, i + 40);
+    await f.cards.connect(f.creator).addQuestions(cardId, part.map((x) => x.q), part.map((x) => x.r), part.map((x) => x.s), g.slice(i, i + 40));
+  }
+  return { cardId, lock };
 }
 
 const mask = (indexes: number[]) => indexes.reduce((m, i) => m | (1n << BigInt(i)), 0n);
@@ -218,24 +221,30 @@ describe("AssetOracleMatchCards", function () {
     expect((await f.cards.slips(1)).tradingFee).to.equal(fee(stake));
   });
 
-  it("only card creators open cards, with sane parameters", async function () {
+  it("only card creators open cards and add questions, with sane parameters, until the first slip", async function () {
     const f = await fixture();
     const lock = (await time.latest()) + DAY;
     const t = text(0);
     const token = await f.token.getAddress();
-    await expect(f.cards.connect(f.outsider).createCard(token, lock, 4 * HOUR, [t.q], [t.r], [t.s], [0]))
-      .to.be.revertedWithCustomError(f.cards, "NotCardCreator");
-    await expect(f.cards.connect(f.creator).createCard(token, lock, 30 * 60, [t.q], [t.r], [t.s], [0]))
+    await expect(f.cards.connect(f.outsider).createCard(token, lock, 4 * HOUR)).to.be.revertedWithCustomError(f.cards, "NotCardCreator");
+    await expect(f.cards.connect(f.creator).createCard(token, lock, 30 * 60)).to.be.revertedWithCustomError(f.cards, "InvalidParameters");
+    await expect(f.cards.connect(f.creator).createCard(token, (await time.latest()) - 1, 4 * HOUR)).to.be.revertedWithCustomError(f.cards, "InvalidParameters");
+    await expect(f.cards.connect(f.creator).createCard(f.outsider.address, lock, 4 * HOUR)).to.be.revertedWithCustomError(f.cards, "InvalidToken");
+    await f.cards.connect(f.creator).createCard(token, lock, 4 * HOUR);
+    const id = await f.cards.cardCount();
+    await expect(f.cards.connect(f.ada).placeSlip(id, 1, 1, u(1))).to.be.revertedWithCustomError(f.cards, "InvalidPicks");
+    await expect(f.cards.connect(f.outsider).addQuestions(id, [t.q], [t.r], [t.s], [0])).to.be.revertedWithCustomError(f.cards, "NotCardCreator");
+    await expect(f.cards.connect(f.creator).addQuestions(id, ["short"], [t.r], [t.s], [0])).to.be.revertedWithCustomError(f.cards, "InvalidParameters");
+    await expect(f.cards.connect(f.creator).addQuestions(id, [t.q], [t.r], [t.s], [0]))
+      .to.emit(f.cards, "QuestionAdded").withArgs(id, 0, 0, t.q, t.r, t.s);
+    expect((await f.cards.getQuestion(id, 0)).textHash).to.equal(
+      ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["string", "string", "string"], [t.q, t.r, t.s])),
+    );
+    const many = Array.from({ length: 128 }, () => t);
+    await expect(f.cards.connect(f.creator).addQuestions(id, many.map((x) => x.q), many.map((x) => x.r), many.map((x) => x.s), many.map(() => 0)))
       .to.be.revertedWithCustomError(f.cards, "InvalidParameters");
-    await expect(f.cards.connect(f.creator).createCard(token, (await time.latest()) - 1, 4 * HOUR, [t.q], [t.r], [t.s], [0]))
-      .to.be.revertedWithCustomError(f.cards, "InvalidParameters");
-    await expect(f.cards.connect(f.creator).createCard(token, lock, 4 * HOUR, ["short"], [t.r], [t.s], [0]))
-      .to.be.revertedWithCustomError(f.cards, "InvalidParameters");
-    const many = Array.from({ length: 65 }, () => t);
-    await expect(f.cards.connect(f.creator).createCard(token, lock, 4 * HOUR, many.map((x) => x.q), many.map((x) => x.r), many.map((x) => x.s), many.map(() => 0)))
-      .to.be.revertedWithCustomError(f.cards, "InvalidParameters");
-    await expect(f.cards.connect(f.creator).createCard(f.outsider.address, lock, 4 * HOUR, [t.q], [t.r], [t.s], [0]))
-      .to.be.revertedWithCustomError(f.cards, "InvalidToken");
+    await f.cards.connect(f.ada).placeSlip(id, 1, 1, u(1));
+    await expect(f.cards.connect(f.creator).addQuestions(id, [t.q], [t.r], [t.s], [0])).to.be.revertedWithCustomError(f.cards, "InvalidStatus");
   });
 
   it("asks Verify in batches, only for picked questions, and tells Verify who holds a slip", async function () {
@@ -371,6 +380,17 @@ describe("AssetOracleMatchCards", function () {
     for (let id = 1; id <= cardCount; id++) owed += (await f.cards.getTally(id)).validatorFee;
     expect(held).to.be.gte(owed - 10n);
     expect(held - owed).to.be.lte(10n * BigInt(cardCount)); // only validator-claim rounding dust
+  });
+
+  it("takes a full 128-question card, with picks on the last question", async function () {
+    const f = await fixture();
+    const { cardId, lock } = await openCard(f, 128);
+    await f.cards.connect(f.ada).placeSlip(cardId, mask([0, 127]), mask([0, 127]), u(10));
+    await f.cards.connect(f.bayo).placeSlip(cardId, mask([127]), 0, u(10));
+    await resolveAll(f, cardId, { 0: YES, 127: YES }, lock);
+    await f.cards.tally(cardId, 10);
+    expect((await f.cards.slips(1)).result).to.equal(R.WON);
+    expect((await f.cards.slips(2)).result).to.equal(R.LOST);
   });
 
   it("cannot renounce ownership, and only the owner configures it", async function () {

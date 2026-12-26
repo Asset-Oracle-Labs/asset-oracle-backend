@@ -10,7 +10,7 @@ import {AssetOracleVerify} from "./AssetOracleVerify.sol";
 
 /**
  * @title AssetOracleMatchCards
- * @notice One shared pot per match card (owner's design, 26 Dec 2026). A card is one sporting event with up to 64
+ * @notice One shared pot per match card (owner's design, 26 Dec 2026). A card is one sporting event with up to 128
  *         yes/no questions. A slip backs one answer on each of 1 to 10 questions with ONE stake. A slip wins only if
  *         every one of its answers is right; one wrong answer loses the whole slip.
  *
@@ -32,7 +32,7 @@ contract AssetOracleMatchCards is Ownable2Step, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     uint256 internal constant BPS = 10_000;
-    uint256 public constant MAX_QUESTIONS = 64;
+    uint256 public constant MAX_QUESTIONS = 128;
     uint256 public constant MAX_PICKS = 10;
     uint256 public constant MIN_WALLETS = 2;
     uint256 public constant TRADING_FEE_BPS = 100; // 1%, paid on top of the stake
@@ -60,9 +60,9 @@ contract AssetOracleMatchCards is Ownable2Step, ReentrancyGuard {
         uint8 askedCount;
         uint8 finalCount;
         bool noWinners;
-        uint64 pickedMask; // questions at least one slip picked
-        uint64 yesMask; // final YES results
-        uint64 invalidMask; // final INVALID results
+        uint128 pickedMask; // questions at least one slip picked
+        uint128 yesMask; // final YES results
+        uint128 invalidMask; // final INVALID results
         uint256 minStake;
         uint256 disputeBond;
         uint256 totalStaked;
@@ -85,9 +85,7 @@ contract AssetOracleMatchCards is Ownable2Step, ReentrancyGuard {
     }
 
     struct Question {
-        string question;
-        string resolutionRules;
-        string evidenceSource;
+        bytes32 textHash; // keccak256(abi.encode(question, resolutionRules, evidenceSource)); the text is in QuestionAdded
         uint8 group; // 0 = no group; two YES picks in one group can never both be right, so they are refused
         Outcome outcome;
         uint256 verifyQuestionId;
@@ -95,8 +93,8 @@ contract AssetOracleMatchCards is Ownable2Step, ReentrancyGuard {
 
     struct Slip {
         address owner;
-        uint64 pickedMask;
-        uint64 yesPickMask;
+        uint128 pickedMask;
+        uint128 yesPickMask;
         SlipResult result;
         bool paid;
         uint256 cardId;
@@ -130,7 +128,7 @@ contract AssetOracleMatchCards is Ownable2Step, ReentrancyGuard {
     mapping(uint256 => uint256[]) internal cardSlips;
     mapping(uint256 => Slip) public slips;
     /// @notice Questions each wallet picked on each card, across all its slips (any bit = the wallet is on the card).
-    mapping(uint256 => mapping(address => uint64)) public walletPickedMask;
+    mapping(uint256 => mapping(address => uint128)) public walletPickedMask;
     mapping(uint256 => mapping(uint256 => Dispute)) public disputes;
     mapping(uint256 => mapping(address => uint256)) public validatorPoints;
     mapping(uint256 => mapping(address => bool)) public validatorFeeClaimed;
@@ -140,8 +138,9 @@ contract AssetOracleMatchCards is Ownable2Step, ReentrancyGuard {
     event TokenConfigured(address indexed token, bool enabled, uint8 decimals, uint256 minimumStake, uint256 disputeBond);
     event FeeRecipientsUpdated(address treasury, address validatorRewardPool);
     event PausedSet(bool paused);
-    event CardCreated(uint256 indexed cardId, address indexed creator, address indexed token, uint64 lockTime, uint8 questionCount);
-    event SlipPlaced(uint256 indexed slipId, uint256 indexed cardId, address indexed owner, uint64 pickedMask, uint64 yesPickMask, uint256 stake, uint256 tradingFee);
+    event CardCreated(uint256 indexed cardId, address indexed creator, address indexed token, uint64 lockTime);
+    event QuestionAdded(uint256 indexed cardId, uint8 indexed questionIndex, uint8 group, string question, string resolutionRules, string evidenceSource);
+    event SlipPlaced(uint256 indexed slipId, uint256 indexed cardId, address indexed owner, uint128 pickedMask, uint128 yesPickMask, uint256 stake, uint256 tradingFee);
     event CardClosed(uint256 indexed cardId, uint256 wallets, uint256 totalStaked);
     event QuestionAsked(uint256 indexed cardId, uint8 indexed questionIndex, uint256 verifyQuestionId);
     event QuestionResolved(uint256 indexed cardId, uint8 indexed questionIndex, Outcome outcome);
@@ -234,24 +233,13 @@ contract AssetOracleMatchCards is Ownable2Step, ReentrancyGuard {
 
     // ------------------------------------------------------------------ cards
 
-    /// @notice Open a card: one event, up to 64 yes/no questions, one lock time for all of them.
-    function createCard(
-        address token,
-        uint64 lockTime,
-        uint64 challengePeriod,
-        string[] calldata questionTexts,
-        string[] calldata rules,
-        string[] calldata sources,
-        uint8[] calldata groups
-    ) external onlyCardCreator returns (uint256 cardId) {
+    /// @notice Open a card: one event and one lock time for all of its questions. Add questions with addQuestions.
+    function createCard(address token, uint64 lockTime, uint64 challengePeriod) external onlyCardCreator returns (uint256 cardId) {
         if (paused) revert Paused();
         if (!tokenEnabled[token]) revert InvalidToken();
-        uint256 count = questionTexts.length;
-        if (
-            count == 0 || count > MAX_QUESTIONS || rules.length != count || sources.length != count || groups.length != count ||
-            lockTime <= block.timestamp || challengePeriod < verify.MIN_CHALLENGE_PERIOD() ||
-            challengePeriod > verify.MAX_CHALLENGE_PERIOD()
-        ) revert InvalidParameters();
+        if (lockTime <= block.timestamp || challengePeriod < verify.MIN_CHALLENGE_PERIOD() || challengePeriod > verify.MAX_CHALLENGE_PERIOD()) {
+            revert InvalidParameters();
+        }
         cardId = ++cardCount;
         Card storage card = cards[cardId];
         card.creator = msg.sender;
@@ -259,28 +247,48 @@ contract AssetOracleMatchCards is Ownable2Step, ReentrancyGuard {
         card.lockTime = lockTime;
         card.challengePeriod = challengePeriod;
         card.status = Status.OPEN;
-        card.questionCount = uint8(count);
         card.minStake = minimumStake[token];
         card.disputeBond = disputeBondOf[token];
+        emit CardCreated(cardId, msg.sender, token, lockTime);
+    }
+
+    /// @notice Add yes/no questions to a card, in batches, up to 128 in all, until its first slip. The full text goes in
+    ///         an event for validators and apps; storage keeps its hash.
+    function addQuestions(
+        uint256 cardId,
+        string[] calldata questionTexts,
+        string[] calldata rules,
+        string[] calldata sources,
+        uint8[] calldata groups
+    ) external {
+        Card storage card = cards[cardId];
+        if (card.status != Status.OPEN || block.timestamp >= card.lockTime) revert CardLocked();
+        if (msg.sender != card.creator && msg.sender != owner()) revert NotCardCreator();
+        if (cardSlips[cardId].length != 0) revert InvalidStatus();
+        uint256 count = questionTexts.length;
+        uint256 first = card.questionCount;
+        if (count == 0 || first + count > MAX_QUESTIONS || rules.length != count || sources.length != count || groups.length != count) {
+            revert InvalidParameters();
+        }
         for (uint256 i = 0; i < count; i++) {
             if (bytes(questionTexts[i]).length < 12 || bytes(rules[i]).length < 20 || bytes(sources[i]).length == 0) revert InvalidParameters();
-            Question storage q = questions[cardId][i];
-            q.question = questionTexts[i];
-            q.resolutionRules = rules[i];
-            q.evidenceSource = sources[i];
+            uint256 index = first + i;
+            Question storage q = questions[cardId][index];
+            q.textHash = keccak256(abi.encode(questionTexts[i], rules[i], sources[i]));
             q.group = groups[i];
+            emit QuestionAdded(cardId, uint8(index), groups[i], questionTexts[i], rules[i], sources[i]);
         }
-        emit CardCreated(cardId, msg.sender, token, lockTime, uint8(count));
+        card.questionCount = uint8(first + count);
     }
 
     /// @notice Place one slip: one answer on each picked question (bit i of pickedMask = question i; the same bit of
     ///         yesPickMask = the YES answer), one stake. Approve stake plus the 1% trading fee first.
-    function placeSlip(uint256 cardId, uint64 pickedMask, uint64 yesPickMask, uint256 stake) external nonReentrant returns (uint256 slipId) {
+    function placeSlip(uint256 cardId, uint128 pickedMask, uint128 yesPickMask, uint256 stake) external nonReentrant returns (uint256 slipId) {
         return _placeSlip(cardId, pickedMask, yesPickMask, stake);
     }
 
     /// @notice Several slips on one card in one transaction. All or nothing.
-    function placeSlips(uint256 cardId, uint64[] calldata pickedMasks, uint64[] calldata yesPickMasks, uint256[] calldata stakes)
+    function placeSlips(uint256 cardId, uint128[] calldata pickedMasks, uint128[] calldata yesPickMasks, uint256[] calldata stakes)
         external
         nonReentrant
         returns (uint256 firstSlipId)
@@ -293,12 +301,13 @@ contract AssetOracleMatchCards is Ownable2Step, ReentrancyGuard {
         }
     }
 
-    function _placeSlip(uint256 cardId, uint64 pickedMask, uint64 yesPickMask, uint256 stake) internal returns (uint256 slipId) {
+    function _placeSlip(uint256 cardId, uint128 pickedMask, uint128 yesPickMask, uint256 stake) internal returns (uint256 slipId) {
         Card storage card = cards[cardId];
         if (card.status == Status.NONE) revert CardNotFound();
         if (paused) revert Paused();
         if (card.status != Status.OPEN || block.timestamp >= card.lockTime) revert CardLocked();
         if (verify.isValidator(msg.sender)) revert ValidatorCannotStake();
+        if (card.questionCount == 0) revert InvalidPicks();
         _checkPicks(cardId, card.questionCount, pickedMask, yesPickMask);
         if (stake < card.minStake) revert StakeBelowMinimum();
 
@@ -320,12 +329,12 @@ contract AssetOracleMatchCards is Ownable2Step, ReentrancyGuard {
         emit SlipPlaced(slipId, cardId, msg.sender, pickedMask, yesPickMask, stake, tradingFee);
     }
 
-    function _checkPicks(uint256 cardId, uint8 questionCount, uint64 pickedMask, uint64 yesPickMask) internal view {
+    function _checkPicks(uint256 cardId, uint8 questionCount, uint128 pickedMask, uint128 yesPickMask) internal view {
         if (pickedMask == 0 || (yesPickMask & ~pickedMask) != 0) revert InvalidPicks();
-        if (questionCount < 64 && (pickedMask >> questionCount) != 0) revert InvalidPicks();
+        if (questionCount < 128 && (pickedMask >> questionCount) != 0) revert InvalidPicks();
         uint256 picks;
         uint256 groupsWithYes; // bit g = group g already has a YES pick
-        uint64 rest = pickedMask;
+        uint128 rest = pickedMask;
         while (rest != 0) {
             uint256 index = _lowestBit(rest);
             rest &= rest - 1;
@@ -388,7 +397,7 @@ contract AssetOracleMatchCards is Ownable2Step, ReentrancyGuard {
         if (card.askCursor < card.questionCount) revert InvalidStatus(); // still asking
         if (maxCount == 0 || maxCount > MAX_QUESTIONS) revert InvalidParameters();
         uint256 done;
-        uint64 rest = card.pickedMask;
+        uint128 rest = card.pickedMask;
         while (rest != 0 && done < maxCount) {
             uint256 index = _lowestBit(rest);
             rest &= rest - 1;
@@ -422,8 +431,8 @@ contract AssetOracleMatchCards is Ownable2Step, ReentrancyGuard {
         Outcome outcome = Outcome(uint8(vq.outcome));
         q.outcome = outcome;
         card.finalCount++;
-        if (outcome == Outcome.YES) card.yesMask |= uint64(1 << index);
-        else if (outcome == Outcome.INVALID) card.invalidMask |= uint64(1 << index);
+        if (outcome == Outcome.YES) card.yesMask |= uint128(1 << index);
+        else if (outcome == Outcome.INVALID) card.invalidMask |= uint128(1 << index);
         if (outcome != Outcome.INVALID) {
             address[] memory deciders = verify.getDecidingValidators(questionId);
             for (uint256 i = 0; i < deciders.length; i++) validatorPoints[cardId][deciders[i]]++;
@@ -497,11 +506,11 @@ contract AssetOracleMatchCards is Ownable2Step, ReentrancyGuard {
         uint256[] storage list = cardSlips[cardId];
         uint256 end = t.tallied + maxCount;
         if (end > list.length) end = list.length;
-        uint64 invalid = card.invalidMask;
-        uint64 yes = card.yesMask;
+        uint128 invalid = card.invalidMask;
+        uint128 yes = card.yesMask;
         for (uint256 i = t.tallied; i < end; i++) {
             Slip storage slip = slips[list[i]];
-            uint64 counted = slip.pickedMask & ~invalid;
+            uint128 counted = slip.pickedMask & ~invalid;
             if (counted == 0) {
                 slip.result = SlipResult.REFUNDED;
                 t.refundStake += slip.stake;
@@ -686,11 +695,11 @@ contract AssetOracleMatchCards is Ownable2Step, ReentrancyGuard {
         return cardSlips[cardId].length;
     }
 
-    function _lowestBit(uint64 x) internal pure returns (uint256 index) {
+    function _lowestBit(uint128 x) internal pure returns (uint256 index) {
         while ((x >> index) & 1 == 0) index++;
     }
 
-    function _popcount(uint64 x) internal pure returns (uint256 count) {
+    function _popcount(uint128 x) internal pure returns (uint256 count) {
         while (x != 0) {
             x &= x - 1;
             count++;
