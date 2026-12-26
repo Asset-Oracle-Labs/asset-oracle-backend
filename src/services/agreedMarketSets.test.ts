@@ -114,7 +114,7 @@ test("African releases: CBN, SARB, NBS, KNBS and Stats SA markets are Economics,
 
 test("Wealth: lines are set for the coming week (this week on a Monday), in billions with at most two decimals", async () => {
   process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
-  const { lagosWeekMonday, wealthTargetWeek, validLine, lineText, WEALTH_PEOPLE } = await import("./wealthLines.js");
+  const { lagosWeekMonday, wealthTargetWeek, validLine, lineText, WEALTH_PEOPLE, WEALTH_GROUPS } = await import("./wealthLines.js");
   // Tue 22 Dec 2026 in Lagos: this week started Mon 21 Dec; lines are for Mon 28 Dec.
   assert.equal(lagosWeekMonday(Date.parse("2026-12-22T20:00:00Z")), "2026-12-21");
   assert.equal(wealthTargetWeek(Date.parse("2026-12-22T20:00:00Z")), "2026-12-28");
@@ -126,13 +126,26 @@ test("Wealth: lines are set for the coming week (this week on a Monday), in bill
   assert.equal(validLine(0), null);
   assert.equal(validLine("abc"), null);
   assert.equal(lineText(28.6), "$28.6 billion");
-  assert.equal(WEALTH_PEOPLE.length, 7);
+  // Owner, 26 Dec 2026: 25 people in three groups, each with a template that links their own Forbes profile.
+  assert.equal(WEALTH_PEOPLE.length, 25);
+  assert.equal(new Set(WEALTH_PEOPLE.map((person) => person.key)).size, 25);
+  assert.deepEqual(
+    WEALTH_GROUPS.map((group) => WEALTH_PEOPLE.filter((person) => person.group === group).length),
+    [6, 13, 6],
+  );
+  assert.ok(!WEALTH_PEOPLE.some((person) => (person.key as string) === "naguib-sawiris"), "Naguib Sawiris was taken off the list");
   const wealth = templates.filter((template) => String(template.id).startsWith("wealth-"));
-  assert.equal(wealth.length, 7);
-  for (const template of wealth) {
+  assert.equal(wealth.length, 25);
+  for (const person of WEALTH_PEOPLE) {
+    assert.match(person.forbesUrl, /^https:\/\/www\.forbes\.com\/profile\/[a-z-]+\/$/, person.key);
+    const template = wealth.find((item) => item.id === `wealth-${person.key}-week`);
+    assert.ok(template, `no template for ${person.key}`);
     assert.equal(template.sourceId, "official-release");
+    assert.equal(template.category, "RWA");
     assert.equal(template.openOnLagosWeekday, 1);
-    assert.equal((template.query as { officialUrl: string }).officialUrl, "https://www.forbes.com/real-time-billionaires/");
+    assert.deepEqual(template.supportLine, { key: person.key });
+    assert.equal((template.query as { officialUrl: string }).officialUrl, person.forbesUrl, person.key);
     assert.match(String(template.question), /\{\{line\}\}/);
+    assert.ok(String(template.question).includes(person.name), person.key);
   }
 });
