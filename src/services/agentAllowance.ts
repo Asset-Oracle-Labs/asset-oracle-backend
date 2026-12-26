@@ -6,7 +6,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { createEvmPublicClient, getEvmChain, type EvmChainConfig } from "../config/chainRegistry.js";
 
 /**
- * Agent allowances (next contract version, not deployed): a person grants their own AI agent's key an allowance on
+ * Agent allowances (live on Asset Chain mainnet since 26 Dec 2026): a person grants their own AI agent's key an allowance on
  * the AssetOracleAgentAllowance contract; the agent signs each action (an EIP-712 "intent"); Asset Oracle's rules
  * service checks it as the site would check the person's own action and countersigns; a relayer sends both
  * signatures, paying the gas. Neither key can act alone, and the contract enforces the person's limits.
