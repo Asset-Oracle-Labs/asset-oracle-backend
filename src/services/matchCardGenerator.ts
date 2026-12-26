@@ -35,6 +35,13 @@ const KNOCKOUT = /\bcup\b|copa|coupe|pokal|coppa|ta(c|ç)a|knockout|play-?off/i;
 
 const text = (value: unknown) => (typeof value === "string" ? value.trim().slice(0, 80) : "");
 
+/**
+ * Single-market sources that match cards replace (owner, 26 Dec 2026: "the previous ones need to leave"). While match
+ * cards are on, their generated single markets are dismissed before automatic approval, so only the card shows; the
+ * generator still finds the games, which is where cards come from.
+ */
+export const REPLACED_SINGLE_SOURCES = ["football-data", "highlightly-soccer", "api-nba", "api-american-football", "highlightly-nhl", "highlightly-ncaab", "api-rugby"] as const;
+
 /** Pure: a card for one game the market generator found, or null when its record lacks what a card needs. */
 export function cardFromCandidate(source: string, matchId: string, proposal: Record<string, unknown>): NewMatchCard | null {
   const config = CARD_SOURCES[source];
@@ -46,11 +53,13 @@ export function cardFromCandidate(source: string, matchId: string, proposal: Rec
   if (!home || !away || home === away || !Number.isFinite(closes)) return null;
   const competition = text(query.competition);
   const kickoff = closes + 10 * 60_000;
+  const crest = (value: unknown) => (typeof value === "string" && /^https:\/\/[^\s]{8,300}$/.test(value) ? value : null);
+  const look = { homeCrest: crest(query.homeCrest), awayCrest: crest(query.awayCrest), competition: competition || null };
   const event: CardEvent = config.sport === "football"
-    ? { sport: "football", home, away, knockout: KNOCKOUT.test(competition), source: `${config.label} match ${matchId}` }
+    ? { sport: "football", home, away, knockout: KNOCKOUT.test(competition), source: `${config.label} match ${matchId}`, ...look }
     : config.sport === "highlightly-soccer"
-      ? { sport: "highlightly-soccer", home, away, source: `${config.label} match ${matchId}` }
-      : { sport: config.sport as "nfl" | "nhl" | "ncaab" | "rugby" | "nba", home, away, source: `${config.label} game ${matchId}` };
+      ? { sport: "highlightly-soccer", home, away, source: `${config.label} match ${matchId}`, ...look }
+      : { sport: config.sport as "nfl" | "nhl" | "ncaab" | "rugby" | "nba", home, away, source: `${config.label} game ${matchId}`, ...look };
   return {
     sport: config.sport, provider: source, providerMatchId: matchId,
     title: competition ? `${home} v ${away} (${competition})` : `${home} v ${away}`,
@@ -68,7 +77,8 @@ export async function nbaCards(now: number): Promise<NewMatchCard[]> {
     try {
       for (const game of parseNbaGames((await nbaGamesOn(date)).data)) {
         const kickoff = Date.parse(game.kickoff);
-        const event: CardEvent = { sport: "nba", home: game.home.name, away: game.away.name, source: `Highlightly NBA game ${game.id}` };
+        const event: CardEvent = { sport: "nba", home: game.home.name, away: game.away.name, source: `Highlightly NBA game ${game.id}`,
+          homeCrest: game.home.crest ?? null, awayCrest: game.away.crest ?? null, competition: "NBA" };
         cards.push({
           sport: "nba", provider: HIGHLIGHTLY_NBA_SOURCE, providerMatchId: String(game.id), title: `${game.home.name} v ${game.away.name} (NBA)`,
           event, layout: buildCard(event), lockTime: new Date(kickoff - 5 * 60_000), resolveAfter: new Date(kickoff + RESULT_AFTER_KICKOFF.nba!),

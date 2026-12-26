@@ -1,4 +1,7 @@
 import "dotenv/config";
+import { matchCardSettings } from "../services/matchCardKeeper.js";
+import { dismissReplacedCandidates } from "../services/matchCardStore.js";
+import { REPLACED_SINGLE_SOURCES } from "../services/matchCardGenerator.js";
 import { NETWORK } from "../config/network.js";
 import { database } from "../config/database.js";
 import { initializeMarketGenerationStore } from "../services/marketGenerationStore.js";
@@ -115,6 +118,12 @@ async function main(): Promise<void> {
     if (current) {
       const expired = await expireRemovedTemplateCandidates(current.map((template) => template.id));
       if (expired > 0) console.log(`Expired ${expired} waiting candidate(s) from removed market types.`);
+    }
+    // Match cards (owner, 26 Dec 2026): while they are on, each game's single sports markets are dismissed, not
+    // published, so the game shows once, as its card. Markets already open run to the end as usual.
+    if (matchCardSettings().contract) {
+      const dismissed = await dismissReplacedCandidates(REPLACED_SINGLE_SOURCES);
+      if (dismissed > 0) console.log(`Match cards replace single sports markets: dismissed ${dismissed} waiting candidate(s).`);
     }
     if (autoApprovalEnabled()) {
       const approval = await runAutoApproval({
