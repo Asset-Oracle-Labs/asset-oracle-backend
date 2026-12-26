@@ -2,7 +2,7 @@ import "dotenv/config";
 import { readFileSync } from "node:fs";
 import { ethers } from "hardhat";
 import { checkNextSet, type NextSetAddresses } from "./deployNextLib";
-import { readNextRun } from "./next-config";
+import { readNextRun, recordedRoleDifferences } from "./next-config";
 
 /**
  * Read-only: runs every deployment check against a deployed next set. Sends nothing and needs no key.
@@ -11,6 +11,8 @@ import { readNextRun } from "./next-config";
  * expects the deployer to own them with the timelock pending. The proposal escrow's admin is the timelock either way.
  * Quick Rounds are expected paused (AUD-D2) unless NEXT_QUICK_ROUNDS_PAUSED=no, once the owner has unpaused them.
  * NEXT_SET_JSON can hold the file's contents instead of NEXT_SET_FILE. Takes the same inputs as deploy-next.ts.
+ * On Asset Chain the file's roles and deployer must equal the pinned values (asset-chain-next-deploy and
+ * mainnet-config.ts), or the check stops before reading the chain (final report 1.2, AUD-I14).
  */
 async function main() {
   const { chainId } = await ethers.provider.getNetwork();
@@ -26,6 +28,12 @@ async function main() {
   // The deploy run records its deployer; an older file falls back to NEXT_DEPLOYER_ADDRESS.
   const deployer = (saved.deployer ?? process.env.NEXT_DEPLOYER_ADDRESS ?? "").trim();
   if (!deployer) throw new Error("The address file doesn't name the deployer. Set NEXT_DEPLOYER_ADDRESS.");
+  // Asset Chain (AUD-I14): the file's roles must be the pinned ones, so an edited file can't make the check agree.
+  if (run.network === "asset-chain") {
+    const differences = recordedRoleDifferences(run.input, saved.roles as Record<string, unknown> | undefined,
+      process.env.NEXT_DEPLOYER_ADDRESS?.trim() ?? "", saved.deployer);
+    if (differences.length) throw new Error(`Stopped: the address file's roles differ from the pinned Asset Chain values:\n- ${differences.join("\n- ")}`);
+  }
   // The roles the deploy run recorded win over the environment, so the check uses exactly what was deployed.
   await checkNextSet(saved, {
     ...run.input, ...(saved.roles ?? {}), decimals: saved.decimals, values: run.input.values as never,

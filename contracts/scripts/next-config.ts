@@ -127,6 +127,38 @@ export async function resolveEnuguFromChain(run: NextRun): Promise<NextRun> {
   return { ...run, input };
 }
 
+/** The role fields an address file records, compared on Asset Chain (AUD-I14). */
+export const RECORDED_ROLE_FIELDS = [
+  "ownerWallet", "treasury", "validatorPool", "bot", "quickRoundsOperator", "potPoster", "potGuardian", "rulesSigner", "tokenAddress",
+] as const;
+
+/**
+ * Pure (final report 1.2, AUD-I14): on Asset Chain, every role an address file records, and its deployer, must equal
+ * the values pinned for the run (the asset-chain-next-deploy environment and mainnet-config.ts). Returns one line per
+ * difference; an empty list means they agree. A field the file leaves out counts as a difference, so a trimmed or
+ * edited file can't pass.
+ */
+export function recordedRoleDifferences(
+  pinned: Pick<NextRun["input"], (typeof RECORDED_ROLE_FIELDS)[number] | "validators" | "stablecoinKind" | "quickRoundsAssets">,
+  recorded: Record<string, unknown> | undefined, pinnedDeployer: string, recordedDeployer: string | undefined,
+): string[] {
+  const problems: string[] = [];
+  const r = recorded ?? {};
+  for (const field of RECORDED_ROLE_FIELDS) {
+    const value = r[field];
+    if (typeof value !== "string" || !same(value, pinned[field])) problems.push(`${field}: the file has ${String(value)}, the pinned value is ${pinned[field]}`);
+  }
+  const validators = Array.isArray(r.validators) ? (r.validators as string[]) : [];
+  if (validators.length !== pinned.validators.length || pinned.validators.some((v, i) => !same(v, validators[i] ?? ""))) {
+    problems.push("validators: the file's five differ from the pinned five, or are in another order");
+  }
+  if (Number(r.stablecoinKind) !== pinned.stablecoinKind) problems.push(`stablecoinKind: the file has ${String(r.stablecoinKind)}, the pinned value is ${pinned.stablecoinKind}`);
+  const assets = Array.isArray(r.quickRoundsAssets) ? (r.quickRoundsAssets as string[]) : [];
+  if (assets.join(",") !== pinned.quickRoundsAssets.join(",")) problems.push(`quickRoundsAssets: the file has ${assets.join(",") || "none"}, the pinned list is ${pinned.quickRoundsAssets.join(",")}`);
+  if (!recordedDeployer || !same(recordedDeployer, pinnedDeployer)) problems.push(`deployer: the file has ${String(recordedDeployer)}, NEXT_DEPLOYER_ADDRESS is ${pinnedDeployer}`);
+  return problems;
+}
+
 /** The deployer and the token are checked against the chain before anything is sent. */
 export async function assertNextRunOnChain(run: NextRun, deployer: string): Promise<number> {
   // On Enugu the deployer address may be left unset: the rehearsal then uses whatever testnet key it was given.

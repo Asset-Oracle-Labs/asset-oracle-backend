@@ -31,7 +31,9 @@ checked by `contracts/test/BuildSettings.test.ts`.
 
 ## What to set up first
 
-In GitHub, Settings, Environments, create `enugu-next-rehearsal` and `asset-chain-next-deploy`. In each:
+In GitHub, Settings, Environments, create `asset-chain-next-deploy` with the values below. The Enugu rehearsal runs in
+the existing `enugu-testnet-deploy` environment with its testnet deploy key, `ENUGU_DEPLOYER_PRIVATE_KEY` (#700); on
+Enugu every value below is optional and falls back to today's testnet wallets or labelled placeholders (#701).
 
 | Kind | Name | What |
 | --- | --- | --- |
@@ -44,20 +46,24 @@ In GitHub, Settings, Environments, create `enugu-next-rehearsal` and `asset-chai
 | Variable | `AGENT_RULES_SIGNER_ADDRESS` | The rules service's countersigning address for agent allowances. |
 | Variable | `QUICK_ROUNDS_ASSETS` | Optional; default every asset: BTC, ETH, GOLD, SOL, BNB, ZEC, HYPE, XRP. |
 
-The Enugu environment also needs `NEXT_TOKEN_ADDRESS`, `NEXT_TREASURY_ADDRESS`, `NEXT_VALIDATOR_POOL_ADDRESS`,
-`NEXT_BOT_ADDRESS` and `NEXT_QUICK_ROUNDS_OPERATOR_ADDRESS`. On Asset Chain those come from
+On Enugu, `NEXT_TOKEN_ADDRESS`, `NEXT_TREASURY_ADDRESS`, `NEXT_VALIDATOR_POOL_ADDRESS`, `NEXT_BOT_ADDRESS` and
+`NEXT_QUICK_ROUNDS_OPERATOR_ADDRESS` may also be set. On Asset Chain those come from
 `contracts/scripts/mainnet-config.ts`.
 
 ## Running it
 
 1. Actions, "Deploy the next contract set", chain `enugu`, confirm `rehearse-next-set-on-enugu-42421`. The addresses
-   are saved as a run artifact.
+   are saved as a run artifact. With `rehearsal_self_accept`, a throwaway owner accepts and the final check runs in
+   the same run (#704); this was done on 26 Dec 2026 (run 51926290999, timelock 0x27BE…811a).
 2. Rehearse on Enugu (review item 7): one agent action of each type, a dispute that times out, a cancelled market, a
    Quick Round on each asset and one rewards week end to end.
 3. The same with chain `asset-chain` and confirm `deploy-next-set-to-asset-chain-42420`.
 4. The owner's wallet calls `acceptOwnerships` on the timelock with the list the deploy printed: one transaction.
-5. Check: `NEXT_SET_FILE=next-set-42420.json NEXT_OWNERSHIP_ACCEPTED=yes npm run check:next:assetchain` with the same
-   variables. It sends nothing.
+5. Check: Actions, "Check the next contract set", chain `asset-chain`, the `NEXT_SET_JSON` line the deploy printed,
+   accepted `yes`. It sends nothing. On Asset Chain it first compares the file's roles and deployer with the pinned
+   values and stops on any difference (final report 1.2, AUD-I14).
+   Then Actions, "Verify the next contract set on the explorer", and check the proposal escrow's `RoleGranted`
+   events on the explorer: only the deployer at construction and the timelock in the hand-over (AUD-I15).
 6. Only then switch the backend and site on (review item 5): `contracts.agentAllowance` and the other addresses in
    `EVM_CHAINS_JSON`, `AGENT_ALLOWANCE_CONTRACTS` on the site, and the rules signer and relayer keys.
 
