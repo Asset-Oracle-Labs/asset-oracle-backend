@@ -2,7 +2,8 @@ import { z } from "zod";
 import { encodeFunctionData, formatUnits, getAddress, parseUnits, type Address } from "viem";
 import { createEvmPublicClient } from "../config/chainRegistry.js";
 import { ToolError, type McpTool } from "./protocol.js";
-import { STAKE_MAX, STAKE_MIN, actionTransaction, approvalTransaction, chainParam, link, parseTokenAmount, stakeTotalWithFee } from "./actions.js";
+import { STAKE_MAX, STAKE_MIN, actionTransaction, approvalTransaction, chainParam, link, parseTokenAmount, stakeTotalWithFee, feePercent } from "./actions.js";
+import { readTradingFeeBps } from "./tradingFee.js";
 import { MARKET_ABI, actionChain, actionChainIdSchema, checkPlaySettings, marketIdSchema, marketOn, readMarket, signed, switchNote, walletSchema } from "./common.js";
 import { EXCHANGE_ABI, PARLAY_ABI, bookFor, exchangeOrders, tokenOn, v6Contract, type ExchangeOrder } from "./readTools.js";
 
@@ -295,7 +296,7 @@ const prepareCancelOrder: McpTool = {
 const prepareParlay: McpTool = {
   name: "prepare_parlay",
   title: "Prepare a parlay",
-  description: `Mainnet: prepares a rolling parlay of 2 to 5 picks on markets that close one after another. The stake goes into the first pick; each win rolls the whole payout into the next; one losing pick ends it. Stake ${STAKE_MIN} or more, plus the first pick's 1% fee. Sends nothing.`,
+  description: `Mainnet: prepares a rolling parlay of 2 to 5 picks on markets that close one after another. The stake goes into the first pick; each win rolls the whole payout into the next; one losing pick ends it. Stake ${STAKE_MIN} or more, plus the first pick's trading fee (2% on Asset Chain mainnet). Sends nothing.`,
   input: z.object({
     picks: z.array(z.object({ marketId: marketIdSchema, side: sideSchema })).min(2).max(5).describe("2 to 5 picks, each a market and YES or NO."),
     amount: z.string().max(24).describe("Stake in the settlement token, such as \"10\"."),
@@ -317,18 +318,21 @@ const prepareParlay: McpTool = {
     const problem = parlayProblem(read, context.now);
     if (problem) throw new ToolError(problem);
     const ordered = [...read].sort((a, b) => a.closesAt - b.closesAt);
-    const due = stakeTotalWithFee(stakeUnits);
+    // Each pick pays its market's trading fee (2% on Markets V7, 1% on V6), read from the market contract.
+    const feeBps = await readTradingFeeBps(chain.chainId, manager);
+    const feeText = feePercent(feeBps);
+    const due = stakeTotalWithFee(stakeUnits, feeBps);
     const amount = formatUnits(stakeUnits, token.decimals);
     if (typeof args.wallet === "string") await checkPlaySettings(args.wallet, Number(amount), token.decimals);
     const tokenAddress = settlementTokenAddress(chain, token.symbol);
     return signed(context, {
       action: "parlay", chainId: chain.chainId, token: token.symbol, stake: amount, totalPaid: formatUnits(due, token.decimals),
       picks: ordered.map((pick, index) => ({ order: index + 1, marketId: pick.marketId, side: pick.side, question: pick.question, closesAt: new Date(pick.closesAt).toISOString() })),
-      costs: `${formatUnits(due, token.decimals)} ${token.symbol} from the person's wallet (the ${amount} stake plus the first pick's 1% fee), plus gas. Each later pick's stake also pays the 1% fee from the rolled payout. The site may ask for a token approval first.`,
+      costs: `${formatUnits(due, token.decimals)} ${token.symbol} from the person's wallet (the ${amount} stake plus the first pick's ${feeText} fee), plus gas. Each later pick's stake also pays its market's ${feeText} fee from the rolled payout. The site may ask for a token approval first.`,
       signLink: link(context.siteUrl, "/markets", { parlay: ordered.map((pick) => `${pick.marketId}${pick.side === "YES" ? "y" : "n"}`).join(","), amount, chain: chainParam(chain.chainId) }),
       ...switchNote(chain),
     }, () => [
-      approveTx(chain.chainId, tokenAddress, parlay, due, "Allow the parlay contract to take the stake plus the first pick's 1% fee"),
+      approveTx(chain.chainId, tokenAddress, parlay, due, `Allow the parlay contract to take the stake plus the first pick's ${feeText} fee`),
       tx("create_parlay", `Place a ${ordered.length}-pick parlay with ${amount} ${token.symbol}`, chain.chainId, parlay, encodeFunctionData({ abi: WRITE_ABI, functionName: "create", args: [ordered.map((pick) => BigInt(pick.marketId)), ordered.map((pick) => pick.side === "YES"), stakeUnits] })),
     ], typeof args.wallet === "string" ? args.wallet : null);
   },

@@ -13,8 +13,9 @@ import { loadReleaseCalendar, mergeReleaseCalendars } from "../services/official
 import { listApprovedReleaseEntries } from "../services/releaseCalendarStore.js";
 import { listScheduledReleaseEntries } from "../services/releaseSchedules.js";
 import { ToolError, type McpTool } from "./protocol.js";
+import { readTradingFeeBps } from "./tradingFee.js";
 import {
-  QUICK_BET_MAX, QUICK_BET_MIN, QUICK_ROUND_SECONDS, QUICK_ROUNDS_ABI, STAKE_MAX, STAKE_MIN, bettingRound, stakeTotalWithFee, claimLink, marketPageLink,
+  QUICK_BET_MAX, QUICK_BET_MIN, QUICK_ROUND_SECONDS, QUICK_ROUNDS_ABI, STAKE_MAX, STAKE_MIN, bettingRound, stakeTotalWithFee, feePercent, claimLink, marketPageLink,
   parseTokenAmount, payoutTransactions, quickBetTransactions, quickClaimTransactions, quickRoundsLink, stakeLink,
   stakeTransactions, testFundsLink,
 } from "./actions.js";
@@ -63,7 +64,7 @@ const getPlatformInfo: McpTool = {
       network: NETWORK.name,
       label: NETWORK.label,
       site: context.siteUrl,
-      summary: "Prediction markets with on-chain settlement. People stake on YES or NO; winners split the pool once the validators' result is final (Quick Rounds: from the prices Asset Oracle's bot records). The contracts were independently reviewed on 21 Dec 2026 (no new critical or high issues found); that review's fixes, and a fix for a known dispute-timeout issue, are in the next contract version, not yet deployed, and a full audit of the deployed contracts is still to come. Play limits and stake caps apply on Asset Oracle's site and this connector only. Quick Rounds are five-minute UP or DOWN rounds on an asset's price.",
+      summary: `Prediction markets with on-chain settlement. People stake on YES or NO; winners split the pool once the validators' result is final (Quick Rounds: from the prices Asset Oracle's bot records). ${NETWORK.name !== "mainnet" ? "The contracts were independently reviewed on 21 Dec 2026 (no new critical or high issues found); that review's fixes are live on Asset Chain mainnet, while this testnet keeps its earlier contracts." : "The contracts were independently reviewed on 21 Dec 2026 (no new critical or high issues found); that review's fixes, and a fix for a known dispute-timeout issue, are in the contracts that went live on Asset Chain on 26 Dec 2026, which were reviewed again before deployment and are owned by a 48-hour owner timelock."} Play limits and stake caps apply on Asset Oracle's site and this connector only. Quick Rounds are five-minute UP or DOWN rounds on an asset's price.`,
       settlementToken: { symbol: NETWORK.feeToken.symbol, address: NETWORK.feeToken.address, decimals: fee },
       chains: getEnabledEvmChains().map(chainForAgents),
       actionsChainId: NETWORK.chainId,
@@ -265,7 +266,7 @@ const getReleaseCalendar: McpTool = {
 const prepareStake: McpTool = {
   name: "prepare_stake",
   title: "Prepare a stake",
-  description: `Prepares a YES or NO stake on a market for the person to confirm in their own wallet. Minimum ${STAKE_MIN}; a 1% trading fee is added on top. Checks the market is open and the amount is allowed, then returns a signLink. Sends nothing.`,
+  description: `Prepares a YES or NO stake on a market for the person to confirm in their own wallet. Minimum ${STAKE_MIN}; the market's trading fee (2% on Asset Chain mainnet, 1% on testnet) is added on top. Checks the market is open and the amount is allowed, then returns a signLink. Sends nothing.`,
   input: z.object({
     marketId: marketIdSchema,
     side: z.enum(["YES", "NO"]),
@@ -319,16 +320,18 @@ const prepareStake: McpTool = {
       }
     }
     const amount = formatUnits(units, fee.decimals);
-    const total = formatUnits(stakeTotalWithFee(units), fee.decimals);
+    // Markets V7 (Asset Chain mainnet) charges 2%, V5 and V6 1%: the contract's own fee, so the approval is never short.
+    const feeBps = await readTradingFeeBps(chain.chainId, manager);
+    const total = formatUnits(stakeTotalWithFee(units, feeBps), fee.decimals);
     return signed(context, {
       action: "stake", chainId: chain.chainId, marketId, question: market.question, side, amount, token: fee.symbol,
       closesAt: new Date(Number(market.closeTime) * 1000).toISOString(),
       totalPaid: total,
-      costs: `${total} ${fee.symbol} from the person's wallet (the ${amount} stake plus the 1% trading fee), plus gas. The site may ask for a token approval first. Winners get their stake back plus a share of the other side, less the settlement fee on the profit.`,
+      costs: `${total} ${fee.symbol} from the person's wallet (the ${amount} stake plus the ${feePercent(feeBps)} trading fee), plus gas. The site may ask for a token approval first. Winners get their stake back plus a share of the other side, less the settlement fee on the profit.`,
       signLink: stakeLink(context.siteUrl, marketId, side, amount, chain.chainId),
       ...(isBridgedUsdtChain(chain.chainId) ? { tokenNote: bridgedUsdtNote(fee.symbol) } : {}),
       ...switchNote(chain),
-    }, () => stakeTransactions({ chainId: chain.chainId, token: fee.address, manager, marketId, side, units }), typeof args.wallet === "string" ? args.wallet : null);
+    }, () => stakeTransactions({ chainId: chain.chainId, token: fee.address, manager, marketId, side, units, feeBps }), typeof args.wallet === "string" ? args.wallet : null);
   },
 };
 
