@@ -7,6 +7,7 @@ import { getFeeTokenDecimals } from "../services/feeToken.js";
 import { getPublishedMarketByOnchainId, getPublishedMarketByOnchainIdForChain, listPublishedMarkets, listPublishedMarketsForChain } from "../services/marketStore.js";
 import { getPlaySettings, stakeAllowed, stakedToday } from "../services/responsiblePlay.js";
 import { ToolError, type ToolContext } from "./protocol.js";
+import { ERC20_ALLOWANCE_ABI, type RawTransaction } from "./actions.js";
 
 /** Helpers and input schemas shared by the MCP tool files. */
 
@@ -136,10 +137,71 @@ export async function checkPlaySettings(wallet: string, amount: number, decimals
   if (!check.ok) throw new ToolError("This wallet has a daily limit or a break in place, so this can't be prepared now. The wallet's owner can see the details under Portfolio, Responsible play.");
 }
 
-export function signed(context: ToolContext, value: Record<string, unknown>, transactions: () => unknown) {
+/** Said with every result that carries unsigned transactions. */
+export const TRANSACTIONS_NOTE = "transactions are unsigned and for transactionsFor only. This server sent nothing and never sends anything. "
+  + "Only the person's own wallet, or a wallet they set up and control for their agent, signs them: if you don't hold such a wallet, give the person the signLink instead. "
+  + "Send them in order on chainId from transactionsFor, waiting for each to confirm before the next. A step of kind approval allows exactly the amount shown; "
+  + "it is left out when the wallet's allowance already covers it. The site's country check only runs on the signLink, so the person is responsible for using Asset Oracle only where it is offered. "
+  + "Prices, pools and orders can move before they are sent: prepare again if one fails, rather than resending.";
+
+const LINK_ONLY_STEP = "Give the person the signLink. It opens Asset Oracle with everything filled in, and they confirm in their own wallet. Nothing has been sent.";
+const WITH_TRANSACTIONS_STEP = "Give the person the signLink, the default way to confirm. If the person's own wallet or an agent wallet they control signs directly instead, it signs transactions in order. Nothing has been sent.";
+
+type AllowanceReader = (chainId: number, token: `0x${string}`, owner: `0x${string}`, spender: `0x${string}`) => Promise<bigint | null>;
+
+async function readAllowance(chainId: number, tokenAddress: `0x${string}`, owner: `0x${string}`, spender: `0x${string}`): Promise<bigint | null> {
+  try {
+    return await createEvmPublicClient(chainId).readContract({ address: tokenAddress, abi: ERC20_ALLOWANCE_ABI, functionName: "allowance", args: [owner, spender] });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The transactions a wallet still has to send: an approval the wallet's current allowance already covers is left out.
+ * An allowance that can't be read keeps the approval, so nothing is ever left out by mistake.
+ */
+export async function withoutCoveredApprovals(steps: readonly RawTransaction[], owner: `0x${string}`, read: AllowanceReader = readAllowance): Promise<RawTransaction[]> {
+  const kept: RawTransaction[] = [];
+  for (const step of steps) {
+    if (step.approves) {
+      const current = await read(step.chainId, step.approves.token, owner, step.approves.spender);
+      if (current !== null && current >= BigInt(step.approves.amount)) continue;
+    }
+    kept.push(step);
+  }
+  return kept;
+}
+
+/**
+ * A prepare tool's result. The signLink is always there. With unsigned transactions switched on
+ * (context.rawTransactions) and the person's wallet given, the result also carries `transactions` for that wallet;
+ * the wallet is needed so its play limits and caps have been checked and its allowance can be read. Without a wallet,
+ * `transactionsNote` says how to get them. `validUntil` (unix seconds) is when the transactions stop working.
+ */
+export async function signed(
+  context: ToolContext,
+  value: Record<string, unknown>,
+  transactions: () => RawTransaction[],
+  wallet: string | null | undefined,
+  options: { validUntil?: number; read?: AllowanceReader } = {},
+) {
+  if (!context.rawTransactions) return { ...value, nextStep: LINK_ONLY_STEP };
+  if (!wallet || !isAddress(wallet, { strict: false })) {
+    return {
+      ...value,
+      transactionsNote: "Unsigned transactions are available for this action: call this tool again with the person's wallet as wallet to get them for that wallet. The signLink works without it.",
+      nextStep: LINK_ONLY_STEP,
+    };
+  }
+  const from = getAddress(wallet);
+  const steps = await withoutCoveredApprovals(transactions(), from, options.read);
   return {
     ...value,
-    ...(context.rawTransactions ? { transactions: transactions() } : {}),
-    nextStep: "Give the person the signLink. It opens Asset Oracle with everything filled in, and they confirm in their own wallet. Nothing has been sent.",
+    transactionsFor: from,
+    transactions: steps.map((step) => ({ ...step, from })),
+    ...(options.validUntil !== undefined ? { transactionsValidUntil: new Date(options.validUntil * 1000).toISOString() } : {}),
+    transactionsNote: TRANSACTIONS_NOTE,
+    nextStep: WITH_TRANSACTIONS_STEP,
   };
 }

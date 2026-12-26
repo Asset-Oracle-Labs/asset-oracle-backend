@@ -2,7 +2,7 @@ import { z } from "zod";
 import { encodeFunctionData, formatUnits, getAddress, parseUnits, type Address } from "viem";
 import { createEvmPublicClient } from "../config/chainRegistry.js";
 import { ToolError, type McpTool } from "./protocol.js";
-import { STAKE_MAX, STAKE_MIN, chainParam, link, parseTokenAmount, stakeTotalWithFee } from "./actions.js";
+import { STAKE_MAX, STAKE_MIN, actionTransaction, approvalTransaction, chainParam, link, parseTokenAmount, stakeTotalWithFee } from "./actions.js";
 import { MARKET_ABI, actionChain, actionChainIdSchema, checkPlaySettings, marketIdSchema, marketOn, readMarket, signed, switchNote, walletSchema } from "./common.js";
 import { EXCHANGE_ABI, PARLAY_ABI, bookFor, exchangeOrders, tokenOn, v6Contract, type ExchangeOrder } from "./readTools.js";
 
@@ -13,10 +13,6 @@ import { EXCHANGE_ABI, PARLAY_ABI, bookFor, exchangeOrders, tokenOn, v6Contract,
  * person confirms in their own wallet.
  */
 
-const ERC20_APPROVE_ABI = [{
-  type: "function", name: "approve", stateMutability: "nonpayable",
-  inputs: [{ name: "spender", type: "address" }, { name: "amount", type: "uint256" }], outputs: [{ name: "", type: "bool" }],
-}] as const;
 const OPERATOR_ABI = [
   { type: "function", name: "positionOperator", stateMutability: "view", inputs: [{ name: "owner", type: "address" }, { name: "operator", type: "address" }], outputs: [{ name: "", type: "bool" }] },
   { type: "function", name: "setPositionOperator", stateMutability: "nonpayable", inputs: [{ name: "operator", type: "address" }, { name: "approved", type: "bool" }], outputs: [] },
@@ -103,10 +99,19 @@ async function operatorAllowed(chainId: number, manager: Address, wallet: Addres
   }
 }
 
-const tx = (step: string, chainId: number, to: Address, data: `0x${string}`) => ({ step, chainId, to, data, value: "0" as const });
+const tx = actionTransaction;
 
-function approveTx(chainId: number, token: Address, spender: Address, amount: bigint) {
-  return tx("approve", chainId, token, encodeFunctionData({ abi: ERC20_APPROVE_ABI, functionName: "approve", args: [spender, amount] }));
+function approveTx(chainId: number, token: Address, spender: Address, amount: bigint, description: string) {
+  return approvalTransaction({ chainId, token, spender, amount, description });
+}
+
+/** Lets the exchange move the wallet's positions: needed once per wallet before it sells on the exchange. */
+function allowExchangeTx(chainId: number, manager: Address, exchange: Address) {
+  return {
+    ...tx("allow_exchange", "Let the position exchange move this wallet's positions (needed once)", chainId, manager,
+      encodeFunctionData({ abi: OPERATOR_ABI, functionName: "setPositionOperator", args: [exchange, true] })),
+    kind: "approval" as const,
+  };
 }
 
 function settlementTokenAddress(chain: ReturnType<typeof actionChain>["chain"], symbol: string): Address {
@@ -152,9 +157,9 @@ const prepareCashOut: McpTool = {
       signLink: link(context.siteUrl, `/markets/${marketId}`, { trade: "cashout", side: side.toLowerCase(), amount, chain: chainParam(chain.chainId) }),
       ...switchNote(chain),
     }, () => [
-      ...(allowed ? [] : [tx("allow_exchange", chain.chainId, manager, encodeFunctionData({ abi: OPERATOR_ABI, functionName: "setPositionOperator", args: [exchange, true] }))]),
-      tx("fill_buy_order", chain.chainId, exchange, encodeFunctionData({ abi: WRITE_ABI, functionName: "fillBuy", args: [best.id, quote.take] })),
-    ]);
+      ...(allowed ? [] : [allowExchangeTx(chain.chainId, manager, exchange)]),
+      tx("fill_buy_order", `Sell ${amount} ${side} into buy order ${best.id}`, chain.chainId, exchange, encodeFunctionData({ abi: WRITE_ABI, functionName: "fillBuy", args: [best.id, quote.take] })),
+    ], wallet);
   },
 };
 
@@ -193,9 +198,9 @@ const prepareBuyPosition: McpTool = {
       signLink: link(context.siteUrl, `/markets/${marketId}`, { trade: "buynow", side: side.toLowerCase(), amount, chain: chainParam(chain.chainId) }),
       ...switchNote(chain),
     }, () => [
-      approveTx(chain.chainId, tokenAddress, exchange, cost),
-      tx("fill_sell_order", chain.chainId, exchange, encodeFunctionData({ abi: WRITE_ABI, functionName: "fillSell", args: [best.id, take] })),
-    ]);
+      approveTx(chain.chainId, tokenAddress, exchange, cost, "Allow the position exchange to take the cost"),
+      tx("fill_sell_order", `Buy ${amount} ${side} from sell order ${best.id}`, chain.chainId, exchange, encodeFunctionData({ abi: WRITE_ABI, functionName: "fillSell", args: [best.id, take] })),
+    ], wallet);
   },
 };
 
@@ -247,13 +252,13 @@ const preparePositionOrder: McpTool = {
       ...switchNote(chain),
     }, () => action === "sell"
       ? [
-        ...(allowed ? [] : [tx("allow_exchange", chain.chainId, manager, encodeFunctionData({ abi: OPERATOR_ABI, functionName: "setPositionOperator", args: [exchange, true] }))]),
-        tx("place_sell_order", chain.chainId, exchange, encodeFunctionData({ abi: WRITE_ABI, functionName: "placeSell", args: [BigInt(marketId), side === "YES", amountUnits, price] })),
+        ...(allowed ? [] : [allowExchangeTx(chain.chainId, manager, exchange)]),
+        tx("place_sell_order", `Offer ${amount} ${side} at ${priceText}`, chain.chainId, exchange, encodeFunctionData({ abi: WRITE_ABI, functionName: "placeSell", args: [BigInt(marketId), side === "YES", amountUnits, price] })),
       ]
       : [
-        approveTx(chain.chainId, tokenAddress, exchange, money),
-        tx("place_buy_order", chain.chainId, exchange, encodeFunctionData({ abi: WRITE_ABI, functionName: "placeBuy", args: [BigInt(marketId), side === "YES", amountUnits, price] })),
-      ]);
+        approveTx(chain.chainId, tokenAddress, exchange, money, "Allow the position exchange to hold the order's money"),
+        tx("place_buy_order", `Bid for ${amount} ${side} at ${priceText}`, chain.chainId, exchange, encodeFunctionData({ abi: WRITE_ABI, functionName: "placeBuy", args: [BigInt(marketId), side === "YES", amountUnits, price] })),
+      ], wallet);
   },
 };
 
@@ -283,7 +288,7 @@ const prepareCancelOrder: McpTool = {
       signLink: link(context.siteUrl, `/markets/${marketId}`, { chain: chainParam(chain.chainId) }),
       ...switchNote(chain),
       howToSign: "The link opens the market. Under Trade this position, Your open orders, the person presses Cancel on this order.",
-    }, () => [tx("cancel_order", chain.chainId, exchange, encodeFunctionData({ abi: WRITE_ABI, functionName: "cancel", args: [orderId] }))]);
+    }, () => [tx("cancel_order", `Cancel order ${orderId}`, chain.chainId, exchange, encodeFunctionData({ abi: WRITE_ABI, functionName: "cancel", args: [orderId] }))], wallet);
   },
 };
 
@@ -323,9 +328,9 @@ const prepareParlay: McpTool = {
       signLink: link(context.siteUrl, "/markets", { parlay: ordered.map((pick) => `${pick.marketId}${pick.side === "YES" ? "y" : "n"}`).join(","), amount, chain: chainParam(chain.chainId) }),
       ...switchNote(chain),
     }, () => [
-      approveTx(chain.chainId, tokenAddress, parlay, due),
-      tx("create_parlay", chain.chainId, parlay, encodeFunctionData({ abi: WRITE_ABI, functionName: "create", args: [ordered.map((pick) => BigInt(pick.marketId)), ordered.map((pick) => pick.side === "YES"), stakeUnits] })),
-    ]);
+      approveTx(chain.chainId, tokenAddress, parlay, due, "Allow the parlay contract to take the stake plus the first pick's 1% fee"),
+      tx("create_parlay", `Place a ${ordered.length}-pick parlay with ${amount} ${token.symbol}`, chain.chainId, parlay, encodeFunctionData({ abi: WRITE_ABI, functionName: "create", args: [ordered.map((pick) => BigInt(pick.marketId)), ordered.map((pick) => pick.side === "YES"), stakeUnits] })),
+    ], typeof args.wallet === "string" ? args.wallet : null);
   },
 };
 
@@ -355,7 +360,7 @@ const prepareParlayWithdraw: McpTool = {
       signLink: link(context.siteUrl, "/portfolio", { chain: chainParam(chain.chainId) }),
       ...switchNote(chain),
       howToSign: "The link opens Portfolio. Under My parlays, the person presses Withdraw on this parlay.",
-    }, () => [tx("withdraw_parlay", chain.chainId, parlay, encodeFunctionData({ abi: WRITE_ABI, functionName: "withdraw", args: [parlayId] }))]);
+    }, () => [tx("withdraw_parlay", `Collect parlay ${parlayId}`, chain.chainId, parlay, encodeFunctionData({ abi: WRITE_ABI, functionName: "withdraw", args: [parlayId] }))], wallet);
   },
 };
 

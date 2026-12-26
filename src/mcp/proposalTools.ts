@@ -7,7 +7,7 @@ import { isMarketCreatorWallet } from "../services/adminAuth.js";
 import { HUMAN_VALIDATION_METRIC, HUMAN_VALIDATION_SOURCE, manualMarketProposalSchema } from "../services/marketValidation.js";
 import { getPaidSubmissionConfig } from "../services/paidSubmissionConfig.js";
 import { ToolError, type McpTool } from "./protocol.js";
-import { link } from "./actions.js";
+import { actionTransaction, link } from "./actions.js";
 import { signed, walletSchema } from "./common.js";
 
 /**
@@ -231,11 +231,8 @@ const prepareProposalFeeReclaim: McpTool = {
       costs: "Gas only. The whole fee goes back to the wallet that paid it, and the proposal is closed.",
       signLink: link(context.siteUrl, "/my-proposals/submissions", {}),
       howToSign: "The link opens My Proposals. The person signs in, finds this proposal and presses Take back my fee.",
-    }, () => [{
-      step: "reclaim_proposal_fee", chainId: fee.chainId, to: escrow,
-      data: encodeFunctionData({ abi: ESCROW_ABI, functionName: "reclaimAfterTimeout", args: [keccak256(stringToHex(proposalId)) as Hex] }),
-      value: "0" as const,
-    }]);
+    }, () => [actionTransaction("reclaim_proposal_fee", "Take the proposal fee back from the escrow", fee.chainId, escrow,
+      encodeFunctionData({ abi: ESCROW_ABI, functionName: "reclaimAfterTimeout", args: [keccak256(stringToHex(proposalId)) as Hex] }))], wallet);
   },
 };
 

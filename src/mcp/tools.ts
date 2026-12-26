@@ -72,6 +72,9 @@ const getPlatformInfo: McpTool = {
       quickRounds: quickContracts().map((item) => ({ asset: item.asset, name: QUICK_ASSETS[item.asset as QuickAsset].name, contract: item.address })),
       quickRoundLimits: { minimum: QUICK_BET_MIN, maximum: QUICK_BET_MAX, roundSeconds: QUICK_ROUND_SECONDS },
       signing: "Prepare tools never send anything and never need a key. They return a signLink to the normal Asset Oracle page with the fields filled in. The person opens it, the site runs its usual checks, and they confirm in their own wallet. Costs are the same as for anyone: the stake, the contract's own fees and gas, paid from the person's wallet.",
+      unsignedTransactions: context.rawTransactions
+        ? "On. Prepare tools that act on-chain also return transactions beside the signLink when given the person's wallet: each has chainId, from, to, data and value (always 0), in order, with any token approval first (left out when the wallet's allowance already covers it). They are unsigned: only the person's own wallet, or an agent wallet they set up and control, signs them. This server never sends anything."
+        : "Off on this server: use the signLink.",
       walletApps: { supported: WALLET_APP_NAMES, note: "Every prepare_ tool takes walletApp. Ask the person which wallet they use before the first link, then pass it on every prepare_ call: the signLink then opens Asset Oracle inside that wallet's own browser. Another wallet, or none, gets the normal page link." },
       ...(NETWORK.name === "testnet" ? { testFunds: { note: "Test USDC is free on testnet.", link: testFundsLink(context.siteUrl) } } : {}),
     };
@@ -325,7 +328,7 @@ const prepareStake: McpTool = {
       signLink: stakeLink(context.siteUrl, marketId, side, amount, chain.chainId),
       ...(isBridgedUsdtChain(chain.chainId) ? { tokenNote: bridgedUsdtNote(fee.symbol) } : {}),
       ...switchNote(chain),
-    }, () => stakeTransactions({ chainId: chain.chainId, token: fee.address, manager, marketId, side, units }));
+    }, () => stakeTransactions({ chainId: chain.chainId, token: fee.address, manager, marketId, side, units }), typeof args.wallet === "string" ? args.wallet : null);
   },
 };
 
@@ -362,7 +365,7 @@ const prepareClaim: McpTool = {
       costs: "Gas only. Anything owed goes straight to the person's wallet.",
       signLink: claimLink(context.siteUrl, marketId, chain.chainId),
       ...switchNote(chain),
-    }, () => payoutTransactions({ chainId: chain.chainId, manager, marketId, finalizeFirst: false, refund }));
+    }, () => payoutTransactions({ chainId: chain.chainId, manager, marketId, finalizeFirst: false, refund }), wallet);
   },
 };
 
@@ -390,7 +393,8 @@ const prepareQuickRoundBet: McpTool = {
       roundTakingBetsNow: { locksAt: new Date(round * 1000).toISOString(), secondsLeft: Math.max(0, round - Math.floor(context.now / 1000)) },
       costs: `${amount} ${fee.symbol} from the person's wallet, plus gas. Winners share the round's pool after its fee.`,
       signLink: quickRoundsLink(context.siteUrl, contract.asset, direction, amount),
-    }, () => quickBetTransactions({ chainId: NETWORK.chainId, token: fee.address, contract: contract.address, round, direction, units }));
+    }, () => quickBetTransactions({ chainId: NETWORK.chainId, token: fee.address, contract: contract.address, round, direction, units }),
+    typeof args.wallet === "string" ? args.wallet : null, { validUntil: round });
   },
 };
 
@@ -401,18 +405,24 @@ const prepareQuickRoundClaim: McpTool = {
   input: z.object({
     asset: z.string().max(8).describe(`${QUICK_ASSET_LIST}.`),
     rounds: z.array(z.number().int().positive()).max(50).optional().describe("Lock times (unix seconds) of rounds to collect, if known."),
+    wallet: walletSchema.optional().describe("The person's wallet, if known. With rounds, unsigned transactions are prepared for it when they are switched on."),
   }),
   readOnly: false,
   async run(args, context) {
     const contract = quickContract(String(args.asset));
     const rounds = Array.isArray(args.rounds) ? (args.rounds as number[]) : [];
-    return {
+    const value = {
       action: "quick_round_claim", chainId: NETWORK.chainId, asset: contract.asset,
       costs: "Gas only. Winnings and refunds go straight to the person's wallet.",
       signLink: quickRoundsLink(context.siteUrl, contract.asset, undefined, undefined, "mine"),
-      ...(context.rawTransactions && rounds.length > 0 ? { transactions: quickClaimTransactions({ chainId: NETWORK.chainId, contract: contract.address, rounds }) } : {}),
-      nextStep: "Give the person the signLink. It opens My bets, where they collect in their own wallet. Nothing has been sent.",
     };
+    const nextStep = "Give the person the signLink. It opens My bets, where they collect in their own wallet. Nothing has been sent.";
+    if (context.rawTransactions && rounds.length === 0) {
+      return { ...value, transactionsNote: "Unsigned transactions need the rounds to collect: call this tool again with rounds (their lock times) and wallet.", nextStep };
+    }
+    const result = await signed(context, value, () => quickClaimTransactions({ chainId: NETWORK.chainId, contract: contract.address, rounds }),
+      typeof args.wallet === "string" ? args.wallet : null);
+    return "transactions" in result ? result : { ...result, nextStep };
   },
 };
 
@@ -436,6 +446,24 @@ const prepareTestFunds: McpTool = {
 export const walletAppSchema = z.string().max(40).optional()
   .describe(`The wallet app the person uses, such as ${WALLET_APP_NAMES.join(", ")}. Ask them before the first link in a conversation, then pass the same answer on every later prepare_ call. With a supported wallet the signLink opens Asset Oracle inside that wallet's own browser; with another wallet, or none given, it opens the normal page.`);
 
+/** Why a prepare tool has no unsigned transaction to return, said when unsigned transactions are switched on. */
+const LINK_ONLY = "This action has no transaction to sign: it is done on the page after the person signs in, which costs nothing. Use the signLink.";
+export const LINK_ONLY_REASONS: Readonly<Record<string, string>> = {
+  prepare_market_proposal: "There's no transaction to prepare yet: the proposal is submitted on the page first, and that gives it the reference the fee payment needs. Use the signLink.",
+  prepare_buy_credits: "This stays a link: the payment has to be confirmed on the Developers page with the person's wallet sign-in for the credits to count. Use the signLink.",
+  prepare_agent_allowance: "This stays a link: the person sets every limit on the page and pairs the agent key there before confirming. Use the signLink.",
+  prepare_test_funds: "This stays a link: the person claims the test funds on the page. Use the signLink.",
+};
+
+/**
+ * Pure: a prepare tool's result with, when unsigned transactions are switched on, a transactionsNote saying why a
+ * link-only action has none. Results that already carry transactions or a note are returned as they were.
+ */
+export function withLinkOnlyNote(name: string, result: Record<string, unknown>, rawTransactions: boolean): Record<string, unknown> {
+  if (!rawTransactions || typeof result.signLink !== "string" || "transactions" in result || "transactionsNote" in result) return result;
+  return { ...result, transactionsNote: LINK_ONLY_REASONS[name] ?? LINK_ONLY };
+}
+
 /**
  * Pure: a prepare tool that also takes the person's wallet app and returns a link that opens inside it. The tool
  * itself never sees walletApp, so its checks and its page link are exactly as before.
@@ -446,7 +474,7 @@ export function withWalletApp(tool: McpTool): McpTool {
     input: tool.input.extend({ walletApp: walletAppSchema }),
     async run(args, context) {
       const { walletApp, ...rest } = args;
-      const result = await tool.run(rest, context);
+      const result = withLinkOnlyNote(tool.name, await tool.run(rest, context), context.rawTransactions);
       return withWalletLink(result, typeof walletApp === "string" ? walletApp : undefined);
     },
   };

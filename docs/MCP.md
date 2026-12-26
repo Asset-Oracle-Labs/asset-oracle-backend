@@ -15,6 +15,8 @@ Testnet address: `https://api-testnet.assetoracleapp.xyz/mcp` (the same path als
   own daily limit or break) and return a `signLink` to the normal site page with the fields filled in and `via=agent`.
   The person opens it, the site runs its usual checks (country, responsible play, balance, network, approval) and they
   confirm in their own wallet. The server never holds a key and never sends a transaction.
+- **Unsigned transactions beside the link** (see [Unsigned transactions](#unsigned-transactions)): when switched on,
+  a prepare tool given the person's wallet also returns the transactions for that wallet to sign directly.
 - **Costs** of actions are exactly what a person pays on the site: the stake or bet, the contracts' own fees and gas,
   from the person's wallet. The basic tools are free; the richer read tools cost a small amount per call (see
   [Paying per request](#paying-per-request)).
@@ -65,6 +67,30 @@ Testnet address: `https://api-testnet.assetoracleapp.xyz/mcp` (the same path als
 | `get_data_feed` | A feed's latest value with its source, freshness and signature, and up to 30 days of history. |
 | `get_credits` | What each tool costs, the free calls left today and the key's credit balance. |
 | `prepare_buy_credits` | A link to the Developers page with a credit pack chosen, for the person to pay in their own wallet. |
+
+## Unsigned transactions
+
+With `MCP_RAW_TRANSACTIONS` on (the default on testnet), every `prepare_*` tool that acts on-chain also returns
+`transactions` beside the `signLink`, so a wallet the person connected to their AI app, or an agent wallet they set up
+and control, can sign without opening the site. The signLink, every check and the `walletNote` stay as they were.
+
+- **The wallet is needed.** Transactions are returned only when the call names the person's `wallet` (the tools where it
+  was optional say how in `transactionsNote`). That way its daily limit or break, and the per-wallet stake caps, have
+  been checked for the wallet that will send them, and its token allowance can be read.
+- **Shape.** `transactionsFor` is the wallet. Each entry of `transactions` has `step` (a short name), `description`,
+  `kind` (`approval` or `action`), `chainId`, `from`, `to`, `data` and `value` (always `"0"`: no native coin moves). A
+  token approval carries `approves` (token, spender and amount in the token's smallest unit) and allows exactly what
+  the next step takes; it is left out when the wallet's allowance already covers it (kept if the allowance can't be
+  read). Send them in order, waiting for each to confirm. Quick Rounds bets carry `transactionsValidUntil`, the round's
+  lock time.
+- **Who signs.** The server never signs or sends anything. Only the person's own wallet, or an agent wallet they set up
+  and control, signs; an agent without one gives the person the signLink. `transactionsNote` says this in every result.
+- **Link-only actions.** Comments, follows, practice picks, referrals, play limits, Telegram alerts, market proposals
+  (the fee needs the proposal's reference, made when it is submitted), credit packs (the payment is confirmed on the
+  Developers page), agent allowances and test funds stay links; with transactions on, `transactionsNote` says why.
+- **What still only runs on the site:** the country check. The server sees the AI provider's address, not the
+  person's, so direct signing skips it. That is why mainnet leaves this off unless `MCP_RAW_TRANSACTIONS=true` is set.
+  Play limits and stake caps are still enforced off-chain only, by the site and this connector, not by the contracts.
 
 ## Agent allowances (next contract version, not deployed)
 
@@ -136,7 +162,7 @@ On mainnet, `get_wallet_positions`, `prepare_stake`, `prepare_claim`, the positi
 | --- | --- | --- |
 | `MCP_ENABLED` | on for testnet, off for mainnet | Serve `/mcp` at all. Mainnet needs an explicit `true`. |
 | `MCP_SITE_URL` | the network's site | The https site the sign links open. |
-| `MCP_RAW_TRANSACTIONS` | off | Also return unsigned transactions. Leave off: the site's country and play checks only run when the person signs on the site, and the server sees the AI provider's address, not the person's. |
+| `MCP_RAW_TRANSACTIONS` | on for testnet, off for mainnet | Also return unsigned transactions beside each sign link (see [Unsigned transactions](#unsigned-transactions)). Mainnet needs an explicit `true`: the site's country check only runs when the person signs on the site, and the server sees the AI provider's address, not the person's. |
 | `MCP_PER_IP_PER_MINUTE` | 300 | Requests per minute from one address. Each conversation gets 120 a minute. |
 | `MCP_GLOBAL_PER_MINUTE` | 10000 | Cap on all MCP requests per minute per instance, checked after the other limits so turned-away requests don't use it up. `off` removes it. |
 | `MCP_PAYMENTS_ENABLED` | on for testnet, off for mainnet | Charge for the paid read tools. Off: every tool is free, as before. |

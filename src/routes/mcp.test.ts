@@ -8,7 +8,7 @@ process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/un
 // The market contract set by the older single-chain settings, as on testnet today.
 process.env.ASSET_ORACLE_NEW_CONTRACT_VERIFIED = "true";
 process.env.ASSET_ORACLE_MARKET_MANAGER_ADDRESS = "0x1111111111111111111111111111111111111111";
-const { createMcpRouter, mcpEnabled, mcpIcons, mcpLimits, mcpSiteUrl } = await import("./mcp.js");
+const { MCP_SERVER_INFO, createMcpRouter, mcpEnabled, mcpIcons, mcpLimits, mcpRawTransactions, mcpSiteUrl } = await import("./mcp.js");
 const { mcpTools } = await import("../mcp/tools.js");
 
 function serve(env: NodeJS.ProcessEnv) {
@@ -41,6 +41,22 @@ test("MCP is on by default on testnet only, and can be switched", () => {
   assert.equal(mcpEnabled({}, "mainnet"), false);
   assert.equal(mcpEnabled({ MCP_ENABLED: "true" }, "mainnet"), true);
   assert.equal(mcpEnabled({ MCP_ENABLED: "false" }, "testnet"), false);
+});
+
+test("unsigned transactions are on by default on testnet only, and can be switched", () => {
+  assert.equal(mcpRawTransactions({}, "testnet"), true);
+  assert.equal(mcpRawTransactions({}, "mainnet"), false);
+  assert.equal(mcpRawTransactions({ MCP_RAW_TRANSACTIONS: "true" }, "mainnet"), true);
+  assert.equal(mcpRawTransactions({ MCP_RAW_TRANSACTIONS: " TRUE " }, "mainnet"), true);
+  assert.equal(mcpRawTransactions({ MCP_RAW_TRANSACTIONS: "false" }, "testnet"), false);
+  assert.equal(mcpRawTransactions({ MCP_RAW_TRANSACTIONS: "yes" }, "mainnet"), false);
+});
+
+test("the instructions tell agents the server never sends and who signs unsigned transactions", () => {
+  assert.match(MCP_SERVER_INFO.instructions, /unsigned/);
+  assert.match(MCP_SERVER_INFO.instructions, /never sends them/);
+  assert.match(MCP_SERVER_INFO.instructions, /if you hold no such wallet, give the person the signLink/);
+  assert.match(MCP_SERVER_INFO.instructions, /Never ask the person for a private key/);
 });
 
 test("links open the configured https site, never anything else", () => {
