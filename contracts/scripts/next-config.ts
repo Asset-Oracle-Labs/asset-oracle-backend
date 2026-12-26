@@ -22,9 +22,28 @@ import { NEXT_SET_VALUES, type NextSetInput } from "./deployNextLib";
  * Enugu also takes NEXT_TOKEN_ADDRESS (the testnet token) and the treasury, pool, bot and operator as
  * NEXT_TREASURY_ADDRESS, NEXT_VALIDATOR_POOL_ADDRESS, NEXT_BOT_ADDRESS and NEXT_QUICK_ROUNDS_OPERATOR_ADDRESS.
  * On Asset Chain those four are the pinned mainnet wallets in mainnet-config.ts.
+ *
+ * Enugu rehearsal defaults (owner, 26 Dec 2026: rehearse without making new wallets): anything left unset on Enugu
+ * falls back to the testnet owner, treasury, pool and Test USDC pinned below, the five validators and the Quick Rounds
+ * operator read from today's testnet contracts, and labelled placeholder addresses for the bot, pot poster, pot
+ * guardian and rules signer. Nobody holds a key for a placeholder: in the rehearsal nothing signs for those roles.
+ * Asset Chain never uses any of these.
  */
 
 export const ENUGU_CHAIN_ID = 42421n;
+/** Today's Enugu wallets and contracts, as pinned in the other testnet scripts and the README. */
+export const ENUGU_REHEARSAL = {
+  owner: "0x3d3724d20d9d5db5a40819869057b37465a0c67d",
+  treasury: "0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77",
+  validatorPool: "0xb86e97b85e816ed0fe170a2dc3b5558232792553",
+  testUsdc: "0xc33741fddEBeA854d265db6F9707900Efb0211a2",
+  verify: "0xF5a8498Ff636b01AFff8285777BfFE400fFa3321",
+  quickRoundsBtc: "0x5e54d2A7954f6C9bcA4cF6a22aEAb765A75b25Ef",
+} as const;
+/** Pure: a labelled placeholder address for a rehearsal role. No one holds its key. */
+export function rehearsalPlaceholder(role: string): string {
+  return ethers.getAddress(`0x${ethers.id(`asset-oracle-enugu-rehearsal:${role}`).slice(-40)}`);
+}
 /** Every Quick Rounds asset, launched together on Asset Chain (owner, 23 Dec 2026). */
 export const NEXT_QUICK_ROUNDS_ASSETS = ["BTC", "ETH", "GOLD", "SOL", "BNB", "ZEC", "HYPE", "XRP"] as const;
 export const NEXT_ASSET_CHAIN_CONFIRMATION = "deploy-next-set-to-asset-chain-42420";
@@ -33,8 +52,8 @@ export const NEXT_ENUGU_CONFIRMATION = "rehearse-next-set-on-enugu-42421";
 export const ASSET_CHAIN_USDT_DECIMALS = 18;
 
 const env = (name: string) => process.env[name]?.trim() ?? "";
-const address = (name: string): string => {
-  const value = env(name);
+const address = (name: string, enuguDefault?: string | null): string => {
+  const value = env(name) || (enuguDefault ?? "");
   if (!value || !ethers.isAddress(value)) throw new Error(`${name} must be set to an address. Nothing was sent.`);
   return ethers.getAddress(value);
 };
@@ -46,9 +65,12 @@ export function readNextRun(chainId: bigint): NextRun {
   const mainnet = chainId === MAINNET_CHAIN_ID;
   const enugu = chainId === ENUGU_CHAIN_ID;
   if (!mainnet && !enugu) throw new Error(`Refusing: chain ${chainId} is neither Asset Chain (42420) nor Enugu testnet (42421). BNB Chain and Base come later.`);
-  const owner = address("NEXT_OWNER_ADDRESS");
+  const d = (value: string) => (enugu ? value : null);
+  const owner = address("NEXT_OWNER_ADDRESS", d(ENUGU_REHEARSAL.owner));
   const validators = env("VERIFY_VALIDATOR_WALLETS").split(",").map((v) => v.trim()).filter(Boolean);
-  if (validators.length !== 5 || validators.some((v) => !ethers.isAddress(v))) throw new Error("VERIFY_VALIDATOR_WALLETS must hold five addresses. Nothing was sent.");
+  // On Enugu, no validators given means "read the five from today's testnet Verify" (resolveEnuguFromChain).
+  const readValidators = enugu && validators.length === 0;
+  if (!readValidators && (validators.length !== 5 || validators.some((v) => !ethers.isAddress(v)))) throw new Error("VERIFY_VALIDATOR_WALLETS must hold five addresses. Nothing was sent.");
   const assets = env("QUICK_ROUNDS_ASSETS") ? env("QUICK_ROUNDS_ASSETS").split(",").map((a) => a.trim().toUpperCase()).filter(Boolean) : [...NEXT_QUICK_ROUNDS_ASSETS];
   const unknown = assets.filter((a) => !(NEXT_QUICK_ROUNDS_ASSETS as readonly string[]).includes(a));
   if (unknown.length) throw new Error(`Unknown Quick Rounds assets: ${unknown.join(", ")}. Nothing was sent.`);
@@ -69,14 +91,15 @@ export function readNextRun(chainId: bigint): NextRun {
     confirmation: mainnet ? NEXT_ASSET_CHAIN_CONFIRMATION : NEXT_ENUGU_CONFIRMATION,
     input: {
       ownerWallet: owner,
-      treasury: mainnet ? MAINNET_TREASURY : address("NEXT_TREASURY_ADDRESS"),
-      validatorPool: mainnet ? MAINNET_VALIDATOR_POOL : address("NEXT_VALIDATOR_POOL_ADDRESS"),
-      bot: mainnet ? MAINNET_AUTOMATION_WALLET : address("NEXT_BOT_ADDRESS"),
-      quickRoundsOperator: mainnet ? MAINNET_QUICK_ROUNDS_OPERATOR : address("NEXT_QUICK_ROUNDS_OPERATOR_ADDRESS"),
-      potPoster: address("NEXT_POT_POSTER_ADDRESS"),
-      potGuardian: address("NEXT_POT_GUARDIAN_ADDRESS"),
-      rulesSigner: address("AGENT_RULES_SIGNER_ADDRESS"),
-      tokenAddress: mainnet ? ethers.getAddress(MAINNET_USDT) : address("NEXT_TOKEN_ADDRESS"),
+      treasury: mainnet ? MAINNET_TREASURY : address("NEXT_TREASURY_ADDRESS", ENUGU_REHEARSAL.treasury),
+      validatorPool: mainnet ? MAINNET_VALIDATOR_POOL : address("NEXT_VALIDATOR_POOL_ADDRESS", ENUGU_REHEARSAL.validatorPool),
+      bot: mainnet ? MAINNET_AUTOMATION_WALLET : address("NEXT_BOT_ADDRESS", rehearsalPlaceholder("bot")),
+      // Empty on Enugu when unset: read from today's testnet Quick Rounds (resolveEnuguFromChain).
+      quickRoundsOperator: mainnet ? MAINNET_QUICK_ROUNDS_OPERATOR : (env("NEXT_QUICK_ROUNDS_OPERATOR_ADDRESS") ? address("NEXT_QUICK_ROUNDS_OPERATOR_ADDRESS") : ""),
+      potPoster: address("NEXT_POT_POSTER_ADDRESS", d(rehearsalPlaceholder("pot-poster"))),
+      potGuardian: address("NEXT_POT_GUARDIAN_ADDRESS", d(rehearsalPlaceholder("pot-guardian"))),
+      rulesSigner: address("AGENT_RULES_SIGNER_ADDRESS", d(rehearsalPlaceholder("rules-signer"))),
+      tokenAddress: mainnet ? ethers.getAddress(MAINNET_USDT) : address("NEXT_TOKEN_ADDRESS", ENUGU_REHEARSAL.testUsdc),
       stablecoinKind: mainnet ? STABLECOIN_USDT : STABLECOIN_USDC,
       validators: validators.map((v) => ethers.getAddress(v)),
       quickRoundsAssets: assets,
@@ -84,6 +107,24 @@ export function readNextRun(chainId: bigint): NextRun {
       expectedDecimals: mainnet ? ASSET_CHAIN_USDT_DECIMALS : null,
     },
   };
+}
+
+/**
+ * Enugu only: fills the validators and the Quick Rounds operator left unset, from today's testnet Verify and Bitcoin
+ * Quick Rounds. Read-only. Returns the run unchanged on Asset Chain.
+ */
+export async function resolveEnuguFromChain(run: NextRun): Promise<NextRun> {
+  if (run.network !== "enugu") return run;
+  const input = { ...run.input };
+  if (input.validators.length === 0) {
+    const verify = new ethers.Contract(ENUGU_REHEARSAL.verify, ["function getValidators() view returns (address[5])"], ethers.provider);
+    input.validators = [...await verify.getValidators()].map((v: string) => ethers.getAddress(v));
+  }
+  if (!input.quickRoundsOperator) {
+    const quick = new ethers.Contract(ENUGU_REHEARSAL.quickRoundsBtc, ["function operator() view returns (address)"], ethers.provider);
+    input.quickRoundsOperator = ethers.getAddress(await quick.operator());
+  }
+  return { ...run, input };
 }
 
 /** The deployer and the token are checked against the chain before anything is sent. */
