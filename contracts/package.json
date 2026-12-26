@@ -24,6 +24,7 @@
     "predeploy:quick-rounds:mainnet": "node scripts/audit-gate.mjs",
     "deploy:quick-rounds:mainnet": "hardhat run scripts/deploy-quick-rounds-mainnet.ts --network assetchain",
     "deploy:next:enugu": "hardhat run scripts/deploy-next.ts --network enugu",
+    "deploy:match-cards:enugu": "hardhat run scripts/deploy-match-cards.ts --network enugu",
     "predeploy:next:assetchain": "node scripts/audit-gate.mjs",
     "deploy:next:assetchain": "hardhat run scripts/deploy-next.ts --network assetchain",
     "check:next:enugu": "hardhat run scripts/check-next.ts --network enugu",
