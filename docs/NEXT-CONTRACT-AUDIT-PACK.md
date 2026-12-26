@@ -179,7 +179,23 @@ in the source), and `hasPosition` reads storage directly. 92 bytes remain.
 - The rules service sees the AI provider's address, not the person's, so country is checked when the person sets the
   allowance up on the site, not on each action.
 - Gas for relayed actions is paid by Asset Oracle's relayer; whether to charge it back is an open decision.
-- Deployment scripts for the new set are not written yet; they belong with the deployment step.
+- Deployment scripts: `contracts/scripts/deploy-next.ts` and `check-next.ts` (#676), with the fix review's conditions below.
 - Backend changes still needed at deployment: the proposal escrow reads in `src/services/*` and `src/mcp/proposalTools.ts`
   must look payments up by `paymentKey(payer, proposalId)`; the market tools must read Markets V7 on each chain.
 - Asset Chain's support for EIP-7702 or ERC-4337 is unconfirmed; this design doesn't depend on it.
+
+## Fix review of 26 December 2026 (report 1.1): deployment conditions
+
+The fix review approved `b3653b3` for Asset Chain on three conditions, none of which changes a contract. The owner chose
+on 26 Dec 2026 to meet the first two in the deployment scripts:
+
+- **AUD-D2, Quick Rounds paused:** `deployNextLib.ts` deploys every Quick Rounds V2 and lists it on the Agent Allowance,
+  then pauses it before the ownership offers. `checkNextSet` asserts each one is paused, until the owner unpauses it
+  through the timelock (`setPaused` is one of its instant calls) once AUD-M5 is fixed or accepted in writing.
+  `check-next.ts` then takes `NEXT_QUICK_ROUNDS_PAUSED=no`.
+- **AUD-D1, Proposal fee escrow V2:** deployed in the same run with the set's token and treasury. The owner's wallet is
+  its reviewer, as on the live escrow. The escrow uses roles, not Ownable2Step, so its admin role is granted to the
+  timelock and the deployer renounces both of its roles in the hand-over step; `checkNextSet` asserts all of it. The
+  backend keeps using the live escrow until it is switched to V2 by hand, with the reads for V2's payment keys.
+- **Rehearsal (section 7, item 7):** `deploy-next-set.yml` on Enugu, then the owner's wallet calls `acceptOwnerships`
+  on the timelock, then `check-next-set.yml` with the printed `NEXT_SET_JSON` and `accepted: yes`.
