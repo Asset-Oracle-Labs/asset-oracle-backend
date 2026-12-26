@@ -318,7 +318,11 @@ router.post("/wealth-lines/session", async (req, res) => {
     await notifyOnce(`support-wealth-lines:${week}:${Date.now()}`, adminCard({
       icon: "💰", title: "Support set the Wealth lines",
       facts: [["Week", week], ["By", shortAddress(access.wallet)]],
-      lines: lines.map((line) => `${line.name}: ${line.lineBillions === null ? "no market" : lineText(line.lineBillions)}`),
+      // 25 people (owner, 26 Dec 2026): list the lines set and count the rest, so the card stays short.
+      lines: [
+        ...lines.flatMap((line) => line.lineBillions === null ? [] : [`${line.name}: ${lineText(line.lineBillions)}`]),
+        ...(lines.some((line) => line.lineBillions === null) ? [`No market: ${lines.filter((line) => line.lineBillions === null).length} of ${lines.length} people`] : []),
+      ],
       action: "The markets open on Monday morning from these lines.",
     }), "admin").catch(() => undefined);
     return res.json({ message: "Saved. The markets open on Monday morning from these lines.", week, lines });

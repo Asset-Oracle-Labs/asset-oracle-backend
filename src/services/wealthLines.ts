@@ -10,15 +10,41 @@ import { ensureSchema } from "./schemaSetup.js";
  */
 export const FORBES_REAL_TIME_URL = "https://www.forbes.com/real-time-billionaires/";
 
+/** The Support admin's boxes come in these groups, in this order (owner, 26 Dec 2026: 25 people). */
+export const WEALTH_GROUPS = ["International", "Africa", "Crypto"] as const;
+export type WealthGroup = typeof WEALTH_GROUPS[number];
+
+/**
+ * Each person's Forbes profile (its "Real Time Net Worth" is what validators read). Every address was checked to exist
+ * on 26 Dec 2026; Forbes spells Rabiu's as one word.
+ */
 export const WEALTH_PEOPLE = [
-  { key: "elon-musk", name: "Elon Musk" },
-  { key: "jeff-bezos", name: "Jeff Bezos" },
-  { key: "mark-zuckerberg", name: "Mark Zuckerberg" },
-  { key: "aliko-dangote", name: "Aliko Dangote" },
-  { key: "abdul-samad-rabiu", name: "Abdul Samad Rabiu" },
-  { key: "mike-adenuga", name: "Mike Adenuga" },
-  { key: "femi-otedola", name: "Femi Otedola" },
-] as const;
+  { key: "elon-musk", name: "Elon Musk", group: "International", forbesUrl: "https://www.forbes.com/profile/elon-musk/" },
+  { key: "jeff-bezos", name: "Jeff Bezos", group: "International", forbesUrl: "https://www.forbes.com/profile/jeff-bezos/" },
+  { key: "mark-zuckerberg", name: "Mark Zuckerberg", group: "International", forbesUrl: "https://www.forbes.com/profile/mark-zuckerberg/" },
+  { key: "larry-page", name: "Larry Page", group: "International", forbesUrl: "https://www.forbes.com/profile/larry-page/" },
+  { key: "warren-buffett", name: "Warren Buffett", group: "International", forbesUrl: "https://www.forbes.com/profile/warren-buffett/" },
+  { key: "michael-dell", name: "Michael Dell", group: "International", forbesUrl: "https://www.forbes.com/profile/michael-dell/" },
+  { key: "aliko-dangote", name: "Aliko Dangote", group: "Africa", forbesUrl: "https://www.forbes.com/profile/aliko-dangote/" },
+  { key: "abdul-samad-rabiu", name: "Abdul Samad Rabiu", group: "Africa", forbesUrl: "https://www.forbes.com/profile/abdulsamad-rabiu/" },
+  { key: "mike-adenuga", name: "Mike Adenuga", group: "Africa", forbesUrl: "https://www.forbes.com/profile/mike-adenuga/" },
+  { key: "femi-otedola", name: "Femi Otedola", group: "Africa", forbesUrl: "https://www.forbes.com/profile/femi-otedola/" },
+  { key: "johann-rupert", name: "Johann Rupert", group: "Africa", forbesUrl: "https://www.forbes.com/profile/johann-rupert/" },
+  { key: "nicky-oppenheimer", name: "Nicky Oppenheimer", group: "Africa", forbesUrl: "https://www.forbes.com/profile/nicky-oppenheimer/" },
+  { key: "nassef-sawiris", name: "Nassef Sawiris", group: "Africa", forbesUrl: "https://www.forbes.com/profile/nassef-sawiris/" },
+  { key: "mohamed-mansour", name: "Mohamed Mansour", group: "Africa", forbesUrl: "https://www.forbes.com/profile/mohamed-mansour/" },
+  { key: "michiel-le-roux", name: "Michiel Le Roux", group: "Africa", forbesUrl: "https://www.forbes.com/profile/michiel-le-roux/" },
+  { key: "othman-benjelloun", name: "Othman Benjelloun", group: "Africa", forbesUrl: "https://www.forbes.com/profile/othman-benjelloun/" },
+  { key: "strive-masiyiwa", name: "Strive Masiyiwa", group: "Africa", forbesUrl: "https://www.forbes.com/profile/strive-masiyiwa/" },
+  { key: "mohammed-dewji", name: "Mohammed Dewji", group: "Africa", forbesUrl: "https://www.forbes.com/profile/mohammed-dewji/" },
+  { key: "jannie-mouton", name: "Jannie Mouton", group: "Africa", forbesUrl: "https://www.forbes.com/profile/jannie-mouton/" },
+  { key: "changpeng-zhao", name: "Changpeng Zhao", group: "Crypto", forbesUrl: "https://www.forbes.com/profile/changpeng-zhao/" },
+  { key: "paolo-ardoino", name: "Paolo Ardoino", group: "Crypto", forbesUrl: "https://www.forbes.com/profile/paolo-ardoino/" },
+  { key: "chris-larsen", name: "Chris Larsen", group: "Crypto", forbesUrl: "https://www.forbes.com/profile/chris-larsen/" },
+  { key: "justin-sun", name: "Justin Sun", group: "Crypto", forbesUrl: "https://www.forbes.com/profile/justin-sun/" },
+  { key: "brian-armstrong", name: "Brian Armstrong", group: "Crypto", forbesUrl: "https://www.forbes.com/profile/brian-armstrong/" },
+  { key: "pavel-durov", name: "Pavel Durov", group: "Crypto", forbesUrl: "https://www.forbes.com/profile/pavel-durov/" },
+] as const satisfies ReadonlyArray<{ key: string; name: string; group: WealthGroup; forbesUrl: string }>;
 export type WealthPersonKey = typeof WEALTH_PEOPLE[number]["key"];
 
 export function isWealthPerson(key: string): key is WealthPersonKey {
@@ -72,7 +98,7 @@ async function createTables(): Promise<void> {
 
 const ensureTables = () => ensureSchema("support-wealth-lines", createTables);
 
-export type WealthLine = { personKey: WealthPersonKey; name: string; lineBillions: number | null; setBy: string | null; setAt: string | null };
+export type WealthLine = { personKey: WealthPersonKey; name: string; group: WealthGroup; forbesUrl: string; lineBillions: number | null; setBy: string | null; setAt: string | null };
 
 /** Every person with the line set for a week (null where none is set yet). */
 export async function wealthLinesForWeek(weekStart: string): Promise<WealthLine[]> {
@@ -87,6 +113,8 @@ export async function wealthLinesForWeek(weekStart: string): Promise<WealthLine[
     return {
       personKey: person.key,
       name: person.name,
+      group: person.group,
+      forbesUrl: person.forbesUrl,
       lineBillions: row ? Number(row.line_billions) : null,
       setBy: row?.set_by ?? null,
       setAt: row ? new Date(row.set_at).toISOString() : null,
