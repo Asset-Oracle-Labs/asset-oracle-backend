@@ -15,7 +15,7 @@ import { listScheduledReleaseEntries } from "../services/releaseSchedules.js";
 import { ToolError, type McpTool } from "./protocol.js";
 import { readTradingFeeBps } from "./tradingFee.js";
 import {
-  QUICK_BET_MAX, QUICK_BET_MIN, QUICK_ROUND_SECONDS, QUICK_ROUNDS_ABI, STAKE_MAX, STAKE_MIN, bettingRound, stakeTotalWithFee, claimLink, marketPageLink,
+  QUICK_BET_MAX, QUICK_BET_MIN, QUICK_ROUND_SECONDS, QUICK_ROUNDS_ABI, STAKE_MAX, STAKE_MIN, bettingRound, stakeTotalWithFee, feePercent, claimLink, marketPageLink,
   parseTokenAmount, payoutTransactions, quickBetTransactions, quickClaimTransactions, quickRoundsLink, stakeLink,
   stakeTransactions, testFundsLink,
 } from "./actions.js";
