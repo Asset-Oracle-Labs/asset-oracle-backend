@@ -429,9 +429,12 @@ function f1Rows(drivers: F1Entry[], constructorPairs: Array<[F1Entry, F1Entry]>,
 
 // ------------------------------------------------------------------ building a card
 
+/** What the site shows on the outside of a card (crests from the provider, competition name). Not used to settle. */
+export type CardLook = { homeCrest?: string | null; awayCrest?: string | null; competition?: string | null };
+
 export type CardEvent =
-  | { sport: "football" | "highlightly-soccer"; home: string; away: string; knockout?: boolean; source: string }
-  | { sport: "nba" | "ncaab" | "nfl" | "nhl" | "rugby"; home: string; away: string; source: string }
+  | ({ sport: "football" | "highlightly-soccer"; home: string; away: string; knockout?: boolean; source: string } & CardLook)
+  | ({ sport: "nba" | "ncaab" | "nfl" | "nhl" | "rugby"; home: string; away: string; source: string } & CardLook)
   | { sport: "tennis"; home: string; away: string; bestOf: 3 | 5; source: string }
   | { sport: "cricket"; home: string; away: string; runsLine: number; source: string }
   | { sport: "ufc"; eventName: string; fights: UfcFight[]; source: string }

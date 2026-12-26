@@ -142,3 +142,13 @@ export async function upcomingCandidateGames(sources: readonly string[], from: D
   );
   return result.rows.map((row) => ({ source: String(row.source), matchId: String(row.match_id), proposal: row.proposal as Record<string, unknown> }));
 }
+
+/** Dismisses generated single markets from these sources that are still waiting for approval; returns how many. */
+export async function dismissReplacedCandidates(sources: readonly string[]): Promise<number> {
+  const result = await database.query(
+    `UPDATE market_generation_candidates SET status = 'DISMISSED'
+      WHERE status = 'PENDING_REVIEW' AND proposal->'resolutionRule'->>'sourceId' = ANY($1::text[])`,
+    [sources],
+  );
+  return result.rowCount ?? 0;
+}

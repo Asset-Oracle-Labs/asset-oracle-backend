@@ -40,3 +40,12 @@ test("keeper helpers", () => {
   assert.equal(matchCardSettings({ MATCH_CARDS_ADDRESS: "0x" + "1".repeat(40) }, "mainnet").contract, null, "testnet only for now");
   assert.ok(matchCardSettings({ MATCH_CARDS_ADDRESS: "0x" + "1".repeat(40) }, "testnet").contract);
 });
+
+test("a card keeps the provider's crests and competition for the site", () => {
+  const p = { closesAt: "2026-12-26T14:50:00.000Z", resolutionRule: { sourceId: "football-data", query: { matchId: 1, homeTeam: "Fulham", awayTeam: "Brighton Hove", competition: "Premier League", homeCrest: "https://crests.football-data.org/63.png", awayCrest: "javascript:alert(1)" } } };
+  const card = cardFromCandidate("football-data", "7", p)!;
+  const event = card.event as { homeCrest?: string | null; awayCrest?: string | null; competition?: string | null };
+  assert.equal(event.homeCrest, "https://crests.football-data.org/63.png");
+  assert.equal(event.awayCrest, null);
+  assert.equal(event.competition, "Premier League");
+});
