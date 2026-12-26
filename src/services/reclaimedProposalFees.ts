@@ -1,6 +1,7 @@
 import { keccak256, stringToHex, type Address, type Hex } from "viem";
 import { database } from "../config/database.js";
 import { getPaidSubmissionConfig } from "./paidSubmissionConfig.js";
+import { readEscrowPayment } from "./proposalEscrowPayment.js";
 
 /**
  * ProposalFeeEscrow version 2 lets a payer take the fee back when nobody reviewed the proposal within
@@ -13,9 +14,6 @@ export const DECISION_RECLAIMED = 4;
 const REVIEW_TIMEOUT_DAYS = 14;
 const MAX_PER_RUN = 50;
 
-const escrowAbi = [
-  { type: "function", name: "proposalPayments", stateMutability: "view", inputs: [{ name: "", type: "bytes32" }], outputs: [{ name: "payer", type: "address" }, { name: "decision", type: "uint8" }] },
-] as const;
 
 export const RECLAIMED_NOTE = "Closed: the proposal fee was taken back by the proposer after 14 days without a review.";
 
@@ -24,18 +22,16 @@ export async function syncReclaimedProposalFees(deps: { publicClient: any }): Pr
 /* eslint-enable @typescript-eslint/no-explicit-any */
   const escrow = getPaidSubmissionConfig(process.env, { feeTokenDecimals: null }).escrowAddress as Address | null;
   if (!escrow) return 0;
-  const candidates = await database.query<{ id: string; proposal_id: string }>(
-    `SELECT id, proposal_id FROM paid_market_submissions
+  const candidates = await database.query<{ id: string; proposal_id: string; wallet_address: string }>(
+    `SELECT id, proposal_id, wallet_address FROM paid_market_submissions
       WHERE status = 'PAID_PENDING_REVIEW' AND updated_at < NOW() - INTERVAL '${REVIEW_TIMEOUT_DAYS} days'
       ORDER BY updated_at ASC LIMIT ${MAX_PER_RUN}`,
   );
   let closed = 0;
   for (const row of candidates.rows) {
     try {
-      const record = await deps.publicClient.readContract({
-        address: escrow, abi: escrowAbi, functionName: "proposalPayments", args: [keccak256(stringToHex(row.proposal_id)) as Hex],
-      }) as readonly [Address, number];
-      if (Number(record[1]) !== DECISION_RECLAIMED) continue;
+      const record = await readEscrowPayment(deps.publicClient, escrow, row.wallet_address, keccak256(stringToHex(row.proposal_id)) as Hex);
+      if (record.decision !== DECISION_RECLAIMED) continue;
       const client = await database.connect();
       try {
         await client.query("BEGIN");

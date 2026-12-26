@@ -52,6 +52,7 @@ import { persistSubmissionQuote } from "../services/submissionQuoteStore.js";
 import { decideMarketProposalAtomically, markPaidSubmissionPublishedForProposal } from "../services/paidSubmissionStore.js";
 import { decidePaidMarketProposalAtomically } from "../services/decidePaidMarketProposal.js";
 import { getPaidProposalEscrowContext } from "../services/paidProposalEscrowContext.js";
+import { readEscrowPayment } from "../services/proposalEscrowPayment.js";
 import { verifyEscrowDecision } from "../services/verifyEscrowDecision.js";
 import { verifyPaidProposalEscrowConfig } from "../services/verifyPaidProposalEscrowConfig.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
@@ -357,10 +358,16 @@ marketsRouter.post("/admin/proposals/:id/escrow-context/session", async (req, re
       usdcAddress: config.token.address, treasuryAddress: config.treasuryAddress, adminAddress,
       tokenSymbol: config.token.symbol, expectedTokenDecimals: config.token.decimals!, reviewerAddress: address,
     });
+    // The key the decision takes: the proposal ID's hash on the live escrow, paymentKey(payer, id) on escrow V2. Only
+    // the entry the proposer paid counts (AUD-I5).
+    const payment = await readEscrowPayment(createPublicClient({ transport: http(config.rpcUrl) }), config.escrowAddress as `0x${string}`,
+      paidEscrow.payer, paidEscrow.proposalIdHash as `0x${string}`);
+    if (payment.decision !== 1) return res.status(409).json({ error: "The proposer's fee isn't waiting for a decision in the escrow.", decision: payment.decision });
     return res.status(200).json({
       requiresEscrow: true,
       escrowAddress: config.escrowAddress,
       proposalIdHash: paidEscrow.proposalIdHash,
+      paymentKey: payment.key,
       payer: paidEscrow.payer,
       amountAtomic: proposalFeeAtomic(config.token.decimals!).toString(),
       tokenAddress: config.token.address,

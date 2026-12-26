@@ -5,6 +5,7 @@ import { closeExpiredChangeRequest, listExpiredChangeRequests, setProposalReview
 import { getPaidProposalEscrowContext } from "./paidProposalEscrowContext.js";
 import { decidePaidMarketProposalAtomically } from "./decidePaidMarketProposal.js";
 import { findLogInBlockRanges } from "../workers/marketLifecycleLogRecovery.js";
+import { readEscrowPayment } from "./proposalEscrowPayment.js";
 
 const escrowAbi = [
   { type: "function", name: "proposalPayments", stateMutability: "view", inputs: [{ name: "", type: "bytes32" }], outputs: [{ name: "payer", type: "address" }, { name: "decision", type: "uint8" }] },
@@ -88,11 +89,12 @@ export async function processExpiredChangeRequests(deps: ChainDeps): Promise<Exp
     try {
       const context = await getPaidProposalEscrowContext(proposal.id);
       let onchainDecision: number | undefined;
+      // The payment's key: the proposal ID's hash on the live escrow, paymentKey(payer, id) on escrow V2 (AUD-I5).
+      let paymentKey: Hex | undefined;
       if (context && escrow && context.status === "PAID_PENDING_REVIEW") {
-        const record = await deps.publicClient.readContract({
-          address: escrow, abi: escrowAbi, functionName: "proposalPayments", args: [context.proposalIdHash as Hex],
-        }) as readonly [Address, number];
-        onchainDecision = Number(record[1]);
+        const record = await readEscrowPayment(deps.publicClient, escrow, context.payer, context.proposalIdHash as Hex);
+        onchainDecision = record.decision;
+        paymentKey = record.key;
       }
       const action = planExpiry({
         hasPaidSubmission: Boolean(context),
@@ -120,7 +122,7 @@ export async function processExpiredChangeRequests(deps: ChainDeps): Promise<Exp
       let refundTxHash: Hex | undefined;
       if (action === "REFUND") {
         const hash = await deps.walletClient.writeContract({
-          address: escrow, abi: escrowAbi, functionName: "rejectAndRefund", args: [context!.proposalIdHash as Hex],
+          address: escrow, abi: escrowAbi, functionName: "rejectAndRefund", args: [paymentKey!],
         }) as Hex;
         const receipt = await deps.publicClient.waitForTransactionReceipt({ hash, confirmations: 1 });
         if (receipt.status !== "success") throw new Error(`Refund transaction failed: ${hash}`);

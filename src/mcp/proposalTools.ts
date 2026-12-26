@@ -8,6 +8,7 @@ import { HUMAN_VALIDATION_METRIC, HUMAN_VALIDATION_SOURCE, manualMarketProposalS
 import { getPaidSubmissionConfig } from "../services/paidSubmissionConfig.js";
 import { ToolError, type McpTool } from "./protocol.js";
 import { actionTransaction, link } from "./actions.js";
+import { readEscrowPayment } from "../services/proposalEscrowPayment.js";
 import { signed, walletSchema } from "./common.js";
 
 /**
@@ -153,7 +154,8 @@ const prepareMarketProposal: McpTool = {
 
 type EscrowRecord = { payer: Address; decision: number; paidAt: bigint };
 
-async function readEscrow(escrow: Address, proposalId: string): Promise<EscrowRecord & { timeout: bigint }> {
+/** The fee `wallet` paid for a proposal, under the live escrow's key or escrow V2's paymentKey(wallet, id) (AUD-I5). */
+async function readEscrow(escrow: Address, proposalId: string, wallet: string): Promise<EscrowRecord & { timeout: bigint }> {
   const client = createEvmPublicClient(NETWORK.chainId);
   const id = keccak256(stringToHex(proposalId)) as Hex;
   let timeout: bigint;
@@ -163,11 +165,9 @@ async function readEscrow(escrow: Address, proposalId: string): Promise<EscrowRe
     throw new ToolError(`The proposal fee escrow on ${NETWORK.label} doesn't let a fee be taken back. A reviewer refunds the fee when they reject a proposal.`);
   }
   try {
-    const [[payer, decision], paidAt] = await Promise.all([
-      client.readContract({ address: escrow, abi: ESCROW_ABI, functionName: "proposalPayments", args: [id] }),
-      client.readContract({ address: escrow, abi: ESCROW_ABI, functionName: "paidAt", args: [id] }),
-    ]);
-    return { payer, decision: Number(decision), paidAt, timeout };
+    const payment = await readEscrowPayment(client, escrow, wallet, id);
+    const paidAt = payment.decision === 0 ? 0n : await client.readContract({ address: escrow, abi: ESCROW_ABI, functionName: "paidAt", args: [payment.key] });
+    return { payer: payment.payer, decision: payment.decision, paidAt, timeout };
   } catch {
     throw new ToolError("The proposal fee couldn't be read on-chain just now. Try again shortly.");
   }
@@ -175,7 +175,7 @@ async function readEscrow(escrow: Address, proposalId: string): Promise<EscrowRe
 
 /** Pure: whether `wallet` can take the fee back at `nowSeconds`, and if not, why. */
 export function reclaimProblem(record: EscrowRecord & { timeout: bigint }, wallet: string, nowSeconds: number): string | null {
-  if (record.decision === 0) return "No fee was paid for this proposal on this network.";
+  if (record.decision === 0) return "This wallet paid no fee for this proposal on this network.";
   if (record.payer.toLowerCase() !== wallet.toLowerCase()) return "This fee was paid by another wallet. Only the wallet that paid can take it back.";
   if (record.decision !== 1) return `This fee is already settled (${(DECISION_NAMES[record.decision] ?? "UNKNOWN").toLowerCase()}), so there's nothing to take back.`;
   const from = Number(record.paidAt + record.timeout);
@@ -208,7 +208,7 @@ const prepareProposalFeeReclaim: McpTool = {
       );
       const fees = [];
       for (const row of rows.rows) {
-        const record = await readEscrow(escrow, row.proposal_id);
+        const record = await readEscrow(escrow, row.proposal_id, wallet);
         if (record.decision !== 1 || record.payer.toLowerCase() !== wallet.toLowerCase()) continue;
         const from = Number(record.paidAt + record.timeout);
         fees.push({ proposalId: row.proposal_id, canTakeBackFrom: new Date(from * 1000).toISOString(), canTakeBackNow: nowSeconds >= from });
@@ -222,7 +222,7 @@ const prepareProposalFeeReclaim: McpTool = {
     }
 
     const proposalId = String(args.proposalId).toLowerCase();
-    const record = await readEscrow(escrow, proposalId);
+    const record = await readEscrow(escrow, proposalId, wallet);
     const problem = reclaimProblem(record, wallet, nowSeconds);
     if (problem) throw new ToolError(problem);
     return signed(context, {

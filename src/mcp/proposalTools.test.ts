@@ -85,7 +85,7 @@ test("a fee can be taken back only by its payer, only while pending, and only af
   assert.equal(reclaimProblem(record, WALLET, after), null);
   assert.match(reclaimProblem(record, WALLET, after - 1)!, /still has until/);
   assert.match(reclaimProblem(record, MAKER, after)!, /another wallet/);
-  assert.match(reclaimProblem({ ...record, decision: 0 }, WALLET, after)!, /No fee was paid/);
+  assert.match(reclaimProblem({ ...record, decision: 0 }, WALLET, after)!, /paid no fee for this proposal/);
   assert.match(reclaimProblem({ ...record, decision: 3 }, WALLET, after)!, /already settled \(rejected\)/);
   assert.match(reclaimProblem({ ...record, decision: 4 }, WALLET, after)!, /already settled \(reclaimed\)/);
 });
