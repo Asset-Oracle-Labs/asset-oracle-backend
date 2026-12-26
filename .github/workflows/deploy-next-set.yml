@@ -16,6 +16,11 @@ on:
         description: "rehearse-next-set-on-enugu-42421 or deploy-next-set-to-asset-chain-42420"
         required: true
         type: string
+      rehearsal_self_accept:
+        description: "Enugu only: a throwaway owner made in the run accepts ownership, then the final check runs"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -82,6 +87,7 @@ jobs:
           ENUGU_KEY: ${{ secrets.ENUGU_DEPLOYER_PRIVATE_KEY }}
           NEXT_DEPLOY_CONFIRM: ${{ inputs.confirm }}
           CHAIN: ${{ inputs.chain }}
+          NEXT_REHEARSAL_SELF_ACCEPT: ${{ inputs.chain == 'enugu' && inputs.rehearsal_self_accept && 'yes' || '' }}
         run: |
           # Asset Chain never falls back to the testnet key.
           if [ "$CHAIN" = "asset-chain" ]; then DEPLOYER_PRIVATE_KEY="$NEXT_KEY"; else DEPLOYER_PRIVATE_KEY="$ENUGU_KEY"; fi
