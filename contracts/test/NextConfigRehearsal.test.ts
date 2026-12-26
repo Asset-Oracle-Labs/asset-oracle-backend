@@ -2,7 +2,7 @@
 // labelled placeholders; Asset Chain still needs every value and never takes a default.
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { ENUGU_REHEARSAL, readNextRun, recordedRoleDifferences, rehearsalPlaceholder } from "../scripts/next-config";
+import { ENUGU_REHEARSAL, NEXT_QUICK_ROUNDS_ASSETS, readNextRun, recordedRoleDifferences, rehearsalPlaceholder } from "../scripts/next-config";
 import { nextSetRoleProblems } from "../scripts/deployNextLib";
 
 const NAMES = ["NEXT_OWNER_ADDRESS", "NEXT_DEPLOYER_ADDRESS", "VERIFY_VALIDATOR_WALLETS", "NEXT_POT_POSTER_ADDRESS", "NEXT_POT_GUARDIAN_ADDRESS",
@@ -61,5 +61,12 @@ describe("Next set config: check-next compares the file's roles on Asset Chain (
     expect(recordedRoleDifferences(pinned, trimmed, deployer, deployer).join()).to.match(/rulesSigner/);
     expect(recordedRoleDifferences(pinned, pinned, deployer, pinned.bot).join()).to.match(/deployer/);
     expect(recordedRoleDifferences(pinned, undefined, deployer, undefined).length).to.be.greaterThan(5);
+  });
+});
+
+describe("Next set config: Quick Rounds assets", function () {
+  it("deploys all ten assets by default, Pi and RWA included, within the Agent Allowance's limit of 16", function () {
+    expect([...NEXT_QUICK_ROUNDS_ASSETS]).to.deep.equal(["BTC", "ETH", "GOLD", "SOL", "BNB", "ZEC", "HYPE", "XRP", "PI", "RWA"]);
+    expect(NEXT_QUICK_ROUNDS_ASSETS.length).to.be.at.most(16);
   });
 });
