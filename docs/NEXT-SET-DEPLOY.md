@@ -2,7 +2,15 @@
 
 The next set is Markets V7, Verify V2, Position Exchange V2, Parlay V2, Quick Rounds V2 (one per asset), the Agent
 Allowance, the rewards pot and the results reader. Asset Chain first (owner, 23 Dec 2026); BNB Chain and Base show
-"coming soon" until each goes live. Nothing has been deployed.
+"coming soon" until each goes live.
+
+**Status (26 Dec 2026): deployed on Asset Chain.** Run 51991089321 deployed the set with ten Quick Rounds contracts;
+the owner accepted every contract for the timelock `0xB49a0805c190D8d10837db9935815fCf7Be054b5` in one
+`acceptOwnerships` call; the read-only check (run 51994226634) and the proposal escrow's role history (run
+51995332084) passed. The backend, bot and mainnet site use it since the same evening. Every Quick Rounds contract is
+still paused (AUD-M5 decision before unpausing; RWA stays paused until it has an agreed price source). The addresses are on the site's
+[Verified contracts](https://github.com/Asset-Oracle-Labs/asset-oracle/blob/main/docs/verified-contracts.md) page.
+BNB Chain and Base are not deployed with this set yet.
 
 The steps follow section 7 of the final review of 22 Dec 2026 and live in `contracts/scripts/deployNextLib.ts`:
 

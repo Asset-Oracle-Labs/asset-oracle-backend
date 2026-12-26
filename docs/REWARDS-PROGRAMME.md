@@ -8,9 +8,9 @@ Agreed by the founder on 21 December 2026. Code: `src/services/rewardsRules.ts` 
 ## What is shared
 
 Only the trading fee on stakes. The settlement fee, the 1% position exchange fee and the Quick Rounds fee are
-never shared. On the next mainnet contracts (Markets V7) the trading fee is 2% and the default settlement fee is 5%.
+never shared. On Markets V7 (Asset Chain mainnet since 26 Dec 2026) the trading fee is 2% and the default settlement fee is 5%.
 When a market closes with both sides, its trading fee is released: 20% to the market's creator (if set), 40% to the
-rewards pot, the rest to the treasury. Live mainnet (V6) and testnet (V5) contracts are unchanged.
+rewards pot, the rest to the treasury. Testnet (V5) and the V6 contracts on BNB Chain and Base (not open yet) are unchanged.
 
 | Who | Share of their referrals' trading fee | Points |
 | --- | --- | --- |

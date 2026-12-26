@@ -1,24 +1,23 @@
 # Asset Oracle Contracts
 
 Hardhat workspace (Solidity `0.8.28`, pinned exactly; OpenZeppelin access control, SafeERC20, reentrancy guards).
-It is separate from the API's `package.json`. **Independently reviewed, not yet externally audited.** An independent
-security reviewer checked the source on 21 Dec 2026 and found no new critical or high issues; its four Low contract
-findings are fixed in the next version (not deployed, see
-[docs/NEXT-CONTRACT-AUDIT-PACK.md](../docs/NEXT-CONTRACT-AUDIT-PACK.md)). The mainnet set below runs with real USDT and
-still carries the known D2 dispute-timeout issue until the next version ships. An independent audit of the deployed
-commit is still open (see [docs/MAINNET-READINESS-GATE.md](../docs/MAINNET-READINESS-GATE.md)). Do not deploy new
-contracts with real funds before an independent audit of the exact commit.
+It is separate from the API's `package.json`. An independent security reviewer checked the source on 21 Dec 2026 and
+found no new critical or high issues; its fixes, and the fix for the known D2 dispute-timeout issue, are in the next
+set, which was reviewed again before it was deployed on Asset Chain on 26 Dec 2026 (see
+[docs/NEXT-CONTRACT-AUDIT-PACK.md](../docs/NEXT-CONTRACT-AUDIT-PACK.md) and
+[docs/NEXT-SET-DEPLOY.md](../docs/NEXT-SET-DEPLOY.md)). The Markets V6 set on BNB Chain and Base (not open yet) doesn't
+have those fixes. Do not deploy new contracts with real funds before an independent review of the exact commit.
 
 ## Current contracts
 
-| Contract | File | Testnet (Enugu, 42421) | Mainnet (Asset Chain 42420, BNB 56, Base 8453) |
+| Contract | File | Testnet (Enugu, 42421) | Mainnet (Asset Chain 42420; BNB 56 and Base 8453 not open yet) |
 | --- | --- | --- | --- |
-| Asset Oracle Verify | `AssetOracleVerify.sol` | Live, linked to Markets V5 | Live, linked to Markets V6 |
+| Asset Oracle Verify | `AssetOracleVerify.sol` | Live, linked to Markets V5 | BNB and Base, linked to Markets V6; retired on Asset Chain |
 | Asset Oracle Markets V5 | `AssetOracleMarketManagerV5.sol` | Live; address set with `ASSET_ORACLE_MARKET_MANAGER_ADDRESS` | Not used (replaced by V6) |
-| Asset Oracle Markets V6 + exchange, parlays, results | `AssetOracleMarketManagerV6.sol`, `AssetOraclePositionExchange.sol`, `AssetOracleParlay.sol`, `AssetOracleResults.sol` | Not deployed (mainnet only) | Live; see [docs/MAINNET-V6.md](../docs/MAINNET-V6.md) |
-| Quick Rounds | `QuickRounds.sol` | One contract per asset (Bitcoin, Ethereum, Gold, Solana, BNB) | One contract per asset |
-| Proposal fee escrow | `ManualProposalFeeEscrow.sol` (testnet), `ProposalFeeEscrow.sol` (mainnet) | Deployed; paid proposals are off | Deployed |
-| Next version (not deployed): Markets V7, Verify V2, Quick Rounds V2, exchange V2, parlay V2, proposal escrow V2, Agent Allowance, Rewards pot | `AssetOracleMarketManagerV7.sol`, `AssetOracleVerifyV2.sol`, `QuickRoundsV2.sol`, `AssetOraclePositionExchangeV2.sol`, `AssetOracleParlayV2.sol`, `ProposalFeeEscrowV2.sol`, `AssetOracleAgentAllowance.sol`, `AssetOracleRewardsPot.sol` | Not deployed | Not deployed; awaiting an independent audit ([audit pack](../docs/NEXT-CONTRACT-AUDIT-PACK.md)) |
+| Asset Oracle Markets V6 + exchange, parlays, results | `AssetOracleMarketManagerV6.sol`, `AssetOraclePositionExchange.sol`, `AssetOracleParlay.sol`, `AssetOracleResults.sol` | Not deployed (mainnet only) | BNB and Base; retired on Asset Chain. See [docs/MAINNET-V6.md](../docs/MAINNET-V6.md) |
+| Quick Rounds | `QuickRounds.sol` | One contract per asset (Bitcoin, Ethereum, Gold, Solana, BNB, Zcash, HYPE, XRP, Pi Network) | Retired on Asset Chain (replaced by Quick Rounds V2) |
+| Proposal fee escrow | `ManualProposalFeeEscrow.sol` (testnet), `ProposalFeeEscrow.sol` (first mainnet set) | Deployed; paid proposals are off | Retired on Asset Chain (replaced by escrow V2) |
+| Next set: Markets V7, Verify V2, Quick Rounds V2, exchange V2, parlay V2, proposal escrow V2, Agent Allowance, Rewards pot | `AssetOracleMarketManagerV7.sol`, `AssetOracleVerifyV2.sol`, `QuickRoundsV2.sol`, `AssetOraclePositionExchangeV2.sol`, `AssetOracleParlayV2.sol`, `ProposalFeeEscrowV2.sol`, `AssetOracleAgentAllowance.sol`, `AssetOracleRewardsPot.sol` | Not deployed (rehearsed on Enugu) | **Live on Asset Chain** since 26 Dec 2026, owned by the 48-hour `AssetOracleOwnerTimelock`; Quick Rounds paused. See [docs/NEXT-SET-DEPLOY.md](../docs/NEXT-SET-DEPLOY.md) |
 | Test USDC | `TestUSDC.sol` | The only testnet token (6 decimals, free daily claim) | Refuses to deploy |
 | Test token | `MockStablecoin.sol` | Tests only | Tests only |
 
@@ -26,9 +25,9 @@ The live addresses are listed on the site's [Verified contracts](https://github.
 Older market contracts (V3 on testnet, V4 on mainnet) are retired and their source has been removed from this
 repository; their verified source stays readable on the Asset Chain explorer.
 
-## Next mainnet version: fees and the rewards pot (not deployed)
+## Markets V7 fees and the rewards pot (Asset Chain mainnet)
 
-Agreed by the founder on 21 Dec 2026, for the next mainnet deployment only. The testnet contracts are unchanged.
+Agreed by the founder on 21 Dec 2026 and live on Asset Chain mainnet since 26 Dec 2026. The testnet contracts are unchanged.
 
 - **Trading fee 2%** of each stake (was 1%), held until the market closes with both sides. When released: 20% to the
   market's creator (if set), 40% to the rewards pot, the rest to the treasury.
@@ -109,8 +108,11 @@ hosting settings (see the backend `README.md` and `docs/BOT_SERVICE.md`).
 
 ## Mainnet
 
-Mainnet runs Markets V6 with Verify, the position exchange, parlays and results on Asset Chain, BNB Chain and Base,
-with USDT as the token and an MPCVault owner. They are deployed with the "Deploy mainnet set" workflow
+Asset Chain mainnet runs the next set (Markets V7, Verify V2, exchange V2, parlay V2, results, Quick Rounds V2, proposal
+escrow V2, Agent Allowance, rewards pot) with USDT, owned by the 48-hour owner timelock; it is deployed with the "Deploy
+the next contract set" workflow (`deploy-next-set.yml`), see [docs/NEXT-SET-DEPLOY.md](../docs/NEXT-SET-DEPLOY.md).
+
+BNB Chain and Base (not open yet) hold Markets V6 with Verify, the position exchange, parlays and results, with USDT. They are deployed with the "Deploy mainnet set" workflow
 (`deploy-mainnet-v6.yml`, script `scripts/deploy-mainnet-v6.ts`); see [docs/MAINNET-V6.md](../docs/MAINNET-V6.md).
 
 - Quick Rounds on mainnet: `scripts/deploy-quick-rounds-mainnet.ts`, through the Quick Rounds workflow.
