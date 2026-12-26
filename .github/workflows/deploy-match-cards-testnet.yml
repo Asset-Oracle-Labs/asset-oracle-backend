@@ -1,0 +1,84 @@
+name: Deploy Match Cards (testnet)
+
+# Manual only, Enugu testnet only. Deploys Asset Oracle Match Cards (one shared pot per match card) next to the
+# testnet's existing Verify and Markets V5, copies V5's minimum stake and dispute bond, lets the bot wallet open cards
+# and offers ownership to the testnet owner. Afterwards the owner approves it on Verify: setRequester(<address>, true).
+on:
+  workflow_dispatch:
+    inputs:
+      verify:
+        description: "The testnet Asset Oracle Verify address"
+        required: true
+        type: string
+      market_manager:
+        description: "The testnet Markets V5 address (must use that Verify)"
+        required: true
+        type: string
+      test_usdc:
+        description: "The testnet token address (Asset Oracle Test USDC or Asset Chain test USDC)"
+        required: true
+        type: string
+      bot:
+        description: "The testnet automation (bot) wallet that will open cards"
+        required: true
+        type: string
+      confirm:
+        description: "Type deploy-match-cards"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-match-cards-testnet
+  cancel-in-progress: false
+
+jobs:
+  enugu:
+    name: Enugu testnet
+    if: github.ref == 'refs/heads/main'
+    environment: enugu-testnet-deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: contracts
+    env:
+      ASSET_CHAIN_RPC_URL: https://enugu-rpc.assetchain.org
+      OWNER_WALLET_ADDRESS: "0x3d3724d20d9d5db5a40819869057b37465a0c67d"
+      TREASURY_ADDRESS: "0x650fBE31b1710b27Ea9eBe03862BC93145Fb3d77"
+      VALIDATOR_REWARD_POOL_ADDRESS: "0xb86e97b85e816ed0fe170a2dc3b5558232792553"
+      VERIFY_ADDRESS: ${{ inputs.verify }}
+      MARKET_MANAGER_ADDRESS: ${{ inputs.market_manager }}
+      USDC_TOKEN_ADDRESS: ${{ inputs.test_usdc }}
+      AUTOMATION_WALLET_ADDRESS: ${{ inputs.bot }}
+    steps:
+      - name: Check the confirmation phrase
+        working-directory: .
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM" != "deploy-match-cards" ]; then
+            echo "::error::Confirmation phrase missing or wrong. Nothing was sent."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run compile
+      - name: Run contract tests before deployment
+        run: npx hardhat test test/AssetOracleMatchCards.test.ts
+      - name: Deploy
+        env:
+          DEPLOYER_PRIVATE_KEY: ${{ secrets.ENUGU_DEPLOYER_PRIVATE_KEY }}
+        run: |
+          if [ -z "$DEPLOYER_PRIVATE_KEY" ]; then
+            echo "::error::Missing environment secret ENUGU_DEPLOYER_PRIVATE_KEY. Nothing was sent."
+            exit 1
+          fi
+          npm run deploy:match-cards:enugu
