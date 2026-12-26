@@ -1,19 +1,53 @@
-import { encodeFunctionData, parseUnits } from "viem";
+import { encodeFunctionData, parseUnits, type Address } from "viem";
 import { NETWORK } from "../config/network.js";
 import { ToolError } from "./protocol.js";
 
 /**
  * What a prepare tool hands back. The sign link opens the normal Asset Oracle page with the fields filled in, so the
  * site's own checks (country, responsible play, balance, gas, chain, token approval) still run and the person confirms
- * in their own wallet. Raw transactions are optional and off by default (MCP_RAW_TRANSACTIONS).
+ * in their own wallet. Unsigned transactions can be returned beside the link (MCP_RAW_TRANSACTIONS: on for testnet,
+ * off for mainnet unless set), for a wallet or an agent wallet the person controls to sign directly.
  */
 
-export type RawTransaction = { step: string; chainId: number; to: `0x${string}`; data: `0x${string}`; value: "0" };
+/**
+ * One unsigned transaction. `step` is a short name, `description` says what it does. A token approval carries
+ * `approves` (token, spender and amount in the token's smallest unit), so it can be left out when the wallet's
+ * allowance already covers it. Every transaction moves no native coin (value 0).
+ */
+export type RawTransaction = {
+  step: string;
+  description: string;
+  kind: "approval" | "action";
+  chainId: number;
+  to: `0x${string}`;
+  data: `0x${string}`;
+  value: "0";
+  approves?: { token: Address; spender: Address; amount: string };
+};
 
 const ERC20_APPROVE_ABI = [{
   type: "function", name: "approve", stateMutability: "nonpayable",
   inputs: [{ name: "spender", type: "address" }, { name: "amount", type: "uint256" }], outputs: [{ name: "", type: "bool" }],
 }] as const;
+
+export const ERC20_ALLOWANCE_ABI = [{
+  type: "function", name: "allowance", stateMutability: "view",
+  inputs: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }], outputs: [{ name: "", type: "uint256" }],
+}] as const;
+
+/** An ERC-20 approval of exactly `amount` for `spender`, marked so it can be skipped when the allowance covers it. */
+export function approvalTransaction(input: { chainId: number; token: Address; spender: Address; amount: bigint; description: string }): RawTransaction {
+  return {
+    step: "approve", description: input.description, kind: "approval", chainId: input.chainId, to: input.token, value: "0",
+    data: encodeFunctionData({ abi: ERC20_APPROVE_ABI, functionName: "approve", args: [input.spender, input.amount] }),
+    approves: { token: input.token, spender: input.spender, amount: input.amount.toString() },
+  };
+}
+
+/** A contract call that moves no native coin. */
+export function actionTransaction(step: string, description: string, chainId: number, to: Address, data: `0x${string}`): RawTransaction {
+  return { step, description, kind: "action", chainId, to, data, value: "0" };
+}
 
 const STAKE_ABI = [{
   type: "function", name: "stake", stateMutability: "nonpayable",
@@ -113,16 +147,12 @@ export function marketPageLink(siteUrl: string, marketId: string, chainId?: numb
 
 export function stakeTransactions(input: { chainId: number; token: `0x${string}`; manager: `0x${string}`; marketId: string; side: "YES" | "NO"; units: bigint }): RawTransaction[] {
   return [
-    {
-      step: "Allow the market contract to take the stake (skip if the allowance already covers it)",
-      chainId: input.chainId, to: input.token, value: "0",
-      data: encodeFunctionData({ abi: ERC20_APPROVE_ABI, functionName: "approve", args: [input.manager, stakeTotalWithFee(input.units)] }),
-    },
-    {
-      step: `Stake on ${input.side}`,
-      chainId: input.chainId, to: input.manager, value: "0",
-      data: encodeFunctionData({ abi: STAKE_ABI, functionName: "stake", args: [BigInt(input.marketId), input.side === "YES", input.units] }),
-    },
+    approvalTransaction({
+      chainId: input.chainId, token: input.token, spender: input.manager, amount: stakeTotalWithFee(input.units),
+      description: "Allow the market contract to take the stake plus the 1% fee",
+    }),
+    actionTransaction("stake", `Stake on ${input.side} in market ${input.marketId}`, input.chainId, input.manager,
+      encodeFunctionData({ abi: STAKE_ABI, functionName: "stake", args: [BigInt(input.marketId), input.side === "YES", input.units] })),
   ];
 }
 
@@ -130,36 +160,28 @@ export function payoutTransactions(input: { chainId: number; manager: `0x${strin
   const id = BigInt(input.marketId);
   const steps: RawTransaction[] = [];
   if (input.finalizeFirst) {
-    steps.push({ step: "Finalize the market (its challenge period is over)", chainId: input.chainId, to: input.manager, value: "0",
-      data: encodeFunctionData({ abi: MARKET_PAYOUT_ABI, functionName: "finalizeMarket", args: [id] }) });
+    steps.push(actionTransaction("finalize_market", "Finalize the market (its challenge period is over)", input.chainId, input.manager,
+      encodeFunctionData({ abi: MARKET_PAYOUT_ABI, functionName: "finalizeMarket", args: [id] })));
   }
-  steps.push({
-    step: input.refund ? "Take the refund" : "Claim the winnings",
-    chainId: input.chainId, to: input.manager, value: "0",
-    data: encodeFunctionData({ abi: MARKET_PAYOUT_ABI, functionName: input.refund ? "refundCancelled" : "claim", args: [id] }),
-  });
+  steps.push(actionTransaction(input.refund ? "refund" : "claim", input.refund ? "Take the refund" : "Claim the winnings", input.chainId, input.manager,
+    encodeFunctionData({ abi: MARKET_PAYOUT_ABI, functionName: input.refund ? "refundCancelled" : "claim", args: [id] })));
   return steps;
 }
 
 export function quickBetTransactions(input: { chainId: number; token: `0x${string}`; contract: `0x${string}`; round: number; direction: "UP" | "DOWN"; units: bigint }): RawTransaction[] {
   return [
-    {
-      step: "Allow the Quick Rounds contract to take the bet (skip if the allowance already covers it)",
-      chainId: input.chainId, to: input.token, value: "0",
-      data: encodeFunctionData({ abi: ERC20_APPROVE_ABI, functionName: "approve", args: [input.contract, input.units] }),
-    },
-    {
-      step: `Bet ${input.direction} on the round that locks at ${new Date(input.round * 1000).toISOString()} (send before then)`,
-      chainId: input.chainId, to: input.contract, value: "0",
-      data: encodeFunctionData({ abi: QUICK_ROUNDS_ABI, functionName: "bet", args: [BigInt(input.round), input.direction === "UP", input.units] }),
-    },
+    approvalTransaction({
+      chainId: input.chainId, token: input.token, spender: input.contract, amount: input.units,
+      description: "Allow the Quick Rounds contract to take the bet",
+    }),
+    actionTransaction("quick_round_bet", `Bet ${input.direction} on the round that locks at ${new Date(input.round * 1000).toISOString()} (send before then)`,
+      input.chainId, input.contract,
+      encodeFunctionData({ abi: QUICK_ROUNDS_ABI, functionName: "bet", args: [BigInt(input.round), input.direction === "UP", input.units] })),
   ];
 }
 
 export function quickClaimTransactions(input: { chainId: number; contract: `0x${string}`; rounds: readonly number[] }): RawTransaction[] {
-  return [{
-    step: `Collect ${input.rounds.length} finished round${input.rounds.length === 1 ? "" : "s"}`,
-    chainId: input.chainId, to: input.contract, value: "0",
-    data: encodeFunctionData({ abi: QUICK_ROUNDS_ABI, functionName: "claim", args: [input.rounds.map((round) => BigInt(round))] }),
-  }];
+  return [actionTransaction("quick_round_claim", `Collect ${input.rounds.length} finished round${input.rounds.length === 1 ? "" : "s"}`,
+    input.chainId, input.contract,
+    encodeFunctionData({ abi: QUICK_ROUNDS_ABI, functionName: "claim", args: [input.rounds.map((round) => BigInt(round))] }))];
 }
