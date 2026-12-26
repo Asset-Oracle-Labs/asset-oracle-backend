@@ -126,16 +126,20 @@ test("Wealth: lines are set for the coming week (this week on a Monday), in bill
   assert.equal(validLine(0), null);
   assert.equal(validLine("abc"), null);
   assert.equal(lineText(28.6), "$28.6 billion");
-  // Owner, 26 Dec 2026: 25 people in three groups, each with a template that links their own Forbes profile.
-  assert.equal(WEALTH_PEOPLE.length, 25);
-  assert.equal(new Set(WEALTH_PEOPLE.map((person) => person.key)).size, 25);
+  // Owner, 26 Dec 2026: 20 people in three groups, each with a template that links their own Forbes profile.
+  assert.equal(WEALTH_PEOPLE.length, 20);
+  assert.equal(new Set(WEALTH_PEOPLE.map((person) => person.key)).size, 20);
   assert.deepEqual(
     WEALTH_GROUPS.map((group) => WEALTH_PEOPLE.filter((person) => person.group === group).length),
-    [6, 13, 6],
+    [6, 8, 6],
   );
-  assert.ok(!WEALTH_PEOPLE.some((person) => (person.key as string) === "naguib-sawiris"), "Naguib Sawiris was taken off the list");
   const wealth = templates.filter((template) => String(template.id).startsWith("wealth-"));
-  assert.equal(wealth.length, 25);
+  // Taken off the list by the owner (26 Dec 2026).
+  for (const removed of ["naguib-sawiris", "nassef-sawiris", "nicky-oppenheimer", "michiel-le-roux", "mohammed-dewji", "jannie-mouton"]) {
+    assert.ok(!WEALTH_PEOPLE.some((person) => (person.key as string) === removed), removed);
+    assert.ok(!wealth.some((template) => template.id === `wealth-${removed}-week`), removed);
+  }
+  assert.equal(wealth.length, 20);
   for (const person of WEALTH_PEOPLE) {
     assert.match(person.forbesUrl, /^https:\/\/www\.forbes\.com\/profile\/[a-z-]+\/$/, person.key);
     const template = wealth.find((item) => item.id === `wealth-${person.key}-week`);

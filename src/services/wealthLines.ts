@@ -10,7 +10,7 @@ import { ensureSchema } from "./schemaSetup.js";
  */
 export const FORBES_REAL_TIME_URL = "https://www.forbes.com/real-time-billionaires/";
 
-/** The Support admin's boxes come in these groups, in this order (owner, 26 Dec 2026: 25 people). */
+/** The Support admin's boxes come in these groups, in this order (owner, 26 Dec 2026: 20 people). */
 export const WEALTH_GROUPS = ["International", "Africa", "Crypto"] as const;
 export type WealthGroup = typeof WEALTH_GROUPS[number];
 
@@ -30,14 +30,9 @@ export const WEALTH_PEOPLE = [
   { key: "mike-adenuga", name: "Mike Adenuga", group: "Africa", forbesUrl: "https://www.forbes.com/profile/mike-adenuga/" },
   { key: "femi-otedola", name: "Femi Otedola", group: "Africa", forbesUrl: "https://www.forbes.com/profile/femi-otedola/" },
   { key: "johann-rupert", name: "Johann Rupert", group: "Africa", forbesUrl: "https://www.forbes.com/profile/johann-rupert/" },
-  { key: "nicky-oppenheimer", name: "Nicky Oppenheimer", group: "Africa", forbesUrl: "https://www.forbes.com/profile/nicky-oppenheimer/" },
-  { key: "nassef-sawiris", name: "Nassef Sawiris", group: "Africa", forbesUrl: "https://www.forbes.com/profile/nassef-sawiris/" },
   { key: "mohamed-mansour", name: "Mohamed Mansour", group: "Africa", forbesUrl: "https://www.forbes.com/profile/mohamed-mansour/" },
-  { key: "michiel-le-roux", name: "Michiel Le Roux", group: "Africa", forbesUrl: "https://www.forbes.com/profile/michiel-le-roux/" },
   { key: "othman-benjelloun", name: "Othman Benjelloun", group: "Africa", forbesUrl: "https://www.forbes.com/profile/othman-benjelloun/" },
   { key: "strive-masiyiwa", name: "Strive Masiyiwa", group: "Africa", forbesUrl: "https://www.forbes.com/profile/strive-masiyiwa/" },
-  { key: "mohammed-dewji", name: "Mohammed Dewji", group: "Africa", forbesUrl: "https://www.forbes.com/profile/mohammed-dewji/" },
-  { key: "jannie-mouton", name: "Jannie Mouton", group: "Africa", forbesUrl: "https://www.forbes.com/profile/jannie-mouton/" },
   { key: "changpeng-zhao", name: "Changpeng Zhao", group: "Crypto", forbesUrl: "https://www.forbes.com/profile/changpeng-zhao/" },
   { key: "paolo-ardoino", name: "Paolo Ardoino", group: "Crypto", forbesUrl: "https://www.forbes.com/profile/paolo-ardoino/" },
   { key: "chris-larsen", name: "Chris Larsen", group: "Crypto", forbesUrl: "https://www.forbes.com/profile/chris-larsen/" },
