@@ -10,7 +10,7 @@ import { ensureSchema } from "./schemaSetup.js";
  */
 export const FORBES_REAL_TIME_URL = "https://www.forbes.com/real-time-billionaires/";
 
-/** The Support admin's boxes come in these groups, in this order (owner, 26 Dec 2026: 20 people). */
+/** The Support admin's boxes come in these groups, in this order (owner, 26 Dec 2026: 17 people). */
 export const WEALTH_GROUPS = ["International", "Africa", "Crypto"] as const;
 export type WealthGroup = typeof WEALTH_GROUPS[number];
 
@@ -23,14 +23,11 @@ export const WEALTH_PEOPLE = [
   { key: "jeff-bezos", name: "Jeff Bezos", group: "International", forbesUrl: "https://www.forbes.com/profile/jeff-bezos/" },
   { key: "mark-zuckerberg", name: "Mark Zuckerberg", group: "International", forbesUrl: "https://www.forbes.com/profile/mark-zuckerberg/" },
   { key: "larry-page", name: "Larry Page", group: "International", forbesUrl: "https://www.forbes.com/profile/larry-page/" },
-  { key: "warren-buffett", name: "Warren Buffett", group: "International", forbesUrl: "https://www.forbes.com/profile/warren-buffett/" },
   { key: "michael-dell", name: "Michael Dell", group: "International", forbesUrl: "https://www.forbes.com/profile/michael-dell/" },
   { key: "aliko-dangote", name: "Aliko Dangote", group: "Africa", forbesUrl: "https://www.forbes.com/profile/aliko-dangote/" },
   { key: "abdul-samad-rabiu", name: "Abdul Samad Rabiu", group: "Africa", forbesUrl: "https://www.forbes.com/profile/abdulsamad-rabiu/" },
   { key: "mike-adenuga", name: "Mike Adenuga", group: "Africa", forbesUrl: "https://www.forbes.com/profile/mike-adenuga/" },
   { key: "femi-otedola", name: "Femi Otedola", group: "Africa", forbesUrl: "https://www.forbes.com/profile/femi-otedola/" },
-  { key: "johann-rupert", name: "Johann Rupert", group: "Africa", forbesUrl: "https://www.forbes.com/profile/johann-rupert/" },
-  { key: "mohamed-mansour", name: "Mohamed Mansour", group: "Africa", forbesUrl: "https://www.forbes.com/profile/mohamed-mansour/" },
   { key: "othman-benjelloun", name: "Othman Benjelloun", group: "Africa", forbesUrl: "https://www.forbes.com/profile/othman-benjelloun/" },
   { key: "strive-masiyiwa", name: "Strive Masiyiwa", group: "Africa", forbesUrl: "https://www.forbes.com/profile/strive-masiyiwa/" },
   { key: "changpeng-zhao", name: "Changpeng Zhao", group: "Crypto", forbesUrl: "https://www.forbes.com/profile/changpeng-zhao/" },
