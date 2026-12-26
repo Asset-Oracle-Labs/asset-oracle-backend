@@ -5,6 +5,7 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { NEXT_SET_VALUES, acceptList, checkNextSet, deployNextSet, nextSetRoleProblems } from "../scripts/deployNextLib";
+import { rehearsalSelfAccept } from "../scripts/rehearsalAccept";
 
 async function setup(decimals: number) {
   const s = await ethers.getSigners();
@@ -84,5 +85,21 @@ describe("Next contract set deploy steps", function () {
     await expect(deployNextSet({ ...input, validators: input.validators.slice(0, 4) })).to.be.rejectedWith(/five validators/);
     expect(await ethers.provider.getTransactionCount(input.deployer.address)).to.equal(before);
     expect(nextSetRoleProblems({ ...input, deployer: input.deployer.address, validatorPool: input.treasury })).to.deep.equal([]);
+  });
+});
+
+describe("Enugu rehearsal: a throwaway owner accepts", function () {
+  it("funds a throwaway owner, accepts for the timelock, and passes the check with ownership accepted", async function () {
+    const { input } = await setup(18);
+    const throwaway = ethers.Wallet.createRandom().connect(ethers.provider);
+    const addresses = await deployNextSet({ ...input, ownerWallet: throwaway.address });
+    const lines: string[] = [];
+    await rehearsalSelfAccept(input.deployer, throwaway, addresses, {
+      ...input, ownerWallet: throwaway.address, values: NEXT_SET_VALUES, deployerAddress: input.deployer.address,
+      escrowAdmin: addresses.timelock, quickRoundsPaused: true,
+    }, (line) => lines.push(line));
+    expect(lines.at(-1)).to.match(/REHEARSAL COMPLETE/);
+    const markets = await ethers.getContractAt("AssetOracleMarketManagerV7", addresses.markets);
+    expect(await markets.owner()).to.equal(addresses.timelock);
   });
 });
