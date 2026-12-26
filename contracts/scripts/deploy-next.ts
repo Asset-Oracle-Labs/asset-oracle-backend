@@ -2,7 +2,7 @@ import "dotenv/config";
 import { writeFileSync } from "node:fs";
 import { ethers, network } from "hardhat";
 import { deployNextSet } from "./deployNextLib";
-import { assertNextRunOnChain, readNextRun } from "./next-config";
+import { assertNextRunOnChain, readNextRun, resolveEnuguFromChain } from "./next-config";
 
 /**
  * Deploys the next contract set on Asset Chain mainnet, or rehearses it on Enugu testnet (review section 7, item 7).
@@ -12,7 +12,7 @@ import { assertNextRunOnChain, readNextRun } from "./next-config";
  */
 async function main() {
   const { chainId } = await ethers.provider.getNetwork();
-  const run = readNextRun(chainId);
+  const run = await resolveEnuguFromChain(readNextRun(chainId));
   if (process.env.NEXT_DEPLOY_CONFIRM?.trim() !== run.confirmation) {
     throw new Error(`Refusing: set NEXT_DEPLOY_CONFIRM=${run.confirmation} for this run only. Nothing was sent.`);
   }
@@ -21,9 +21,12 @@ async function main() {
   const decimals = await assertNextRunOnChain(run, deployer.address);
   console.log(`Deploying the next set on ${run.network} (${network.name}, chain ${chainId}) from ${deployer.address}.`);
   console.log(`Timelock admin: ${run.input.ownerWallet}, canceller: ${run.input.potGuardian}. Quick Rounds: ${run.input.quickRoundsAssets.join(", ")}.`);
+  console.log(`Roles: ${JSON.stringify({ ...run.input, values: undefined, expectedDecimals: undefined })}`);
   const addresses = await deployNextSet({ ...run.input, deployer, decimals });
   const file = `next-set-${chainId}.json`;
-  const saved = { chainId: Number(chainId), decimals, deployer: deployer.address, ...addresses };
+  // The roles the run used, so check-next.ts checks the same ones (on Enugu some come from defaults or the chain).
+  const { values: _values, expectedDecimals: _expected, ...roles } = run.input;
+  const saved = { chainId: Number(chainId), decimals, deployer: deployer.address, roles, ...addresses };
   writeFileSync(file, JSON.stringify(saved, null, 2));
   console.log(`Addresses written to ${file}:`);
   console.log(JSON.stringify(addresses, null, 2));
