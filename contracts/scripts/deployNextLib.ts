@@ -12,9 +12,12 @@ import type { Signer } from "ethers";
  *   4. AssetOracleAgentAllowance (token and every target on the same chain)
  *   5. setAgentGateway on Markets, the exchange, parlays and every Quick Rounds contract, each read back (AUD-M3)
  *   6. setRequester(Markets) on Verify, configureValidators once, configureStablecoin with the one token only (AUD-L8)
- *   7. AssetOracleResults against Markets V7
- *   8. every value from the review's table, then `checkNextSet` (every check as an assertion), and only then the
- *      two-step ownership offers to the timelock.
+ *   7. AssetOracleResults against Markets V7, and ProposalFeeEscrowV2 (the same token and treasury; the owner's wallet
+ *      reviews proposals, as on the live escrow) (fix review AUD-D1)
+ *   8. every value from the review's table, every Quick Rounds contract paused until AUD-M5 is fixed or accepted (fix
+ *      review AUD-D2), then `checkNextSet` (every check as an assertion), and only then the two-step ownership offers
+ *      to the timelock. The escrow uses roles, not Ownable2Step: its admin role goes to the timelock and the deployer
+ *      gives up both of its roles in the same step.
  *
  * Fresh deploys only: a run that stops part way leaves its contracts owned by the deployer and unused; start again.
  * Nothing here signs for the owner: the owner's wallet calls the timelock's `acceptOwnerships` with every address, then
@@ -65,8 +68,11 @@ export const NEXT_SET_VALUES: NextSetValues = {
 
 export type NextSetAddresses = {
   timelock: string; rewardsPot: string; verify: string; markets: string; exchange: string; parlay: string;
-  quickRounds: Record<string, string>; agentAllowance: string; results: string;
+  quickRounds: Record<string, string>; agentAllowance: string; results: string; proposalEscrow: string;
 };
+
+/** Proposal fee in whole tokens, as fixed in ProposalFeeEscrowV2. */
+export const PROPOSAL_FEE_WHOLE_TOKENS = 10n;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -153,8 +159,10 @@ export async function deployNextSet(input: NextSetInput): Promise<NextSetAddress
   await wait(verify.contract.setRequester(markets.address, true));
   await wait(verify.contract.configureValidators(input.validators as unknown as [string, string, string, string, string]));
   await wait(markets.contract.configureStablecoin(input.stablecoinKind, input.tokenAddress, input.decimals));
-  // 7. Results reader.
+  // 7. Results reader and the proposal fee escrow (AUD-D1). The deployer is its admin only until the hand-over below.
   const results = await deploy("AssetOracleResults", [markets.address], "Results");
+  const escrow = await deploy("ProposalFeeEscrowV2", [deployer, input.tokenAddress, input.treasury], "ProposalFeeEscrowV2");
+  await wait(escrow.contract.setReviewer(input.ownerWallet, true));
   // 8. Values and roles.
   await wait(markets.contract.setMinimumStake(input.stablecoinKind, values.minimumStake * unit));
   await wait(markets.contract.setMinimumPerSide(input.stablecoinKind, values.minimumPerSide * unit));
@@ -164,22 +172,31 @@ export async function deployNextSet(input: NextSetInput): Promise<NextSetAddress
   for (const contract of Object.values(quick)) {
     await wait(contract.setStakeLimits(values.quickRoundsMin, values.quickRoundsMax));
     if ((await contract.feeBps()) !== values.quickRoundsFeeBps) await wait(contract.setFeeBps(values.quickRoundsFeeBps));
+    // Paused until AUD-M5 is fixed or accepted in writing (fix review AUD-D2). The Agent Allowance's Quick Rounds list
+    // is fixed now, so every asset is deployed and listed, and the owner unpauses each one later.
+    if (!(await contract.paused())) await wait(contract.setPaused(true));
   }
   await wait(markets.contract.setMarketCreator(input.bot, true));
   await wait(markets.contract.setAutomatedMarketCreator(input.bot, true));
 
   const addresses: NextSetAddresses = {
     timelock: timelock.address, rewardsPot: pot.address, verify: verify.address, markets: markets.address, exchange: exchange.address, parlay: parlay.address,
-    quickRounds: quickAddresses, agentAllowance: allowance.address, results: results.address,
+    quickRounds: quickAddresses, agentAllowance: allowance.address, results: results.address, proposalEscrow: escrow.address,
   };
   // Every check passes before any ownership is offered.
-  await checkNextSet(addresses, { ...input, values, owner: deployer, pendingOwner: null });
+  await checkNextSet(addresses, { ...input, values, owner: deployer, pendingOwner: null, deployerAddress: deployer, escrowAdmin: deployer, quickRoundsPaused: true });
   for (const [label, contract] of ownedContracts(addresses)) {
     const c: any = await ethers.getContractAt(contract, addressOf(addresses, label), signer);
     await wait(c.transferOwnership(timelock.address));
     if (!same(await c.pendingOwner(), timelock.address)) throw new Error(`Stopped: ${label}'s pending owner did not read back as the timelock.`);
   }
-  await checkNextSet(addresses, { ...input, values, owner: deployer, pendingOwner: timelock.address });
+  // The escrow's admin role goes to the timelock, and the deployer gives up both its roles (AUD-D1).
+  const adminRole = await escrow.contract.DEFAULT_ADMIN_ROLE();
+  await wait(escrow.contract.grantRole(adminRole, timelock.address));
+  if (!(await escrow.contract.hasRole(adminRole, timelock.address))) throw new Error("Stopped: the escrow's admin role did not read back for the timelock.");
+  await wait(escrow.contract.renounceRole(await escrow.contract.REVIEWER_ROLE(), deployer));
+  await wait(escrow.contract.renounceRole(adminRole, deployer));
+  await checkNextSet(addresses, { ...input, values, owner: deployer, pendingOwner: timelock.address, deployerAddress: deployer, escrowAdmin: timelock.address, quickRoundsPaused: true });
   log("DEPLOYMENT CHECKS PASSED. Ownership is offered to the timelock. The owner's wallet calls acceptOwnerships on the timelock with:");
   log(JSON.stringify(acceptList(addresses)));
   return addresses;
@@ -215,6 +232,12 @@ export type NextSetExpectation = Omit<NextSetInput, "deployer" | "log" | "values
   owner: string;
   /** Who should be the pending owner now (null: none). */
   pendingOwner: string | null;
+  /** The deployer's address, which must hold no escrow role once the escrow is handed over. */
+  deployerAddress: string;
+  /** Who should hold the escrow's admin role now: the deployer before the hand-over, the timelock after. */
+  escrowAdmin: string;
+  /** Whether every Quick Rounds contract should be paused (true until AUD-M5 is fixed or accepted). */
+  quickRoundsPaused: boolean;
 };
 
 /**
@@ -237,6 +260,8 @@ export async function checkNextSet(addresses: NextSetAddresses, expected: NextSe
   const parlay = await at("AssetOracleParlayV2", addresses.parlay);
   const allowance = await at("AssetOracleAgentAllowance", addresses.agentAllowance);
   const results = await at("AssetOracleResults", addresses.results);
+  if (!addresses.proposalEscrow) problems.push("the address file has no proposal fee escrow (deployed before AUD-D1)");
+  const escrow = addresses.proposalEscrow ? await at("ProposalFeeEscrowV2", addresses.proposalEscrow) : null;
   const quick = Object.fromEntries(await Promise.all(Object.entries(addresses.quickRounds).map(async ([asset, address]) => [asset, await at("QuickRoundsV2", address)])));
 
   // Timelock (AUD-M4): the owner's wallet as admin, the second wallet as canceller, 48 hours.
@@ -287,6 +312,24 @@ export async function checkNextSet(addresses: NextSetAddresses, expected: NextSe
     check(same(await contract.treasury(), expected.treasury), `Quick Rounds ${asset}'s treasury is wrong`);
     check((await contract.minStake()) === v.quickRoundsMin * unit && (await contract.maxStake()) === v.quickRoundsMax * unit, `Quick Rounds ${asset}'s stake limits are wrong`);
     check((await contract.feeBps()) === v.quickRoundsFeeBps, `Quick Rounds ${asset}'s fee is wrong`);
+    check((await contract.paused()) === expected.quickRoundsPaused, `Quick Rounds ${asset} is ${expected.quickRoundsPaused ? "not paused" : "paused"}`);
+  }
+  // Proposal fee escrow V2 (AUD-D1): same token and treasury, 10 whole tokens, the owner's wallet reviews, and the
+  // admin role is held only by the expected holder.
+  if (escrow) {
+    check(same(await escrow.usdc(), expected.tokenAddress), "the proposal escrow uses another token");
+    check(same(await escrow.treasury(), expected.treasury), "the proposal escrow's treasury is wrong");
+    check((await escrow.PROPOSAL_FEE()) === PROPOSAL_FEE_WHOLE_TOKENS * unit, "the proposal fee isn't 10 tokens");
+    const adminRole = await escrow.DEFAULT_ADMIN_ROLE();
+    const reviewerRole = await escrow.REVIEWER_ROLE();
+    check(await escrow.hasRole(reviewerRole, expected.ownerWallet), "the owner's wallet isn't a proposal reviewer");
+    check(await escrow.hasRole(adminRole, expected.escrowAdmin), `the proposal escrow's admin isn't ${expected.escrowAdmin}`);
+    for (const [name, holder] of [["deployer", expected.deployerAddress], ["timelock", addresses.timelock], ["owner's wallet", expected.ownerWallet]] as [string, string][]) {
+      if (!same(holder, expected.escrowAdmin)) check(!(await escrow.hasRole(adminRole, holder)), `the ${name} holds the proposal escrow's admin role`);
+    }
+    if (!same(expected.deployerAddress, expected.escrowAdmin)) {
+      check(!(await escrow.hasRole(reviewerRole, expected.deployerAddress)), "the deployer is still a proposal reviewer");
+    }
   }
   // Agent Allowance and the one-time gateways (AUD-M3).
   check(same(await allowance.token(), expected.tokenAddress), "the Agent Allowance uses another token");

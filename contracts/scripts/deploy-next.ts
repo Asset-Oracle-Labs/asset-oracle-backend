@@ -26,7 +26,9 @@ async function main() {
   writeFileSync(file, JSON.stringify({ chainId: Number(chainId), decimals, ...addresses }, null, 2));
   console.log(`Addresses written to ${file}:`);
   console.log(JSON.stringify(addresses, null, 2));
-  console.log("NEXT: the owner's wallet calls acceptOwnerships on the timelock with the list above, then run scripts/check-next.ts with NEXT_SET_FILE and NEXT_OWNERSHIP_ACCEPTED=yes.");
+  console.log(`NEXT_SET_JSON=${JSON.stringify({ chainId: Number(chainId), decimals, ...addresses })}`);
+  console.log("NEXT: the owner's wallet calls acceptOwnerships on the timelock with the list above, then run scripts/check-next.ts with NEXT_SET_FILE (or NEXT_SET_JSON) and NEXT_OWNERSHIP_ACCEPTED=yes.");
+  console.log("Every Quick Rounds contract is paused until AUD-M5 is fixed or accepted; the proposal escrow is ready, and the backend switches to it by hand.");
 }
 
 main().catch((error) => {

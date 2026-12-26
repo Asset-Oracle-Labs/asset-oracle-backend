@@ -1,0 +1,75 @@
+name: Check the next contract set (read-only)
+
+# Manual only. Runs scripts/check-next.ts against a deployed next set: every deployment check as an assertion. It
+# sends nothing and uses no key. Paste the NEXT_SET_JSON line that the deploy run printed. After the owner's wallet has
+# called acceptOwnerships on the timelock, set accepted to yes. Quick Rounds are expected paused (fix review AUD-D2)
+# until the owner unpauses them; then set quick_rounds_paused to no.
+on:
+  workflow_dispatch:
+    inputs:
+      chain:
+        description: "enugu (rehearsal) or asset-chain"
+        required: true
+        type: choice
+        options: [enugu, asset-chain]
+      set_json:
+        description: "The JSON after NEXT_SET_JSON= in the deploy run's log"
+        required: true
+        type: string
+      accepted:
+        description: "yes once the owner's wallet has accepted ownership for the timelock"
+        required: true
+        type: choice
+        options: ["no", "yes"]
+      quick_rounds_paused:
+        description: "yes while Quick Rounds should still be paused"
+        required: true
+        type: choice
+        options: ["yes", "no"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ inputs.chain }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The same environment as the deploy run, for its address variables only. No secret is read.
+    environment: ${{ inputs.chain == 'asset-chain' && 'asset-chain-next-deploy' || 'enugu-next-rehearsal' }}
+    defaults:
+      run:
+        working-directory: contracts
+    env:
+      ASSET_CHAIN_MAINNET_RPC_URL: https://mainnet-rpc.assetchain.org
+      ASSET_CHAIN_RPC_URL: https://enugu-rpc.assetchain.org
+      NEXT_OWNER_ADDRESS: ${{ vars.NEXT_OWNER_ADDRESS }}
+      NEXT_DEPLOYER_ADDRESS: ${{ vars.NEXT_DEPLOYER_ADDRESS }}
+      VERIFY_VALIDATOR_WALLETS: ${{ vars.VERIFY_VALIDATOR_WALLETS }}
+      NEXT_POT_POSTER_ADDRESS: ${{ vars.NEXT_POT_POSTER_ADDRESS }}
+      NEXT_POT_GUARDIAN_ADDRESS: ${{ vars.NEXT_POT_GUARDIAN_ADDRESS }}
+      AGENT_RULES_SIGNER_ADDRESS: ${{ vars.AGENT_RULES_SIGNER_ADDRESS }}
+      QUICK_ROUNDS_ASSETS: ${{ vars.QUICK_ROUNDS_ASSETS }}
+      NEXT_TOKEN_ADDRESS: ${{ vars.NEXT_TOKEN_ADDRESS }}
+      NEXT_TREASURY_ADDRESS: ${{ vars.NEXT_TREASURY_ADDRESS }}
+      NEXT_VALIDATOR_POOL_ADDRESS: ${{ vars.NEXT_VALIDATOR_POOL_ADDRESS }}
+      NEXT_BOT_ADDRESS: ${{ vars.NEXT_BOT_ADDRESS }}
+      NEXT_QUICK_ROUNDS_OPERATOR_ADDRESS: ${{ vars.NEXT_QUICK_ROUNDS_OPERATOR_ADDRESS }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run compile
+      - name: Check
+        env:
+          NEXT_SET_JSON: ${{ inputs.set_json }}
+          NEXT_OWNERSHIP_ACCEPTED: ${{ inputs.accepted }}
+          NEXT_QUICK_ROUNDS_PAUSED: ${{ inputs.quick_rounds_paused }}
+          CHAIN: ${{ inputs.chain }}
+        run: |
+          if [ "$CHAIN" = "asset-chain" ]; then network=assetchain; else network=enugu; fi
+          npx hardhat run scripts/check-next.ts --network "$network"
