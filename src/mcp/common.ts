@@ -185,7 +185,7 @@ export async function signed(
   transactions: () => RawTransaction[],
   wallet: string | null | undefined,
   options: { validUntil?: number; read?: AllowanceReader } = {},
-) {
+): Promise<Record<string, unknown>> {
   if (!context.rawTransactions) return { ...value, nextStep: LINK_ONLY_STEP };
   if (!wallet || !isAddress(wallet, { strict: false })) {
     return {
