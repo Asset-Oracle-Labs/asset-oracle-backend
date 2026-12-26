@@ -2,7 +2,7 @@
 // labelled placeholders; Asset Chain still needs every value and never takes a default.
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { ENUGU_REHEARSAL, readNextRun, rehearsalPlaceholder } from "../scripts/next-config";
+import { ENUGU_REHEARSAL, readNextRun, recordedRoleDifferences, rehearsalPlaceholder } from "../scripts/next-config";
 import { nextSetRoleProblems } from "../scripts/deployNextLib";
 
 const NAMES = ["NEXT_OWNER_ADDRESS", "NEXT_DEPLOYER_ADDRESS", "VERIFY_VALIDATOR_WALLETS", "NEXT_POT_POSTER_ADDRESS", "NEXT_POT_GUARDIAN_ADDRESS",
@@ -34,5 +34,32 @@ describe("Next set config: Enugu rehearsal defaults", function () {
 
   it("Asset Chain takes no default", function () {
     expect(() => readNextRun(42420n)).to.throw(/NEXT_OWNER_ADDRESS must be set/);
+  });
+});
+
+describe("Next set config: check-next compares the file's roles on Asset Chain (AUD-I14)", function () {
+  const pinned = {
+    ownerWallet: "0x1111111111111111111111111111111111111111", treasury: "0x2222222222222222222222222222222222222222",
+    validatorPool: "0x3333333333333333333333333333333333333333", bot: "0x4444444444444444444444444444444444444444",
+    quickRoundsOperator: "0x5555555555555555555555555555555555555555", potPoster: "0x6666666666666666666666666666666666666666",
+    potGuardian: "0x7777777777777777777777777777777777777777", rulesSigner: "0x8888888888888888888888888888888888888888",
+    tokenAddress: "0x9999999999999999999999999999999999999999", stablecoinKind: 1,
+    validators: ["0xa1", "0xa2", "0xa3", "0xa4", "0xa5"].map((p) => p.padEnd(42, "0")),
+    quickRoundsAssets: ["BTC", "ETH"],
+  };
+  const deployer = "0xdddddddddddddddddddddddddddddddddddddddd";
+
+  it("agrees with a file that records the pinned roles, in any letter case", function () {
+    const recorded = { ...pinned, ownerWallet: pinned.ownerWallet.toUpperCase().replace("0X", "0x") };
+    expect(recordedRoleDifferences(pinned, recorded, deployer, deployer)).to.deep.equal([]);
+  });
+
+  it("stops on a changed role, a reordered validator, a missing field or another deployer", function () {
+    expect(recordedRoleDifferences(pinned, { ...pinned, potGuardian: deployer }, deployer, deployer).join()).to.match(/potGuardian/);
+    expect(recordedRoleDifferences(pinned, { ...pinned, validators: [...pinned.validators].reverse() }, deployer, deployer).join()).to.match(/validators/);
+    const { rulesSigner: _drop, ...trimmed } = pinned;
+    expect(recordedRoleDifferences(pinned, trimmed, deployer, deployer).join()).to.match(/rulesSigner/);
+    expect(recordedRoleDifferences(pinned, pinned, deployer, pinned.bot).join()).to.match(/deployer/);
+    expect(recordedRoleDifferences(pinned, undefined, deployer, undefined).length).to.be.greaterThan(5);
   });
 });
