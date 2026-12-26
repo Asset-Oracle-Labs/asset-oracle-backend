@@ -23,10 +23,11 @@ async function main() {
   console.log(`Timelock admin: ${run.input.ownerWallet}, canceller: ${run.input.potGuardian}. Quick Rounds: ${run.input.quickRoundsAssets.join(", ")}.`);
   const addresses = await deployNextSet({ ...run.input, deployer, decimals });
   const file = `next-set-${chainId}.json`;
-  writeFileSync(file, JSON.stringify({ chainId: Number(chainId), decimals, ...addresses }, null, 2));
+  const saved = { chainId: Number(chainId), decimals, deployer: deployer.address, ...addresses };
+  writeFileSync(file, JSON.stringify(saved, null, 2));
   console.log(`Addresses written to ${file}:`);
   console.log(JSON.stringify(addresses, null, 2));
-  console.log(`NEXT_SET_JSON=${JSON.stringify({ chainId: Number(chainId), decimals, ...addresses })}`);
+  console.log(`NEXT_SET_JSON=${JSON.stringify(saved)}`);
   console.log("NEXT: the owner's wallet calls acceptOwnerships on the timelock with the list above, then run scripts/check-next.ts with NEXT_SET_FILE (or NEXT_SET_JSON) and NEXT_OWNERSHIP_ACCEPTED=yes.");
   console.log("Every Quick Rounds contract is paused until AUD-M5 is fixed or accepted; the proposal escrow is ready, and the backend switches to it by hand.");
 }

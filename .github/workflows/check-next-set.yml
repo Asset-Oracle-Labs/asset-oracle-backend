@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # The same environment as the deploy run, for its address variables only. No secret is read.
-    environment: ${{ inputs.chain == 'asset-chain' && 'asset-chain-next-deploy' || 'enugu-next-rehearsal' }}
+    environment: ${{ inputs.chain == 'asset-chain' && 'asset-chain-next-deploy' || 'enugu-testnet-deploy' }}
     defaults:
       run:
         working-directory: contracts

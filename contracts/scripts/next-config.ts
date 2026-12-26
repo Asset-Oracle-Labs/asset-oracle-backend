@@ -12,7 +12,8 @@ import { NEXT_SET_VALUES, type NextSetInput } from "./deployNextLib";
  * Read from the environment, so no new address is written into the repository before the owner gives it:
  *   NEXT_OWNER_ADDRESS          the owner's secured wallet (owner, 23 Dec 2026). It is the admin of the 48-hour timelock
  *                               the script deploys, which owns every contract (AUD-M4, the owner's yes of 23 Dec 2026)
- *   NEXT_DEPLOYER_ADDRESS       the fresh deployer for this set; must match DEPLOYER_PRIVATE_KEY
+ *   NEXT_DEPLOYER_ADDRESS       the fresh deployer for this set; must match DEPLOYER_PRIVATE_KEY. Optional on Enugu,
+ *                               where the rehearsal uses the existing testnet deploy key (owner, 26 Dec 2026)
  *   VERIFY_VALIDATOR_WALLETS    five fresh validator wallets, comma-separated, in seat order
  *   NEXT_POT_POSTER_ADDRESS     posts weekly rewards roots; never the bot wallet (AUD-M7)
  *   NEXT_POT_GUARDIAN_ADDRESS   the owner's second secured wallet: cancels a wrong pot week and a scheduled owner change
@@ -46,7 +47,6 @@ export function readNextRun(chainId: bigint): NextRun {
   const enugu = chainId === ENUGU_CHAIN_ID;
   if (!mainnet && !enugu) throw new Error(`Refusing: chain ${chainId} is neither Asset Chain (42420) nor Enugu testnet (42421). BNB Chain and Base come later.`);
   const owner = address("NEXT_OWNER_ADDRESS");
-  const deployer = address("NEXT_DEPLOYER_ADDRESS");
   const validators = env("VERIFY_VALIDATOR_WALLETS").split(",").map((v) => v.trim()).filter(Boolean);
   if (validators.length !== 5 || validators.some((v) => !ethers.isAddress(v))) throw new Error("VERIFY_VALIDATOR_WALLETS must hold five addresses. Nothing was sent.");
   const assets = env("QUICK_ROUNDS_ASSETS") ? env("QUICK_ROUNDS_ASSETS").split(",").map((a) => a.trim().toUpperCase()).filter(Boolean) : [...NEXT_QUICK_ROUNDS_ASSETS];
@@ -54,6 +54,7 @@ export function readNextRun(chainId: bigint): NextRun {
   if (unknown.length) throw new Error(`Unknown Quick Rounds assets: ${unknown.join(", ")}. Nothing was sent.`);
 
   if (mainnet) {
+    const deployer = address("NEXT_DEPLOYER_ADDRESS");
     // A fresh deployer for the new set (review section 6.2): never the testnet one or the one that deployed V6.
     for (const used of [RETIRED_TESTNET_DEPLOYER, MAINNET_DEPLOYER]) {
       if (same(deployer, used)) throw new Error("Refusing: use a fresh deployer for the next set, not one used before. Nothing was sent.");
@@ -87,7 +88,8 @@ export function readNextRun(chainId: bigint): NextRun {
 
 /** The deployer and the token are checked against the chain before anything is sent. */
 export async function assertNextRunOnChain(run: NextRun, deployer: string): Promise<number> {
-  if (!same(deployer, address("NEXT_DEPLOYER_ADDRESS"))) throw new Error(`Refusing: the key's address ${deployer} isn't NEXT_DEPLOYER_ADDRESS. Nothing was sent.`);
+  // On Enugu the deployer address may be left unset: the rehearsal then uses whatever testnet key it was given.
+  if ((run.network === "asset-chain" || env("NEXT_DEPLOYER_ADDRESS")) && !same(deployer, address("NEXT_DEPLOYER_ADDRESS"))) throw new Error(`Refusing: the key's address ${deployer} isn't NEXT_DEPLOYER_ADDRESS. Nothing was sent.`);
   if ((await ethers.provider.getCode(run.input.tokenAddress)) === "0x") throw new Error(`Refusing: no token contract at ${run.input.tokenAddress}. Nothing was sent.`);
   const token = await ethers.getContractAt("@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol:IERC20Metadata", run.input.tokenAddress);
   const decimals = Number(await token.decimals());

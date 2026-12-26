@@ -28,8 +28,10 @@ jobs:
   deploy:
     name: ${{ inputs.chain }}
     if: github.ref == 'refs/heads/main'
-    # Each environment holds a fresh deployer key (NEXT_DEPLOYER_PRIVATE_KEY) and the addresses as variables.
-    environment: ${{ inputs.chain == 'asset-chain' && 'asset-chain-next-deploy' || 'enugu-next-rehearsal' }}
+    # Asset Chain: its own environment with a fresh deployer key (NEXT_DEPLOYER_PRIVATE_KEY) and the addresses as
+    # variables. Enugu rehearsal: the existing testnet environment and its deploy key (ENUGU_DEPLOYER_PRIVATE_KEY), with
+    # the addresses added there as variables (owner, 26 Dec 2026).
+    environment: ${{ inputs.chain == 'asset-chain' && 'asset-chain-next-deploy' || 'enugu-testnet-deploy' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -76,12 +78,17 @@ jobs:
         run: npm test
       - name: Deploy
         env:
-          DEPLOYER_PRIVATE_KEY: ${{ secrets.NEXT_DEPLOYER_PRIVATE_KEY }}
+          NEXT_KEY: ${{ secrets.NEXT_DEPLOYER_PRIVATE_KEY }}
+          ENUGU_KEY: ${{ secrets.ENUGU_DEPLOYER_PRIVATE_KEY }}
           NEXT_DEPLOY_CONFIRM: ${{ inputs.confirm }}
           CHAIN: ${{ inputs.chain }}
         run: |
+          # Asset Chain never falls back to the testnet key.
+          if [ "$CHAIN" = "asset-chain" ]; then DEPLOYER_PRIVATE_KEY="$NEXT_KEY"; else DEPLOYER_PRIVATE_KEY="$ENUGU_KEY"; fi
+          export DEPLOYER_PRIVATE_KEY
+          unset NEXT_KEY ENUGU_KEY
           if [ -z "$DEPLOYER_PRIVATE_KEY" ]; then
-            echo "::error::Missing environment secret NEXT_DEPLOYER_PRIVATE_KEY. Nothing was sent."
+            echo "::error::Missing the deploy key (NEXT_DEPLOYER_PRIVATE_KEY on Asset Chain, ENUGU_DEPLOYER_PRIVATE_KEY on Enugu). Nothing was sent."
             exit 1
           fi
           if [ "$CHAIN" = "asset-chain" ]; then npm run deploy:next:assetchain; else npm run deploy:next:enugu; fi

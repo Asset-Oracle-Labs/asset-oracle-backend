@@ -18,10 +18,12 @@ async function main() {
   const file = process.env.NEXT_SET_FILE?.trim();
   const json = process.env.NEXT_SET_JSON?.trim();
   if (!file && !json) throw new Error("Set NEXT_SET_FILE to the file deploy-next.ts wrote, or NEXT_SET_JSON to its contents.");
-  const saved = JSON.parse(json || readFileSync(file!, "utf8")) as NextSetAddresses & { chainId: number; decimals: number };
+  const saved = JSON.parse(json || readFileSync(file!, "utf8")) as NextSetAddresses & { chainId: number; decimals: number; deployer?: string };
   if (BigInt(saved.chainId) !== chainId) throw new Error(`The address file is for chain ${saved.chainId}, not ${chainId}.`);
   const accepted = process.env.NEXT_OWNERSHIP_ACCEPTED?.trim() === "yes";
-  const deployer = process.env.NEXT_DEPLOYER_ADDRESS!.trim();
+  // The deploy run records its deployer; an older file falls back to NEXT_DEPLOYER_ADDRESS.
+  const deployer = (saved.deployer ?? process.env.NEXT_DEPLOYER_ADDRESS ?? "").trim();
+  if (!deployer) throw new Error("The address file doesn't name the deployer. Set NEXT_DEPLOYER_ADDRESS.");
   await checkNextSet(saved, {
     ...run.input, decimals: saved.decimals, values: run.input.values as never,
     owner: accepted ? saved.timelock : deployer, pendingOwner: accepted ? null : saved.timelock,
