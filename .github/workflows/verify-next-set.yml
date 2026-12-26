@@ -1,0 +1,51 @@
+name: Verify the next contract set on the explorer
+
+# Manual only. Publishes the source of a deployed next set on the Asset Chain explorer, with the pinned build settings,
+# so anyone can read it and the owner's wallet can accept ownership from the timelock's Write tab. Sends no
+# transaction and uses no key. Paste the NEXT_SET_JSON line the deploy run printed.
+on:
+  workflow_dispatch:
+    inputs:
+      chain:
+        description: "enugu (rehearsal) or asset-chain"
+        required: true
+        type: choice
+        options: [enugu, asset-chain]
+      set_json:
+        description: "The JSON after NEXT_SET_JSON= in the deploy run's log"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ inputs.chain }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: contracts
+    env:
+      ASSET_CHAIN_MAINNET_RPC_URL: https://mainnet-rpc.assetchain.org
+      ASSET_CHAIN_RPC_URL: https://enugu-rpc.assetchain.org
+      # The explorer is Blockscout, which takes any API key.
+      ASSET_CHAIN_EXPLORER_API_KEY: blockscout
+      ASSET_CHAIN_MAINNET_EXPLORER_API_KEY: blockscout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run compile
+      - name: Verify
+        env:
+          NEXT_SET_JSON: ${{ inputs.set_json }}
+          CHAIN: ${{ inputs.chain }}
+        run: |
+          if [ "$CHAIN" = "asset-chain" ]; then network=assetchain; else network=enugu; fi
+          npx hardhat run scripts/verify-next.ts --network "$network"
