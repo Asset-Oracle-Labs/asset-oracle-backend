@@ -1025,7 +1025,9 @@ const SAMPLE_MATCH: Pick<FootballMatch, "home" | "away" | "competitionName" | "k
  * Every CoinGecko coin, and every CoinMarketCap RWA asset, still shares one request per run.
  */
 // Digital Assets and Economics include the mainnet weekly range ladders (five price levels per asset).
-const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 100, RWA: 60, Economics: 80, Regional: 120, Sports: 60 };
+// RWA has no cap of its own (owner, 26 Dec 2026: RWA is the main business and keeps growing: Nigerian stocks,
+// commodities, Wealth); only the whole list's limit below applies to it.
+const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 100, RWA: Number.POSITIVE_INFINITY, Economics: 80, Regional: 120, Sports: 60 };
 
 /**
  * Sources switched off until the owner pays for them. Empty since 16 Dec 2026: tennis runs on the Live Tennis API free
@@ -1068,8 +1070,8 @@ export function parseGenerationTemplates(raw: string): GenerationTemplate[] {
   } catch {
     throw new Error("MARKET_GENERATION_TEMPLATES_JSON must contain valid JSON.");
   }
-  // At most 400 templates (Milestone 3): only 7 a day per category open, so the list can be long.
-  const result = z.array(generationTemplateSchema).max(400).safeParse(parsed);
+  // At most 1000 templates (400 until 26 Dec 2026, raised so an uncapped RWA can grow): a guard against a runaway list.
+  const result = z.array(generationTemplateSchema).max(1000).safeParse(parsed);
   if (!result.success) {
     const issue = result.error.issues[0];
     throw new Error(`Invalid market generation template at ${issue.path.join(".") || "root"}: ${issue.message}`);
