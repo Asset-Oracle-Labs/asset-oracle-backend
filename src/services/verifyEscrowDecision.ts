@@ -1,4 +1,5 @@
 import { createPublicClient, getAddress, http, parseEventLogs, type PublicClient } from "viem";
+import { readEscrowPayment } from "./proposalEscrowPayment.js";
 
 const decisionAbi = [
   { type: "event", name: "ProposalFeeReleased", anonymous: false, inputs: [
@@ -72,13 +73,9 @@ export async function verifyEscrowDecision(input: {
   );
   if (!matching) throw new Error("No matching escrow approval/release or rejection/refund event was found.");
 
-  const state = await client.readContract({
-    address: escrow,
-    abi: decisionAbi,
-    functionName: "proposalPayments",
-    args: [proposalId],
-  });
+  // The payment the expected payer made, under the version-1 or version-2 key.
+  const state = await readEscrowPayment(client, escrow, expectedPayer, proposalId);
   const expectedState = input.decision === "APPROVED" ? 2 : 3;
-  if (Number(state[1]) !== expectedState) throw new Error("Escrow on-chain decision state does not match the requested admin decision.");
+  if (state.decision !== expectedState) throw new Error("Escrow on-chain decision state does not match the requested admin decision.");
   return { transactionHash: hash, confirmations };
 }
