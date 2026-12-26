@@ -44,8 +44,12 @@ export const ENUGU_REHEARSAL = {
 export function rehearsalPlaceholder(role: string): string {
   return ethers.getAddress(`0x${ethers.id(`asset-oracle-enugu-rehearsal:${role}`).slice(-40)}`);
 }
-/** Every Quick Rounds asset, launched together on Asset Chain (owner, 23 Dec 2026). */
-export const NEXT_QUICK_ROUNDS_ASSETS = ["BTC", "ETH", "GOLD", "SOL", "BNB", "ZEC", "HYPE", "XRP"] as const;
+/**
+ * Every Quick Rounds asset, launched together on Asset Chain (owner, 23 Dec 2026; Pi and RWA added 26 Dec 2026, so the
+ * Agent Allowance's fixed list holds all ten). Every contract starts paused. RWA (Xend Finance) has no exchange with
+ * reliable 1-minute candles yet, so it stays paused and shows as "Soon" until a price source is agreed (AUD-M5).
+ */
+export const NEXT_QUICK_ROUNDS_ASSETS = ["BTC", "ETH", "GOLD", "SOL", "BNB", "ZEC", "HYPE", "XRP", "PI", "RWA"] as const;
 export const NEXT_ASSET_CHAIN_CONFIRMATION = "deploy-next-set-to-asset-chain-42420";
 export const NEXT_ENUGU_CONFIRMATION = "rehearse-next-set-on-enugu-42421";
 /** Asset Chain mainnet USDT has 18 decimals (review table, 22 Dec 2026). */

@@ -44,7 +44,7 @@ Enugu every value below is optional and falls back to today's testnet wallets or
 | Variable | `NEXT_POT_POSTER_ADDRESS` | Posts each week's rewards. Never the bot wallet (AUD-M7). |
 | Variable | `NEXT_POT_GUARDIAN_ADDRESS` | The owner's second secured wallet: cancels a wrong rewards week and any scheduled owner change. Kept away from Render (AUD-M7). |
 | Variable | `AGENT_RULES_SIGNER_ADDRESS` | The rules service's countersigning address for agent allowances. |
-| Variable | `QUICK_ROUNDS_ASSETS` | Optional; default every asset: BTC, ETH, GOLD, SOL, BNB, ZEC, HYPE, XRP. |
+| Variable | `QUICK_ROUNDS_ASSETS` | Optional; default every asset: BTC, ETH, GOLD, SOL, BNB, ZEC, HYPE, XRP, PI, RWA. All start paused; RWA stays paused until it has an agreed price source. |
 
 On Enugu, `NEXT_TOKEN_ADDRESS`, `NEXT_TREASURY_ADDRESS`, `NEXT_VALIDATOR_POOL_ADDRESS`, `NEXT_BOT_ADDRESS` and
 `NEXT_QUICK_ROUNDS_OPERATOR_ADDRESS` may also be set. On Asset Chain those come from
