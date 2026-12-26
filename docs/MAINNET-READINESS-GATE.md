@@ -73,7 +73,11 @@ fresh with new wallets. Upgrades agreed after the SolidityScan review (1 Dec 202
       `src/config/testnetPoints.ts`. They count toward all-time points and the tier, not toward the monthly season board
       (the first mainnet season starts at zero). Nothing else from testnet carries over except the Early Tester badge.
       Mainnet applies the list at every start (services/testnetCarryover.ts). Done 19 Dec 2026: 9 wallets, 2,404 points.
-      Copy again just before switch-on, from the testnet database:
+      26 Dec 2026 (owner: "I need the points on mainnet to update automatically"): list copied again (11 wallets,
+      4,914 points), and mainnet now reads testnet's points every 10 minutes from the testnet backend's
+      `/api/referrals/points-export` and follows them. `TESTNET_POINTS_SYNC=off` on the mainnet web service stops that
+      (mainnet then keeps the list in the code); `TESTNET_POINTS_SYNC_URL` and `TESTNET_POINTS_SYNC_MINUTES` change
+      where and how often. To copy the list by hand, from the testnet database:
       `SELECT lower(wallet_address) AS wallet, SUM(points) AS points FROM leaderboard_point_events GROUP BY 1 HAVING SUM(points) > 0 ORDER BY 2 DESC, 1;`
 - [ ] Before mainnet: one internal end-to-end test of normal markets on V5 (stake, close, 3 of 5 votes, fee on profit, claim).
 - [ ] SolidityScan of Verify + Markets V5 (testnet `0x0AA4…0290` / `0x3636…e08d`, 2 Dec 2026): Critical/High items reviewed as
