@@ -82,12 +82,22 @@ export const QUICK_BET_MAX = 100;
 export const STAKE_MAX = 1_000_000;
 /** The site's minimum stake on a market. */
 export const STAKE_MIN = 2;
-/** The market contract's trading fee (1%), charged on top of the stake and rounded up, as the contract does. */
+/**
+ * The trading fee of Markets V5 and V6 (1%), charged on top of the stake and rounded up, as the contract does. Markets V7
+ * (Asset Chain mainnet) charges 2%: the tools read each market contract's own `tradingFeeBps` (see tradingFee.ts).
+ */
 export const TRADING_FEE_BPS = 100n;
 
-/** Pure: stake plus the 1% trading fee, the amount the token approval must cover. */
-export function stakeTotalWithFee(units: bigint): bigint {
-  return units + (units * TRADING_FEE_BPS + 9_999n) / 10_000n;
+/** Pure: stake plus the trading fee (1% unless given), the amount the token approval must cover. */
+export function stakeTotalWithFee(units: bigint, feeBps: bigint = TRADING_FEE_BPS): bigint {
+  return units + (units * feeBps + 9_999n) / 10_000n;
+}
+
+/** Pure: a fee in basis points as people write it: "1%", "2%", "1.5%". */
+export function feePercent(feeBps: bigint): string {
+  const whole = feeBps / 100n;
+  const rest = feeBps % 100n;
+  return rest === 0n ? `${whole}%` : `${whole}.${rest.toString().padStart(2, "0").replace(/0$/, "")}%`;
 }
 
 /** Lock time (unix seconds) of the round taking bets at `nowMs`. */
@@ -145,11 +155,12 @@ export function marketPageLink(siteUrl: string, marketId: string, chainId?: numb
   return url.toString();
 }
 
-export function stakeTransactions(input: { chainId: number; token: `0x${string}`; manager: `0x${string}`; marketId: string; side: "YES" | "NO"; units: bigint }): RawTransaction[] {
+export function stakeTransactions(input: { chainId: number; token: `0x${string}`; manager: `0x${string}`; marketId: string; side: "YES" | "NO"; units: bigint; feeBps?: bigint }): RawTransaction[] {
+  const feeBps = input.feeBps ?? TRADING_FEE_BPS;
   return [
     approvalTransaction({
-      chainId: input.chainId, token: input.token, spender: input.manager, amount: stakeTotalWithFee(input.units),
-      description: "Allow the market contract to take the stake plus the 1% fee",
+      chainId: input.chainId, token: input.token, spender: input.manager, amount: stakeTotalWithFee(input.units, feeBps),
+      description: `Allow the market contract to take the stake plus the ${feePercent(feeBps)} fee`,
     }),
     actionTransaction("stake", `Stake on ${input.side} in market ${input.marketId}`, input.chainId, input.manager,
       encodeFunctionData({ abi: STAKE_ABI, functionName: "stake", args: [BigInt(input.marketId), input.side === "YES", input.units] })),

@@ -13,6 +13,7 @@ import { loadReleaseCalendar, mergeReleaseCalendars } from "../services/official
 import { listApprovedReleaseEntries } from "../services/releaseCalendarStore.js";
 import { listScheduledReleaseEntries } from "../services/releaseSchedules.js";
 import { ToolError, type McpTool } from "./protocol.js";
+import { readTradingFeeBps } from "./tradingFee.js";
 import {
   QUICK_BET_MAX, QUICK_BET_MIN, QUICK_ROUND_SECONDS, QUICK_ROUNDS_ABI, STAKE_MAX, STAKE_MIN, bettingRound, stakeTotalWithFee, claimLink, marketPageLink,
   parseTokenAmount, payoutTransactions, quickBetTransactions, quickClaimTransactions, quickRoundsLink, stakeLink,
@@ -265,7 +266,7 @@ const getReleaseCalendar: McpTool = {
 const prepareStake: McpTool = {
   name: "prepare_stake",
   title: "Prepare a stake",
-  description: `Prepares a YES or NO stake on a market for the person to confirm in their own wallet. Minimum ${STAKE_MIN}; a 1% trading fee is added on top. Checks the market is open and the amount is allowed, then returns a signLink. Sends nothing.`,
+  description: `Prepares a YES or NO stake on a market for the person to confirm in their own wallet. Minimum ${STAKE_MIN}; the market's trading fee (2% on Asset Chain mainnet, 1% on testnet) is added on top. Checks the market is open and the amount is allowed, then returns a signLink. Sends nothing.`,
   input: z.object({
     marketId: marketIdSchema,
     side: z.enum(["YES", "NO"]),
@@ -319,16 +320,18 @@ const prepareStake: McpTool = {
       }
     }
     const amount = formatUnits(units, fee.decimals);
-    const total = formatUnits(stakeTotalWithFee(units), fee.decimals);
+    // Markets V7 (Asset Chain mainnet) charges 2%, V5 and V6 1%: the contract's own fee, so the approval is never short.
+    const feeBps = await readTradingFeeBps(chain.chainId, manager);
+    const total = formatUnits(stakeTotalWithFee(units, feeBps), fee.decimals);
     return signed(context, {
       action: "stake", chainId: chain.chainId, marketId, question: market.question, side, amount, token: fee.symbol,
       closesAt: new Date(Number(market.closeTime) * 1000).toISOString(),
       totalPaid: total,
-      costs: `${total} ${fee.symbol} from the person's wallet (the ${amount} stake plus the 1% trading fee), plus gas. The site may ask for a token approval first. Winners get their stake back plus a share of the other side, less the settlement fee on the profit.`,
+      costs: `${total} ${fee.symbol} from the person's wallet (the ${amount} stake plus the ${feePercent(feeBps)} trading fee), plus gas. The site may ask for a token approval first. Winners get their stake back plus a share of the other side, less the settlement fee on the profit.`,
       signLink: stakeLink(context.siteUrl, marketId, side, amount, chain.chainId),
       ...(isBridgedUsdtChain(chain.chainId) ? { tokenNote: bridgedUsdtNote(fee.symbol) } : {}),
       ...switchNote(chain),
-    }, () => stakeTransactions({ chainId: chain.chainId, token: fee.address, manager, marketId, side, units }), typeof args.wallet === "string" ? args.wallet : null);
+    }, () => stakeTransactions({ chainId: chain.chainId, token: fee.address, manager, marketId, side, units, feeBps }), typeof args.wallet === "string" ? args.wallet : null);
   },
 };
 

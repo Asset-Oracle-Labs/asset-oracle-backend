@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { decodeFunctionData, parseAbi } from "viem";
 import {
   QUICK_ROUNDS_ABI, bettingRound, claimLink, marketPageLink, parseTokenAmount, payoutTransactions, quickBetTransactions,
-  quickClaimTransactions, quickRoundsLink, stakeLink, stakeTotalWithFee, stakeTransactions, testFundsLink,
+  quickClaimTransactions, quickRoundsLink, stakeLink, stakeTotalWithFee, stakeTransactions, feePercent, testFundsLink,
 } from "./actions.js";
 import { ToolError } from "./protocol.js";
 
@@ -41,6 +41,19 @@ test("sign links open the normal site pages, marked as prepared by an assistant"
 test("the 1% trading fee is added on top and rounded up, as the contract charges it", () => {
   assert.equal(stakeTotalWithFee(10_000_000n), 10_100_000n);
   assert.equal(stakeTotalWithFee(2_000_001n), 2_020_002n);
+});
+
+test("Markets V7's 2% trading fee: the approval covers stake plus 2%, rounded up", () => {
+  assert.equal(stakeTotalWithFee(10_000_000n, 200n), 10_200_000n);
+  assert.equal(stakeTotalWithFee(2_000_001n, 200n), 2_040_002n);
+  assert.equal(stakeTotalWithFee(2n * 10n ** 18n, 200n), 2_040_000_000_000_000_000n);
+  assert.equal(feePercent(100n), "1%");
+  assert.equal(feePercent(200n), "2%");
+  assert.equal(feePercent(150n), "1.5%");
+  const [approve] = stakeTransactions({ chainId: 42420, token: TOKEN, manager: MANAGER, marketId: "42", side: "YES", units: 10_000_000n, feeBps: 200n });
+  const approval = decodeFunctionData({ abi: parseAbi(["function approve(address,uint256)"]), data: approve.data });
+  assert.deepEqual(approval.args, [MANAGER, 10_200_000n]);
+  assert.match(approve.description, /2% fee/);
 });
 
 test("raw stake transactions approve the stake plus fee, then stake the exact amount", () => {
