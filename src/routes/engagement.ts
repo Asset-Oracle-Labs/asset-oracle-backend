@@ -10,6 +10,8 @@ import {
 } from "../services/engagementStore.js";
 import { EARLY_TESTER_MIN_SETTLED, listEarlyTesters } from "../services/earlyTesters.js";
 import { NETWORK } from "../config/network.js";
+import { matchCardSettings } from "../services/matchCardKeeper.js";
+import { matchCardExists } from "../services/matchCardStore.js";
 import { postApprovedWinners } from "../services/engagementJobs.js";
 import { walletNotifications } from "../services/walletNotifications.js";
 
@@ -68,14 +70,29 @@ engagementRouter.get("/comments/:marketId", async (req, res, next) => {
   } catch (error) { return next(error); }
 });
 
+// Match cards (owner, 26 Dec 2026): each card has its own comments, under the card's number on the cards contract.
+engagementRouter.get("/comments/card/:cardId", async (req, res, next) => {
+  try {
+    const parsed = marketId.safeParse(req.params.cardId);
+    const cards = matchCardSettings().contract;
+    if (!parsed.success || !cards) return res.status(400).json({ error: "Invalid card." });
+    res.set("Cache-Control", "public, max-age=10");
+    return res.json({ comments: await listComments(parsed.data, cards) });
+  } catch (error) { return next(error); }
+});
+
 engagementRouter.post("/comments/session", async (req, res) => {
   const wallet = await signedIn(req, res); if (!wallet) return;
-  const market = marketId.safeParse(req.body?.marketId);
+  const cards = matchCardSettings().contract;
+  const card = req.body?.cardId !== undefined ? marketId.safeParse(req.body.cardId) : null;
+  if (card && (!card.success || !cards)) return res.status(400).json({ error: "Choose a card." });
+  const market = card ? card : marketId.safeParse(req.body?.marketId);
   if (!market.success) return res.status(400).json({ error: "Choose a market." });
   const body = cleanComment(req.body?.body);
   if ("error" in body) return res.status(400).json({ error: body.error });
   try {
-    return res.status(201).json(await addComment(wallet, market.data, body.text));
+    const scope = card && cards ? { manager: cards, exists: (id: string) => matchCardExists(NETWORK.chainId, cards, id) } : undefined;
+    return res.status(201).json(await addComment(wallet, market.data, body.text, scope));
   } catch (error) { return fail(res, error, "Could not post your comment."); }
 });
 
@@ -96,7 +113,7 @@ engagementRouter.post("/moderation/session", async (req, res, next) => {
   try {
     const wallet = await signedIn(req, res); if (!wallet) return;
     if (!isModerator(wallet)) return res.status(403).json({ error: "Only the owner or a Support admin can moderate comments." });
-    return res.json({ comments: await moderationQueue() });
+    return res.json({ comments: await moderationQueue(matchCardSettings().contract) });
   } catch (error) { return next(error); }
 });
 
