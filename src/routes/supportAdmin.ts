@@ -21,6 +21,7 @@ import {
   FORBES_REAL_TIME_URL, isWealthPerson, lineText, saveWealthLine, validLine, WEALTH_PEOPLE, wealthLinesForWeek, wealthTargetWeek,
   type WealthPersonKey,
 } from "../services/wealthLines.js";
+import { otherNetworkName, pushWealthLinesToPeer, saveMessage, syncSecretMatches, WEALTH_SYNC_HEADER, wealthSyncConfig } from "../services/wealthLinesSync.js";
 
 /**
  * Support Admin page API (owner's request, 12 Dec 2026). Every call needs a verified wallet session, and the wallet
@@ -315,9 +316,12 @@ router.post("/wealth-lines/session", async (req, res) => {
   try {
     for (const change of changes) await saveWealthLine(week, change.personKey, change.line, access.wallet);
     const lines = await wealthLinesForWeek(week);
+    // One save covers both networks (owner, 26 Dec 2026): copy the whole week to the other backend when it's set up.
+    const copy = await pushWealthLinesToPeer(week, lines.map((line) => ({ personKey: line.personKey, lineBillions: line.lineBillions })), access.wallet);
+    const copyFact: Array<[string, string]> = copy.status === "off" ? [] : [[`Copied to ${otherNetworkName()}`, copy.status === "copied" ? "Yes" : `No: ${copy.reason}`]];
     await notifyOnce(`support-wealth-lines:${week}:${Date.now()}`, adminCard({
       icon: "💰", title: "Support set the Wealth lines",
-      facts: [["Week", week], ["By", shortAddress(access.wallet)]],
+      facts: [["Network", NETWORK.name], ["Week", week], ["By", shortAddress(access.wallet)], ...copyFact],
       // 25 people (owner, 26 Dec 2026): list the lines set and count the rest, so the card stays short.
       lines: [
         ...lines.flatMap((line) => line.lineBillions === null ? [] : [`${line.name}: ${lineText(line.lineBillions)}`]),
@@ -325,8 +329,44 @@ router.post("/wealth-lines/session", async (req, res) => {
       ],
       action: "The markets open on Monday morning from these lines.",
     }), "admin").catch(() => undefined);
-    return res.json({ message: "Saved. The markets open on Monday morning from these lines.", week, lines });
+    return res.json({ message: saveMessage(copy), week, lines, copiedTo: copy.status === "copied" ? otherNetworkName() : null });
   } catch (error) { return fail(res, error, "Couldn't save the Wealth lines."); }
+});
+
+/**
+ * The other network's backend copies a Support save here (see services/wealthLinesSync.ts). It needs the shared
+ * secret, replaces this week's lines with the ones sent (null clears a person) and never copies them on again.
+ */
+router.post("/wealth-lines/peer-sync", async (req, res) => {
+  if (!wealthSyncConfig()) return res.status(404).json({ error: "Copying Wealth lines between networks is off here." });
+  if (!syncSecretMatches(req.header(WEALTH_SYNC_HEADER))) return res.status(401).json({ error: "The copy secret doesn't match." });
+  const parsed = z.object({
+    week: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    from: z.enum(["testnet", "mainnet"]),
+    setBy: z.string().min(1).max(100),
+    lines: z.array(z.object({ personKey: z.string(), lineBillions: z.union([z.number(), z.null()]) })).min(1).max(WEALTH_PEOPLE.length),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "The copied lines weren't in the expected form." });
+  if (parsed.data.from === NETWORK.name) return res.status(400).json({ error: `Both backends say they're ${NETWORK.name}.` });
+  const week = wealthTargetWeek(Date.now());
+  if (parsed.data.week !== week) return res.status(409).json({ error: `${NETWORK.name} is setting lines for the week starting ${week}` });
+  const changes: Array<{ personKey: WealthPersonKey; line: number | null }> = [];
+  for (const entry of parsed.data.lines) {
+    if (!isWealthPerson(entry.personKey)) return res.status(400).json({ error: `${entry.personKey.slice(0, 40)} isn't on the Wealth list on ${NETWORK.name}` });
+    const line = entry.lineBillions === null ? null : validLine(entry.lineBillions);
+    if (entry.lineBillions !== null && line === null) return res.status(400).json({ error: "One of the copied lines isn't a valid number of billions." });
+    changes.push({ personKey: entry.personKey, line });
+  }
+  try {
+    const setBy = `${parsed.data.setBy} (${parsed.data.from})`.slice(0, 120);
+    for (const change of changes) await saveWealthLine(week, change.personKey, change.line, setBy);
+    await notifyOnce(`support-wealth-lines-copy:${week}:${Date.now()}`, adminCard({
+      icon: "💰", title: `Wealth lines copied from ${parsed.data.from}`,
+      facts: [["Network", NETWORK.name], ["Week", week], ["People with a line", String(changes.filter((change) => change.line !== null).length)]],
+      action: "The markets open on Monday morning from these lines.",
+    }), "admin").catch(() => undefined);
+    return res.json({ copied: changes.length, week });
+  } catch (error) { return fail(res, error, "Couldn't save the copied Wealth lines."); }
 });
 
 export default router;
