@@ -48,7 +48,8 @@ async function main() {
   const decimals = Number(await token.decimals());
 
   const Cards = await ethers.getContractFactory("AssetOracleMatchCards", deployer);
-  const cards = await Cards.deploy(deployer.address, verifyAddress, treasury, validatorPool);
+  // Testnet keeps the fees it has run with since 26 Dec 2026: 1% on staking, 10% of the losing stakes.
+  const cards = await Cards.deploy(deployer.address, verifyAddress, treasury, validatorPool, 100, 1_000);
   await cards.waitForDeployment();
   const address = await cards.getAddress();
   console.log(`Match Cards deployed: ${address}`);

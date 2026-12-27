@@ -52,7 +52,7 @@ test("the keeper runs a football card from listing to payout", { skip: !RPC && "
 
   const usdc = await deploy("MockStablecoin", ["Test USDC", "USDC", 18]);
   const verify = await deploy("AssetOracleVerify", [addr("owner")]);
-  const cards = await deploy("AssetOracleMatchCards", [addr("owner"), verify, addr("treasury"), addr("pool")]);
+  const cards = await deploy("AssetOracleMatchCards", [addr("owner"), verify, addr("treasury"), addr("pool"), 100, 1_000]);
   await send("owner", verify, "AssetOracleVerify", "configureValidators", [[addr("v1"), addr("v2"), addr("v3"), addr("v4"), addr("v5")]]);
   await send("owner", verify, "AssetOracleVerify", "setRequester", [cards, true]);
   await send("owner", cards, "AssetOracleMatchCards", "configureToken", [usdc, true, 18, parseUnits("1", 18), parseUnits("10", 18)]);

@@ -13,16 +13,16 @@ const E2 = ethers.id("evidence-2");
 const u = (n: string | number) => ethers.parseEther(String(n));
 const fee = (stake: bigint) => (stake * 100n + 9_999n) / 10_000n;
 
-async function fixture() {
+async function fixture(tradingFeeBps = 100, settlementFeeBps = 1_000, verifyName = "AssetOracleVerify") {
   const signers = await ethers.getSigners();
   const [owner, creator, treasury, pool, v1, v2, v3, v4, v5, ada, bayo, cem, dan, eve, outsider] = signers;
-  const Verify = await ethers.getContractFactory("AssetOracleVerify");
+  const Verify = await ethers.getContractFactory(verifyName);
   const verify = await Verify.deploy(owner.address);
   await verify.configureValidators([v1.address, v2.address, v3.address, v4.address, v5.address]);
   const Token = await ethers.getContractFactory("MockStablecoin");
   const token = await Token.deploy("Test USDT", "USDT", 18);
   const Cards = await ethers.getContractFactory("AssetOracleMatchCards");
-  const cards = await Cards.deploy(owner.address, await verify.getAddress(), treasury.address, pool.address);
+  const cards = await Cards.deploy(owner.address, await verify.getAddress(), treasury.address, pool.address, tradingFeeBps, settlementFeeBps);
   await verify.setRequester(await cards.getAddress(), true);
   await cards.configureToken(await token.getAddress(), true, 18, u(1), u(5));
   await cards.setCardCreator(creator.address, true);
@@ -209,6 +209,54 @@ describe("AssetOracleMatchCards", function () {
     await f.cards.setPaused(false);
     await time.increaseTo(lock);
     await expect(c.placeSlip(cardId, mask([3]), 0, u(1))).to.be.revertedWithCustomError(f.cards, "CardLocked");
+  });
+
+  it("uses the fees it was deployed with: mainnet's 2% on staking and 5% of the losing stakes", async function () {
+    const f = await fixture(200, 500);
+    expect(await f.cards.TRADING_FEE_BPS()).to.equal(200);
+    expect(await f.cards.SETTLEMENT_FEE_BPS()).to.equal(500);
+    const { cardId, lock } = await openCard(f, 3);
+    const before = await f.token.balanceOf(f.ada.address);
+    await f.cards.connect(f.ada).placeSlip(cardId, mask([0]), mask([0]), u(10));
+    expect(before - (await f.token.balanceOf(f.ada.address))).to.equal(u("10.2"));
+    await f.cards.connect(f.bayo).placeSlip(cardId, mask([0, 1, 2]), mask([0, 1, 2]), u(10));
+    await f.cards.connect(f.cem).placeSlip(cardId, mask([0]), 0, u(480));
+    await resolveAll(f, cardId, { 0: YES, 1: YES, 2: YES }, lock);
+    await f.cards.tally(cardId, 500);
+    const t = await f.cards.getTally(cardId);
+    expect(t.losingPot).to.equal(u(480));
+    expect(t.settlementFee).to.equal(u(24));
+    // 456 shared by stake x weight: Ada 10 x 1, Bayo 10 x 4.
+    expect(await f.cards.payoutOf(1)).to.equal(u(10) + u("91.2"));
+    expect(await f.cards.payoutOf(2)).to.equal(u(10) + u("364.8"));
+    await payAll(f, cardId);
+    // Treasury: trading fees (0.2 + 0.2 + 9.6) plus 85% of 24 (20.4).
+    expect(await f.cards.withdrawable(f.treasury.address, await f.token.getAddress())).to.equal(u("30.4"));
+  });
+
+  it("works with mainnet's Verify V2: the same card settles and pays the same way", async function () {
+    const f = await fixture(200, 500, "AssetOracleVerifyV2");
+    const { cardId, lock } = await openCard(f, 3);
+    await f.cards.connect(f.ada).placeSlip(cardId, mask([0]), mask([0]), u(10));
+    await f.cards.connect(f.bayo).placeSlip(cardId, mask([0, 1, 2]), mask([0, 1, 2]), u(10));
+    await f.cards.connect(f.cem).placeSlip(cardId, mask([0]), 0, u(480));
+    await resolveAll(f, cardId, { 0: YES, 1: YES, 2: YES }, lock);
+    await f.cards.tally(cardId, 500);
+    expect((await f.cards.getTally(cardId)).settlementFee).to.equal(u(24));
+    await payAll(f, cardId);
+    expect((await f.cards.getCard(cardId)).status).to.equal(S.SETTLED);
+    expect(await f.cards.payoutOf(2)).to.equal(u(10) + u("364.8"));
+  });
+
+  it("refuses fees of zero or above 5% on staking and 20% of the losing stakes", async function () {
+    const [owner, treasury, pool] = await ethers.getSigners();
+    const verify = await (await ethers.getContractFactory("AssetOracleVerify")).deploy(owner.address);
+    const Cards = await ethers.getContractFactory("AssetOracleMatchCards");
+    const v = await verify.getAddress();
+    for (const [trading, settlement] of [[0, 500], [501, 500], [200, 0], [200, 2_001]]) {
+      await expect(Cards.deploy(owner.address, v, treasury.address, pool.address, trading, settlement)).to.be.revertedWithCustomError(Cards, "InvalidParameters");
+    }
+    await Cards.deploy(owner.address, v, treasury.address, pool.address, 500, 2_000);
   });
 
   it("takes the exact stake plus the 1% fee, rounded up", async function () {
