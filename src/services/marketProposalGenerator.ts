@@ -1,5 +1,5 @@
 import { afrifluxDayLine, afrifluxKey, afrifluxPairBigEnough } from "./afrifluxProvider.js";
-import { NGN_MARKET_SOURCE, fetchNgnMarketSpots, ngnMarketKey } from "./ngnMarketProvider.js";
+import { NGN_MARKET_SOURCE, fetchNgnMarketSpots, ngnMarketKey, ngnMarketKeyProblem } from "./ngnMarketProvider.js";
 import { MANSA_SOURCE, fetchMansaSpots, mansaConfigured } from "./mansaProvider.js";
 import { ASSET_CHAIN_NETWORK_SOURCE, assetChainNetworkWeekLine, isAssetChainNetworkMetric } from "./assetChainNetwork.js";
 import { categoryQuotaFor, dailyPerCategoryLimit, dailyPerGroupLimit, groupQuotaFor, isDailyTemplate, lagosDayIndex, oppositeTwins, planDailyTemplates, rotateTemplatesForDay, UNLIMITED_PER_CATEGORY } from "./generationLimit.js";
@@ -1786,7 +1786,7 @@ export async function generateNextMarketCandidate(
     const ngnTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === NGN_MARKET_SOURCE);
     if (ngnTemplates.length > 0) {
       if (!ngnMarketKey()) {
-        console.log(`NGN_MARKET_API_KEY is not set; ${ngnTemplates.length} NGX template(s) skipped.`);
+        console.log(`NGN_MARKET_API_KEY is ${ngnMarketKeyProblem()}; ${ngnTemplates.length} NGX template(s) skipped.`);
       } else {
         try {
           const spots = await fetchNgnMarketSpots(ngnTemplates.map((template) => String(template.query.stockIndex ?? "")));
@@ -1802,7 +1802,7 @@ export async function generateNextMarketCandidate(
     const mansaTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === MANSA_SOURCE);
     if (mansaTemplates.length > 0) {
       if (!mansaConfigured()) {
-        console.log(`Neither MANSA_API_KEY nor APIFY_API_TOKEN is set; ${mansaTemplates.length} African exchange template(s) skipped.`);
+        console.log(`Neither MANSA_API_KEY nor APIFY_API_TOKEN is set in a form the bot can use (${process.env.MANSA_API_KEY?.trim() || process.env.APIFY_API_TOKEN?.trim() ? "one is set but refused" : "neither is set"}); ${mansaTemplates.length} African exchange template(s) skipped.`);
       } else {
         const spots = await fetchMansaSpots(mansaTemplates.map((template) => ({
           id: template.id,

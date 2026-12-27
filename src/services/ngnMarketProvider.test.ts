@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asiReading, closeForObservation, expectedCloseDate, lagosDateHour, nextSessionOpenMs, parseAsiCloses, parseIndexValue, ngnMarketEvidence } from "./ngnMarketProvider.js";
+import { asiReading, cleanApiKey, closeForObservation, expectedCloseDate, lagosDateHour, nextSessionOpenMs, parseAsiCloses, parseIndexValue, ngnMarketEvidence } from "./ngnMarketProvider.js";
 
 // Mon 21 to Fri 25 Dec 2026 is a short week: 25 Dec is a holiday, so the closes are 21, 22, 23, 24 Dec.
 const closes = [
@@ -68,4 +68,13 @@ test("sector evidence is refused once the next NGX session has opened, and asked
   await assert.rejects(ngnMarketEvidence("NGXOILGAS", "week_abs_change_pct", lagos("2026-12-23T07:00:00"), lagos("2026-12-23T07:10:00")), /Only the All-Share/);
   await assert.rejects(ngnMarketEvidence("ASI", "close", lagos("2026-12-23T07:00:00"), lagos("2026-12-23T06:00:00")), /Too early/);
   await assert.rejects(ngnMarketEvidence("bad index!", "close", 0, 1), /index symbol/);
+});
+
+test("pasted keys are accepted in any plain form, with a stray Bearer or quotes dropped", () => {
+  assert.equal(cleanApiKey("ngm_live_AbC123-xyz.9"), "ngm_live_AbC123-xyz.9");
+  assert.equal(cleanApiKey("  Bearer ngm_live_abcdef12  "), "ngm_live_abcdef12");
+  assert.equal(cleanApiKey('"mansa_live_sk_abcdef1234"'), "mansa_live_sk_abcdef1234");
+  assert.equal(cleanApiKey("has space inside"), null);
+  assert.equal(cleanApiKey(""), null);
+  assert.equal(cleanApiKey(undefined), null);
 });
