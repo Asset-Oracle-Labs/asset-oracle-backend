@@ -63,6 +63,58 @@ export function wealthTargetWeek(now: number): string {
   return new Date(Date.parse(`${monday}T00:00:00Z`) + 7 * 86_400_000).toISOString().slice(0, 10);
 }
 
+/** Pure: the Monday after the given one (YYYY-MM-DD). */
+export function nextWeek(week: string): string {
+  return new Date(Date.parse(`${week}T00:00:00Z`) + 7 * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** Pure: Lagos midnight at the start of a week's Monday, as a UTC time. */
+export function lagosWeekStart(week: string): Date {
+  return new Date(Date.parse(`${week}T00:00:00Z`) - LAGOS_OFFSET_MS);
+}
+
+/**
+ * Pure: the week the Support admin sets lines for, once we know whether this week's Wealth markets were made. On a
+ * Monday that is this week until its markets are made in the morning, then next week.
+ */
+export function wealthSettingWeek(now: number, thisWeeksMarketsMade: boolean): string {
+  const target = wealthTargetWeek(now);
+  return target === lagosWeekMonday(now) && thisWeeksMarketsMade ? nextWeek(target) : target;
+}
+
+/**
+ * Save locks after one press (owner, 27 Dec 2026): once a week's lines are saved, Save stays off until that week's
+ * markets are made on Monday, then opens for the next week.
+ */
+export function wealthWeekLocked(lines: Array<{ lineBillions: number | null }>): boolean {
+  return lines.some((line) => line.lineBillions !== null);
+}
+
+/** Whether the generator has made any Wealth market since the start of the given week (Lagos). */
+export async function wealthMarketsMadeSince(week: string): Promise<boolean> {
+  try {
+    const result = await database.query(
+      "SELECT 1 FROM market_generation_candidates WHERE template_id LIKE 'wealth-%' AND created_at >= $1 LIMIT 1",
+      [lagosWeekStart(week).toISOString()],
+    );
+    return (result.rowCount ?? result.rows.length) > 0;
+  } catch {
+    return false;
+  }
+}
+
+export type WealthWeekState = { week: string; lines: WealthLine[]; locked: boolean; savedAt: string | null };
+
+/** The week the Support admin is setting, its lines and whether Save is locked. */
+export async function wealthWeekState(now: number = Date.now()): Promise<WealthWeekState> {
+  const monday = lagosWeekMonday(now);
+  const made = wealthTargetWeek(now) === monday ? await wealthMarketsMadeSince(monday) : false;
+  const week = wealthSettingWeek(now, made);
+  const lines = await wealthLinesForWeek(week);
+  const times = lines.flatMap((line) => line.setAt ? [line.setAt] : []).sort();
+  return { week, lines, locked: wealthWeekLocked(lines), savedAt: times.at(-1) ?? null };
+}
+
 /** Pure: a line in billions of US dollars: positive, at most two decimals, below 10,000. */
 export function validLine(value: unknown): number | null {
   const number = typeof value === "string" ? Number(value.trim()) : value;

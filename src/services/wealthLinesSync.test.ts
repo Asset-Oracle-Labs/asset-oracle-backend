@@ -49,5 +49,5 @@ test("copy problems are reported, never thrown, and nothing is sent while off", 
 test("the Save message says where the lines went", () => {
   assert.equal(saveMessage({ status: "off" }, "testnet", "mainnet"), "Saved. The markets open on Monday morning from these lines.");
   assert.equal(saveMessage({ status: "copied" }, "testnet", "mainnet"), "Saved on testnet and mainnet. The markets open on Monday morning from these lines.");
-  assert.match(saveMessage({ status: "failed", reason: "it couldn't be reached" }, "testnet", "mainnet"), /^Saved on testnet, but the copy to mainnet didn't go through \(it couldn't be reached\)\. Save again to retry\.$/);
+  assert.match(saveMessage({ status: "failed", reason: "it couldn't be reached" }, "testnet", "mainnet"), /^Saved on testnet, but the copy to mainnet didn't go through \(it couldn't be reached\)\. Set them on the mainnet Support Admin page\.$/);
 });

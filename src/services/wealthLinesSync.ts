@@ -78,5 +78,5 @@ export function saveMessage(copy: PeerCopy, here: string = NETWORK.name, there: 
   const opens = "The markets open on Monday morning from these lines.";
   if (copy.status === "off") return `Saved. ${opens}`;
   if (copy.status === "copied") return `Saved on ${here} and ${there}. ${opens}`;
-  return `Saved on ${here}, but the copy to ${there} didn't go through (${copy.reason}). Save again to retry.`;
+  return `Saved on ${here}, but the copy to ${there} didn't go through (${copy.reason}). Set them on the ${there} Support Admin page.`;
 }
