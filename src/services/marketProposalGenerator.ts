@@ -1,4 +1,6 @@
 import { afrifluxDayLine, afrifluxKey, afrifluxPairBigEnough } from "./afrifluxProvider.js";
+import { NGN_MARKET_SOURCE, fetchNgnMarketSpots, ngnMarketKey } from "./ngnMarketProvider.js";
+import { MANSA_SOURCE, fetchMansaSpots, mansaConfigured } from "./mansaProvider.js";
 import { ASSET_CHAIN_NETWORK_SOURCE, assetChainNetworkWeekLine, isAssetChainNetworkMetric } from "./assetChainNetwork.js";
 import { categoryQuotaFor, dailyPerCategoryLimit, dailyPerGroupLimit, groupQuotaFor, isDailyTemplate, lagosDayIndex, oppositeTwins, planDailyTemplates, rotateTemplatesForDay, UNLIMITED_PER_CATEGORY } from "./generationLimit.js";
 import {
@@ -112,7 +114,8 @@ export function readsOverLastWeek(metric: string): boolean {
   return /_7d$/.test(name) || name === "change_7d";
 }
 /** Sources whose price can settle a month-end or year-end market (read at the close). */
-const PERIOD_PRICE_SOURCES = new Set(["coingecko", "exchangerate", "rwapipe"]);
+// NGN Market (27 Dec 2026): the All-Share Index at month end, read from its dated daily closes.
+const PERIOD_PRICE_SOURCES = new Set(["coingecko", "exchangerate", "rwapipe", "ngnmarket"]);
 const NFL_SOURCE = "api-american-football";
 const TENNIS_SOURCE = "livetennisapi";
 /** Both tennis players must be ranked in this top group, and one in its top half (top 100, one in the top 50). */
@@ -641,6 +644,13 @@ function supportsDynamicTarget(template: { sourceId: string; metric: string; que
   // IMF outlook markets: the line is the IMF's current figure for the year the outlook entry is about.
   if (source === "imf") return metric === "year_value" && typeof template.query.indicator === "string" && typeof template.query.country === "string";
   if (source === "exchangerate") return typeof template.query.base === "string" && typeof template.query.quote === "string";
+  // RWA > African stocks (27 Dec 2026): the line is the latest NGX close (NGN Market) or the exchange's latest
+  // index level or share price (Mansa) when the market opens.
+  if (source === NGN_MARKET_SOURCE) return metric === "close" && typeof template.query.stockIndex === "string";
+  if (source === MANSA_SOURCE) {
+    return metric === "value" && typeof template.query.exchangeCode === "string"
+      && (typeof template.query.indexName === "string" || typeof template.query.ticker === "string");
+  }
   // Open-Meteo kinds: the line is the place's recent average. Count markets: the line is the previous period's count.
   if (source === WEATHER_SOURCE) return typeof template.query.kind === "string";
   if (source === AFRIFLUX_SOURCE) return typeof template.query.venue === "string" && metric === "inflow_usd";
@@ -1769,6 +1779,38 @@ export async function generateNextMarketCandidate(
           "Could not read current exchange rates; ExchangeRate-API price-relative templates are skipped this run:",
           error instanceof Error ? error.message : "Unknown error",
         );
+      }
+    }
+    // RWA > African stocks (27 Dec 2026): NGX closes from NGN Market, other exchanges from Mansa. A missing key skips
+    // these templates quietly (one line in the log), so nothing fails before the owner adds it.
+    const ngnTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === NGN_MARKET_SOURCE);
+    if (ngnTemplates.length > 0) {
+      if (!ngnMarketKey()) {
+        console.log(`NGN_MARKET_API_KEY is not set; ${ngnTemplates.length} NGX template(s) skipped.`);
+      } else {
+        try {
+          const spots = await fetchNgnMarketSpots(ngnTemplates.map((template) => String(template.query.stockIndex ?? "")));
+          for (const template of ngnTemplates) {
+            const value = spots.get(String(template.query.stockIndex ?? "").trim().toUpperCase());
+            if (typeof value === "number" && Number.isFinite(value) && value > 0) spotByTemplate.set(template.id, value);
+          }
+        } catch (error) {
+          console.error("Could not read NGN Market; NGX templates are skipped this run:", error instanceof Error ? error.message : "Unknown error");
+        }
+      }
+    }
+    const mansaTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === MANSA_SOURCE);
+    if (mansaTemplates.length > 0) {
+      if (!mansaConfigured()) {
+        console.log(`Neither MANSA_API_KEY nor APIFY_API_TOKEN is set; ${mansaTemplates.length} African exchange template(s) skipped.`);
+      } else {
+        const spots = await fetchMansaSpots(mansaTemplates.map((template) => ({
+          id: template.id,
+          exchangeCode: String(template.query.exchangeCode ?? ""),
+          indexName: typeof template.query.indexName === "string" ? template.query.indexName : undefined,
+          ticker: typeof template.query.ticker === "string" ? template.query.ticker : undefined,
+        })));
+        for (const [id, value] of spots) if (Number.isFinite(value) && value > 0) spotByTemplate.set(id, value);
       }
     }
     // Milestone 3 Regional lines: a place's recent average (Open-Meteo) or the previous period's count (USGS, FIRMS, Wikipedia).

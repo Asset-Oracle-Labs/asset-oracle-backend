@@ -7,7 +7,7 @@ test("selects only digital asset providers for Digital Assets markets", () => {
 });
 
 test("selects only RWA providers for RWA markets", () => {
-  assert.deepEqual(selectProvidersForMarket({ category: "RWA" }), ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe", "coingecko", "fred", "official-release"]);
+  assert.deepEqual(selectProvidersForMarket({ category: "RWA" }), ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe", "coingecko", "fred", "official-release", "ngnmarket", "mansa"]);
 });
 
 test("selects football-data, api-nba and api-american-football for Sports markets", () => {

@@ -112,6 +112,10 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
     wikipedia: ["views", "views_lead"],
     // AfriFlux: one product's money in (US dollars) or depositing wallets on one complete UTC day.
     afriflux: ["inflow_usd", "wallets", "inflow_lead"],
+    // RWA > African stocks (27 Dec 2026): an NGX index close or the All-Share's week move (NGN Market), and another
+    // African exchange's index level or share price (Mansa).
+    ngnmarket: ["close", "week_abs_change_pct"],
+    mansa: ["value"],
   };
   if (fixed[provider]?.includes(metric)) return true;
   if (provider === "coingecko") return /^market_data\.(?:current_price|average_price_24h|market_cap|total_volume|circulating_supply)\.[a-z0-9-]{2,12}$/i.test(metric);
@@ -143,6 +147,11 @@ export function extractMetricValue(provider: string, data: unknown, metric: stri
   }
   if (provider === "imf" && metric === "year_value") {
     return imfMarketValue(data, String(query.indicator ?? ""), String(query.country ?? ""), Number(query.year));
+  }
+  // NGN Market and Mansa readings carry the market's value ready-made.
+  if ((provider === "ngnmarket" && (metric === "close" || metric === "week_abs_change_pct")) || (provider === "mansa" && metric === "value")) {
+    const value = objectValue(data, "value");
+    return typeof value === "number" && Number.isFinite(value) ? value : null;
   }
   if (provider === "football-data") return footballDataMetricValue(data, metric);
   if (provider === "api-nba") return nbaMetricValue(data, metric);
