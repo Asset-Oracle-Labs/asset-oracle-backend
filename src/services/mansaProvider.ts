@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DataSourceResult } from "./dataProviders.js";
 import { countProviderCall } from "./providerCallCounter.js";
+import { cleanApiKey } from "./ngnMarketProvider.js";
 
 /**
  * Other African exchanges (owner, 27 Dec 2026: RWA > African stocks): Johannesburg, Nairobi, Ghana, Egypt and the
@@ -31,13 +32,11 @@ const EXCHANGE_CODE = /^[A-Z]{2,6}$/;
 const TICKER = /^[A-Z0-9.]{1,15}$/;
 
 export function mansaApiKey(): string | null {
-  const key = process.env.MANSA_API_KEY?.trim();
-  return key && /^[A-Za-z0-9_\-]{16,200}$/.test(key) ? key : null;
+  return cleanApiKey(process.env.MANSA_API_KEY);
 }
 
 export function apifyToken(): string | null {
-  const token = process.env.APIFY_API_TOKEN?.trim();
-  return token && /^[A-Za-z0-9_\-]{16,200}$/.test(token) ? token : null;
+  return cleanApiKey(process.env.APIFY_API_TOKEN);
 }
 
 export function mansaConfigured(): boolean {

@@ -29,9 +29,22 @@ const SESSION_OPEN_HOUR_LAGOS = 10;
 const CLOSE_FINAL_HOUR_LAGOS = 15;
 const INDEX_SYMBOL = /^[A-Z0-9]{2,20}$/;
 
+/**
+ * Pure: a pasted key, cleaned. A stray "Bearer " or quotes around it are dropped; the key itself is any run of letters,
+ * digits and _ - . : (27 Dec 2026: a strict ngm_ pattern refused the real key, so the bot logged it as "not set").
+ */
+export function cleanApiKey(raw: string | undefined): string | null {
+  const key = (raw ?? "").trim().replace(/^bearer\s+/i, "").replace(/^["']|["']$/g, "").trim();
+  return /^[A-Za-z0-9_\-.:]{8,200}$/.test(key) ? key : null;
+}
+
 export function ngnMarketKey(): string | null {
-  const key = process.env.NGN_MARKET_API_KEY?.trim();
-  return key && /^ngm_[A-Za-z0-9_]{8,120}$/.test(key) ? key : null;
+  return cleanApiKey(process.env.NGN_MARKET_API_KEY);
+}
+
+/** For the run log: whether the key is missing or set in a form the bot can't use (never the key itself). */
+export function ngnMarketKeyProblem(): string {
+  return process.env.NGN_MARKET_API_KEY?.trim() ? "set but not in a form the bot can use (letters, digits, _ - . : only)" : "not set";
 }
 
 /** Pure: the Lagos calendar date (YYYY-MM-DD) and hour of a moment. */
@@ -139,7 +152,7 @@ function errorCode(record: Record<string, unknown> | null): string {
 
 async function fetchNgnMarket(path: string, kind: string): Promise<{ body: unknown; text: string; sourceUrl: string; retrievedAt: string }> {
   const key = ngnMarketKey();
-  if (!key) throw new Error("NGN_MARKET_API_KEY is not set (or not in the expected ngm_live_ form).");
+  if (!key) throw new Error(`NGN_MARKET_API_KEY is ${ngnMarketKeyProblem()}.`);
   const url = `${BASE_URL}${path}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
