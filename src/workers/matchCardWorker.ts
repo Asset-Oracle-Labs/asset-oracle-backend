@@ -11,12 +11,12 @@ import { botAutomationEnabled, botAutomationStatus } from "./automationSwitch.js
  * Match cards' own bot job (owner, 27 Dec 2026). The cards used to run at the end of the lifecycle job, so when that
  * job ran out of time (27 Dec 2026, from 07:38 Lagos) no card was opened, closed or paid. Here they run on their own:
  * open new cards, put them on chain, close them at lock time, read the results, tally and pay. Exits at once unless
- * MATCH_CARDS_ADDRESS is set (testnet only for now) and the bot is switched on.
+ * MATCH_CARDS_ADDRESS is set (on mainnet, the 27 Dec 2026 contract) and the bot is switched on.
  */
 async function main(): Promise<void> {
   const settings = matchCardSettings();
   if (!settings.contract) {
-    console.log("Match cards are off (MATCH_CARDS_ADDRESS is not set, or this is not testnet). Nothing to do.");
+    console.log("Match cards are off (MATCH_CARDS_ADDRESS is not set, or is not this network's Match Cards contract). Nothing to do.");
     return;
   }
   if (!botAutomationEnabled(process.env, NETWORK.name)) {
@@ -56,6 +56,10 @@ async function main(): Promise<void> {
     const cards = await runMatchCardKeeper({
       publicClient, walletClient, waitForReceipt, account: account.address, token: NETWORK.feeToken.address as Address, chainId: NETWORK.chainId,
     } as unknown as Parameters<typeof runMatchCardKeeper>[0], settings);
+    if (cards.waitingForVerify) {
+      console.log("Match cards: waiting for Verify to accept the contract as a requester (the owner's timelock step). Nothing was sent.");
+      return;
+    }
     const moved = cards.added + cards.created + cards.closed + cards.facts + cards.expired + cards.resolved + cards.tallied + cards.paid;
     console.log(`Match cards: ${moved > 0 ? JSON.stringify({ ...cards, errors: cards.errors.length }) : "nothing to do"} (${Math.round((Date.now() - started) / 1000)}s).`);
     for (const reason of cards.errors.slice(0, 5)) console.warn(`Match cards: ${reason}`);

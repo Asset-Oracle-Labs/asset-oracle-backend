@@ -12,8 +12,13 @@ import { CARD_SOURCES, cardFromCandidate, nbaCards, pickCards, readCardFacts, su
  * Each run: open new cards (from games the market generator already found, plus NBA games from Highlightly), put
  * pending cards on chain, close cards at lock time (which asks Verify about every picked question), read each finished
  * game's result once for validators' suggestions, end Verify voting left without a majority after 48 hours, and once
- * results are final, tally and pay. Off unless MATCH_CARDS_ADDRESS is set, and only on testnet for now.
+ * results are final, tally and pay. Off unless MATCH_CARDS_ADDRESS is set. On mainnet (owner, 27 Dec 2026) it must be
+ * the contract deployed on 27 Dec, and nothing is sent until Verify V2 accepts it as a requester (the owner's timelock
+ * step), so no card can be opened that couldn't be closed.
  */
+
+/** Match Cards on Asset Chain mainnet, deployed 27 Dec 2026 by run 52101264344 with 2% / 5% fees. */
+export const MAINNET_MATCH_CARDS = "0x54803aA3becB20c677FB20188eB9292032D3e914";
 
 const HOUR = 3_600_000;
 const MAX_TX_PER_RUN = 40;
@@ -42,7 +47,9 @@ export function maxLiveCards(value: string | undefined): number {
 
 export function matchCardSettings(env: NodeJS.ProcessEnv = process.env, network: string = NETWORK.name): MatchCardSettings {
   const value = env.MATCH_CARDS_ADDRESS?.trim();
-  const contract = network === "testnet" && value && /^0x[0-9a-fA-F]{40}$/.test(value) ? getAddress(value) : null;
+  const valid = value && /^0x[0-9a-fA-F]{40}$/.test(value) ? getAddress(value) : null;
+  // Testnet takes any address; mainnet only the contract it was deployed with, so a typo can't point the bot elsewhere.
+  const contract = network === "testnet" ? valid : network === "mainnet" && valid === getAddress(MAINNET_MATCH_CARDS) ? valid : null;
   const number = (key: string, fallback: number, low: number, high: number) => {
     const n = Number(env[key]);
     return Number.isFinite(n) && n >= low && n <= high ? n : fallback;
@@ -67,6 +74,10 @@ const cardTuple = { type: "tuple", components: [
   { name: "invalidMask", type: "uint128" }, { name: "minStake", type: "uint256" }, { name: "disputeBond", type: "uint256" }, { name: "totalStaked", type: "uint256" },
   { name: "heldTradingFee", type: "uint256" }, { name: "wallets", type: "uint256" },
 ] } as const;
+
+const verifyRequesterAbi = [
+  { type: "function", name: "isRequester", stateMutability: "view", inputs: [{ type: "address" }], outputs: [{ type: "bool" }] },
+] as const;
 
 export const matchCardsAbi = [
   { type: "function", name: "verify", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
@@ -148,7 +159,7 @@ export type MatchCardDeps = {
 };
 const realDeps: MatchCardDeps = { ...realStore, nbaCards, readCardFacts };
 
-export type MatchCardRunSummary = { added: number; created: number; questions: number; closed: number; facts: number; expired: number; resolved: number; tallied: number; paid: number; done: number; errors: string[] };
+export type MatchCardRunSummary = { waitingForVerify?: boolean; added: number; created: number; questions: number; closed: number; facts: number; expired: number; resolved: number; tallied: number; paid: number; done: number; errors: string[] };
 
 const shortReason = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/0x[0-9a-fA-F]{8,}/g, "0x…").replace(/\s+/g, " ").slice(0, 200);
 
@@ -182,6 +193,11 @@ export async function runMatchCardKeeper(clients: Clients, settings: MatchCardSe
   const creator = await read({ address: contract, abi: matchCardsAbi, functionName: "isCardCreator", args: [clients.account] }) as boolean;
   const tokenOk = await read({ address: contract, abi: matchCardsAbi, functionName: "tokenEnabled", args: [clients.token] }) as boolean;
   const verify = getAddress(await read({ address: contract, abi: matchCardsAbi, functionName: "verify" }) as string);
+  // Until Verify accepts this contract as a requester, closing a card would fail, so nothing is opened or sent.
+  if (!(await read({ address: verify, abi: verifyRequesterAbi, functionName: "isRequester", args: [contract] }) as boolean)) {
+    summary.waitingForVerify = true;
+    return summary;
+  }
 
   // 1. New cards (database only, plus two Highlightly reads for the NBA), spaced by generateEveryMs.
   if (creator && tokenOk) {

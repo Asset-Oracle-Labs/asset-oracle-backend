@@ -54,7 +54,6 @@ test("the keeper runs a football card from listing to payout", { skip: !RPC && "
   const verify = await deploy("AssetOracleVerify", [addr("owner")]);
   const cards = await deploy("AssetOracleMatchCards", [addr("owner"), verify, addr("treasury"), addr("pool"), 100, 1_000]);
   await send("owner", verify, "AssetOracleVerify", "configureValidators", [[addr("v1"), addr("v2"), addr("v3"), addr("v4"), addr("v5")]]);
-  await send("owner", verify, "AssetOracleVerify", "setRequester", [cards, true]);
   await send("owner", cards, "AssetOracleMatchCards", "configureToken", [usdc, true, 18, parseUnits("1", 18), parseUnits("10", 18)]);
   await send("owner", cards, "AssetOracleMatchCards", "setCardCreator", [addr("bot"), true]);
 
@@ -96,6 +95,13 @@ test("the keeper runs a football card from listing to payout", { skip: !RPC && "
     await chainNowMs(),
     deps as never,
   );
+
+  // Run 0: Verify hasn't accepted the contract as a requester yet (on mainnet, the owner's 48-hour timelock step),
+  // so the keeper opens nothing and sends nothing.
+  const waiting = await keeper();
+  assert.equal(waiting.waitingForVerify, true);
+  assert.equal(rows.length, 0);
+  await send("owner", verify, "AssetOracleVerify", "setRequester", [cards, true]);
 
   // Run 1: the card is found, opened and every question added.
   const first = await keeper();
