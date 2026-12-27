@@ -40,7 +40,10 @@ test("keeper helpers", () => {
   assert.equal(rowStatusFor(3), "RESOLVING");
   assert.equal(rowStatusFor(4), "SETTLING");
   assert.equal(rowStatusFor(5), "REFUNDING");
-  assert.equal(matchCardSettings({ MATCH_CARDS_ADDRESS: "0x" + "1".repeat(40) }, "mainnet").contract, null, "testnet only for now");
+  // Mainnet takes only the contract deployed on 27 Dec 2026 (owner, 27 Dec 2026).
+  assert.equal(matchCardSettings({ MATCH_CARDS_ADDRESS: "0x" + "1".repeat(40) }, "mainnet").contract, null, "any other address is ignored on mainnet");
+  assert.equal(matchCardSettings({ MATCH_CARDS_ADDRESS: "0x54803aa3becb20c677fb20188eb9292032d3e914" }, "mainnet").contract, "0x54803aA3becB20c677FB20188eB9292032D3e914");
+  assert.equal(matchCardSettings({ MATCH_CARDS_ADDRESS: "0x54803aa3becb20c677fb20188eb9292032d3e914" }, "base").contract, null);
   assert.ok(matchCardSettings({ MATCH_CARDS_ADDRESS: "0x" + "1".repeat(40) }, "testnet").contract);
   // No limit on open cards unless one is set (owner, 27 Dec 2026).
   assert.equal(matchCardSettings({}, "testnet").maxLive, Number.POSITIVE_INFINITY);
