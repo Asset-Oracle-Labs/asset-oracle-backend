@@ -174,3 +174,11 @@ test("three retry runs follow the morning runs, and the owner can change or swit
   assert.equal(isGeneratorRetryTime("06:00", { BOT_GENERATOR_RETRY_TIMES: "06:00" }), false);
   assert.equal(isGeneratorRetryTime(undefined, {}), false);
 });
+
+test("match cards run as their own job, apart from the lifecycle job", () => {
+  const cards = job("match-cards");
+  assert.equal(cards.script, "dist/workers/matchCardWorker.js");
+  assert.ok(cards.timeoutSeconds < job("lifecycle").timeoutSeconds);
+  assert.equal(intervalSeconds(cards, {}), 120);
+  assert.equal(intervalSeconds(cards, { BOT_MATCH_CARDS_INTERVAL_SECONDS: "10" }), 60);
+});

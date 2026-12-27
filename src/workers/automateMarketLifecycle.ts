@@ -14,8 +14,6 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { runV6Keeper } from "../services/v6Keeper.js";
-import { matchCardSettings, runMatchCardKeeper } from "../services/matchCardKeeper.js";
-import { initializeMatchCardStore } from "../services/matchCardStore.js";
 import { database } from "../config/database.js";
 import { isValidatorDecidedSource } from "../services/validatorDecided.js";
 import {
@@ -1206,17 +1204,8 @@ async function main(): Promise<void> {
       console.error("Parlay and exchange housekeeping failed:", error instanceof Error ? error.message : "Unknown error");
     }
 
-    // Match cards (testnet, owner 26 Dec 2026): open cards, close them at lock time, read results once, tally and pay.
-    // Off unless MATCH_CARDS_ADDRESS is set. Never blocks settlement.
-    if (SCOPE.primary && matchCardSettings().contract) try {
-      await initializeMatchCardStore();
-      const cards = await runMatchCardKeeper({ publicClient, walletClient, waitForReceipt, account: account.address, token: FEE_TOKEN, chainId: NETWORK.chainId } as unknown as Parameters<typeof runMatchCardKeeper>[0]);
-      const moved = cards.added + cards.created + cards.closed + cards.facts + cards.expired + cards.resolved + cards.tallied + cards.paid;
-      if (moved > 0) console.log(`Match cards: ${JSON.stringify({ ...cards, errors: cards.errors.length })}`);
-      for (const reason of cards.errors.slice(0, 5)) console.warn(`Match cards: ${reason}`);
-    } catch (error) {
-      console.error("Match card housekeeping failed:", error instanceof Error ? error.message : "Unknown error");
-    }
+    // Match cards run as their own bot job (matchCardWorker.ts, owner 27 Dec 2026), so this job's time limit can't
+    // hold them up.
 
     // Close proposals whose fee the payer took back after 14 days without a review (default chain's escrow).
     if (SCOPE.primary) try {
