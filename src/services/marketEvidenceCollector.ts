@@ -15,6 +15,8 @@ import { ASSET_CHAIN_NETWORK_SOURCE, assetChainNetworkEvidence } from "./assetCh
 import { isPointUsdPrice, pricesAgree, type Comparison } from "./priceSecondSource.js";
 import { exchangeRateLatest, frankfurterCovers, frankfurterRate, ratesAgree } from "./exchangeRateProvider.js";
 import { afrifluxDayEvidence, afrifluxPeriodEvidence } from "./afrifluxProvider.js";
+import { ngnMarketEvidence } from "./ngnMarketProvider.js";
+import { mansaEvidence } from "./mansaProvider.js";
 import { firmsCount, openMeteoDayEvidence, usgsCount, wikipediaViews, type OpenMeteoKind } from "./regionalProviders.js";
 import { footballDataMatch } from "./footballDataProvider.js";
 import { nbaGame } from "./nbaProvider.js";
@@ -289,6 +291,16 @@ export async function fetchRuleEvidence(input: {
         ? await openMeteoDayEvidence(query.kind as OpenMeteoKind, query.latitude, query.longitude, query.startDate)
         : await openMeteoHistorical(query.latitude, query.longitude, query.startDate, query.endDate);
       break;
+    case "ngnmarket":
+      if (!query.stockIndex) throw new Error("NGN Market evidence requires query.stockIndex.");
+      // The All-Share reads its dated closes; other indices are refused once the next NGX session has opened.
+      result = await ngnMarketEvidence(query.stockIndex, rule.metric.trim(), observationTime);
+      break;
+    case "mansa":
+      if (!query.exchangeCode || (!query.indexName && !query.ticker)) throw new Error("Mansa evidence requires query.exchangeCode and query.indexName or query.ticker.");
+      // Latest value only: refused when read more than 50 minutes after the observation time.
+      result = await mansaEvidence({ exchangeCode: query.exchangeCode, indexName: query.indexName, ticker: query.ticker }, observationTime);
+      break;
     case "afriflux":
       if (!query.venue || !query.startDate) throw new Error("AfriFlux evidence requires query.venue and query.startDate.");
       // Throws until AfriFlux marks every day complete, so the market is retried rather than settled on a partial day.
@@ -402,6 +414,9 @@ export async function fetchRuleEvidence(input: {
   }
   if (selected === "api-american-football" && normalizedValue === null) {
     throw new Error("The NFL game has no final result yet (not finished, postponed or cancelled); no evidence was recorded.");
+  }
+  if ((selected === "ngnmarket" || selected === "mansa") && normalizedValue === null) {
+    throw new Error("The stock data source has no value for this market right now; no evidence was recorded.");
   }
   if (selected === "rwapipe" && normalizedValue === null) {
     throw new Error("RWA Pipe has no value for this fund and metric right now; no evidence was recorded.");

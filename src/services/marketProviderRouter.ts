@@ -21,7 +21,8 @@ export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly st
   // FRED (owner, 22 Dec 2026): weekly WTI and Brent oil (Commodities) and US petrol (Fuel).
   // DeFiLlama also serves savings and staking rates (yields pools) for the Yield tab.
   // official-release: Wealth net-worth markets, decided by validators from Forbes real-time (lines set by Support).
-  RWA: ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe", "coingecko", "fred", "official-release"],
+  // African stocks (owner, 27 Dec 2026): NGX indices from NGN Market (ngnmarket), other exchanges from Mansa (mansa).
+  RWA: ["defillama", "dexscreener", "coinmarketcap-rwa", "rwapipe", "coingecko", "fred", "official-release", "ngnmarket", "mansa"],
   // Regional factual markets: GDELT for screened reporting; Open-Meteo for weather; World Bank and FX for published data.
   // Milestone 3: USGS earthquakes, NASA FIRMS satellite fires and Wikipedia page views (all automatic, with history).
   Regional: ["gdelt", "open-meteo", "world-bank", "exchangerate", "official-release", "usgs", "nasa-firms", "wikipedia", "afriflux"],

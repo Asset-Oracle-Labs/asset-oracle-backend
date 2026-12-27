@@ -108,6 +108,12 @@ const resolutionRuleSchema = z.object({
     // AfriFlux head-to-head: the other app, as AfriFlux lists it.
     versusVenue: z.string().trim().min(2).max(60).optional(),
     versusArticle: z.string().trim().min(1).max(120).optional(),
+    // RWA > African stocks (27 Dec 2026). NGN Market: the NGX index, "ASI" for the All-Share Index or an index symbol
+    // such as NGXOILGAS. Mansa: the exchange (JSE, NSE, GSE, EGX, BRVM) and either an index name or a share's ticker.
+    stockIndex: z.string().regex(/^[A-Z0-9]{2,20}$/).optional(),
+    exchangeCode: z.string().regex(/^[A-Z]{2,6}$/).optional(),
+    indexName: z.string().trim().min(2).max(60).optional(),
+    ticker: z.string().regex(/^[A-Z0-9.]{1,15}$/).optional(),
     // Multi-outcome and range markets: several YES/NO markets shown together as one question. groupKey ties them
     // together (e.g. "range:BTC:2026-12-14"), groupTitle is the shared question. Display only; never used to resolve.
     groupKey: z.string().regex(/^[A-Za-z0-9:_.-]{1,80}$/).optional(),
@@ -225,6 +231,8 @@ function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, opt
     wikipedia: ["article", "startDate", "endDate"],
     "assetchain-network": ["startDate", "endDate"],
     afriflux: ["venue", "startDate"],
+    ngnmarket: ["stockIndex"],
+    mansa: market.resolutionRule.query?.ticker !== undefined ? ["exchangeCode", "ticker"] : ["exchangeCode", "indexName"],
   };
   const missing = (requiredQueryFields[sourceId] ?? []).filter((field) => !query || query[field as keyof typeof query] === undefined);
   if (sourceId === "gdelt" && (!query?.requiredTerms || query.requiredTerms.length < 2)) {
