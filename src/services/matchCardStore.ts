@@ -91,7 +91,7 @@ export async function insertMatchCards(chainId: number, contract: string, cards:
   return added;
 }
 
-export async function listMatchCards(chainId: number, contract: string, statuses: readonly MatchCardStatus[], limit = 50): Promise<MatchCardRow[]> {
+export async function listMatchCards(chainId: number, contract: string, statuses: readonly MatchCardStatus[], limit = 1000): Promise<MatchCardRow[]> {
   const result = await database.query(
     `SELECT * FROM match_cards WHERE chain_id = $1 AND contract = $2 AND status = ANY($3::text[]) ORDER BY lock_time ASC LIMIT $4`,
     [chainId, contract.toLowerCase(), statuses, limit],

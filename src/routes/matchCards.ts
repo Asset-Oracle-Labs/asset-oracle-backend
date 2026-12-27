@@ -46,7 +46,7 @@ router.get("/", async (req, res, next) => {
     ready ??= initializeMatchCardStore();
     await ready;
     const which = LISTS[String(req.query.status ?? "open")] ?? LISTS.open!;
-    const rows = await listMatchCards(NETWORK.chainId, contract, which, 50);
+    const rows = await listMatchCards(NETWORK.chainId, contract, which, 500);
     res.setHeader("Cache-Control", "public, max-age=15");
     return res.json({ enabled: true, contract, chainId: NETWORK.chainId, cards: rows.map((row) => publicCard(row, false)) });
   } catch (error) {

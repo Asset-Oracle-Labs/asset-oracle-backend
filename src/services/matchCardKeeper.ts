@@ -28,6 +28,18 @@ const MAX_FACTS_ATTEMPTS = 24;
 
 export type MatchCardSettings = { contract: Address | null; maxLive: number; generateEveryMs: number; minLeadMs: number };
 
+/**
+ * How many cards may be open at once. No limit by default (owner, 27 Dec 2026: busy sports days should get every
+ * game; validators batch their results). MATCH_CARDS_MAX_LIVE can still set a cap, any whole number, and 0 pauses new
+ * cards; "unlimited", "none" or nothing means no cap.
+ */
+export function maxLiveCards(value: string | undefined): number {
+  const text = value?.trim().toLowerCase() ?? "";
+  if (text === "" || text === "unlimited" || text === "none") return Number.POSITIVE_INFINITY;
+  const n = Number(text);
+  return Number.isInteger(n) && n >= 0 ? n : Number.POSITIVE_INFINITY;
+}
+
 export function matchCardSettings(env: NodeJS.ProcessEnv = process.env, network: string = NETWORK.name): MatchCardSettings {
   const value = env.MATCH_CARDS_ADDRESS?.trim();
   const contract = network === "testnet" && value && /^0x[0-9a-fA-F]{40}$/.test(value) ? getAddress(value) : null;
@@ -37,7 +49,7 @@ export function matchCardSettings(env: NodeJS.ProcessEnv = process.env, network:
   };
   return {
     contract,
-    maxLive: number("MATCH_CARDS_MAX_LIVE", 8, 0, 40),
+    maxLive: maxLiveCards(env.MATCH_CARDS_MAX_LIVE),
     generateEveryMs: number("MATCH_CARDS_GENERATE_EVERY_HOURS", 6, 1, 48) * HOUR,
     minLeadMs: number("MATCH_CARDS_MIN_LEAD_HOURS", 3, 1, 24) * HOUR,
   };
