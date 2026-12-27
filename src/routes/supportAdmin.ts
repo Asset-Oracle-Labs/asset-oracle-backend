@@ -18,7 +18,7 @@ import {
   listMarketFlags, listSupportCases, PRECHECK_VERDICTS, precheckView, proposalChecks, quickRoundsHistory, saveProposalCheck,
 } from "../services/supportDesk.js";
 import {
-  FORBES_REAL_TIME_URL, isWealthPerson, lineText, saveWealthLine, validLine, WEALTH_PEOPLE, wealthLinesForWeek, wealthTargetWeek,
+  FORBES_REAL_TIME_URL, isWealthPerson, lineText, saveWealthLine, validLine, WEALTH_PEOPLE, wealthLinesForWeek, wealthWeekState,
   type WealthPersonKey,
 } from "../services/wealthLines.js";
 import { otherNetworkName, pushWealthLinesToPeer, saveMessage, syncSecretMatches, WEALTH_SYNC_HEADER, wealthSyncConfig } from "../services/wealthLinesSync.js";
@@ -291,8 +291,8 @@ router.post("/cases/:id/close/session", async (req, res) => {
 router.post("/wealth-lines/list/session", async (req, res) => {
   const access = await authorize(req, res); if (!access) return;
   try {
-    const week = wealthTargetWeek(Date.now());
-    return res.json({ week, forbesUrl: FORBES_REAL_TIME_URL, lines: await wealthLinesForWeek(week) });
+    const state = await wealthWeekState();
+    return res.json({ ...state, forbesUrl: FORBES_REAL_TIME_URL });
   } catch (error) { return fail(res, error, "Couldn't load this week's Wealth lines."); }
 });
 
@@ -303,8 +303,11 @@ router.post("/wealth-lines/session", async (req, res) => {
     lines: z.array(z.object({ personKey: z.string(), lineBillions: z.union([z.number(), z.string(), z.null()]) })).min(1).max(WEALTH_PEOPLE.length),
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Send the week and each person's line in billions of US dollars." });
-  const week = wealthTargetWeek(Date.now());
+  const state = await wealthWeekState();
+  const week = state.week;
   if (parsed.data.week !== week) return res.status(409).json({ error: `Lines can only be set for the week starting ${week}. Reload the page.` });
+  // One press per week (owner, 27 Dec 2026): saved lines stay until that week's markets are made on Monday.
+  if (state.locked) return res.status(409).json({ error: `The lines for the week starting ${week} are already saved. Save opens again once that week's markets are made on Monday.` });
   const changes: Array<{ personKey: WealthPersonKey; line: number | null }> = [];
   for (const entry of parsed.data.lines) {
     if (!isWealthPerson(entry.personKey)) return res.status(400).json({ error: "One of the people isn't on the Wealth list." });
@@ -329,7 +332,8 @@ router.post("/wealth-lines/session", async (req, res) => {
       ],
       action: "The markets open on Monday morning from these lines.",
     }), "admin").catch(() => undefined);
-    return res.json({ message: saveMessage(copy), week, lines, copiedTo: copy.status === "copied" ? otherNetworkName() : null });
+    const after = await wealthWeekState();
+    return res.json({ message: saveMessage(copy), ...after, forbesUrl: FORBES_REAL_TIME_URL, copiedTo: copy.status === "copied" ? otherNetworkName() : null });
   } catch (error) { return fail(res, error, "Couldn't save the Wealth lines."); }
 });
 
@@ -348,7 +352,7 @@ router.post("/wealth-lines/peer-sync", async (req, res) => {
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "The copied lines weren't in the expected form." });
   if (parsed.data.from === NETWORK.name) return res.status(400).json({ error: `Both backends say they're ${NETWORK.name}.` });
-  const week = wealthTargetWeek(Date.now());
+  const week = (await wealthWeekState()).week;
   if (parsed.data.week !== week) return res.status(409).json({ error: `${NETWORK.name} is setting lines for the week starting ${week}` });
   const changes: Array<{ personKey: WealthPersonKey; line: number | null }> = [];
   for (const entry of parsed.data.lines) {
