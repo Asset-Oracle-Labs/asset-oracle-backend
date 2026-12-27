@@ -228,6 +228,17 @@ export const BOT_JOBS: readonly BotJob[] = [
     timeoutSeconds: 180,
     env: {},
   },
+  {
+    // Match cards (owner, 27 Dec 2026): opens, closes, settles and pays the cards on their own, apart from the lifecycle
+    // job, so a slow lifecycle run can't hold them up. It exits at once unless MATCH_CARDS_ADDRESS is set (testnet).
+    name: "match-cards",
+    script: "dist/workers/matchCardWorker.js",
+    intervalEnv: "BOT_MATCH_CARDS_INTERVAL_SECONDS",
+    defaultSeconds: 120,
+    minSeconds: 60,
+    timeoutSeconds: 420,
+    env: {},
+  },
 ];
 
 /** The interval for a job in seconds: the owner's setting, never below the job's safe minimum. */
