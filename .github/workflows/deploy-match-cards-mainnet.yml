@@ -1,0 +1,72 @@
+name: Deploy Match Cards (Asset Chain mainnet)
+
+# Manual only, main branch only. Deploys Asset Oracle Match Cards on Asset Chain mainnet next to the contract set of
+# 26 Dec 2026, with the mainnet fees (2% on staking, 5% of the losing stakes). It reads the live timelock, Verify V2
+# and Markets V7 back first, copies Markets V7's USDT minimum stake and dispute bond, lets the mainnet bot open cards and
+# offers ownership to the owner timelock. Then the owner wallet, on the timelock: acceptOwnerships([cards]) now, and
+# schedules Verify V2's setRequester(cards, true), which can be executed 48 hours later. The printed address and the
+# exact owner calls are kept in the run's match-cards-mainnet artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type deploy-match-cards-to-asset-chain-42420"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-match-cards-mainnet
+  cancel-in-progress: false
+
+jobs:
+  asset-chain:
+    name: Asset Chain mainnet
+    if: github.ref == 'refs/heads/main'
+    environment: asset-chain-next-deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: contracts
+    env:
+      ASSET_CHAIN_MAINNET_RPC_URL: https://mainnet-rpc.assetchain.org
+    steps:
+      - name: Check the confirmation phrase
+        working-directory: .
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM" != "deploy-match-cards-to-asset-chain-42420" ]; then
+            echo "::error::Confirmation phrase missing or wrong. Nothing was sent."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run compile
+      - name: Run contract tests before deployment
+        run: npm test
+      - name: Deploy
+        env:
+          DEPLOYER_PRIVATE_KEY: ${{ secrets.NEXT_DEPLOYER_PRIVATE_KEY }}
+          MATCH_CARDS_DEPLOY_CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ -z "$DEPLOYER_PRIVATE_KEY" ]; then
+            echo "::error::Missing the environment secret NEXT_DEPLOYER_PRIVATE_KEY (a fresh deployer key holding only gas). Nothing was sent."
+            exit 1
+          fi
+          npm run deploy:match-cards:assetchain
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: match-cards-mainnet
+          path: contracts/match-cards-mainnet.json
+          if-no-files-found: ignore
+          retention-days: 90
