@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 process.env.DATABASE_URL ||= "postgresql://unit-test:unit-test@127.0.0.1:5432/unit_test";
 const { cardFromCandidate, pickCards } = await import("./matchCardGenerator.js");
-const { matchCardSettings, pickedIndexes, rowStatusFor } = await import("./matchCardKeeper.js");
+const { matchCardSettings, maxLiveCards, pickedIndexes, rowStatusFor } = await import("./matchCardKeeper.js");
 
 const proposal = (closesAt: string, competition = "Premier League") => ({
   closesAt, resolutionRule: { sourceId: "football-data", query: { matchId: 1, homeTeam: "Fulham", awayTeam: "Brighton Hove", competition } },
@@ -42,6 +42,13 @@ test("keeper helpers", () => {
   assert.equal(rowStatusFor(5), "REFUNDING");
   assert.equal(matchCardSettings({ MATCH_CARDS_ADDRESS: "0x" + "1".repeat(40) }, "mainnet").contract, null, "testnet only for now");
   assert.ok(matchCardSettings({ MATCH_CARDS_ADDRESS: "0x" + "1".repeat(40) }, "testnet").contract);
+  // No limit on open cards unless one is set (owner, 27 Dec 2026).
+  assert.equal(matchCardSettings({}, "testnet").maxLive, Number.POSITIVE_INFINITY);
+  assert.equal(maxLiveCards("unlimited"), Number.POSITIVE_INFINITY);
+  assert.equal(maxLiveCards("40"), 40);
+  assert.equal(maxLiveCards("120"), 120);
+  assert.equal(maxLiveCards("0"), 0, "0 pauses new cards");
+  assert.equal(maxLiveCards("lots"), Number.POSITIVE_INFINITY);
 });
 
 test("a card keeps the provider's crests and competition for the site", () => {
