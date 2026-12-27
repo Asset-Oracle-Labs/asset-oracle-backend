@@ -35,8 +35,12 @@ contract AssetOracleMatchCards is Ownable2Step, ReentrancyGuard {
     uint256 public constant MAX_QUESTIONS = 128;
     uint256 public constant MAX_PICKS = 10;
     uint256 public constant MIN_WALLETS = 2;
-    uint256 public constant TRADING_FEE_BPS = 100; // 1%, paid on top of the stake
-    uint256 public constant SETTLEMENT_FEE_BPS = 1_000; // 10% of the losing stakes
+    /// @notice Paid on top of the stake, in basis points: 1% on testnet, 2% on mainnet (owner, 27 Dec 2026). Set once.
+    uint256 public immutable TRADING_FEE_BPS;
+    /// @notice Taken from the losing stakes, in basis points: 10% on testnet, 5% on mainnet (owner, 27 Dec 2026). Set once.
+    uint256 public immutable SETTLEMENT_FEE_BPS;
+    uint256 public constant MAX_TRADING_FEE_BPS = 500; // 5%
+    uint256 public constant MAX_SETTLEMENT_FEE_BPS = 2_000; // 20%
     uint256 public constant VALIDATOR_SHARE_BPS = 1_500; // 15% of the settlement fee; the treasury gets 85%
     uint256 public constant MAX_WEIGHT = 64;
     uint64 public constant RESOLUTION_SAFETY_TIMEOUT = 30 days;
@@ -182,10 +186,22 @@ contract AssetOracleMatchCards is Ownable2Step, ReentrancyGuard {
         _;
     }
 
-    constructor(address initialOwner, address verify_, address treasury_, address validatorRewardPool_) Ownable(initialOwner) {
+    constructor(
+        address initialOwner,
+        address verify_,
+        address treasury_,
+        address validatorRewardPool_,
+        uint256 tradingFeeBps_,
+        uint256 settlementFeeBps_
+    ) Ownable(initialOwner) {
         if (initialOwner == address(0) || verify_.code.length == 0 || treasury_ == address(0) || validatorRewardPool_ == address(0)) {
             revert InvalidAddress();
         }
+        if (tradingFeeBps_ == 0 || tradingFeeBps_ > MAX_TRADING_FEE_BPS || settlementFeeBps_ == 0 || settlementFeeBps_ > MAX_SETTLEMENT_FEE_BPS) {
+            revert InvalidParameters();
+        }
+        TRADING_FEE_BPS = tradingFeeBps_;
+        SETTLEMENT_FEE_BPS = settlementFeeBps_;
         verify = AssetOracleVerify(verify_);
         treasury = treasury_;
         validatorRewardPool = validatorRewardPool_;
