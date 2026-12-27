@@ -97,6 +97,7 @@ const FEE_SWEEP_MIN_WHOLE_TOKENS = BigInt(Math.max(1, Math.trunc(Number(process.
 const LIFECYCLE_LOCK_KEY = NETWORK.chainId * 1000 + 1;
 import { batchGasLimit, buildMarketScanIds, orderMarketIdsFromCursor, nextMarketCursor } from "./marketLifecycleScheduling.js";
 import { findLogInBlockRanges } from "./marketLifecycleLogRecovery.js";
+import { isNotFoundError, readAllInBatches, recordedPublicationAction, type RecordedTransactionState } from "./publicationReconcile.js";
 import {
   canProcessPayoutBatch,
   getPayoutBatchSize,
@@ -560,11 +561,11 @@ async function main(): Promise<void> {
     const scanAllMarkets = async () => {
       if (scannedMarkets) return scannedMarkets;
       const count = Number(await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "marketCount" }));
-      const rows: ScannedMarket[] = [];
-      for (let id = 1; id <= count; id++) {
+      // Twenty reads at a time (27 Dec 2026): one at a time took minutes once testnet passed 2,400 markets.
+      const rows: ScannedMarket[] = await readAllInBatches(count, async (id) => {
         const existing = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "getMarket", args: [BigInt(id)] });
-        rows.push({ id, question: existing.question, resolutionRules: existing.resolutionRules, marketType: Number(existing.marketType), challengePeriod: existing.challengePeriod });
-      }
+        return { id, question: existing.question, resolutionRules: existing.resolutionRules, marketType: Number(existing.marketType), challengePeriod: existing.challengePeriod };
+      });
       scannedMarkets = rows;
       return rows;
     };
@@ -608,6 +609,62 @@ async function main(): Promise<void> {
         chainId: actualChainId,
         managerAddress: manager,
       });
+      // An attempt that recorded its transaction is settled from that transaction's receipt first (27 Dec 2026). Only
+      // when the receipt cannot name the market does the run fall back to reading every market on the contract.
+      if (attempt && attempt.status !== "FAILED" && attempt.transactionHash) {
+        const hash = attempt.transactionHash as Hex;
+        let receipt: Awaited<ReturnType<typeof publicClient.getTransactionReceipt>> | undefined;
+        let receiptState: RecordedTransactionState["receipt"] = "unknown";
+        try {
+          receipt = await publicClient.getTransactionReceipt({ hash });
+          receiptState = receipt.status === "success" ? "success" : "reverted";
+        } catch (error) {
+          receiptState = isNotFoundError(error, "TransactionReceiptNotFoundError") ? "missing" : "unknown";
+        }
+        let transactionState: RecordedTransactionState["transaction"] = "unknown";
+        if (receiptState === "missing") {
+          try {
+            await publicClient.getTransaction({ hash });
+            transactionState = "known";
+          } catch (error) {
+            transactionState = isNotFoundError(error, "TransactionNotFoundError") ? "missing" : "unknown";
+          }
+        }
+        const walletIdle = receiptState === "missing" && transactionState === "missing" ? await walletHasNoPendingTransaction() : false;
+        const action = recordedPublicationAction({ receipt: receiptState, transaction: transactionState, walletIdle });
+        if (action === "recover-from-receipt" && receipt) {
+          const events = parseEventLogs({ abi: managerAbi, logs: receipt.logs.filter((log) => getAddress(log.address) === manager), eventName: "MarketCreated", strict: false });
+          const created = events.find((event) => event.args.question === proposal.question && event.args.closeTime === closeTime && event.args.creator && getAddress(event.args.creator) === getAddress(account.address));
+          if (created?.args.marketId !== undefined) {
+            const recovered = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "getMarket", args: [created.args.marketId] });
+            if (!recovered.resolutionRules.includes(proposal.id) || Number(recovered.marketType) !== (proposal.origin === "AUTOMATED" ? 1 : 0)) {
+              throw new Error(`Market ${created.args.marketId} from transaction ${hash} does not match proposal ${proposal.id}. Manual reconciliation required.`);
+            }
+            if (!isAcceptedChallengePeriod(Number(recovered.challengePeriod), closeTime)) {
+              throw new Error(`Recovered market ${created.args.marketId} has challenge period ${recovered.challengePeriod}; expected ${CHALLENGE_PERIOD_SECONDS} or ${SPORTS_CHALLENGE_PERIOD_SECONDS_BIG}. Manual reconciliation required.`);
+            }
+            const stored = await recordPublication({ id: proposal.id, marketId: created.args.marketId.toString(), txHash: hash });
+            if (!stored) throw new Error(`Recovered market ${created.args.marketId} could not be saved to the database.`);
+            await updateMarketPublicationAttempt({ id: attempt.id, status: "PUBLISHED", transactionHash: hash, marketId: created.args.marketId.toString() });
+            console.log(`Recovered publication for proposal ${proposal.id} from its receipt: market ${created.args.marketId}`);
+            await clearFirstSeen(SCOPE.key(`publish-failing:${proposal.id}`));
+            continue;
+          }
+          // No matching event in the receipt: fall through to the full scan below.
+        } else if (action === "mark-reverted") {
+          await updateMarketPublicationAttempt({ id: attempt.id, status: "FAILED", failureReason: "Recorded publication transaction reverted on-chain." });
+          attempt = undefined;
+        } else if (action === "mark-dropped") {
+          await updateMarketPublicationAttempt({
+            id: attempt.id,
+            status: "FAILED",
+            failureReason: "The recorded transaction never confirmed and the node no longer has it; nothing of the bot's is pending. Retried automatically.",
+          });
+          attempt = undefined;
+        } else {
+          throw new Error(`Publication attempt ${attempt.id} for proposal ${proposal.id}: transaction ${hash} has not confirmed yet (receipt ${receiptState}, transaction ${transactionState}). Refusing to submit a duplicate.`);
+        }
+      }
       if (attempt && attempt.status !== "FAILED") {
         let recoveredMarketId: bigint | undefined;
         for (const existing of await scanAllMarkets()) {
