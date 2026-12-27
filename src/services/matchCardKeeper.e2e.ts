@@ -82,6 +82,7 @@ test("the keeper runs a football card from listing to payout", { skip: !RPC && "
     listMatchCards: async (_c: number, _a: string, statuses: readonly string[]) => rows.filter((r) => statuses.includes(r.status)).map((r) => ({ ...r })),
     updateMatchCard: async (id: string, patch: Partial<Row>) => { Object.assign(rows.find((r) => r.id === id)!, patch); },
     nbaCards: async () => [],
+    cardedMatches: async () => new Set(rows.map((r) => `${r.provider}:${r.provider_match_id}`)),
     readCardFacts: async () => {
       factsReads++;
       return { ft: [2, 1], ht: [0, 1], extraTime: false, penalties: false };

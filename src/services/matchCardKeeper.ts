@@ -125,6 +125,7 @@ type Clients = {
 /** What the keeper reads and writes besides the chain (the database and the providers); tests pass their own. */
 export type MatchCardDeps = {
   countLiveMatchCards: typeof realStore.countLiveMatchCards;
+  cardedMatches: typeof realStore.cardedMatches;
   lastMatchCardAddedAt: typeof realStore.lastMatchCardAddedAt;
   upcomingCandidateGames: typeof realStore.upcomingCandidateGames;
   insertMatchCards: typeof realStore.insertMatchCards;
@@ -180,7 +181,7 @@ export async function runMatchCardKeeper(clients: Clients, settings: MatchCardSe
           .map((game) => cardFromCandidate(game.source, game.matchId, game.proposal))
           .filter((card): card is NonNullable<typeof card> => card !== null);
         found.push(...await deps.nbaCards(nowMs));
-        summary.added = await insertMatchCards(clients.chainId, contract, pickCards(found, nowMs, settings.maxLive - live, settings.minLeadMs));
+        summary.added = await insertMatchCards(clients.chainId, contract, pickCards(found, nowMs, settings.maxLive - live, settings.minLeadMs, await deps.cardedMatches(clients.chainId, contract)));
       }
     } catch (error) {
       summary.errors.push(`New cards: ${shortReason(error)}`);

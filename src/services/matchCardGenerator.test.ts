@@ -30,6 +30,9 @@ test("new cards are spread across sports, soonest first, with time to play", () 
   const cards = [make("football-data", 6, "1"), make("football-data", 4, "2"), make("api-american-football", 9, "3"), make("highlightly-nhl", 2, "4")];
   const picked = pickCards(cards, now, 2, 3 * 3_600_000);
   assert.deepEqual(picked.map((c) => c.providerMatchId), ["2", "3"]);
+  // Games that already have a card don't take a place: the next game in each sport gets it.
+  const again = pickCards(cards, now, 2, 3 * 3_600_000, new Set(["football-data:2", "api-american-football:3"]));
+  assert.deepEqual(again.map((c) => c.providerMatchId), ["1"]);
 });
 
 test("keeper helpers", () => {

@@ -67,6 +67,15 @@ export async function initializeMatchCardStore(): Promise<void> {
 
 export type NewMatchCard = { sport: string; provider: string; providerMatchId: string; title: string; event: CardEvent; layout: CardLayout; lockTime: Date; resolveAfter: Date };
 
+/** Every game that already has a card on this contract (any status), as provider:matchId. */
+export async function cardedMatches(chainId: number, contract: string): Promise<Set<string>> {
+  const result = await database.query<{ provider: string; provider_match_id: string }>(
+    "SELECT provider, provider_match_id FROM match_cards WHERE chain_id = $1 AND contract = $2",
+    [chainId, contract.toLowerCase()],
+  );
+  return new Set(result.rows.map((row) => `${row.provider}:${row.provider_match_id}`));
+}
+
 /** Adds cards not already listed for this contract; returns how many were added. */
 export async function insertMatchCards(chainId: number, contract: string, cards: readonly NewMatchCard[]): Promise<number> {
   let added = 0;

@@ -95,8 +95,13 @@ export async function nbaCards(now: number): Promise<NewMatchCard[]> {
  * Pure: which new cards to open. At most `limit`, spread across sports (one per sport in turn, soonest first), each
  * locking at least `minLeadMs` from now so players have time to pick.
  */
-export function pickCards(cards: readonly NewMatchCard[], now: number, limit: number, minLeadMs: number): NewMatchCard[] {
-  const usable = cards.filter((card) => card.lockTime.getTime() - now >= minLeadMs).sort((a, b) => a.lockTime.getTime() - b.lockTime.getTime());
+/** The key for one provider game, as carded games are listed by the store. */
+export const cardGameKey = (provider: string, matchId: string) => `${provider}:${matchId}`;
+
+export function pickCards(cards: readonly NewMatchCard[], now: number, limit: number, minLeadMs: number, carded: ReadonlySet<string> = new Set()): NewMatchCard[] {
+  // A game that already has a card is skipped here, not at insert: otherwise it takes a place in the limit and a
+  // later game (Crystal Palace v Arsenal on 27 Dec 2026) is left without a card.
+  const usable = cards.filter((card) => card.lockTime.getTime() - now >= minLeadMs && !carded.has(cardGameKey(card.provider, card.providerMatchId))).sort((a, b) => a.lockTime.getTime() - b.lockTime.getTime());
   const bySport = new Map<string, NewMatchCard[]>();
   for (const card of usable) bySport.set(card.sport, [...(bySport.get(card.sport) ?? []), card]);
   const picked: NewMatchCard[] = [];
