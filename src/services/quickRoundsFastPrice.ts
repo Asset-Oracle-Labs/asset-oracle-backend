@@ -247,3 +247,12 @@ export async function readFastQuickPrice(
     sourceUrl: [coinbaseTradesUrl(asset), binanceFirstAfterUrl(time, asset), krakenTradesUrl(asset, String(time - 60))].join(" | ") + " (trades)",
   };
 }
+
+/**
+ * Pure: the gas limit for recordPrices with `count` prices, used when the gas can't be worked out because the chain has
+ * no block after the round's end yet. One price used about 53,500 gas on testnet (28 Dec 2026); this leaves about
+ * double for each price, and what isn't used isn't paid.
+ */
+export function priceGasLimit(count: number): bigint {
+  return 60_000n + 60_000n * BigInt(Math.max(1, count));
+}

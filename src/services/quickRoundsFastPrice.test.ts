@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import {
-  binanceTradePrice, coinbaseTradePrice, fastBoundaries, isoMs, krakenTradePrice, lastTradeBefore, NoCandle, NotFinalYet,
+  binanceTradePrice, coinbaseTradePrice, fastBoundaries, priceGasLimit, isoMs, krakenTradePrice, lastTradeBefore, NoCandle, NotFinalYet,
   readFastQuickPrice, type Trade,
 } from "./quickRoundsFastPrice.js";
 import { SOURCE_BINANCE, SOURCE_COINBASE, SOURCE_MEDIAN } from "./quickRoundsPrice.js";
@@ -135,4 +135,11 @@ test("Coinbase with no trade in the last minute: testnet uses Binance, mainnet t
   assert.equal(mainnet.source, SOURCE_MEDIAN);
   // The other two must both be final.
   await assert.rejects(readFastQuickPrice(T, "GOLD", true, noCoinbaseCandle({ binance: "2650" }), T + 2), NotFinalYet);
+});
+
+test("the given gas leaves room for every price in a batch (one price used about 53,500 on testnet)", () => {
+  assert.equal(priceGasLimit(1), 120_000n);
+  assert.equal(priceGasLimit(3), 240_000n);
+  assert.ok(priceGasLimit(1) > 53_541n * 2n);
+  assert.equal(priceGasLimit(0), 120_000n);
 });
