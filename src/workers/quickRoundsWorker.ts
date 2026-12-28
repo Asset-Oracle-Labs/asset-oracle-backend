@@ -22,8 +22,8 @@ import { fastBoundaries, FAST_RETRY_MS, FAST_WINDOW_SECONDS, NotFinalYet, readFa
  * Settled within seconds (owner, 28 Dec 2026): the bot is woken about 2 seconds after each 5-minute boundary and reads
  * the newest boundary's price from the exchanges' trades (quickRoundsFastPrice.ts), the same number the 1-minute candle
  * will show. While an exchange hasn't yet shown a trade after the boundary it asks again every 2 seconds; after 90
- * seconds the candle reading takes over as before. The assets are read side by side, and their transactions still go
- * out one at a time from the one operator wallet (each waits for the one before), so they never clash.
+ * seconds the candle reading takes over as before. The assets are read side by side. Their transactions go out one
+ * at a time from the one operator wallet, each with the next nonce, and are then confirmed side by side.
  *
  * Next contract version: the same run also serves Quick Rounds on other chains (BNB Chain, Base) listed in
  * EVM_CHAINS_JSON, each with its own operator key (see quickRoundsOnOtherChains). A chain's failure never stops the
@@ -132,6 +132,8 @@ async function runAssets(
 }
 
 type Serial = <T>(work: () => Promise<T>) => Promise<T>;
+/** The next nonce each operator wallet uses in this run, by chain, after its last transaction went out. */
+const nextNonce = new Map<string, number>();
 type AssetRun = { waitingForTrades: boolean };
 
 /** Runs the work given to it one at a time, in the order it was given, so one wallet never sends two transactions at once. */
@@ -293,13 +295,29 @@ async function runAsset(
     console.warn(`Quick Rounds ${asset}: sending the ${list} UTC price(s) without a database note, because a boundary is close to being refunded. The note is kept on this server for the check.`);
   }
   const send = async (batch: readonly QuickPrice[]) => {
-    const hash = await walletClient.writeContract({
-      account: walletClient.account!,
-      chain: walletClient.chain,
-      address: contract,
-      abi,
-      functionName: "recordPrices",
-      args: [batch.map((item) => BigInt(item.time)), batch.map((item) => item.price), batch.map((item) => item.source)],
+    // Owner, 28 Dec 2026: only sending is one at a time across coins, each with its own nonce; the wait for the chain
+    // to confirm happens side by side, so the last coin no longer waits for every coin before it to be confirmed.
+    const hash = await serial(async () => {
+      const key = `${walletClient.chain?.id ?? 0}:${operatorAddress}`;
+      const pending = await publicClient.getTransactionCount({ address: operatorAddress, blockTag: "pending" });
+      const nonce = Math.max(pending, nextNonce.get(key) ?? 0);
+      try {
+        const sent = await walletClient.writeContract({
+          account: walletClient.account!,
+          chain: walletClient.chain,
+          address: contract,
+          abi,
+          functionName: "recordPrices",
+          args: [batch.map((item) => BigInt(item.time)), batch.map((item) => item.price), batch.map((item) => item.source)],
+          nonce,
+        });
+        nextNonce.set(key, nonce + 1);
+        return sent;
+      } catch (error) {
+        // Nothing went out with this nonce (or the node refused it): read it from the chain again next time.
+        nextNonce.delete(key);
+        throw error;
+      }
     });
     const receipt = await publicClient.waitForTransactionReceipt({ hash, confirmations: 1 });
     for (const item of batch) {
@@ -311,8 +329,7 @@ async function runAsset(
     return receipt.status === "success";
   };
   // Final review L6: one refused boundary no longer holds back the rest; each is retried on its own.
-  // The wallet's transactions go out one at a time across assets, each after the one before is confirmed.
-  const { recorded: sent, refused } = await serial(() => recordInBatchOrSingly(ready, send));
+  const { recorded: sent, refused } = await recordInBatchOrSingly(ready, send);
   for (const item of sent.filter((entry) => unchecked.has(entry.time))) {
     const when = new Date(item.time * 1000).toISOString().slice(11, 16);
     await notifyOnce(
