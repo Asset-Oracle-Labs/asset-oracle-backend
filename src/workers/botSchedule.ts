@@ -273,6 +273,29 @@ export function nextRunDelayMs(job: Pick<BotJob, "wakeAfterBoundary">, everyMs: 
   return Math.max(1000, wait);
 }
 
+/**
+ * Testnet, 28 Dec 2026: the bot runs on a small server, and every job is a separate process that takes a few seconds of
+ * processor time just to start. When other jobs started around a round's end, every step of settling it (exchange,
+ * database and chain reads alike) slowed down about threefold, and results came 35 to 55 seconds after the end instead
+ * of 10 to 20. So no other job starts a run in the 15 seconds before a boundary or while the boundary's Quick Rounds
+ * run is going (at most 45 seconds after the boundary). The other jobs wait at most about a minute, every 5 minutes.
+ */
+export const BOUNDARY_HOLD_BEFORE_SECONDS = 15;
+export const BOUNDARY_HOLD_AFTER_SECONDS = 45;
+
+/**
+ * Pure: how long a job other than Quick Rounds waits before starting a run at `nowMs`, in ms (0 = start now).
+ * `quickRoundsBusy`: the boundary's Quick Rounds run is still going. `everySeconds`: the boundary spacing (300).
+ */
+export function boundaryHoldMs(nowMs: number, quickRoundsBusy: boolean, everySeconds: number = 300): number {
+  const everyMs = everySeconds * 1000;
+  const sinceBoundary = ((nowMs % everyMs) + everyMs) % everyMs;
+  const untilBoundary = everyMs - sinceBoundary;
+  if (untilBoundary <= BOUNDARY_HOLD_BEFORE_SECONDS * 1000) return untilBoundary + (quickRoundsBusy ? 1000 : 0);
+  if (quickRoundsBusy && sinceBoundary < BOUNDARY_HOLD_AFTER_SECONDS * 1000) return Math.min(1000, BOUNDARY_HOLD_AFTER_SECONDS * 1000 - sinceBoundary);
+  return 0;
+}
+
 /** The interval for a job in seconds: the owner's setting, never below the job's safe minimum. */
 export function intervalSeconds(job: BotJob, env: NodeJS.ProcessEnv): number {
   const configured = Number(env[job.intervalEnv]);

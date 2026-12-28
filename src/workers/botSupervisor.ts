@@ -2,7 +2,7 @@
 import "./supervisorDatabaseLimits.js";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { BOT_JOBS, BOT_SETUP_PROBLEMS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, nextRunDelayMs, runTimes, type BotJob, type TimedJob } from "./botSchedule.js";
+import { BOT_JOBS, BOT_SETUP_PROBLEMS, TIMED_JOBS, boundaryHoldMs, intervalSeconds, jobEnvironment, lagosClock, nextRunDelayMs, runTimes, type BotJob, type TimedJob } from "./botSchedule.js";
 import { NETWORK } from "../config/network.js";
 import { botAutomationEnabled, botAutomationStatus } from "./automationSwitch.js";
 import { JobHealth, healthMessage, stalledJobs, type JobOutcome } from "./jobHealth.js";
@@ -83,13 +83,36 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
 /** When each interval job last started a run, for the stall watchdog. */
 const lastStart = new Map<string, number>();
 
+/** True while a Quick Rounds run that started around a boundary is going (botSchedule.ts, boundaryHoldMs). */
+let quickRoundsBusy = false;
+const quickRoundsJob = BOT_JOBS.find((job) => job.wakeAfterBoundary);
+/** Waits while a round is being settled, so the small server gives it the processor. Jobs other than Quick Rounds. */
+async function holdForQuickRounds(job: Pick<BotJob, "name">): Promise<void> {
+  if (!quickRoundsJob || job.name === quickRoundsJob.name) return;
+  const every = quickRoundsJob.wakeAfterBoundary!.everySeconds;
+  for (let hold = boundaryHoldMs(Date.now(), quickRoundsBusy, every); hold > 0 && !stopping; hold = boundaryHoldMs(Date.now(), quickRoundsBusy, every)) {
+    await new Promise((resolve) => setTimeout(resolve, Math.min(1000, hold)));
+  }
+}
+
 async function loop(job: BotJob): Promise<void> {
   const everyMs = intervalSeconds(job, process.env) * 1000;
   log(`${job.name} will run every ${everyMs / 1000}s.`);
   while (!stopping) {
+    await holdForQuickRounds(job);
+    if (stopping) break;
     const startedAt = Date.now();
     lastStart.set(job.name, startedAt);
-    await report(job.name, await runWorker(job), new Date(startedAt));
+    // A Quick Rounds run that starts in a boundary's hold window has the processor to itself until it ends.
+    const boundaryRun = job === quickRoundsJob && boundaryHoldMs(startedAt, true, job.wakeAfterBoundary!.everySeconds) > 0;
+    if (boundaryRun) quickRoundsBusy = true;
+    let outcome: JobOutcome;
+    try {
+      outcome = await runWorker(job);
+    } finally {
+      if (boundaryRun) quickRoundsBusy = false;
+    }
+    await report(job.name, outcome, new Date(startedAt));
     // Quick Rounds is also woken just after each round ends (botSchedule.ts), so results are recorded within seconds.
     const wait = nextRunDelayMs(job, everyMs, startedAt, Date.now());
     // Sleep in short steps so a shutdown request is noticed quickly.
@@ -109,6 +132,7 @@ async function timedLoop(job: TimedJob): Promise<void> {
     const slot = `${day} ${minute}`;
     if (times.includes(minute) && slot !== lastSlot) {
       lastSlot = slot;
+      await holdForQuickRounds(job);
       const startedAt = new Date();
       // The run's Lagos time goes to the worker, which uses it to pick that time's category.
       await report(job.name, await runWorker({ ...job, chainEnv: { GENERATOR_RUN_TIME: minute } }), startedAt, 1);
