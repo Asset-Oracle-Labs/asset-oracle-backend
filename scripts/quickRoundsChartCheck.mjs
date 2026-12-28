@@ -122,31 +122,29 @@ for (const coin of ["ETH", "BTC", "XRP"]) {
   }
 }
 
-// Timing probe: how soon after a round's end Coinbase's public trade list shows a trade after it (what the bot waits
-// for on testnet), and how long one Asset Chain testnet read takes.
-console.log("\n==================== Timing probe");
+// Chain probe: how far the newest testnet block lags the clock around a round's end (a contract read made then sees
+// the old block time), and the gas the bot's price transactions used.
+console.log("\n==================== Chain probe");
 {
-  const t0 = Date.now();
-  for (let i = 0; i < 5; i++) await recorded(NETS.testnet.rpc, NETS.testnet.contracts.BTC, Math.floor(now / 300) * 300 - 300);
-  console.log(`  one testnet chain read: about ${Math.round((Date.now() - t0) / 5)} ms`);
-  const mark = Math.ceil(Date.now() / 1000 / 300) * 300;
-  const wait = mark * 1000 - Date.now();
-  console.log(`  waiting ${Math.round(wait / 1000)} s for the ${new Date(mark * 1000).toISOString().slice(11, 16)} round end`);
-  await new Promise((res) => setTimeout(res, Math.max(0, wait)));
-  const seenFinal = {};
-  for (let k = 0; k < 25; k++) {
-    const line = [];
-    for (const [coin, pair] of [["BTC", "BTC-USD"], ["ETH", "ETH-USD"], ["GOLD", "PAXG-USD"], ["BNB", "BNB-USD"]]) {
-      const started = Date.now();
-      const r = await fetch(`https://api.exchange.coinbase.com/products/${pair}/trades?limit=5`, { headers: { "user-agent": "asset-oracle-chart-check" } }).catch(() => null);
-      const rows = r?.ok ? await r.json() : [];
-      const newest = Array.isArray(rows) && rows[0] ? Date.parse(rows[0].time) : 0;
-      const final = newest >= mark * 1000;
-      if (final && !seenFinal[coin]) seenFinal[coin] = ((Date.now() - mark * 1000) / 1000).toFixed(1);
-      line.push(`${coin} ${r?.status ?? "x"} ${Date.now() - started}ms newest ${newest ? ((newest - mark * 1000) / 1000).toFixed(1) : "-"}s`);
-    }
-    console.log(`  +${((Date.now() - mark * 1000) / 1000).toFixed(1)}s: ${line.join(" | ")}`);
-    await new Promise((res) => setTimeout(res, 700));
+  const rpc = NETS.testnet.rpc;
+  const call = async (method, params) => (await fetch(rpc, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }).then((x) => x.json()).catch(() => ({}))).result;
+  const head = await call("eth_getBlockByNumber", ["latest", false]);
+  const headNo = parseInt(head?.number ?? "0x0", 16);
+  const topic = "0x" + "0".repeat(64); // filled below
+  const logs = await call("eth_getLogs", [{ address: NETS.testnet.contracts.BTC, fromBlock: "0x" + Math.max(0, headNo - 3000).toString(16), toBlock: "latest" }]);
+  const hashes = [...new Set((logs ?? []).map((l) => l.transactionHash))].slice(-4);
+  for (const h of hashes) {
+    const [tx, rc] = await Promise.all([call("eth_getTransactionByHash", [h]), call("eth_getTransactionReceipt", [h])]);
+    console.log(`  BTC price tx: gas limit ${parseInt(tx?.gas ?? "0x0", 16)}, gas used ${parseInt(rc?.gasUsed ?? "0x0", 16)}, gasUsedForL1 ${rc?.gasUsedForL1 ? parseInt(rc.gasUsedForL1, 16) : "n/a"}, block ${parseInt(rc?.blockNumber ?? "0x0", 16)}`);
   }
-  console.log(`  first saw a trade after the round's end: ${JSON.stringify(seenFinal)}`);
+  const mark = Math.ceil(Date.now() / 1000 / 300) * 300;
+  console.log(`  waiting for the ${new Date(mark * 1000).toISOString().slice(11, 16)} round end`);
+  await new Promise((res) => setTimeout(res, Math.max(0, mark * 1000 - Date.now() - 3000)));
+  for (let k = 0; k < 40; k++) {
+    const b = await call("eth_getBlockByNumber", ["latest", false]);
+    const bt = parseInt(b?.timestamp ?? "0x0", 16);
+    const nowS = Date.now() / 1000;
+    if (k % 2 === 0) console.log(`  +${(nowS - mark).toFixed(1)}s: newest block ${parseInt(b?.number ?? "0x0", 16)} time ${bt - mark}s (lags the clock by ${(nowS - bt).toFixed(1)} s)`);
+    await new Promise((res) => setTimeout(res, 1000));
+  }
 }
