@@ -296,6 +296,8 @@ const generationTemplateSchema = z.object({
   targetMode: z.enum(["fixed", "percent_from_spot", "team_average", "format_line"]).optional(),
   targetOffsetPercent: z.number().finite().min(-50).max(50).optional(),
   targetRounding: z.number().finite().positive().optional(),
+  // Official-calendar FRED templates only: the line is half a rounding step above the newest published figure.
+  targetHalfStep: z.boolean().optional(),
   // "Has it gone up / down since the market opened?" markets (offset 0): the target is the exact starting value, and
   // if the value has not changed at all the validators are asked to refund everyone instead of NO.
   refundIfUnchanged: z.boolean().optional(),
@@ -565,6 +567,11 @@ const generationTemplateSchema = z.object({
       template.targetRounding !== undefined || (template.comparison !== "ABOVE" && template.comparison !== "BELOW"))) {
     context.addIssue({ code: "custom", path: ["refundIfUnchanged"], message: "refundIfUnchanged needs percent_from_spot with targetOffsetPercent 0 (or a fixed 0 on a *_change_24h_pct metric), no targetRounding, and ABOVE or BELOW." });
   }
+  if (template.targetHalfStep && (template.sourceId.trim().toLowerCase() !== "fred" || template.release?.calendar !== "official" ||
+      template.targetMode !== "percent_from_spot" || (template.targetOffsetPercent ?? 0) !== 0 || template.targetRounding === undefined ||
+      template.comparison !== "ABOVE" || template.refundIfUnchanged)) {
+    context.addIssue({ code: "custom", path: ["targetHalfStep"], message: "targetHalfStep is for official-calendar FRED templates: percent_from_spot with offset 0, a targetRounding, ABOVE, and no refundIfUnchanged." });
+  }
   if (template.targetMode === "percent_from_spot") {
     if (template.targetOffsetPercent === undefined) {
       context.addIssue({ code: "custom", path: ["targetOffsetPercent"], message: "targetOffsetPercent is required when targetMode is percent_from_spot." });
@@ -573,7 +580,7 @@ const generationTemplateSchema = z.object({
       context.addIssue({ code: "custom", path: ["targetValue"], message: "Omit targetValue when targetMode is percent_from_spot; it is calculated from the live value." });
     }
     if (!supportsDynamicTarget(template)) {
-      context.addIssue({ code: "custom", path: ["targetMode"], message: "percent_from_spot currently supports CoinGecko templates with query.coinId, DeFiLlama price, tvl or rwa_total_tvl templates, Asset Chain network day templates, FRED templates with query.seriesId (without units), ExchangeRate-API templates with query.base and query.quote, and Asset Chain token templates with query.tokenAddress (transfers_24h or total_supply)." });
+      context.addIssue({ code: "custom", path: ["targetMode"], message: "percent_from_spot currently supports CoinGecko templates with query.coinId, DeFiLlama price, tvl or rwa_total_tvl templates, Asset Chain network day templates, FRED templates with query.seriesId, ExchangeRate-API templates with query.base and query.quote, and Asset Chain token templates with query.tokenAddress (transfers_24h or total_supply)." });
     }
     // "Will it grow / be higher?" markets start from the exact value now: the short question may leave the long exact
     // number to the description (19 Dec 2026: "899,890,624.667549 USD" in a question).
@@ -639,8 +646,8 @@ function supportsDynamicTarget(template: { sourceId: string; metric: string; que
     if (metric === "pool_apy") return typeof template.query.poolId === "string";
     return metric === "rwa_total_tvl";
   }
-  // The target is a percentage of the latest raw value, so a FRED unit transformation would mix scales.
-  if (source === "fred") return typeof template.query.seriesId === "string" && template.query.units === undefined;
+  // The line is read with the same unit transformation as the result (owner, 28 Dec 2026), so units are allowed.
+  if (source === "fred") return typeof template.query.seriesId === "string";
   // IMF outlook markets: the line is the IMF's current figure for the year the outlook entry is about.
   if (source === "imf") return metric === "year_value" && typeof template.query.indicator === "string" && typeof template.query.country === "string";
   if (source === "exchangerate") return typeof template.query.base === "string" && typeof template.query.quote === "string";
@@ -1037,7 +1044,8 @@ const SAMPLE_MATCH: Pick<FootballMatch, "home" | "away" | "competitionName" | "k
 // Digital Assets and Economics include the mainnet weekly range ladders (five price levels per asset).
 // RWA has no cap of its own (owner, 26 Dec 2026: RWA is the main business and keeps growing: Nigerian stocks,
 // commodities, Wealth); only the whole list's limit below applies to it.
-const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 100, RWA: Number.POSITIVE_INFINITY, Economics: 80, Regional: 120, Sports: 60 };
+// Economics 120 (80 until 28 Dec 2026, raised for the fuller free set on every Economics tab).
+const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 100, RWA: Number.POSITIVE_INFINITY, Economics: 120, Regional: 120, Sports: 60 };
 
 /**
  * Sources switched off until the owner pays for them. Empty since 16 Dec 2026: tennis runs on the Live Tennis API free
@@ -1714,6 +1722,7 @@ export async function generateNextMarketCandidate(
         const spots = await fetchFredSpots(fredTemplates.map((template) => ({
           id: template.id,
           seriesId: String(template.query.seriesId ?? ""),
+          units: typeof template.query.units === "string" ? template.query.units : undefined,
         })));
         for (const [id, value] of spots) spotByTemplate.set(id, value);
       } catch (error) {
@@ -2393,7 +2402,11 @@ export async function generateNextMarketCandidate(
       const isImf = (template: GenerationTemplate) => template.sourceId.trim().toLowerCase() === "imf";
       const fredDue = due.filter(({ template }) => isFred(template));
       const spots = fredDue.length > 0
-        ? await fetchFredSpots(fredDue.map(({ template }) => ({ id: template.id, seriesId: String(template.query.seriesId ?? "") })))
+        ? await fetchFredSpots(fredDue.map(({ template }) => ({
+          id: template.id,
+          seriesId: String(template.query.seriesId ?? ""),
+          units: typeof template.query.units === "string" ? template.query.units : undefined,
+        })))
         : new Map<string, number>();
       // IMF outlook: the line is the IMF's current figure for the entry's year (its observationDate's year).
       for (const { template, next } of due.filter(({ template }) => isImf(template))) {
@@ -2410,8 +2423,10 @@ export async function generateNextMarketCandidate(
         // Validator-decided (official-release): a fixed YES target, no data read; FRED and IMF: the current value.
         const spot = isFred(template) || isImf(template) ? spots.get(template.id) : template.targetValue;
         if (spot === undefined) { priceUnavailable++; failed.add(template.id); continue; }
+        // targetHalfStep (owner, 28 Dec 2026): the line sits half a step above last time's published figure (2.75% after
+        // 2.7%), so a figure that is the same as last time is a clear NO and FRED's extra decimals cannot decide it.
         const value = isFred(template) && template.targetRounding
-          ? Number((Math.round(spot / template.targetRounding) * template.targetRounding).toFixed(4))
+          ? Number(((Math.round(spot / template.targetRounding) + (template.targetHalfStep ? 0.5 : 0)) * template.targetRounding).toFixed(4))
           : spot;
         const fill = (text: string) => applyTargetToText(text.replaceAll("{{period}}", next.period).replaceAll("{{year}}", String(imfYearOf(next))), value);
         const observationAt = next.at + (release.observeAfterMinutes ?? 60) * 60_000;

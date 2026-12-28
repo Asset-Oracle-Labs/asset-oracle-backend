@@ -66,6 +66,25 @@ export const RELEASE_EVENTS: Readonly<Record<string, { hosts: readonly string[];
   "EPRA fuel price review (Kenya)": { hosts: ["epra.go.ke"], regional: true, observationIsReleaseDay: true },
   "South Africa fuel price adjustment": { hosts: ["energy.gov.za", "dmre.gov.za"], regional: true, observationIsReleaseDay: true },
   "NBS GDP release": { hosts: ["nigerianstat.gov.ng"], regional: true, observationIsReleaseDay: true },
+  // US figures read from FRED (owner, 28 Dec 2026): BLS blocks the bot, so the dates are entered here from each
+  // publisher's own schedule and the figures come from FRED. observationDate is the month or week FRED files it under.
+  "US CPI release": { hosts: ["bls.gov"], regional: false, observationIsReleaseDay: false },
+  "US PPI release": { hosts: ["bls.gov"], regional: false, observationIsReleaseDay: false },
+  "US jobs report": { hosts: ["bls.gov"], regional: false, observationIsReleaseDay: false },
+  "US job openings (JOLTS)": { hosts: ["bls.gov"], regional: false, observationIsReleaseDay: false },
+  "US retail sales release": { hosts: ["census.gov"], regional: false, observationIsReleaseDay: false },
+  "US industrial production release": { hosts: ["federalreserve.gov"], regional: false, observationIsReleaseDay: false },
+  "US jobless claims (weekly)": { hosts: ["stlouisfed.org", "dol.gov"], regional: false, observationIsReleaseDay: false },
+  "US continuing claims (weekly)": { hosts: ["stlouisfed.org", "dol.gov"], regional: false, observationIsReleaseDay: false },
+  "US weekly economic index": { hosts: ["stlouisfed.org", "dallasfed.org"], regional: false, observationIsReleaseDay: false },
+  "US mortgage rate (weekly)": { hosts: ["stlouisfed.org", "freddiemac.com"], regional: false, observationIsReleaseDay: false },
+  // Validator-decided central bank and statistics releases (owner, 28 Dec 2026).
+  "ECB rate decision": { hosts: ["ecb.europa.eu"], regional: false, observationIsReleaseDay: true },
+  "BoE rate decision": { hosts: ["bankofengland.co.uk"], regional: false, observationIsReleaseDay: true },
+  "Kenya T-bill auction": { hosts: ["centralbank.go.ke"], regional: true, observationIsReleaseDay: true },
+  "Nigeria T-bill auction": { hosts: ["cbn.gov.ng"], regional: true, observationIsReleaseDay: true },
+  "Stats SA labour force survey": { hosts: ["statssa.gov.za"], regional: true, observationIsReleaseDay: true },
+  "Stats SA GDP release": { hosts: ["statssa.gov.za"], regional: true, observationIsReleaseDay: true },
   // IMF World Economic Outlook (April and October). observationDate is 1 January of the year the markets ask about.
   "IMF World Economic Outlook": { hosts: ["imf.org"], regional: false, observationIsReleaseDay: false },
 };

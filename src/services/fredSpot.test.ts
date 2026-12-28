@@ -16,3 +16,13 @@ test("parseFredLatestValue returns null for unusable responses", () => {
   assert.equal(parseFredLatestValue({ observations: [{ value: "." }] }), null);
   assert.equal(parseFredLatestValue({ observations: [{ value: "-3" }] }), null);
 });
+
+test("signed FRED values (changes, gaps) keep zero and negative readings", async () => {
+  const { isSignedFredQuery } = await import("./fredSpot.js");
+  assert.equal(parseFredLatestValue({ observations: [{ value: "-0.12" }] }, true), -0.12);
+  assert.equal(parseFredLatestValue({ observations: [{ value: "0" }] }, true), 0);
+  assert.equal(isSignedFredQuery({ seriesId: "PAYEMS", units: "chg" }), true);
+  assert.equal(isSignedFredQuery({ seriesId: "T10Y2Y" }), true);
+  assert.equal(isSignedFredQuery({ seriesId: "DGS10" }), false);
+  assert.equal(isSignedFredQuery({ seriesId: "DGS10", units: "lin" }), false);
+});

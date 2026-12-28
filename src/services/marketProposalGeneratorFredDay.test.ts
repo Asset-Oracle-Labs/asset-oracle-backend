@@ -22,10 +22,11 @@ after(() => {
 const fredDayTemplates = () => (JSON.parse(readFileSync("config/market-generation-templates.json", "utf8")) as Array<Record<string, unknown>>)
   .filter((template) => template.observeFredDay === true);
 
-test("the daily FRED markets (10-year and 2-year yields, VIX) are in the shared templates and parse", () => {
+test("the daily FRED markets (Treasury yields, the 10-year minus 2-year gap, inflation expectations, SOFR, VIX) are in the shared templates and parse", () => {
   const templates = fredDayTemplates();
-  assert.deepEqual(templates.map((template) => (template.query as { seriesId: string }).seriesId).sort(), ["DGS10", "DGS2", "VIXCLS"]);
-  assert.equal(generator.parseGenerationTemplates(JSON.stringify(templates)).length, 3);
+  assert.deepEqual(templates.map((template) => (template.query as { seriesId: string }).seriesId).sort(),
+    ["DGS10", "DGS2", "DGS30", "DGS3MO", "DGS5", "SOFR", "T10Y2Y", "T10YIE", "T5YIE", "VIXCLS"]);
+  assert.equal(generator.parseGenerationTemplates(JSON.stringify(templates)).length, 10);
 });
 
 test("observeFredDay is refused outside a FRED template with closeAtUtc and a full-day staking cutoff", () => {
