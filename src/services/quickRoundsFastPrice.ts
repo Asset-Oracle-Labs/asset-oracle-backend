@@ -14,7 +14,7 @@
  *
  * Every exchange the network settles on must give a final price (mainnet: Coinbase, Binance and Kraken, middle price;
  * testnet: Coinbase). A fast price is never made from fewer exchanges than the candle reading would use, so it never
- * differs from it. Pi (Kraken, OKX, Bitget) keeps the candle reading for now.
+ * differs from it. Pi (both networks): the middle of Kraken, OKX and Bitget, all three final (owner, 28 Dec 2026).
  *
  * Pure helpers are exported for tests; every read takes the fetch function, so tests need no network.
  */
@@ -38,6 +38,12 @@ const MAX_PAGES = 4;
  * before the boundary, exactly what the 1-minute candle will close on.
  */
 export const QUIET_FINAL_SECONDS = 5;
+/**
+ * Pi's exchanges, checked 28 Dec 2026 (read-only probe from GitHub): OKX's public trade list showed a trade 2 to 5
+ * seconds after it happened, so Pi's quiet rule waits 10 seconds. Kraken and Bitget keep a candle for a minute with no
+ * trade, repeating the last price, so for them the last trade before the boundary counts however old it is.
+ */
+export const OTHER_EXCHANGES_QUIET_SECONDS = 10;
 
 /** One trade: its time in milliseconds (fractions allowed), its price with 8 decimals, and the exchange's id. */
 export type Trade = { ms: number; price: bigint; id: bigint };
@@ -123,6 +129,28 @@ export function krakenTrades(body: unknown): { trades: Trade[]; last: string } {
   return { trades, last: String(record.result.last ?? "") };
 }
 
+/** Pure: OKX trades { code: "0", data: [{ tradeId, px, ts }] } (newest first). */
+export function okxTrades(body: unknown): Trade[] {
+  const record = body as { code?: unknown; data?: unknown } | null;
+  if (!record || String(record.code) !== "0" || !Array.isArray(record.data)) throw new Error("OKX returned an unexpected trade list.");
+  return record.data.flatMap((row) => {
+    const item = row as { tradeId?: unknown; px?: unknown; ts?: unknown } | null;
+    if (!item || !Number.isFinite(Number(item.ts)) || !/^\d+$/.test(String(item.tradeId))) return [];
+    return [{ ms: Number(item.ts), price: toPrice8(String(item.px)), id: BigInt(String(item.tradeId)) }];
+  });
+}
+
+/** Pure: Bitget trades { code: "00000", data: [{ tradeId, price, ts }] } (newest first). */
+export function bitgetTrades(body: unknown): Trade[] {
+  const record = body as { code?: unknown; data?: unknown } | null;
+  if (!record || String(record.code) !== "00000" || !Array.isArray(record.data)) throw new Error("Bitget returned an unexpected trade list.");
+  return record.data.flatMap((row) => {
+    const item = row as { tradeId?: unknown; price?: unknown; ts?: unknown } | null;
+    if (!item || !Number.isFinite(Number(item.ts)) || !/^\d+$/.test(String(item.tradeId))) return [];
+    return [{ ms: Number(item.ts), price: toPrice8(String(item.price)), id: BigInt(String(item.tradeId)) }];
+  });
+}
+
 type Fetch = (url: string) => Promise<unknown>;
 
 export function coinbaseTradesUrl(asset: QuickAsset, after?: bigint): string {
@@ -184,27 +212,91 @@ export function krakenTradesUrl(asset: QuickAsset, since: string): string {
   return `https://api.kraken.com/0/public/Trades?pair=${QUICK_ASSETS[asset].kraken}&since=${since}&count=1000`;
 }
 
-/** Kraken: trades from a minute before the boundary, page by page, until one is at or after it. */
-export async function krakenTradePrice(time: number, asset: QuickAsset, fetchJson: Fetch = getJson, quiet: boolean = false): Promise<bigint> {
+/**
+ * Kraken: trades from a minute before the boundary, page by page, until one is at or after it. `quietCandles` (Pi):
+ * Kraken keeps Pi's candle for a minute with no trade, at the last price, so trades from an hour back are read and the
+ * last one before the boundary counts however old it is.
+ */
+export async function krakenTradePrice(time: number, asset: QuickAsset, fetchJson: Fetch = getJson, quiet: boolean = false, quietCandles: boolean = false): Promise<bigint> {
   const seen: Trade[] = [];
-  let since = String(time - 60);
+  const notBefore = quietCandles ? undefined : time - 60;
+  let since = String(time - (quietCandles ? 3600 : 60));
   for (let page = 0; page < MAX_PAGES; page++) {
     const { trades, last } = krakenTrades(await fetchJson(krakenTradesUrl(asset, since)));
     seen.push(...trades);
     if (seen.some((trade) => trade.ms >= time * 1000)) {
-      const price = lastTradeBefore(seen, time, time - 60);
+      const price = lastTradeBefore(seen, time, notBefore);
       if (price === null) throw new NotFinalYet("Kraken has no trade in the minute before the boundary");
       return price;
     }
     if (trades.length < 1000 || !/^\d+$/.test(last) || last === since) {
       // The whole list since a minute before is read and nothing is after the boundary yet: final once quiet. Whether
       // Kraken keeps a candle for a minute with no trade isn't certain, so that case waits for the candle reading.
-      if (quiet && seen.some((trade) => trade.ms < time * 1000)) return lastTradeBefore(seen, time, time - 60, true)!;
+      if (quiet && seen.some((trade) => trade.ms < time * 1000)) return lastTradeBefore(seen, time, notBefore, true)!;
       break;
     }
     since = last;
   }
   throw new NotFinalYet("Kraken has no trade after the boundary yet");
+}
+
+export function okxTradesUrl(asset: QuickAsset): string {
+  return `https://www.okx.com/api/v5/market/trades?instId=${QUICK_ASSETS[asset].okx}&limit=500`;
+}
+export function bitgetTradesUrl(asset: QuickAsset): string {
+  return `https://api.bitget.com/api/v2/spot/market/fills?symbol=${QUICK_ASSETS[asset].bitget}&limit=100`;
+}
+
+/**
+ * OKX: its newest 500 trades. Whether OKX keeps a candle for a minute with no trade isn't known (Pi trades there every
+ * minute), so a last trade older than a minute waits for the candle reading.
+ */
+export async function okxTradePrice(time: number, asset: QuickAsset, fetchJson: Fetch = getJson, quiet: boolean = false): Promise<bigint> {
+  let price: bigint | null;
+  try {
+    price = lastTradeBefore(okxTrades(await fetchJson(okxTradesUrl(asset))), time, time - 60, quiet);
+  } catch (error) {
+    if (error instanceof NoCandle) throw new NotFinalYet("OKX has no trade in the minute before the boundary");
+    throw error;
+  }
+  if (price === null) throw new NotFinalYet("OKX's trade list doesn't reach the boundary");
+  return price;
+}
+
+/** Bitget: its newest 100 trades. Bitget keeps a candle for a quiet minute at the last price, so any age counts. */
+export async function bitgetTradePrice(time: number, asset: QuickAsset, fetchJson: Fetch = getJson, quiet: boolean = false): Promise<bigint> {
+  const price = lastTradeBefore(bitgetTrades(await fetchJson(bitgetTradesUrl(asset))), time, undefined, quiet);
+  if (price === null) throw new NotFinalYet("Bitget's trade list doesn't reach the boundary");
+  return price;
+}
+
+/**
+ * Pi: the middle of Kraken, OKX and Bitget, as the candle reading takes it, but only once all three are final, so it
+ * never differs from that reading. Anything else waits, and after 90 seconds the candle reading decides.
+ */
+async function readFastOtherExchanges(time: number, asset: QuickAsset, fetchJson: Fetch, nowSeconds: number): Promise<QuickPrice> {
+  const quiet = nowSeconds - time >= OTHER_EXCHANGES_QUIET_SECONDS;
+  const names = ["Kraken", "OKX", "Bitget"];
+  const results = await Promise.allSettled([
+    krakenTradePrice(time, asset, fetchJson, quiet, true),
+    okxTradePrice(time, asset, fetchJson, quiet),
+    bitgetTradePrice(time, asset, fetchJson, quiet),
+  ]);
+  const reasons = results.flatMap((result, index) => result.status === "rejected"
+    ? [`${names[index]}: ${result.reason instanceof Error ? result.reason.message : "unknown"}`] : []);
+  if (reasons.length > 0) throw new NotFinalYet(reasons.join("; "));
+  let price: bigint;
+  try {
+    price = middlePrice(results.map((result) => (result as PromiseFulfilledResult<bigint>).value));
+  } catch (error) {
+    throw new NotFinalYet(error instanceof Error ? error.message : "no middle price");
+  }
+  return {
+    time,
+    price,
+    source: SOURCE_MEDIAN,
+    sourceUrl: [krakenTradesUrl(asset, String(time - 3600)), okxTradesUrl(asset), bitgetTradesUrl(asset)].join(" | ") + " (trades)",
+  };
 }
 
 /**
@@ -215,7 +307,7 @@ export async function krakenTradePrice(time: number, asset: QuickAsset, fetchJso
 export async function readFastQuickPrice(
   time: number, asset: QuickAsset, mainnet: boolean, fetchJson: Fetch = getJson, nowSeconds: number = Date.now() / 1000,
 ): Promise<QuickPrice> {
-  if (usesOtherExchanges(asset)) throw new NotFinalYet(`${asset} is read from 1-minute candles only`);
+  if (usesOtherExchanges(asset)) return readFastOtherExchanges(time, asset, fetchJson, nowSeconds);
   const quiet = nowSeconds - time >= QUIET_FINAL_SECONDS;
   if (!mainnet) {
     // Testnet's rule: Coinbase's candle, or Binance's when Coinbase has none for that minute.
