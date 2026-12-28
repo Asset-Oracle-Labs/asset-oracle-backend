@@ -56,8 +56,8 @@ test("a stopped generator run's markets are finished, but never while a generato
     approval: deps,
   });
   assert.equal(busy, null);
-  assert.deepEqual(steps, []);
-  assert.deepEqual(approvedIds, []);
+  assert.equal(steps.length, 0);
+  assert.equal(approvedIds.length, 0);
 
   const report = await finishInterruptedApprovals({
     tryLock: async () => true,
