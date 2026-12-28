@@ -68,11 +68,20 @@ test("dates: yesterday and today in UTC, and checked query dates", () => {
   assert.equal(parseResultDate("20-11-2026", 0), null);
 });
 
-test("US economic releases are monthly BLS feeds, read once a day", () => {
+test("US economic releases are monthly FRED feeds with the same IDs and measures as before, checked hourly", () => {
   const monthly = DATA_FEEDS.filter((feed) => feed.monthly);
-  assert.deepEqual(monthly.map((feed) => feed.id), ["us-cpi-yoy", "us-core-cpi-yoy", "us-unemployment-rate", "us-nonfarm-payrolls-change", "us-ppi-mom"]);
-  assert.ok(monthly.every((feed) => feed.sourceId === "bls" && feed.query.seriesId));
-  assert.equal(findDataFeed("us-unemployment-rate")?.metric, "level");
-  assert.equal(refreshMinutesFor("bls", {}), 1440);
+  assert.deepEqual(monthly.map((feed) => feed.id), [
+    "us-cpi-yoy", "us-core-cpi-yoy", "us-unemployment-rate", "us-nonfarm-payrolls-change", "us-ppi-mom",
+    "us-job-openings", "us-retail-sales-mom", "us-industrial-production-mom",
+  ]);
+  assert.ok(monthly.every((feed) => feed.sourceId === "fred" && feed.reader === "fred" && feed.query.seriesId));
+  // The same series and transformations the US release markets settle on.
+  assert.deepEqual(findDataFeed("us-cpi-yoy")?.query, { seriesId: "CPIAUCNS", units: "pc1" });
+  assert.deepEqual(findDataFeed("us-core-cpi-yoy")?.query, { seriesId: "CPILFENS", units: "pc1" });
+  assert.deepEqual(findDataFeed("us-ppi-mom")?.query, { seriesId: "PPIFIS", units: "pch" });
+  assert.deepEqual(findDataFeed("us-nonfarm-payrolls-change")?.query, { seriesId: "PAYEMS", units: "chg" });
+  assert.deepEqual(findDataFeed("us-unemployment-rate")?.query, { seriesId: "UNRATE" });
+  assert.ok(!DATA_FEEDS.some((feed) => feed.sourceId === "bls"), "no feed reads BLS any more");
+  assert.equal(refreshMinutesFor("fred", {}), 60);
   assert.equal(refreshMinutesFor("api-nba", {}), 180);
 });

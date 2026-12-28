@@ -23,8 +23,10 @@ export type DataFeed = {
   /** For monthly releases: the value applies to a month, and observedAt is that month's first day (UTC). */
   monthly?: boolean;
   /**
-   * Economics feeds read by their own reader, dated to the provider's own date:
-   *  - "fred": the newest FRED observation with a value (a holiday's "." is skipped), dated to its day;
+   * Feeds read by their own reader, dated to the provider's own date:
+   *  - "fred": the newest FRED observation with a value (a holiday's "." is skipped), dated to the day FRED gives for it
+   *    (a weekly or monthly series: its week's or month's date). query.units is FRED's own transformation (for example
+   *    "pc1", change from a year ago in percent); a percent change is rounded to one decimal, as officially published;
    *  - "world-bank-latest": the most recent published year (World Bank, annual), dated 1 January;
    *  - "imf-year": the IMF World Economic Outlook figure for the current year (a projection until the year's data is
    *    final), dated 1 January. Data only: IMF projections never settle a market.
@@ -96,7 +98,7 @@ export const ALL_DATA_FEEDS: readonly DataFeed[] = [
   {id: "gbp-ngn", name: "GBP to NGN exchange rate", group: "Exchange rates", unit: "NGN", sourceId: "exchangerate", metric: "rate", query: {"base": "GBP", "quote": "NGN"}, ruleCategory: "Economics"},
   {id: "ondo-finance-tvl", name: "Ondo Finance total value locked", group: "RWA", unit: "USD", sourceId: "defillama", metric: "tvl", query: {"protocol": "ondo-finance"}, ruleCategory: "RWA"},
   {id: "paxg-usd", name: "Tokenised gold (PAXG) price", group: "RWA", unit: "USD", sourceId: "defillama", metric: "price", query: {"chain": "ethereum", "tokenAddress": "0x45804880De22913dAFE09f4980848ECE6EcbAf78"}, ruleCategory: "RWA"},
-  {id: "rwa-total-tvl", name: "Total value locked across DeFiLlama's RWA category", group: "RWA", unit: "USD", sourceId: "defillama", metric: "rwa_total_tvl", query: {}, ruleCategory: "RWA"},
+  {id: "rwa-total-tvl", name: "Total value locked in tokenized real-world assets", group: "RWA", unit: "USD", sourceId: "defillama", metric: "rwa_total_tvl", query: {}, ruleCategory: "RWA"},
   {id: "tesla-tokenized-market-cap", name: "Tesla (TSLA) tokenized market cap", group: "Tokenized stocks", unit: "USD", sourceId: "coinmarketcap-rwa", metric: "tokenized_market_cap", query: {"rwaSlug": "tesla"}, ruleCategory: "RWA"},
   {id: "tesla-tokenized-volume-24h", name: "Tesla (TSLA) tokenized 24-hour volume", group: "Tokenized stocks", unit: "USD", sourceId: "coinmarketcap-rwa", metric: "tokenized_volume_24h", query: {"rwaSlug": "tesla"}, ruleCategory: "RWA"},
   {id: "nvidia-tokenized-market-cap", name: "Nvidia (NVDA) tokenized market cap", group: "Tokenized stocks", unit: "USD", sourceId: "coinmarketcap-rwa", metric: "tokenized_market_cap", query: {"rwaSlug": "nvidia"}, ruleCategory: "RWA"},
@@ -118,13 +120,20 @@ export const ALL_DATA_FEEDS: readonly DataFeed[] = [
   {id: "buidl-value-change-24h", name: "BlackRock BUIDL 24-hour change in total value", group: "Tokenized treasuries", unit: "percent", sourceId: "rwapipe", metric: "tvl_change_24h", query: {"fundSymbol": "BUIDL", "cmcSlug": "blackrock-usd-institutional-digital-liquidity-fund"}, ruleCategory: "RWA"},
   {id: "benji-value-change-24h", name: "Franklin BENJI 24-hour change in total value", group: "Tokenized treasuries", unit: "percent", sourceId: "rwapipe", metric: "tvl_change_24h", query: {"fundSymbol": "BENJI"}, ruleCategory: "RWA"},
   {id: "usdy-value-change-24h", name: "Ondo USDY 24-hour change in total value", group: "Tokenized treasuries", unit: "percent", sourceId: "rwapipe", metric: "tvl_change_24h", query: {"fundSymbol": "USDY", "cmcSlug": "ondo-us-dollar-yield"}, ruleCategory: "RWA"},
-  // US Bureau of Labor Statistics releases: one value per month, kept as first published (later revisions are not
-  // stored). A month's value appears after BLS publishes it, usually within a day.
-  {id:"us-cpi-yoy", name: "US inflation (CPI, all items), year-on-year", group: "US economic releases", unit: "percent", sourceId: "bls", metric: "yoy_percent", query: {seriesId: "CUUR0000SA0"}, ruleCategory: "Economics", monthly: true},
-  {id:"us-core-cpi-yoy", name: "US core inflation (CPI excluding food and energy), year-on-year", group: "US economic releases", unit: "percent", sourceId: "bls", metric: "yoy_percent", query: {seriesId: "CUUR0000SA0L1E"}, ruleCategory: "Economics", monthly: true},
-  {id:"us-unemployment-rate", name: "US unemployment rate", group: "US economic releases", unit: "percent", sourceId: "bls", metric: "level", query: {seriesId: "LNS14000000"}, ruleCategory: "Economics", monthly: true},
-  {id:"us-nonfarm-payrolls-change", name: "US nonfarm payrolls, monthly change", group: "US economic releases", unit: "thousand jobs", sourceId: "bls", metric: "monthly_change", query: {seriesId: "CES0000000001"}, ruleCategory: "Economics", monthly: true},
-  {id:"us-ppi-mom", name: "US producer prices (final demand), month-on-month", group: "US economic releases", unit: "percent", sourceId: "bls", metric: "mom_percent", query: {seriesId: "WPSFD4"}, ruleCategory: "Economics", monthly: true},
+  // US economic releases (owner, 28 Dec 2026: read from FRED, as the markets are, since BLS's free API refuses the bot).
+  // One value per release period (a month, or a week for jobless claims), kept as first published: later revisions are
+  // not stored. Each feed ID is unchanged from its BLS days and the figures are the same measures.
+  {id:"us-cpi-yoy", name: "US inflation (CPI, all items), year-on-year", group: "US economic releases", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "CPIAUCNS", units: "pc1"}, ruleCategory: "Economics", monthly: true, reader: "fred"},
+  {id:"us-core-cpi-yoy", name: "US core inflation (CPI excluding food and energy), year-on-year", group: "US economic releases", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "CPILFENS", units: "pc1"}, ruleCategory: "Economics", monthly: true, reader: "fred"},
+  {id:"us-unemployment-rate", name: "US unemployment rate", group: "US economic releases", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "UNRATE"}, ruleCategory: "Economics", monthly: true, reader: "fred"},
+  {id:"us-nonfarm-payrolls-change", name: "US nonfarm payrolls, monthly change", group: "US economic releases", unit: "thousand jobs", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "PAYEMS", units: "chg"}, ruleCategory: "Economics", monthly: true, reader: "fred"},
+  {id:"us-ppi-mom", name: "US producer prices (final demand), month-on-month", group: "US economic releases", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "PPIFIS", units: "pch"}, ruleCategory: "Economics", monthly: true, reader: "fred"},
+  {id:"us-job-openings", name: "US job openings", group: "US economic releases", unit: "thousand openings", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "JTSJOL"}, ruleCategory: "Economics", monthly: true, reader: "fred"},
+  {id:"us-retail-sales-mom", name: "US retail sales, month-on-month", group: "US economic releases", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "RSAFS", units: "pch"}, ruleCategory: "Economics", monthly: true, reader: "fred"},
+  {id:"us-industrial-production-mom", name: "US industrial production, month-on-month", group: "US economic releases", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "INDPRO", units: "pch"}, ruleCategory: "Economics", monthly: true, reader: "fred"},
+  {id:"us-initial-jobless-claims", name: "US initial jobless claims (weekly)", group: "US economic releases", unit: "claims", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "ICSA"}, ruleCategory: "Economics", reader: "fred"},
+  {id:"us-continuing-jobless-claims", name: "US continuing jobless claims (weekly)", group: "US economic releases", unit: "claims", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "CCSA"}, ruleCategory: "Economics", reader: "fred"},
+  {id:"us-weekly-economic-index", name: "US Weekly Economic Index", group: "US economic releases", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "WEI"}, ruleCategory: "Economics", reader: "fred"},
   // Economics (December 2026): FRED daily rates and commodities, World Bank annual figures, IMF outlook.
   {id: "us-10y-treasury-yield", name: "US 10-year Treasury yield", group: "US rates and commodities", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "DGS10"}, ruleCategory: "Economics", reader: "fred"},
   {id: "us-2y-treasury-yield", name: "US 2-year Treasury yield", group: "US rates and commodities", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "DGS2"}, ruleCategory: "Economics", reader: "fred"},
@@ -134,6 +143,15 @@ export const ALL_DATA_FEEDS: readonly DataFeed[] = [
   {id: "brent-crude-oil-usd", name: "Brent crude oil price (Europe, spot)", group: "US rates and commodities", unit: "USD per barrel", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "DCOILBRENTEU"}, ruleCategory: "Economics", reader: "fred"},
   {id: "vix-volatility-index", name: "CBOE Volatility Index (VIX), close", group: "US rates and commodities", unit: "index", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "VIXCLS"}, ruleCategory: "Economics", reader: "fred"},
   {id: "us-dollar-index-broad", name: "US dollar index (broad, goods and services)", group: "US rates and commodities", unit: "index", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "DTWEXBGS"}, ruleCategory: "Economics", reader: "fred"},
+  // Owner, 28 Dec 2026: the rates the markets read every day or week.
+  {id: "us-3m-treasury-bill-yield", name: "US 3-month Treasury bill yield", group: "US rates and commodities", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "DGS3MO"}, ruleCategory: "Economics", reader: "fred"},
+  {id: "us-5y-treasury-yield", name: "US 5-year Treasury yield", group: "US rates and commodities", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "DGS5"}, ruleCategory: "Economics", reader: "fred"},
+  {id: "us-30y-treasury-yield", name: "US 30-year Treasury yield", group: "US rates and commodities", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "DGS30"}, ruleCategory: "Economics", reader: "fred"},
+  {id: "us-10y-minus-2y-treasury-spread", name: "US 10-year minus 2-year Treasury yield", group: "US rates and commodities", unit: "percentage points", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "T10Y2Y"}, ruleCategory: "Economics", reader: "fred"},
+  {id: "us-5y-inflation-expectation", name: "US 5-year expected inflation (breakeven)", group: "US rates and commodities", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "T5YIE"}, ruleCategory: "Economics", reader: "fred"},
+  {id: "us-10y-inflation-expectation", name: "US 10-year expected inflation (breakeven)", group: "US rates and commodities", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "T10YIE"}, ruleCategory: "Economics", reader: "fred"},
+  {id: "us-sofr", name: "Secured Overnight Financing Rate (SOFR)", group: "US rates and commodities", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "SOFR"}, ruleCategory: "Economics", reader: "fred"},
+  {id: "us-regular-gasoline-usd", name: "US regular petrol price, national average (weekly)", group: "US rates and commodities", unit: "USD per gallon", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "GASREGW"}, ruleCategory: "Economics", reader: "fred"},
   {id: "us-real-gdp-growth-quarterly", name: "US real GDP growth, quarter on quarter (annualized)", group: "US rates and commodities", unit: "percent", sourceId: "fred", metric: "observations.0.value", query: {seriesId: "A191RL1Q225SBEA"}, ruleCategory: "Economics", reader: "fred"},
   {id: "ng-gdp-growth-annual", name: "Nigeria real GDP growth (annual, World Bank)", group: "African economies (World Bank)", unit: "percent", sourceId: "world-bank", metric: "1.0.value", query: {country: "NGA", indicator: "NY.GDP.MKTP.KD.ZG"}, ruleCategory: "Economics", reader: "world-bank-latest"},
   {id: "ng-inflation-annual", name: "Nigeria inflation, consumer prices (annual, World Bank)", group: "African economies (World Bank)", unit: "percent", sourceId: "world-bank", metric: "1.0.value", query: {country: "NGA", indicator: "FP.CPI.TOTL.ZG"}, ruleCategory: "Economics", reader: "world-bank-latest"},

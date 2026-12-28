@@ -30,9 +30,10 @@ export const DEFAULT_REFRESH_MINUTES: Readonly<Record<string, number>> = {
   "api-nba": 180,
   // NFL results: two requests a run, every 6 hours (8 a day of the 100-a-day free American Football plan).
   "api-american-football": 360,
-  // Economics: FRED daily series change once a day (120 requests a minute allowed); World Bank and IMF figures change
-  // a few times a year, so once a day is plenty (both free, no key).
-  fred: 360,
+  // Economics: FRED series change at most once a day, but a release lands at a set hour (8:30am Eastern for most), so
+  // they are checked hourly to carry it within the hour, as the markets do (120 requests a minute allowed; a reading
+  // that is unchanged adds nothing). World Bank and IMF figures change a few times a year: once a day is plenty.
+  fred: 60,
   "world-bank": 1440,
   imf: 1440,
 };
@@ -60,11 +61,15 @@ export function refreshMinutesFor(sourceId: string, env: NodeJS.ProcessEnv = pro
 
 export type FeedState = { lastValueAt: number | null; lastAttemptAt: number | null; lastAttemptFailed: boolean };
 
-/** True when a feed should be read now: never read, its refresh time has passed, or a failed try may be retried. */
+/**
+ * True when a feed should be read now: never read, its refresh time has passed, or a failed try may be retried. A
+ * successful read counts even when it stored nothing new (a monthly figure read again before the next month's is out),
+ * so an unchanged feed waits its refresh time instead of being read on every run.
+ */
 export function feedDue(feed: Pick<DataFeed, "sourceId">, state: FeedState | undefined, now: number, env: NodeJS.ProcessEnv = process.env): boolean {
   if (!state || state.lastAttemptAt === null) return true;
   if (state.lastAttemptFailed) return now - state.lastAttemptAt >= retryMinutesFor(feed.sourceId, env) * 60_000;
-  const since = state.lastValueAt ?? state.lastAttemptAt;
+  const since = Math.max(state.lastValueAt ?? 0, state.lastAttemptAt);
   return now - since >= refreshMinutesFor(feed.sourceId, env) * 60_000;
 }
 
@@ -142,7 +147,7 @@ export type FeedQuality = {
   /** ok: fresh, normal market. caution: fresh but see flags. stale: not refreshed on time. no_data: never read yet. */
   level: "ok" | "caution" | "stale" | "no_data";
   flags: Array<"stale" | "thin_market" | "single_source" | "no_data">;
-  /** Minutes since the value was last read from its provider. */
+  /** Minutes since the provider was last checked for this feed (its latest value may be older: a monthly figure). */
   ageMinutes: number | null;
   /** How often this feed is meant to be read. */
   refreshMinutes: number;
@@ -152,13 +157,14 @@ export type FeedQuality = {
 };
 
 /**
- * Pure: how far to trust a feed's latest value right now. Stale means it has not been read for more than twice its
- * refresh interval plus half an hour (a failed provider, a paused bot). Every feed currently has one provider, so
+ * Pure: how far to trust a feed's latest value right now. Stale means the provider has not been checked for more than
+ * twice its refresh interval plus half an hour (a failed provider, a paused bot). checkedAt is the last successful
+ * check, which can be later than the stored value's retrievedAt when the provider still gave the same figure. Every feed currently has one provider, so
  * "single_source" is always set; it is there so apps can require several sources once feeds have them.
  */
 export function feedQuality(
   feed: { sourceId: string; group: string },
-  latest: { retrievedAt: string } | undefined,
+  latest: { retrievedAt: string; checkedAt?: string | null } | undefined,
   now: number,
   options: { thinMarket: boolean; env?: NodeJS.ProcessEnv },
 ): FeedQuality {
@@ -168,11 +174,12 @@ export function feedQuality(
   if (!latest) {
     return { level: "no_data", flags: ["no_data"], ageMinutes: null, refreshMinutes, sources: 1, notes: ["No reading has been recorded for this feed yet."] };
   }
-  const ageMinutes = Math.max(0, Math.round((now - Date.parse(latest.retrievedAt)) / 60_000));
+  const checkedMs = Math.max(Date.parse(latest.retrievedAt), latest.checkedAt ? Date.parse(latest.checkedAt) || 0 : 0);
+  const ageMinutes = Math.max(0, Math.round((now - checkedMs) / 60_000));
   const stale = ageMinutes > refreshMinutes * 2 + 30;
   if (stale) {
     flags.push("stale");
-    notes.push(`Last read ${ageMinutes} minutes ago; it is meant to be read every ${refreshMinutes} minutes.`);
+    notes.push(`Last checked ${ageMinutes} minutes ago; it is meant to be checked every ${refreshMinutes} minutes.`);
   }
   if (options.thinMarket) {
     flags.push("thin_market");

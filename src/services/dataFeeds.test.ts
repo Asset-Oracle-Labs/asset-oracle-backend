@@ -118,3 +118,21 @@ test("a CoinGecko feed reads its figure from the one request for every coin", ()
     assert.notEqual(coinFeedValue(feed.metric, row), null, feed.id);
   }
 });
+
+test("a successful read that stored nothing new still counts: an unchanged feed waits its refresh time", () => {
+  const now = Date.parse("2026-12-28T12:00:00Z");
+  const fred = { sourceId: "fred" }; // checked every 60 minutes
+  // The stored value is a month old (a monthly figure), but the provider was checked 10 minutes ago.
+  assert.equal(feedDue(fred, { lastAttemptAt: now - 10 * 60_000, lastValueAt: now - 30 * 86_400_000, lastAttemptFailed: false }, now, {}), false);
+  assert.equal(feedDue(fred, { lastAttemptAt: now - 60 * 60_000, lastValueAt: now - 30 * 86_400_000, lastAttemptFailed: false }, now, {}), true);
+});
+
+test("feed quality counts the last successful check, so a monthly figure is not stale between releases", async () => {
+  const { feedQuality } = await import("./dataFeeds.js");
+  const now = Date.parse("2026-12-28T12:00:00Z");
+  const fred = { sourceId: "fred", group: "US economic releases" };
+  const monthOld = new Date(now - 20 * 86_400_000).toISOString();
+  assert.equal(feedQuality(fred, { retrievedAt: monthOld, checkedAt: new Date(now - 30 * 60_000).toISOString() }, now, { thinMarket: false, env: {} }).level, "ok");
+  assert.equal(feedQuality(fred, { retrievedAt: monthOld, checkedAt: null }, now, { thinMarket: false, env: {} }).level, "stale");
+});
+

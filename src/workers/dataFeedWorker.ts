@@ -3,8 +3,7 @@ import { NETWORK } from "../config/network.js";
 import { database } from "../config/database.js";
 import { DATA_FEEDS, type DataFeed } from "../services/dataFeedCatalog.js";
 import { feedDue, feedNumber, type DataReading } from "../services/dataFeeds.js";
-import { initializeDataFeedStore, loadFeedStates, pruneOldDataValues, recordDataAttempt, saveDataReading, saveSportResult } from "../services/dataFeedStore.js";
-import { blsLatestEvidence, type BlsMeasure } from "../services/blsData.js";
+import { deleteMisdatedFredReadings, initializeDataFeedStore, loadFeedStates, pruneOldDataValues, recordDataAttempt, saveDataReading, saveSportResult } from "../services/dataFeedStore.js";
 import { footballDataMatchesBetween } from "../services/footballDataProvider.js";
 import { FOOTBALL_DATA_COMPETITION_CODES } from "../services/footballDataMatches.js";
 import { nbaGamesOnDate } from "../services/nbaProvider.js";
@@ -18,6 +17,7 @@ import { imfDataMapper } from "../services/dataProviders.js";
 import { imfYearDated } from "../services/economicsData.js";
 import { fetchCoinMarketsSnapshot, type CoinMarketsSnapshot } from "../services/coingeckoBulk.js";
 import { coinFeedValue } from "../services/dataFeeds.js";
+import { readFredFeed } from "../services/dataFeedReaders.js";
 import { describeCalls, flushProviderCallCounts, providerCallsToday } from "../services/providerCallCounter.js";
 
 /**
@@ -34,16 +34,6 @@ function readingKey(feed: DataFeed): string {
   // One AssetClaw token answer gives its price, volume, liquidity and holders together.
   if (feed.sourceId === "assetclaw") return `assetclaw:${feed.query.tokenAddress}`;
   return `${feed.sourceId}:${feed.metric}:${JSON.stringify(feed.query)}`;
-}
-
-/** A monthly US release: the newest published month, dated to that month's first day. */
-async function readMonthlyFeed(feed: DataFeed): Promise<DataReading> {
-  const reading = await blsLatestEvidence(feed.query.seriesId, feed.metric as BlsMeasure);
-  return {
-    feedId: feed.id, value: reading.data.value, unit: feed.unit, provider: reading.provider, sourceUrl: reading.sourceUrl,
-    observedAt: new Date(Date.UTC(reading.data.year, reading.data.month - 1, 1)).toISOString(),
-    retrievedAt: reading.retrievedAt, contentHash: reading.contentHash,
-  };
 }
 
 /**
@@ -91,8 +81,13 @@ function readingFromBatch(feed: DataFeed, batch: CoinMarketsSnapshot | null, obs
   };
 }
 
+/** Most feeds give one reading per read; a FRED feed gives its newest few observations (see readFredFeed). */
+async function readFeedAll(feed: DataFeed, observationTime: string, cache: Map<string, RuleEvidence>, batch: CoinMarketsSnapshot | null): Promise<DataReading[]> {
+  if (feed.reader === "fred") return readFredFeed(feed);
+  return [await readFeed(feed, observationTime, cache, batch)];
+}
+
 async function readFeed(feed: DataFeed, observationTime: string, cache: Map<string, RuleEvidence>, batch: CoinMarketsSnapshot | null = null): Promise<DataReading> {
-  if (feed.monthly) return readMonthlyFeed(feed);
   if (feed.reader === "imf-year") return readImfYearFeed(feed);
   const fromBatch = readingFromBatch(feed, batch, observationTime);
   if (fromBatch) return fromBatch;
@@ -185,6 +180,8 @@ async function main(): Promise<void> {
   }
   try {
     const startedAt = Date.now();
+    const misdated = await deleteMisdatedFredReadings(DATA_FEEDS.filter((feed) => feed.reader === "fred").map((feed) => feed.id));
+    if (misdated > 0) console.log(`Asset Oracle Data: removed ${misdated} FRED readings stamped with their read time instead of their date.`);
     const states = await loadFeedStates();
     const due = DATA_FEEDS.filter((feed) => feedDue(feed, states.get(feed.id), startedAt));
     // A minute in the past: provider readers refuse an observation time in the future.
@@ -196,7 +193,8 @@ async function main(): Promise<void> {
     for (const feed of due) {
       if (Date.now() - startedAt > RUN_BUDGET_MS) break;
       try {
-        await saveDataReading(await readFeed(feed, observationTime, cache, coingeckoBatch));
+        // Oldest first, so the newest reading is the last one stored and its success is what the feed's state records.
+        for (const reading of (await readFeedAll(feed, observationTime, cache, coingeckoBatch)).reverse()) await saveDataReading(reading);
         saved++;
       } catch (error) {
         failed++;
