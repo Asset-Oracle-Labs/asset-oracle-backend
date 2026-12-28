@@ -61,9 +61,10 @@ If a picture can't be made, the post goes out as text with the same buttons.
 | --- | --- |
 | 📊 Today's results | Daily from 21:00 Lagos (`SOCIAL_RECAP_HOUR_LAGOS`), when markets settled that day |
 
-Testnet (13 Dec 2026): no evening recap to the team group and no weekly winners. With `TELEGRAM_CHANNEL_CHAT_ID`
+Testnet (13 Dec 2026): no evening recap to the team group. With `TELEGRAM_CHANNEL_CHAT_ID`
 set, it posts the top trending market to the main channel, marked 🧪 TESTNET, with buttons
-that open the testnet site. Its bot must be an admin of the channel.
+that open the testnet site, and (since 28 Dec 2026) the weekly winners once the owner approves them
+in Admin → Competition. Its bot must be an admin of the channel.
 
 **Personal alerts** (people who tapped Connect Telegram) each have a bold headline, the market's question and a button:
 market closed, won, lost, refund, a followed market closing soon, odds moved or settled, and a dispute for validators.

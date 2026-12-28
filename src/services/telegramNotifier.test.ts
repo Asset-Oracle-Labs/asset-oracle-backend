@@ -220,11 +220,11 @@ test("a channel post goes out as a picture with buttons, and as text with the sa
   }
 });
 
-test("testnet sends only the market of the day", () => {
+test("testnet sends the market of the day and the approved winners, not the recap", () => {
   const { scheduledPostOn } = notifierExtras;
   assert.equal(scheduledPostOn("market-of-the-day", "testnet"), true);
   assert.equal(scheduledPostOn("recap", "testnet"), false);
-  assert.equal(scheduledPostOn("winners", "testnet"), false);
+  assert.equal(scheduledPostOn("winners", "testnet"), true);
   for (const post of ["market-of-the-day", "recap", "winners"] as const) assert.equal(scheduledPostOn(post, "mainnet"), true);
 });
 
