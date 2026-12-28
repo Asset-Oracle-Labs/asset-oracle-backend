@@ -14,6 +14,11 @@ export type BotJob = {
   minSeconds: number;
   /** A run that takes longer than this is stopped so it cannot block the next one. */
   timeoutSeconds: number;
+  /**
+   * Also start a run this many seconds after every multiple of `everySeconds` (Unix time), as well as on the interval.
+   * Quick Rounds uses it to read each round's closing price about 2 seconds after the round ends.
+   */
+  wakeAfterBoundary?: { everySeconds: number; offsetSeconds: number };
   /** Settings the worker needs, applied only when the owner has not set them. */
   env: Record<string, string>;
   /**
@@ -217,15 +222,17 @@ export const BOT_JOBS: readonly BotJob[] = [
     env: {},
   },
   {
-    // Quick Rounds (5-minute up/down on BTC, ETH, gold and SOL): records each asset's price at each 5-minute boundary
-    // about 90 seconds after it, with its own operator wallet, one asset after another. It exits at once unless
-    // QUICK_ROUNDS_OPERATOR_PRIVATE_KEY and at least one Quick Rounds address are set.
+    // Quick Rounds (5-minute up/down): records each asset's price at each 5-minute boundary with its own operator
+    // wallet. Owner, 28 Dec 2026: woken 2 seconds after every boundary, so a round is settled within seconds of its end
+    // (from the exchanges' trades); the 30-second runs catch up anything that waited for the 1-minute candles. It exits
+    // at once unless QUICK_ROUNDS_OPERATOR_PRIVATE_KEY and at least one Quick Rounds address are set.
     name: "quick-rounds",
     script: "dist/workers/quickRoundsWorker.js",
     intervalEnv: "BOT_QUICK_ROUNDS_INTERVAL_SECONDS",
     defaultSeconds: 30,
     minSeconds: 15,
     timeoutSeconds: 180,
+    wakeAfterBoundary: { everySeconds: 300, offsetSeconds: 2 },
     env: {},
   },
   {
@@ -240,6 +247,24 @@ export const BOT_JOBS: readonly BotJob[] = [
     env: {},
   },
 ];
+
+/**
+ * Pure: how long the job's loop waits before its next run, in ms: until the interval since the last run started is up,
+ * or, for a job woken after boundaries, until the next boundary plus its offset if that comes first. At least 1 second.
+ */
+export function nextRunDelayMs(job: Pick<BotJob, "wakeAfterBoundary">, everyMs: number, startedAtMs: number, nowMs: number): number {
+  let wait = everyMs - (nowMs - startedAtMs);
+  const wake = job.wakeAfterBoundary;
+  if (wake && wake.everySeconds > 0) {
+    const everyBoundaryMs = wake.everySeconds * 1000;
+    const offsetMs = wake.offsetSeconds * 1000;
+    // The next boundary wake after the last run started (a run that started at or after a wake already covered it).
+    let nextWake = Math.floor((startedAtMs - offsetMs) / everyBoundaryMs) * everyBoundaryMs + everyBoundaryMs + offsetMs;
+    if (nextWake <= startedAtMs) nextWake += everyBoundaryMs;
+    wait = Math.min(wait, nextWake - nowMs);
+  }
+  return Math.max(1000, wait);
+}
 
 /** The interval for a job in seconds: the owner's setting, never below the job's safe minimum. */
 export function intervalSeconds(job: BotJob, env: NodeJS.ProcessEnv): number {

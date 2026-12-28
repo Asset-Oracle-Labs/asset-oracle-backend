@@ -1,0 +1,208 @@
+/**
+ * Quick Rounds settled within seconds of a round's end (owner, 28 Dec 2026: "I want the quick rounds to settle
+ * immediately").
+ *
+ * The price at a boundary T is the close of the 1-minute candle that ends at T, and a candle's close is simply the last
+ * trade before T. The bot used to wait 90 seconds for the exchanges to publish that candle. Now it reads the exchanges'
+ * own trade lists a couple of seconds after T and takes the last trade before T: the same number the candle will show,
+ * so rounds are settled on exactly the price they were before, only sooner.
+ *
+ * A trade list is only trusted once it already shows a trade at or after T. Then nothing before T can still arrive, so
+ * the last trade before T is final. Until then the boundary waits (the bot asks again every couple of seconds), and
+ * if an exchange is slow, quiet or unreachable for 90 seconds the old candle reading takes over exactly as before.
+ *
+ * Every exchange the network settles on must give a final price (mainnet: Coinbase, Binance and Kraken, middle price;
+ * testnet: Coinbase). A fast price is never made from fewer exchanges than the candle reading would use, so it never
+ * differs from it. Pi (Kraken, OKX, Bitget) keeps the candle reading for now.
+ *
+ * Pure helpers are exported for tests; every read takes the fetch function, so tests need no network.
+ */
+import {
+  getJson, middlePrice, QUICK_ASSETS, ROUND_SECONDS, SETTLE_DELAY_SECONDS, SOURCE_COINBASE, SOURCE_MEDIAN, toPrice8,
+  usesOtherExchanges, type QuickAsset, type QuickPrice,
+} from "./quickRoundsPrice.js";
+
+/** The bot asks for a fast price from this many seconds after a boundary (chain time). */
+export const FAST_MIN_SECONDS = 2;
+/** How often the bot asks again while an exchange's trade list hasn't yet shown a trade after the boundary. */
+export const FAST_RETRY_MS = 2_000;
+/** After this, the boundary is left to the 1-minute candle reading (SETTLE_DELAY_SECONDS), as before. */
+export const FAST_WINDOW_SECONDS = SETTLE_DELAY_SECONDS;
+/** How many pages of trades to read back on one exchange before giving up on a fast price. */
+const MAX_PAGES = 4;
+
+/** One trade: its time in milliseconds (fractions allowed), its price with 8 decimals, and the exchange's id. */
+export type Trade = { ms: number; price: bigint; id: bigint };
+
+/** Thrown when an exchange can't give a final price yet: the boundary waits, nothing is alerted. */
+export class NotFinalYet extends Error {}
+
+/** Pure: the boundary whose price can be read from trades now, if any: 2 to 90 seconds old (chain time). */
+export function fastBoundaries(nowSeconds: number): number[] {
+  const newest = Math.floor((nowSeconds - FAST_MIN_SECONDS) / ROUND_SECONDS) * ROUND_SECONDS;
+  return nowSeconds - newest < FAST_WINDOW_SECONDS ? [newest] : [];
+}
+
+/**
+ * Pure: "2026-12-28T01:20:00.123456Z" in milliseconds, to the microsecond. Date.parse may round a
+ * microsecond time up into the next second, which would put a trade just before a boundary after it.
+ */
+export function isoMs(value: string): number {
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})$/.exec(value.trim());
+  if (!match) return NaN;
+  const whole = Date.parse(`${match[1]}${match[3]}`);
+  // Whole microseconds (cut, never rounded), which a millisecond count holds exactly enough to keep T - 1 us before T.
+  const fraction = match[2] ? Number(`${match[2]}000000`.slice(0, 6)) / 1000 : 0;
+  return whole + fraction;
+}
+
+/**
+ * Pure: the last trade before boundary `time` (seconds), when the list is final for it: it already holds a trade at or
+ * after `time`. `notBefore` (seconds), when given, is the earliest trade that counts: an exchange that leaves a quiet
+ * minute out of its candles has no candle for that minute, so its fast price must not exist either.
+ * Returns null when the list doesn't reach far enough back (more trades needed); throws NotFinalYet when it isn't final.
+ */
+export function lastTradeBefore(trades: readonly Trade[], time: number, notBefore?: number): bigint | null {
+  const boundary = time * 1000;
+  if (!trades.some((trade) => trade.ms >= boundary)) throw new NotFinalYet("no trade after the boundary yet");
+  let last: Trade | null = null;
+  for (const trade of trades) {
+    if (trade.ms >= boundary) continue;
+    if (!last || trade.ms > last.ms || (trade.ms === last.ms && trade.id > last.id)) last = trade;
+  }
+  if (!last) return null;
+  if (notBefore !== undefined && last.ms < notBefore * 1000) throw new NotFinalYet("no trade in the minute before the boundary");
+  return last.price;
+}
+
+/** Pure: Coinbase trades [{ trade_id, price, time }] (newest first). */
+export function coinbaseTrades(body: unknown): Trade[] {
+  if (!Array.isArray(body)) throw new Error("Coinbase returned an unexpected trade list.");
+  return body.flatMap((row) => {
+    const item = row as { trade_id?: unknown; price?: unknown; time?: unknown } | null;
+    const ms = typeof item?.time === "string" ? isoMs(item.time) : NaN;
+    if (!item || !Number.isFinite(ms) || !/^\d+$/.test(String(item.trade_id))) return [];
+    return [{ ms, price: toPrice8(String(item.price)), id: BigInt(String(item.trade_id)) }];
+  });
+}
+
+/** Pure: Binance aggregate trades [{ a, p, T }]. */
+export function binanceTrades(body: unknown): Trade[] {
+  if (!Array.isArray(body)) throw new Error("Binance returned an unexpected trade list.");
+  return body.flatMap((row) => {
+    const item = row as { a?: unknown; p?: unknown; T?: unknown } | null;
+    if (!item || !Number.isFinite(Number(item.T)) || !/^\d+$/.test(String(item.a))) return [];
+    return [{ ms: Number(item.T), price: toPrice8(String(item.p)), id: BigInt(String(item.a)) }];
+  });
+}
+
+/** Pure: Kraken trades result[pair] = [[price, volume, time (s), side, type, misc, trade_id], ...] and result.last. */
+export function krakenTrades(body: unknown): { trades: Trade[]; last: string } {
+  const record = body as { error?: unknown[]; result?: Record<string, unknown> } | null;
+  if (!record || (Array.isArray(record.error) && record.error.length > 0) || !record.result) throw new Error("Kraken returned an unexpected trade list.");
+  const rows = Object.entries(record.result).find(([key, value]) => key !== "last" && Array.isArray(value))?.[1] as unknown[] | undefined;
+  const trades = (rows ?? []).flatMap((row) => {
+    if (!Array.isArray(row) || !Number.isFinite(Number(row[2]))) return [];
+    return [{ ms: Number(row[2]) * 1000, price: toPrice8(String(row[0])), id: /^\d+$/.test(String(row[6])) ? BigInt(String(row[6])) : 0n }];
+  });
+  return { trades, last: String(record.result.last ?? "") };
+}
+
+type Fetch = (url: string) => Promise<unknown>;
+
+export function coinbaseTradesUrl(asset: QuickAsset, after?: bigint): string {
+  return `https://api.exchange.coinbase.com/products/${QUICK_ASSETS[asset].coinbase}/trades?limit=1000${after !== undefined ? `&after=${after}` : ""}`;
+}
+
+/**
+ * Coinbase: its newest trades, then older pages until one reaches before the boundary. Its candles leave out a minute
+ * with no trade, so a last trade older than a minute gives no fast price (the candle reading then decides, as before).
+ */
+export async function coinbaseTradePrice(time: number, asset: QuickAsset, fetchJson: Fetch = getJson): Promise<bigint> {
+  const seen: Trade[] = [];
+  let after: bigint | undefined;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const trades = coinbaseTrades(await fetchJson(coinbaseTradesUrl(asset, after)));
+    if (trades.length === 0) break;
+    seen.push(...trades);
+    const price = lastTradeBefore(seen, time, time - 60);
+    if (price !== null) return price;
+    after = trades.reduce((low, trade) => (trade.id < low ? trade.id : low), trades[0]!.id);
+  }
+  throw new NotFinalYet("Coinbase's trade list doesn't reach the boundary");
+}
+
+export function binanceFirstAfterUrl(time: number, asset: QuickAsset): string {
+  return `https://data-api.binance.vision/api/v3/aggTrades?symbol=${QUICK_ASSETS[asset].binance}&startTime=${time * 1000}&endTime=${time * 1000 + 59_999}&limit=1`;
+}
+export function binanceByIdUrl(id: bigint, asset: QuickAsset): string {
+  return `https://data-api.binance.vision/api/v3/aggTrades?symbol=${QUICK_ASSETS[asset].binance}&fromId=${id}&limit=1`;
+}
+
+/**
+ * Binance: the first aggregate trade at or after the boundary, then the one just before it (aggregate trade ids run
+ * one after another). Binance's candle for a quiet minute repeats the last price, so an older trade still counts.
+ */
+export async function binanceTradePrice(time: number, asset: QuickAsset, fetchJson: Fetch = getJson): Promise<bigint> {
+  const first = binanceTrades(await fetchJson(binanceFirstAfterUrl(time, asset))).filter((trade) => trade.ms >= time * 1000);
+  const next = first.sort((a, b) => (a.id < b.id ? -1 : 1))[0];
+  if (!next) throw new NotFinalYet("Binance has no trade after the boundary yet");
+  if (next.id === 0n) throw new NotFinalYet("Binance has no trade before the boundary");
+  const before = binanceTrades(await fetchJson(binanceByIdUrl(next.id - 1n, asset)));
+  const price = lastTradeBefore([...before, next], time);
+  if (price === null || !before.some((trade) => trade.id === next.id - 1n)) throw new NotFinalYet("Binance's trade just before the boundary wasn't returned");
+  return price;
+}
+
+export function krakenTradesUrl(asset: QuickAsset, since: string): string {
+  return `https://api.kraken.com/0/public/Trades?pair=${QUICK_ASSETS[asset].kraken}&since=${since}&count=1000`;
+}
+
+/** Kraken: trades from a minute before the boundary, page by page, until one is at or after it. */
+export async function krakenTradePrice(time: number, asset: QuickAsset, fetchJson: Fetch = getJson): Promise<bigint> {
+  const seen: Trade[] = [];
+  let since = String(time - 60);
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const { trades, last } = krakenTrades(await fetchJson(krakenTradesUrl(asset, since)));
+    seen.push(...trades);
+    if (seen.some((trade) => trade.ms >= time * 1000)) {
+      const price = lastTradeBefore(seen, time, time - 60);
+      if (price === null) throw new NotFinalYet("Kraken has no trade in the minute before the boundary");
+      return price;
+    }
+    if (trades.length < 1000 || !/^\d+$/.test(last) || last === since) break;
+    since = last;
+  }
+  throw new NotFinalYet("Kraken has no trade after the boundary yet");
+}
+
+/**
+ * The price at boundary `time` from the exchanges' trades, by the same rule as the candle reading: on mainnet the
+ * middle of Coinbase, Binance and Kraken (all three must be final), on testnet Coinbase. Throws NotFinalYet while any of
+ * them can't give a final price; the caller tries again shortly, and the candle reading takes over after 90 seconds.
+ */
+export async function readFastQuickPrice(
+  time: number, asset: QuickAsset, mainnet: boolean, fetchJson: Fetch = getJson,
+): Promise<QuickPrice> {
+  if (usesOtherExchanges(asset)) throw new NotFinalYet(`${asset} is read from 1-minute candles only`);
+  if (!mainnet) {
+    return { time, price: await coinbaseTradePrice(time, asset, fetchJson), source: SOURCE_COINBASE, sourceUrl: `${coinbaseTradesUrl(asset)} (trades)` };
+  }
+  const results = await Promise.allSettled([
+    coinbaseTradePrice(time, asset, fetchJson),
+    binanceTradePrice(time, asset, fetchJson),
+    krakenTradePrice(time, asset, fetchJson),
+  ]);
+  const readings = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+  if (readings.length < 3) {
+    const reasons = results.flatMap((result, index) => result.status === "rejected"
+      ? [`${["Coinbase", "Binance", "Kraken"][index]}: ${result.reason instanceof Error ? result.reason.message : "unknown"}`] : []);
+    throw new NotFinalYet(reasons.join("; "));
+  }
+  return {
+    time,
+    price: middlePrice(readings),
+    source: SOURCE_MEDIAN,
+    sourceUrl: [coinbaseTradesUrl(asset), binanceFirstAfterUrl(time, asset), krakenTradesUrl(asset, String(time - 60))].join(" | ") + " (trades)",
+  };
+}

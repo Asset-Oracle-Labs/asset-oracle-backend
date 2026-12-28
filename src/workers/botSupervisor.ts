@@ -2,7 +2,7 @@
 import "./supervisorDatabaseLimits.js";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { BOT_JOBS, BOT_SETUP_PROBLEMS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, runTimes, type BotJob, type TimedJob } from "./botSchedule.js";
+import { BOT_JOBS, BOT_SETUP_PROBLEMS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, nextRunDelayMs, runTimes, type BotJob, type TimedJob } from "./botSchedule.js";
 import { NETWORK } from "../config/network.js";
 import { botAutomationEnabled, botAutomationStatus } from "./automationSwitch.js";
 import { JobHealth, healthMessage, stalledJobs, type JobOutcome } from "./jobHealth.js";
@@ -90,10 +90,11 @@ async function loop(job: BotJob): Promise<void> {
     const startedAt = Date.now();
     lastStart.set(job.name, startedAt);
     await report(job.name, await runWorker(job), new Date(startedAt));
-    const wait = Math.max(1000, everyMs - (Date.now() - startedAt));
+    // Quick Rounds is also woken just after each round ends (botSchedule.ts), so results are recorded within seconds.
+    const wait = nextRunDelayMs(job, everyMs, startedAt, Date.now());
     // Sleep in short steps so a shutdown request is noticed quickly.
-    for (let waited = 0; waited < wait && !stopping; waited += 1000) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+    for (let waited = 0; waited < wait && !stopping; waited += Math.min(1000, wait - waited)) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(1000, wait - waited)));
     }
   }
 }

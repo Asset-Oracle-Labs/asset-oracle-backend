@@ -1,0 +1,106 @@
+import { strict as assert } from "node:assert";
+import test from "node:test";
+import {
+  binanceTradePrice, coinbaseTradePrice, fastBoundaries, isoMs, krakenTradePrice, lastTradeBefore, NotFinalYet,
+  readFastQuickPrice, type Trade,
+} from "./quickRoundsFastPrice.js";
+import { SOURCE_COINBASE, SOURCE_MEDIAN } from "./quickRoundsPrice.js";
+
+const T = 1_796_000_100; // a 5-minute boundary
+const iso = (seconds: number, micro = "") => `${new Date(Math.floor(seconds) * 1000).toISOString().slice(0, 19)}${micro}Z`;
+const trade = (ms: number, price: bigint, id: bigint): Trade => ({ ms, price, id });
+
+test("fast boundaries: the newest boundary from 2 to 90 seconds after it, none otherwise", () => {
+  assert.deepEqual(fastBoundaries(T + 1), []); // too soon: the previous boundary is 301 s old
+  assert.deepEqual(fastBoundaries(T + 2), [T]);
+  assert.deepEqual(fastBoundaries(T + 89), [T]);
+  assert.deepEqual(fastBoundaries(T + 90), []); // the 1-minute candle reading takes over
+});
+
+test("a trade time keeps its microseconds: a trade just before the boundary never counts as after it", () => {
+  assert.ok(Math.abs(isoMs(iso(T - 1, ".999600")) - ((T - 1) * 1000 + 999.6)) < 1e-3);
+  assert.ok(Math.abs(isoMs(iso(T, ".000400")) - (T * 1000 + 0.4)) < 1e-3);
+  assert.ok(isoMs(iso(T - 1, ".9999999")) < T * 1000);
+  assert.ok(Number.isNaN(isoMs("yesterday")));
+});
+
+test("the last trade before the boundary counts only once a trade at or after it is seen", () => {
+  const before = [trade((T - 5) * 1000, 100n, 1n), trade((T - 1) * 1000, 101n, 2n)];
+  assert.throws(() => lastTradeBefore(before, T), NotFinalYet);
+  assert.equal(lastTradeBefore([...before, trade(T * 1000, 999n, 3n)], T), 101n); // a trade exactly at T is after
+  // Two trades in the same millisecond: the later id is the last one.
+  assert.equal(lastTradeBefore([trade((T - 1) * 1000, 5n, 7n), trade((T - 1) * 1000, 6n, 8n), trade(T * 1000 + 1, 1n, 9n)], T), 6n);
+  // Only trades after the boundary in the list so far: more are needed.
+  assert.equal(lastTradeBefore([trade(T * 1000 + 1, 1n, 9n)], T), null);
+  // A last trade older than a minute: no fast price where the exchange's candle would be missing.
+  assert.throws(() => lastTradeBefore([trade((T - 61) * 1000, 1n, 1n), trade(T * 1000 + 5, 2n, 2n)], T, T - 60), NotFinalYet);
+});
+
+test("Coinbase: newest trades first, older pages until one reaches before the boundary", async () => {
+  const pages: Record<string, unknown> = {
+    first: [{ trade_id: 30, price: "84130.00", time: iso(T + 1, ".5") }, { trade_id: 29, price: "84129.00", time: iso(T, ".000001") }],
+    older: [{ trade_id: 28, price: "84128.50", time: iso(T - 1, ".999999") }, { trade_id: 27, price: "84000", time: iso(T - 30) }],
+  };
+  const seen: string[] = [];
+  const price = await coinbaseTradePrice(T, "BTC", async (url) => {
+    seen.push(url);
+    return url.includes("after=29") ? pages.older : pages.first;
+  });
+  assert.equal(price, 8_412_850_000_000n);
+  assert.equal(seen.length, 2);
+  assert.match(seen[0]!, /products\/BTC-USD\/trades\?limit=1000$/);
+  // No trade after the boundary yet: not final.
+  await assert.rejects(coinbaseTradePrice(T, "BTC", async () => [{ trade_id: 5, price: "1", time: iso(T - 1) }]), NotFinalYet);
+});
+
+test("Binance: the first trade at or after the boundary, then the aggregate trade just before it", async () => {
+  const price = await binanceTradePrice(T, "ETH", async (url) => {
+    if (url.includes("startTime=")) {
+      assert.match(url, new RegExp(`symbol=ETHUSDT&startTime=${T * 1000}&`));
+      return [{ a: 501, p: "3000.10", T: T * 1000 + 40 }];
+    }
+    assert.match(url, /fromId=500&limit=1/);
+    return [{ a: 500, p: "3000.05", T: (T - 2) * 1000 }];
+  });
+  assert.equal(price, 300_005_000_000n);
+  await assert.rejects(binanceTradePrice(T, "ETH", async () => []), NotFinalYet);
+});
+
+test("Kraken: trades from a minute before, paged until one is at or after the boundary", async () => {
+  const full = Array.from({ length: 1000 }, (_, i) => ["84000.0", "0.1", T - 59 + i * 0.05, "b", "l", "", i + 1]);
+  const price = await krakenTradePrice(T, "BTC", async (url) => {
+    if (url.includes(`since=${T - 60}&`)) return { error: [], result: { XXBTZUSD: full, last: "1796000090000000000" } };
+    assert.match(url, /since=1796000090000000000/);
+    return { error: [], result: { XXBTZUSD: [["84100.5", "0.2", T - 0.25, "s", "l", "", 1001], ["84101", "0.1", T + 0.5, "b", "m", "", 1002]], last: "x" } };
+  });
+  assert.equal(price, 8_410_050_000_000n);
+  await assert.rejects(krakenTradePrice(T, "BTC", async () => ({ error: [], result: { XXBTZUSD: [["1", "1", T - 2, "b", "l", "", 1]], last: "1" } })), NotFinalYet);
+});
+
+/** A fake set of exchanges: each answers with a final price unless left out. */
+function exchanges(prices: { coinbase?: string; binance?: string; kraken?: string }) {
+  return async (url: string): Promise<unknown> => {
+    if (url.includes("coinbase")) return prices.coinbase ? [{ trade_id: 2, price: "1", time: iso(T + 1) }, { trade_id: 1, price: prices.coinbase, time: iso(T - 1) }] : [];
+    if (url.includes("binance")) {
+      if (!prices.binance) return [];
+      return url.includes("startTime=") ? [{ a: 11, p: "1", T: T * 1000 + 5 }] : [{ a: 10, p: prices.binance, T: (T - 1) * 1000 }];
+    }
+    return { error: [], result: { PAIR: prices.kraken ? [[prices.kraken, "1", T - 1, "b", "l", "", 1], ["1", "1", T + 1, "b", "l", "", 2]] : [], last: "1" } };
+  };
+}
+
+test("mainnet: the middle of Coinbase, Binance and Kraken, and only when all three are final", async () => {
+  const reading = await readFastQuickPrice(T, "BTC", true, exchanges({ coinbase: "100", binance: "102", kraken: "101" }));
+  assert.equal(reading.price, 10_100_000_000n);
+  assert.equal(reading.source, SOURCE_MEDIAN);
+  assert.equal(reading.time, T);
+  // Two answers would be enough for the candle reading, but a fast price waits for all three, so it never differs from it.
+  await assert.rejects(readFastQuickPrice(T, "BTC", true, exchanges({ coinbase: "100", binance: "102" })), NotFinalYet);
+});
+
+test("testnet: Coinbase, as the testnet contract takes one source; Pi stays on candles", async () => {
+  const reading = await readFastQuickPrice(T, "SOL", false, exchanges({ coinbase: "190.25" }));
+  assert.equal(reading.price, 19_025_000_000n);
+  assert.equal(reading.source, SOURCE_COINBASE);
+  await assert.rejects(readFastQuickPrice(T, "PI", true, exchanges({})), NotFinalYet);
+});
