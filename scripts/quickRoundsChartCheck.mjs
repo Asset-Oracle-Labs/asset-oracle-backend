@@ -60,6 +60,16 @@ for (const [net, cfg] of Object.entries(NETS)) {
   console.log(`\n==================== ${net}`);
   for (const coin of Object.keys(PAIRS)) {
     console.log(`\n--- ${coin}`);
+    if (cfg.rpc && cfg.contracts[coin]) {
+      const marks = [];
+      for (let i = 5; i >= 0; i--) {
+        const t = Math.floor((now - 60) / 300) * 300 - i * 300;
+        let at = 0;
+        for (let tries = 0; tries < 3 && !at; tries++) at = await recordedAt(cfg.rpc, cfg.contracts[coin], t);
+        marks.push(`${new Date(t * 1000).toISOString().slice(11, 16)} ${at ? `${at - t}s` : "-"}`);
+      }
+      console.log(`  settled on chain after the round's end: ${marks.join(", ")}`);
+    }
     const res = await fetch(`${cfg.api}/api/quick-rounds/candles/settle?asset=${coin}&step=60`).catch(() => null);
     if (!res?.ok) { console.log(`  chart feed: HTTP ${res?.status ?? "no answer"}`); continue; }
     const feed = byMinute((await res.json()).map((r) => ({ t: r[0] / 1000, c: Number(r[4]) })));
