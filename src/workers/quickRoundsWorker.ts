@@ -7,8 +7,8 @@ import { EVM_CHAINS } from "../config/chainRegistry.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
 import { dueBoundaries, guardReference, jumpConfirmed, MAX_MOVE_BPS, priceJumpTooLarge, referenceIsOlder, configuredQuickAssets, quickRoundsOnOtherChains, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, recordInBatchOrSingly, ROUND_SECONDS, sourceName, usesOtherExchanges, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
 import { adminCard } from "../services/adminMessages.js";
-import { checkRecordedPrices, rememberOwnPrices, saveFastTiming, sendWithoutSavedNote } from "../services/quickRoundsPriceWatch.js";
-import { fastBoundaries, FAST_RETRY_MS, FAST_WINDOW_SECONDS, NotFinalYet, priceGasLimit, readFastQuickPrice } from "../services/quickRoundsFastPrice.js";
+import { checkRecordedPrices, rememberOwnPrices, saveFastTiming, sendWithoutSavedNote, warmUpPriceWatch } from "../services/quickRoundsPriceWatch.js";
+import { FAST_MIN_SECONDS, fastBoundaries, FAST_RETRY_MS, FAST_WINDOW_SECONDS, NotFinalYet, priceGasLimit, readFastQuickPrice } from "../services/quickRoundsFastPrice.js";
 
 /**
  * Quick Rounds bot (5-minute up/down on Bitcoin, Ethereum, gold, Solana and BNB: one contract per asset, one operator
@@ -54,6 +54,7 @@ async function main(): Promise<void> {
     const account = privateKeyToAccount(key as Hex);
     const publicClient = createPublicClient({ chain, transport: http() });
     const walletClient = createWalletClient({ account, chain, transport: http() });
+    await warmStart(publicClient);
     // One asset failing (a bad address, an exchange outage) never stops the others.
     failed += await runAssets(assets, (asset, address, serial) => runAsset(asset, address, account.address, publicClient, walletClient, serial), (asset) => asset);
   }
@@ -102,6 +103,23 @@ async function runOtherChains(): Promise<number> {
   return failed;
 }
 
+/**
+ * Owner, 28 Dec 2026 (testnet timings): starting this process took about 7 seconds, and its first database and chain
+ * calls a few more, all after the round had ended. The bot now starts this run 10 seconds before each round ends
+ * (botSchedule.ts), opens the database and the chain connection meanwhile, and waits here until 2 seconds after the
+ * end. A run that starts at any other time goes straight on.
+ */
+async function warmStart(publicClient: ReturnType<typeof createPublicClient>): Promise<void> {
+  const called = Date.now();
+  const untilEnd = ROUND_SECONDS - (called / 1000) % ROUND_SECONDS;
+  if (untilEnd > WARM_START_SECONDS) return;
+  await Promise.allSettled([warmUpPriceWatch(), publicClient.getBlockNumber()]);
+  const wait = (untilEnd + FAST_MIN_SECONDS) * 1000 - (Date.now() - called);
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+}
+/** A run that starts this close before a round's end waits for it (the boundary wake starts 10 s before). */
+const WARM_START_SECONDS = 20;
+
 /** Runs one chain's assets side by side; their transactions go out one at a time. Returns how many failed. */
 async function runAssets(
   assets: ReadonlyArray<{ asset: QuickAsset; address: string }>,
@@ -134,6 +152,19 @@ async function runAssets(
 type Serial = <T>(work: () => Promise<T>) => Promise<T>;
 /** The next nonce each operator wallet uses in this run, by chain, after its last transaction went out. */
 const nextNonce = new Map<string, number>();
+/** Each chain's fee for this run, read once. Chains without EIP-1559 fees get a plain gas price. */
+const feeCache = new Map<string, Promise<{ maxFeePerGas: bigint; maxPriorityFeePerGas: bigint } | { gasPrice: bigint }>>();
+function feesFor(key: string, publicClient: ReturnType<typeof createPublicClient>) {
+  let entry = feeCache.get(key);
+  if (!entry) {
+    entry = publicClient.estimateFeesPerGas()
+      .then((value) => ({ maxFeePerGas: value.maxFeePerGas!, maxPriorityFeePerGas: value.maxPriorityFeePerGas! }))
+      .catch(async () => ({ gasPrice: await publicClient.getGasPrice() }));
+    entry.catch(() => feeCache.delete(key));
+    feeCache.set(key, entry);
+  }
+  return entry;
+}
 type AssetRun = { waitingForTrades: boolean };
 
 /** Runs the work given to it one at a time, in the order it was given, so one wallet never sends two transactions at once. */
@@ -161,7 +192,12 @@ async function runAsset(
   // Owner, 28 Dec 2026: how long each step takes after a round's end, kept for 2 days (quick_round_fast_timings).
   const stages: Record<string, number> = { processStart: Math.round(performance.timeOrigin), assetStart: Date.now() };
   const contract = getAddress(address);
-  const operator = await publicClient.readContract({ address: contract, abi, functionName: "operator" });
+  // The operator check and the newest block are read together (owner, 28 Dec 2026: chain reads one after another took
+  // about 5 seconds per run on testnet).
+  const [operator, block] = await Promise.all([
+    publicClient.readContract({ address: contract, abi, functionName: "operator" }),
+    publicClient.getBlock(),
+  ]);
   if (getAddress(operator) !== operatorAddress) {
     throw new Error(`QUICK_ROUNDS_OPERATOR_PRIVATE_KEY is for ${operatorAddress}, but the ${asset} contract's operator is ${operator}. Nothing sent.`);
   }
@@ -169,7 +205,6 @@ async function runAsset(
   // Chain time, or this server's clock when it is later. On a quiet chain the newest block can be some seconds old, and
   // a round that ended 2 seconds ago would look as if it hadn't ended yet. The contract checks the time of the block
   // the price goes into, which is made when the bot sends it.
-  const block = await publicClient.getBlock();
   const now = Math.max(Number(block.timestamp), Math.floor(Date.now() / 1000));
   const missing: number[] = [];
   const recorded = new Map<number, bigint>();
@@ -178,11 +213,13 @@ async function runAsset(
   // it kept every run going for 90 seconds.
   const fast = new Set(usesOtherExchanges(asset) ? [] : fastBoundaries(now));
   let waitingForTrades = false;
-  for (const time of [...dueBoundaries(now), ...fast]) {
-    const [price] = await publicClient.readContract({ address: contract, abi, functionName: "priceAt", args: [BigInt(time)] });
+  const times = [...dueBoundaries(now), ...fast];
+  const onChain = await Promise.all(times.map(async (time) => (await publicClient.readContract({ address: contract, abi, functionName: "priceAt", args: [BigInt(time)] }))[0]));
+  times.forEach((time, index) => {
+    const price = onChain[index]!;
     if (price === 0n) missing.push(time);
     else recorded.set(time, price);
-  }
+  });
   stages.chainRead = Date.now();
   // Security audit 12 Dec 2026 (finding 4): tell the owner about any price this bot didn't send. Never throws.
   const readPrice = async (time: number): Promise<bigint> => {
@@ -207,7 +244,8 @@ async function runAsset(
   const unchecked = new Set<number>();
   // Each new price is compared with the newest earlier price (already on-chain, or read in this run), normally the
   // boundary 5 minutes before it.
-  const known = new Map<number, bigint>();
+  // Prices just read count as known, so the comparison with the boundary before doesn't read them again.
+  const known = new Map<number, bigint>([...recorded, ...missing.map((time) => [time, 0n] as const)]);
   const previousPrice = async (time: number): Promise<bigint> => {
     if (known.has(time)) return known.get(time)!;
     const [price] = await publicClient.readContract({ address: contract, abi, functionName: "priceAt", args: [BigInt(time)] });
@@ -323,16 +361,20 @@ async function runAsset(
     // to confirm happens side by side, so the last coin no longer waits for every coin before it to be confirmed.
     const hash = await serial(async () => {
       const key = `${walletClient.chain?.id ?? 0}:${operatorAddress}`;
-      const pending = await publicClient.getTransactionCount({ address: operatorAddress, blockTag: "pending" });
-      const nonce = Math.max(pending, nextNonce.get(key) ?? 0);
+      // The nonce is read from the chain once per run, then counted up here; the fee once per run (owner, 28 Dec 2026:
+      // each transaction's own reads took about a second, one coin after another).
+      const nonce = nextNonce.get(key) ?? await publicClient.getTransactionCount({ address: operatorAddress, blockTag: "pending" });
+      const fees = await feesFor(key, publicClient);
       // Testnet, 28 Dec 2026: Asset Chain makes a block only when a transaction comes in, so right after a round ends the
       // newest block is from before it. Working out the gas runs the call on that block, where the price is still
       // "too early", so it was refused, and the price went in only when someone else's transaction made a new block
       // (results 16 to 79 s late). The new block made by this transaction has the current time, so the gas is given
       // instead of worked out whenever the newest block is older than the newest price sent.
-      const head = await publicClient.getBlock();
+      // A batch of just-ended rounds always gets the gas given: the newest block is from before the end or, once this
+      // run's first transaction made one, the estimate would only cost another read.
       const newest = Math.max(...batch.map((item) => item.time));
-      const gas = Number(head.timestamp) < newest ? priceGasLimit(batch.length) : undefined;
+      const gas = batch.every((item) => fast.has(item.time)) || Number((await publicClient.getBlock()).timestamp) < newest
+        ? priceGasLimit(batch.length) : undefined;
       try {
         const sent = await walletClient.writeContract({
           account: walletClient.account!,
@@ -342,6 +384,7 @@ async function runAsset(
           functionName: "recordPrices",
           args: [batch.map((item) => BigInt(item.time)), batch.map((item) => item.price), batch.map((item) => item.source)],
           nonce,
+          ...fees,
           ...(gas !== undefined ? { gas } : {}),
         });
         nextNonce.set(key, nonce + 1);

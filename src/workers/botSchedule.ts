@@ -234,7 +234,9 @@ export const BOT_JOBS: readonly BotJob[] = [
     timeoutSeconds: 180,
     // No interval run starts in the 40 seconds before a wake: such a run (up to about 35 s on testnet) held up the
     // wake run, so results came about 16 s after the round ended (owner, 28 Dec 2026).
-    wakeAfterBoundary: { everySeconds: 300, offsetSeconds: 2, quietBeforeSeconds: 40 },
+    // Owner, 28 Dec 2026: the wake run starts 10 s before the round's end; the worker gets ready, then waits until 2 s
+    // after it (quickRoundsWorker.ts, warmStart).
+    wakeAfterBoundary: { everySeconds: 300, offsetSeconds: -10, quietBeforeSeconds: 40 },
     env: {},
   },
   {

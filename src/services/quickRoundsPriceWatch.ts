@@ -219,6 +219,11 @@ export async function rememberOwnPrices(
   return false;
 }
 
+/** Opens the database and makes the tables ready ahead of a round's end, so the first note isn't slowed. Never throws. */
+export async function warmUpPriceWatch(): Promise<void> {
+  try { await ensureTables(); } catch { /* the run makes them ready later anyway */ }
+}
+
 /**
  * Owner, 28 Dec 2026: when each step of a fast result happened, in seconds after the round's end, so the time to a
  * result can be measured and improved. Kept 2 days. Never throws.

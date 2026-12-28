@@ -183,21 +183,19 @@ test("match cards run as their own job, apart from the lifecycle job", () => {
   assert.equal(intervalSeconds(cards, { BOT_MATCH_CARDS_INTERVAL_SECONDS: "10" }), 60);
 });
 
-test("quick rounds is woken 2 seconds after every 5-minute boundary, as well as every 30 seconds", () => {
+test("quick rounds starts 10 seconds before every 5-minute boundary, and no interval run starts in the 40 s before that", () => {
   const quick = job("quick-rounds");
-  assert.deepEqual(quick.wakeAfterBoundary, { everySeconds: 300, offsetSeconds: 2, quietBeforeSeconds: 40 });
+  assert.deepEqual(quick.wakeAfterBoundary, { everySeconds: 300, offsetSeconds: -10, quietBeforeSeconds: 40 });
   const T = 1_796_000_100_000; // a 5-minute boundary, in ms
-  // A run started 10 s before the boundary: the next run is 2 s after it, not 30 s after the last start.
-  assert.equal(nextRunDelayMs(quick, 30_000, T - 10_000, T - 9_000), 3_000 + 8_000);
-  // The boundary run itself: the next one is the usual 30 s later.
-  assert.equal(nextRunDelayMs(quick, 30_000, T + 2_000, T + 4_000), 28_000);
-  // An interval run due in the 40 seconds before the wake waits for the wake: started 60 s before the boundary, its next
-  // interval start (30 s before) would be in that window, so the next run is the wake, 62 s after the last start.
-  assert.equal(nextRunDelayMs(quick, 30_000, T - 60_000, T - 50_000), 52_000);
+  // An interval run started 70 s before the boundary: its next 30 s start would fall in the quiet window, so the next
+  // run is the wake, 10 s before the boundary.
+  assert.equal(nextRunDelayMs(quick, 30_000, T - 70_000, T - 69_000), 59_000);
   // Interval runs well before the window keep their 30 s.
   assert.equal(nextRunDelayMs(quick, 30_000, T - 120_000, T - 110_000), 20_000);
+  // The wake run itself (it waits inside until 2 s after the boundary): the next run comes on the usual interval.
+  assert.equal(nextRunDelayMs(quick, 30_000, T - 10_000, T + 5_000), 15_000);
   // A run that started just before the wake time and ran past it: the next run starts at once (1 s floor).
-  assert.equal(nextRunDelayMs(quick, 30_000, T + 1_000, T + 6_000), 1_000);
+  assert.equal(nextRunDelayMs(quick, 30_000, T - 11_000, T - 5_000), 1_000);
   // Other jobs keep their plain interval.
   assert.equal(nextRunDelayMs(job("lifecycle"), 60_000, T - 10_000, T - 9_000), 59_000);
 });
