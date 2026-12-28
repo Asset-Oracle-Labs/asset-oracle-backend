@@ -135,7 +135,7 @@ export async function approvedWinnersPost(weekKey: string): Promise<ChannelPost 
   return weeklyWinnersPost(weekKey, winners, review.prizes, review.minimumSettled, siteUrl());
 }
 
-/** The approved winners of a week to the main channel, once. Mainnet only: testnet never posts winners. */
+/** The approved winners of a week to the main channel, once (testnet too, since 28 Dec 2026). */
 export async function postApprovedWinners(weekKey: string): Promise<boolean> {
   if (!scheduledPostOn("winners") || !telegramConfigured("channel")) return false;
   const post = await approvedWinnersPost(weekKey);

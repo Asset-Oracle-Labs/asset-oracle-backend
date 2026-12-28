@@ -27,12 +27,13 @@ export const MAINNET_CHANNEL_CHAT_ID = "-1004396188105";
 export type ScheduledPost = "market-of-the-day" | "recap" | "winners";
 
 /**
- * Testnet sends only the daily top trending market (the market of the day until 22 Dec 2026), to the main channel when TELEGRAM_CHANNEL_CHAT_ID is set there; the
- * evening recap (team group) and the weekly winners (main channel) are mainnet's alone (owner, 13 Dec 2026). Once
- * mainnet is live, TELEGRAM_CHANNEL_CHAT_ID=off stops testnet's post.
+ * Testnet sends the daily top trending market (the market of the day until 22 Dec 2026) and, once the owner approves
+ * them, the weekly winners (owner, 28 Dec 2026) to the main channel when TELEGRAM_CHANNEL_CHAT_ID is set there; the
+ * evening recap (team group) is mainnet's alone (owner, 13 Dec 2026). Once mainnet is live,
+ * TELEGRAM_CHANNEL_CHAT_ID=off stops testnet's posts.
  */
 export function scheduledPostOn(post: ScheduledPost, network: string = NETWORK.name): boolean {
-  return network === "mainnet" || post === "market-of-the-day";
+  return network === "mainnet" || post !== "recap";
 }
 
 export function telegramChatId(audience: TelegramAudience, env: NodeJS.ProcessEnv = process.env, network: string = NETWORK.name): string | null {
