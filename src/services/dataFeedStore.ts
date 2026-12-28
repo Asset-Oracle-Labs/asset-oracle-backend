@@ -62,7 +62,8 @@ export async function initializeDataFeedStore(): Promise<void> {
   await database.query(`CREATE INDEX IF NOT EXISTS data_sport_results_day_idx ON data_sport_results (network, sport, kickoff)`);
 }
 
-export type StoredDataValue = DataReading & { fingerprint: `0x${string}`; payload: string };
+/** checkedAt: the feed's last successful check (latest values only), which a reading of an unchanged figure moves on. */
+export type StoredDataValue = DataReading & { fingerprint: `0x${string}`; payload: string; checkedAt?: string | null };
 
 function mapRow(row: {
   feed_id: string; value: number; unit: string; provider: string; source_url: string;
@@ -112,12 +113,31 @@ export async function loadFeedStates(): Promise<Map<string, FeedState & { lastEr
   return states;
 }
 
-/** The newest reading of each feed. */
+/**
+ * Until 28 Dec 2026 the FRED feeds were stamped with the time they were read instead of the date FRED gives for the
+ * figure, so an old reading would stay "latest" over correctly dated ones. Those misdated readings are removed (FRED
+ * readings are now always dated to midnight UTC of their day). Returns how many were removed.
+ */
+export async function deleteMisdatedFredReadings(feedIds: readonly string[]): Promise<number> {
+  if (feedIds.length === 0) return 0;
+  const result = await database.query(
+    `DELETE FROM data_feed_values WHERE network=$1 AND provider='fred' AND feed_id = ANY($2::text[])
+       AND observed_at <> date_trunc('day', observed_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`,
+    [NETWORK_NAME, [...feedIds]]);
+  return result.rowCount ?? 0;
+}
+
+/** The newest reading of each feed, with when its provider was last checked successfully. */
 export async function latestDataValues(): Promise<Map<string, StoredDataValue>> {
   const result = await database.query(
-    `SELECT DISTINCT ON (feed_id) feed_id, value, unit, provider, source_url, observed_at, retrieved_at, content_hash, fingerprint
-     FROM data_feed_values WHERE network=$1 ORDER BY feed_id, observed_at DESC`, [NETWORK_NAME]);
-  return new Map(result.rows.map((row: Parameters<typeof mapRow>[0]) => [row.feed_id, mapRow(row)]));
+    `SELECT DISTINCT ON (v.feed_id) v.feed_id, v.value, v.unit, v.provider, v.source_url, v.observed_at, v.retrieved_at,
+            v.content_hash, v.fingerprint, CASE WHEN a.last_error IS NULL THEN a.last_attempt_at END AS checked_at
+     FROM data_feed_values v
+     LEFT JOIN data_feed_attempts a ON a.network=v.network AND a.feed_id=v.feed_id
+     WHERE v.network=$1 ORDER BY v.feed_id, v.observed_at DESC`, [NETWORK_NAME]);
+  return new Map(result.rows.map((row: Parameters<typeof mapRow>[0] & { checked_at: Date | string | null }) => [row.feed_id, {
+    ...mapRow(row), checkedAt: row.checked_at ? new Date(row.checked_at).toISOString() : null,
+  }]));
 }
 
 export async function dataHistory(feedId: string, from: Date, to: Date, limit: number): Promise<StoredDataValue[]> {
