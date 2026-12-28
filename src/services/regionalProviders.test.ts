@@ -83,15 +83,39 @@ test("window periods: tomorrow, the rest of the month, the rest of the year, and
   assert.equal(generator.windowMarketTimes({ closeAfterMinutes: 10080, resolveAfterMinutes: 11580 }, "2026-12-07", Date.parse("2026-12-07T21:00:00Z")), null);
 });
 
-test("every Regional template passes the generator's checks: 20 cities x 3, waves, river, quakes, fires, Wikipedia", () => {
+test("every Regional template passes the generator's checks: 20 cities x 3, waves, river, quakes, fires, Wikipedia, Culture awards", () => {
   const all = JSON.parse(readFileSync("config/market-generation-templates.json", "utf8")) as Array<Record<string, unknown>>;
   const regional = all.filter((template) => template.category === "Regional");
-  assert.equal(regional.length, 77);
-  assert.equal(generator.parseGenerationTemplates(JSON.stringify(regional)).length, 77);
+  assert.equal(regional.length, 87);
+  assert.equal(generator.parseGenerationTemplates(JSON.stringify(regional)).length, 87);
   const count = (source: string) => regional.filter((template) => template.sourceId === source).length;
-  assert.deepEqual([count("open-meteo"), count("usgs"), count("nasa-firms"), count("wikipedia")], [63, 3, 5, 6]);
+  assert.deepEqual([count("open-meteo"), count("usgs"), count("nasa-firms"), count("wikipedia"), count("official-release")], [63, 3, 5, 11, 5]);
   // Counts are about one whole day after staking closes (19 Dec 2026), never a week that is already under way.
-  for (const template of regional.filter((item) => item.sourceId !== "open-meteo")) assert.equal(template.window, "day", String(template.id));
+  const counted = regional.filter((item) => item.sourceId !== "open-meteo" && item.sourceId !== "official-release");
+  for (const template of counted) assert.equal(template.window, "day", String(template.id));
   // No line is hard-coded except "at least one" and head-to-head markets.
-  for (const template of regional.filter((item) => item.targetValue !== undefined)) assert.equal(template.targetValue, 0, String(template.id));
+  for (const template of counted.filter((item) => item.targetValue !== undefined)) assert.equal(template.targetValue, 0, String(template.id));
+});
+
+test("Culture is African (owner, 28 Dec 2026): every Wikipedia and award market names its Culture tab", () => {
+  const all = JSON.parse(readFileSync("config/market-generation-templates.json", "utf8")) as Array<Record<string, unknown>>;
+  const culture = all.filter((template) => template.category === "Regional" && (template.sourceId === "wikipedia" || template.sourceId === "official-release"));
+  const tabs = new Set(["music", "awards", "screen", "reality", "football"]);
+  for (const template of culture) {
+    const query = template.query as { cultureTab?: string; article?: string; versusArticle?: string };
+    assert.ok(tabs.has(String(query.cultureTab)), String(template.id));
+  }
+  // The Bitcoin and Real Madrid v Barcelona markets are gone: nothing on Culture is outside Africa.
+  const pages = culture.flatMap((template) => {
+    const query = template.query as { article?: string; versusArticle?: string };
+    return [query.article, query.versusArticle].filter(Boolean);
+  });
+  for (const page of ["Bitcoin", "Real_Madrid_CF", "FC_Barcelona"]) assert.ok(!pages.includes(page), page);
+  // Grammys: one market per Best African Music Performance nominee, decided by validators on the release calendar.
+  const grammys = culture.filter((template) => String(template.id).startsWith("grammy-2027-african-performance-"));
+  assert.equal(grammys.length, 5);
+  for (const template of grammys) {
+    assert.equal((template.query as { cultureTab?: string }).cultureTab, "awards");
+    assert.equal((template.release as { event?: string }).event, "Grammy Awards");
+  }
 });
