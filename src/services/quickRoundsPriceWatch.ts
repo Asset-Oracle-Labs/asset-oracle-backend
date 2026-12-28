@@ -89,8 +89,12 @@ function ensureTables(): Promise<void> {
       PRIMARY KEY (contract, boundary))`);
     await database.query(`CREATE TABLE IF NOT EXISTS quick_round_watch_start (
       contract TEXT PRIMARY KEY, started_at BIGINT NOT NULL)`);
+    await database.query(`CREATE TABLE IF NOT EXISTS quick_round_fast_timings (
+      contract TEXT NOT NULL, boundary BIGINT NOT NULL, stages JSONB NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (contract, boundary))`);
     // Row-level security on with no policies, like every other table: only the backend (table owner) reads these.
-    for (const table of ["quick_round_own_prices", "quick_round_price_checks", "quick_round_watch_start"]) {
+    for (const table of ["quick_round_own_prices", "quick_round_price_checks", "quick_round_watch_start", "quick_round_fast_timings"]) {
       await database.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`).catch((error) => {
         console.warn(`Could not turn on row-level security for ${table}:`, error instanceof Error ? error.message : "unknown error");
       });
@@ -213,6 +217,23 @@ export async function rememberOwnPrices(
   console.warn("Could not remember the bot's own Quick Rounds prices:", lastError instanceof Error ? lastError.message : "unknown error");
   addPendingOwnPrices(contract, prices, options.file ?? pendingOwnPricesFile());
   return false;
+}
+
+/**
+ * Owner, 28 Dec 2026: when each step of a fast result happened, in seconds after the round's end, so the time to a
+ * result can be measured and improved. Kept 2 days. Never throws.
+ */
+export async function saveFastTiming(contract: string, boundary: number, stages: Record<string, number>): Promise<void> {
+  try {
+    await ensureTables();
+    await database.query(
+      "INSERT INTO quick_round_fast_timings (contract, boundary, stages) VALUES ($1, $2, $3) ON CONFLICT (contract, boundary) DO NOTHING",
+      [contract.toLowerCase(), String(boundary), JSON.stringify(stages)],
+    );
+    await database.query("DELETE FROM quick_round_fast_timings WHERE created_at < NOW() - INTERVAL '2 days'");
+  } catch {
+    // Timing is only for measuring; it never stops a run.
+  }
 }
 
 /**
