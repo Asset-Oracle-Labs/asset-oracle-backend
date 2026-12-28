@@ -343,6 +343,27 @@ export async function listPendingMarketCandidates(limit = 100, order: "newest" |
 }
 
 
+/**
+ * Generated markets a stopped generator run left waiting: older than minAgeMinutes, and not already left for the owner
+ * with a reason (those stay for the owner or the next generator run, so they are not retried every minute).
+ */
+export async function listInterruptedMarketCandidates(minAgeMinutes = 2, limit = 1000): Promise<MarketCandidate[]> {
+  const safeLimit = Math.max(1, Math.min(1000, Math.floor(limit)));
+  const result = await database.query(
+    `SELECT c.id, c.template_id, c.category, c.proposal, c.status, c.created_at
+     FROM market_generation_candidates c
+     WHERE c.status='PENDING_REVIEW'
+       AND c.created_at < NOW() - make_interval(mins => $1::int)
+       AND NOT EXISTS (
+         SELECT 1 FROM notification_log n
+         WHERE n.notification_key IN ('admin|auto-approve-invalid:' || c.id::text, 'auto-approve-invalid:' || c.id::text)
+       )
+     ORDER BY c.created_at ASC LIMIT $2`,
+    [Math.max(0, Math.floor(minAgeMinutes)), safeLimit],
+  );
+  return result.rows.map(mapCandidate);
+}
+
 export async function reviewMarketCandidate(input: {
   candidateId: string;
   decision: "DISMISSED" | "PROMOTED";

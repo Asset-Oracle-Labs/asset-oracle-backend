@@ -118,6 +118,7 @@ import { EVM_CHAINS } from "../config/chainRegistry.js";
 import { listChainPublishedProposalIds, recordMarketChainPublication } from "../services/marketChainPublicationStore.js";
 import { ensureSchema, schemaVersionOf } from "../services/schemaSetup.js";
 import { autoApprovalEnabled } from "../services/marketAutoApproval.js";
+import { finishGeneratedApprovals } from "./finishGeneratedApprovals.js";
 
 const chain = defineChain({
   id: NETWORK.chainId,
@@ -505,6 +506,17 @@ async function main(): Promise<void> {
         }
       } catch (error) {
         console.error("Could not review Regional creator proposals:", error instanceof Error ? error.message : "Unknown error");
+      }
+    }
+    // A generator run that stopped part-way (a deploy restarts the bot) leaves generated markets waiting until the next
+    // run, and the owner would be asked to review them (28 Dec 2026). The bot finishes those approvals here, within a
+    // minute or two, with the generator's checks and alerts, and never while a generator run is going.
+    if (SCOPE.primary && autoApprovalEnabled()) {
+      try {
+        const finished = await finishGeneratedApprovals();
+        if (finished) console.log("Finished approvals a stopped generator run left waiting:", finished);
+      } catch (error) {
+        console.error("Could not finish waiting generated markets:", error instanceof Error ? error.message : "Unknown error");
       }
     }
     const [manualProposals, automatedProposals] = await Promise.all([listMarketProposals({ includeStale: true }), listAutomatedMarketProposals({ includeStale: true })]);

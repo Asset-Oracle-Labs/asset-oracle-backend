@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { autoApprovalEnabled, runAutoApproval, type AutoApprovalDeps } from "./marketAutoApproval.js";
+import { autoApprovalEnabled, finishInterruptedApprovals, runAutoApproval, type AutoApprovalDeps } from "./marketAutoApproval.js";
 
 function fakes(results: Record<string, Awaited<ReturnType<AutoApprovalDeps["promote"]>>>, approvable: Set<string>) {
   const notices: string[] = [];
@@ -44,4 +44,40 @@ test("nothing pending, nothing done", async () => {
   const { deps, notices } = fakes({}, new Set());
   assert.deepEqual(await runAutoApproval(deps), { approved: 0, needsOwner: 0, skipped: 0 });
   assert.equal(notices.length, 0);
+});
+
+test("a stopped generator run's markets are finished, but never while a generator run holds the lock", async () => {
+  const steps: string[] = [];
+  const { deps, approvedIds } = fakes({ rain: { result: "UPDATED", proposal: { id: "p-rain" } } }, new Set(["p-rain"]));
+  const busy = await finishInterruptedApprovals({
+    tryLock: async () => false,
+    unlock: async () => { steps.push("unlock"); },
+    tidy: async () => { steps.push("tidy"); },
+    approval: deps,
+  });
+  assert.equal(busy, null);
+  assert.equal(steps.length, 0);
+  assert.equal(approvedIds.length, 0);
+
+  const report = await finishInterruptedApprovals({
+    tryLock: async () => true,
+    unlock: async () => { steps.push("unlock"); },
+    tidy: async () => { steps.push("tidy"); },
+    approval: deps,
+  });
+  assert.deepEqual(report, { approved: 1, needsOwner: 0, skipped: 0 });
+  assert.deepEqual(approvedIds, ["p-rain"]);
+  assert.deepEqual(steps, ["tidy", "unlock"]);
+});
+
+test("the lock is let go even when finishing fails", async () => {
+  let unlocked = false;
+  const { deps } = fakes({}, new Set());
+  await assert.rejects(finishInterruptedApprovals({
+    tryLock: async () => true,
+    unlock: async () => { unlocked = true; },
+    tidy: async () => { throw new Error("database down"); },
+    approval: deps,
+  }), /database down/);
+  assert.equal(unlocked, true);
 });

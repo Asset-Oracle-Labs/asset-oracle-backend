@@ -15,16 +15,15 @@ import { repositoryConfigJson } from "../services/networkConfig.js";
 import { decideAutomatedMarketProposal } from "../services/marketStore.js";
 import { autoApprovalEnabled, runAutoApproval } from "../services/marketAutoApproval.js";
 import { notifyOwnerBotCouldNotApprove } from "../services/botAlerts.js";
+import { GENERATOR_LOCK_ID } from "./generatorLock.js";
 import { generatorCategoryAt, isGeneratorRetryTime, lagosClock } from "./botSchedule.js";
 import { captureConsole, saveGeneratorRunLog } from "../services/generatorRunLog.js";
 import { describeCalls, flushProviderCallCounts, providerCallsToday } from "../services/providerCallCounter.js";
 import { openMeteoRequestCount } from "../services/regionalProviders.js";
 import type { MarketProposalInput } from "../services/marketValidation.js";
 
-// Must be unique per worker: evidence = 4242182, resolution verification = 4242183,
-// lifecycle = 42421001. Sharing an ID makes one worker silently skip its run.
-// Testnet keeps its historical lock number; mainnet gets its own so the two never block each other on a shared database.
-const LOCK_ID = NETWORK.name === "testnet" ? 4242184 : 4242184 + 100_000;
+// Unique per worker, and shared with the lifecycle bot's finishing pass (generatorLock.ts).
+const LOCK_ID = GENERATOR_LOCK_ID;
 
 // The approved templates live in the repository (they hold market wording only, no credentials).
 // When this file exists it is the source of truth and replaces the MARKET_GENERATION_TEMPLATES_JSON secret.
