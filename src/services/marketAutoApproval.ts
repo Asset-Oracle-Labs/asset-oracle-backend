@@ -61,3 +61,29 @@ export async function runAutoApproval(deps: AutoApprovalDeps): Promise<AutoAppro
   }
   return report;
 }
+
+export type FinishDeps = {
+  /** Takes the generator's own lock without waiting; false while a generator run is going. */
+  tryLock: () => Promise<boolean>;
+  unlock: () => Promise<void>;
+  /** The generator's clean-up before approval: removed market types expire, replaced sports singles are dismissed. */
+  tidy: () => Promise<void>;
+  approval: AutoApprovalDeps;
+};
+
+/**
+ * Finishes a generator run's approvals when the run stopped part-way (owner, 28 Dec 2026: a bot deploy at 07:32 Lagos
+ * restarted the bot in the middle of the Regional run's approvals, so 25 weather, air and rain markets waited for the
+ * next run, and the owner was asked to review them). The lifecycle bot calls this every minute. It does nothing while
+ * a generator run holds its lock, since that run approves its own markets; otherwise it approves what is left, with
+ * the same checks and the same owner alerts as the generator. Returns null when it did not run.
+ */
+export async function finishInterruptedApprovals(deps: FinishDeps): Promise<AutoApprovalReport | null> {
+  if (!(await deps.tryLock())) return null;
+  try {
+    await deps.tidy();
+    return await runAutoApproval(deps.approval);
+  } finally {
+    await deps.unlock().catch(() => undefined);
+  }
+}
