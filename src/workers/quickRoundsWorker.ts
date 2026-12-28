@@ -7,7 +7,7 @@ import { EVM_CHAINS } from "../config/chainRegistry.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
 import { dueBoundaries, guardReference, jumpConfirmed, MAX_MOVE_BPS, priceJumpTooLarge, referenceIsOlder, configuredQuickAssets, quickRoundsOnOtherChains, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, recordInBatchOrSingly, ROUND_SECONDS, sourceName, usesOtherExchanges, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
 import { adminCard } from "../services/adminMessages.js";
-import { checkRecordedPrices, rememberOwnPrices, sendWithoutSavedNote } from "../services/quickRoundsPriceWatch.js";
+import { checkRecordedPrices, rememberOwnPrices, saveFastTiming, sendWithoutSavedNote } from "../services/quickRoundsPriceWatch.js";
 import { fastBoundaries, FAST_RETRY_MS, FAST_WINDOW_SECONDS, NotFinalYet, priceGasLimit, readFastQuickPrice } from "../services/quickRoundsFastPrice.js";
 
 /**
@@ -158,6 +158,8 @@ async function runAsset(
   const watchKey = (address: string) => (otherChain ? `${otherChain.chainId}:${address}` : address);
   const alertKey = otherChain ? `${asset}:${otherChain.chainId}:` : asset === "BTC" ? "" : `${asset}:`;
   if (!/^0x[0-9a-fA-F]{40}$/.test(address)) throw new Error(`${QUICK_ASSETS[asset].envAddress} is not a valid address.`);
+  // Owner, 28 Dec 2026: how long each step takes after a round's end, kept for 2 days (quick_round_fast_timings).
+  const stages: Record<string, number> = { processStart: Math.round(performance.timeOrigin), assetStart: Date.now() };
   const contract = getAddress(address);
   const operator = await publicClient.readContract({ address: contract, abi, functionName: "operator" });
   if (getAddress(operator) !== operatorAddress) {
@@ -181,12 +183,20 @@ async function runAsset(
     if (price === 0n) missing.push(time);
     else recorded.set(time, price);
   }
+  stages.chainRead = Date.now();
   // Security audit 12 Dec 2026 (finding 4): tell the owner about any price this bot didn't send. Never throws.
   const readPrice = async (time: number): Promise<bigint> => {
     const [price] = await publicClient.readContract({ address: contract, abi, functionName: "priceAt", args: [BigInt(time)] });
     return price;
   };
-  await checkRecordedPrices({ asset, label, contract: watchKey(contract), nowSeconds: now, recorded, readPrice });
+  // The check of earlier prices runs after this run's prices are sent (owner, 28 Dec 2026), so it never delays a result.
+  try {
+    return await recordMissing();
+  } finally {
+    await checkRecordedPrices({ asset, label, contract: watchKey(contract), nowSeconds: now, recorded, readPrice });
+  }
+
+  async function recordMissing(): Promise<AssetRun> {
   if (missing.length === 0) {
     if (fast.size === 0) console.log(`Quick Rounds ${asset}: every due boundary already has its price.`);
     return { waitingForTrades: false };
@@ -207,12 +217,24 @@ async function runAsset(
   for (const time of missing) {
     try {
       if (fast.has(time)) {
-        // Read from trades; until every exchange shows a trade after the boundary, the boundary waits quietly.
-        let reading: QuickPrice;
-        try {
-          reading = await readFastQuickPrice(time, asset, NETWORK.name === "mainnet");
-        } catch (error) {
-          if (!(error instanceof NotFinalYet)) console.log(`Quick Rounds ${asset}: trades for ${new Date(time * 1000).toISOString().slice(11, 19)} UTC failed (${error instanceof Error ? error.message : "unknown"}); trying again.`);
+        // Read from trades; until every exchange shows a trade after the boundary, ask again every second, here (owner,
+        // 28 Dec 2026: before, each try ran the whole pass again, about 18 s apart). After 85 seconds the run lets go
+        // and the candle reading takes over.
+        let reading: QuickPrice | null = null;
+        let tries = 0;
+        while (reading === null) {
+          tries++;
+          try {
+            reading = await readFastQuickPrice(time, asset, NETWORK.name === "mainnet");
+          } catch (error) {
+            if (!(error instanceof NotFinalYet)) console.log(`Quick Rounds ${asset}: trades for ${new Date(time * 1000).toISOString().slice(11, 19)} UTC failed (${error instanceof Error ? error.message : "unknown"}); trying again.`);
+            if (Date.now() / 1000 - time >= FAST_WINDOW_SECONDS - 5) break;
+            await new Promise((resolve) => setTimeout(resolve, FAST_TRY_EVERY_MS));
+          }
+        }
+        stages.fastRead = Date.now();
+        stages.fastTries = tries;
+        if (reading === null) {
           waitingForTrades = true;
           continue;
         }
@@ -285,7 +307,9 @@ async function runAsset(
   if (ready.length === 0) return { waitingForTrades };
 
   // Remembered before sending, so the watch above never mistakes the bot's own prices for someone else's.
-  if (!await rememberOwnPrices(watchKey(contract), ready)) {
+  const noted = await rememberOwnPrices(watchKey(contract), ready);
+  stages.noted = Date.now();
+  if (!noted) {
     const times = ready.map((item) => item.time);
     const list = times.map((time) => new Date(time * 1000).toISOString().slice(11, 16)).join(", ");
     if (!sendWithoutSavedNote(times, now)) {
@@ -339,6 +363,12 @@ async function runAsset(
   };
   // Final review L6: one refused boundary no longer holds back the rest; each is retried on its own.
   const { recorded: sent, refused } = await recordInBatchOrSingly(ready, send);
+  stages.confirmed = Date.now();
+  for (const item of sent.filter((entry) => fast.has(entry.time))) {
+    const after = Object.fromEntries(Object.entries(stages).map(([key, value]) => [key, key === "fastTries" ? value : Math.round((value - item.time * 1000) / 100) / 10]));
+    console.log(`Quick Rounds ${asset}: ${new Date(item.time * 1000).toISOString().slice(11, 16)} UTC steps (seconds after the round's end): ${JSON.stringify(after)}`);
+    await saveFastTiming(watchKey(contract), item.time, after);
+  }
   for (const item of sent.filter((entry) => unchecked.has(entry.time))) {
     const when = new Date(item.time * 1000).toISOString().slice(11, 16);
     await notifyOnce(
@@ -359,7 +389,11 @@ async function runAsset(
   }
   if (sent.length > 1) console.log(`Quick Rounds ${asset}: caught up ${sent.length} boundaries (${ROUND_SECONDS / 60}-minute rounds).`);
   return { waitingForTrades };
+  }
 }
+
+/** How often a coin's trades are read again while waiting for a final price (Coinbase refreshes about every 5.5 s). */
+const FAST_TRY_EVERY_MS = 1_000;
 
 main()
   .catch((error) => {
