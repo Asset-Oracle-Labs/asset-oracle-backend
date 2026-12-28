@@ -53,3 +53,29 @@ export function cursorAfterScan(scanIds: readonly number[], stoppedAtId: number 
   if (stoppedAtId !== null) return stoppedAtId;
   return nextMarketCursor(scanIds[scanIds.length - 1], totalMarkets);
 }
+
+/**
+ * Markets whose close time passed recently are read first in each run (28 Dec 2026). The scan walks every market in a
+ * loop, about 350 a run, so with 2,600 markets a due market could wait close to an hour before the loop reached it and
+ * it was closed. Overdue markets (from the database, see overdueMarketIds) now go first; the rest keeps its order
+ * without them, so none is read twice in one run. Ids outside 1..totalMarkets are left out.
+ */
+export function withOverdueFirst(overdueIds: readonly number[], orderedIds: readonly number[], totalMarkets: number): { ids: number[]; overdueCount: number } {
+  const seen = new Set<number>();
+  const overdue: number[] = [];
+  for (const id of overdueIds) {
+    if (!Number.isSafeInteger(id) || id < 1 || id > totalMarkets || seen.has(id)) continue;
+    seen.add(id);
+    overdue.push(id);
+  }
+  return { ids: [...overdue, ...orderedIds.filter((id) => !seen.has(id))], overdueCount: overdue.length };
+}
+
+/**
+ * Where the loop's place is saved when the time budget stops it at position `index` of withOverdueFirst's list. A stop
+ * among the overdue markets means none of the loop's own markets was read, so the place stays where this run began.
+ */
+export function scanStopId(ids: readonly number[], index: number, overdueCount: number, scanIds: readonly number[]): number | null {
+  if (index >= overdueCount) return ids[index] ?? null;
+  return scanIds[0] ?? null;
+}

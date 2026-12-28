@@ -93,7 +93,7 @@ const FEE_SWEEP_MIN_WHOLE_TOKENS = BigInt(Math.max(1, Math.trunc(Number(process.
 // One lock per network: testnet keeps its historical key (42421001), mainnet gets its own, so a
 // testnet run can never block mainnet settlement when both share one database.
 const LIFECYCLE_LOCK_KEY = NETWORK.chainId * 1000 + 1;
-import { batchGasLimit, buildMarketScanIds, cursorAfterScan, marketScanBudgetMs, orderMarketIdsFromCursor, nextMarketCursor } from "./marketLifecycleScheduling.js";
+import { batchGasLimit, buildMarketScanIds, cursorAfterScan, marketScanBudgetMs, orderMarketIdsFromCursor, nextMarketCursor, scanStopId, withOverdueFirst } from "./marketLifecycleScheduling.js";
 import { findLogInBlockRanges } from "./marketLifecycleLogRecovery.js";
 import { isNotFoundError, readAllInBatches, recordedPublicationAction, type RecordedTransactionState } from "./publicationReconcile.js";
 import {
@@ -158,6 +158,28 @@ async function hasRecommendation(resolutionRules: string): Promise<boolean> {
   } catch {
     // If we cannot tell, a reminder is safer than silence.
     return true;
+  }
+}
+
+// How far back, and how many, overdue markets are read first each run. Older ones are left to the loop, which reaches
+// every market within about an hour.
+const OVERDUE_LOOKBACK_HOURS = 3;
+const OVERDUE_MAX_PER_RUN = 50;
+
+/** This chain's markets whose close time passed in the last few hours, oldest first. Empty if the database can't say. */
+async function overdueMarketIds(manager: string): Promise<number[]> {
+  try {
+    const result = await database.query<{ market_id: string }>(
+      `SELECT onchain_market_id::text AS market_id FROM market_proposals
+        WHERE onchain_chain_id = $1 AND lower(onchain_manager_address) = lower($2) AND onchain_market_id IS NOT NULL
+          AND "closesAt" <= NOW() AND "closesAt" > NOW() - make_interval(hours => $3)
+        ORDER BY "closesAt" ASC LIMIT $4`,
+      [NETWORK.chainId, manager, OVERDUE_LOOKBACK_HOURS, OVERDUE_MAX_PER_RUN],
+    );
+    return result.rows.map((row) => Number(row.market_id)).filter((id) => Number.isSafeInteger(id) && id > 0);
+  } catch (error) {
+    console.warn("Could not list overdue markets; the loop will reach them:", error instanceof Error ? error.message : "unknown error");
+    return [];
   }
 }
 
@@ -887,7 +909,15 @@ async function main(): Promise<void> {
       .readContract({ address: manager, abi: managerAbi, functionName: "heldTradingFeeByMarket", args: [0n] })
       .then(() => true, () => false);
     const scanIds = buildMarketScanIds(currentCount, Number(workerState.rows[0]?.next_market_id ?? 1), MAX_MARKETS_PER_RUN);
-    const orderedMarketIds = orderMarketIdsFromCursor(scanIds, nextPayoutMarketId, currentCount);
+    // Markets that closed in the last few hours are read first, so they are closed this run and not when the loop
+    // next reaches them (28 Dec 2026).
+    const scanOrder = withOverdueFirst(
+      await overdueMarketIds(manager),
+      orderMarketIdsFromCursor(scanIds, nextPayoutMarketId, currentCount),
+      currentCount,
+    );
+    const orderedMarketIds = scanOrder.ids;
+    if (scanOrder.overdueCount > 0) console.log(`Reading ${scanOrder.overdueCount} market(s) past their close time first.`);
     // A time budget for reading markets (28 Dec 2026), so closing, finalising and alerts still run and the next run
     // carries on from here when chain reads are slow (marketLifecycleScheduling.ts).
     const scanStartedAt = Date.now();
@@ -895,8 +925,8 @@ async function main(): Promise<void> {
     let scanStoppedAt: number | null = null;
     for (const [index, id] of orderedMarketIds.entries()) {
       if (Date.now() - scanStartedAt > scanBudget) {
-        scanStoppedAt = id;
-        console.log(`Read ${index} of ${orderedMarketIds.length} markets in ${Math.round(scanBudget / 1000)} s; the next run starts at market ${id}.`);
+        scanStoppedAt = scanStopId(orderedMarketIds, index, scanOrder.overdueCount, scanIds);
+        console.log(`Read ${index} of ${orderedMarketIds.length} markets in ${Math.round(scanBudget / 1000)} s; the next run starts at market ${scanStoppedAt}.`);
         break;
       }
       try {
