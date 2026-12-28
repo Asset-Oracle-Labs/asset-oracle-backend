@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildMarketScanIds, orderMarketIdsFromCursor, nextMarketCursor } from "./marketLifecycleScheduling.js";
+import { buildMarketScanIds, cursorAfterScan, marketScanBudgetMs, orderMarketIdsFromCursor, nextMarketCursor } from "./marketLifecycleScheduling.js";
 
 test("scans at most the configured limit and continues from a saved cursor", () => {
   assert.deepEqual(buildMarketScanIds(1200, 501, 500), Array.from({ length: 500 }, (_, i) => i + 501));
@@ -34,4 +34,19 @@ test("batch gas: double the estimate plus 400,000 per market, capped at 10 milli
   assert.equal(batchGasLimit(150_000n, 1), 700_000n);
   assert.equal(batchGasLimit(500_000n, 4), 2_600_000n);
   assert.equal(batchGasLimit(3_000_000n, 50), 10_000_000n);
+});
+
+test("the market reading budget defaults to 300 s and stays between 60 and 480 s", () => {
+  assert.equal(marketScanBudgetMs({}), 300_000);
+  assert.equal(marketScanBudgetMs({ LIFECYCLE_SCAN_BUDGET_SECONDS: "200" }), 200_000);
+  assert.equal(marketScanBudgetMs({ LIFECYCLE_SCAN_BUDGET_SECONDS: "5" }), 60_000);
+  assert.equal(marketScanBudgetMs({ LIFECYCLE_SCAN_BUDGET_SECONDS: "9000" }), 480_000);
+  assert.equal(marketScanBudgetMs({ LIFECYCLE_SCAN_BUDGET_SECONDS: "soon" }), 300_000);
+});
+
+test("a run that stops early is picked up where it stopped; a full run moves past its last market", () => {
+  const scanIds = buildMarketScanIds(2600, 294, 500);
+  assert.equal(cursorAfterScan(scanIds, 512, 2600), 512);
+  assert.equal(cursorAfterScan(scanIds, null, 2600), 794);
+  assert.equal(cursorAfterScan([2599, 2600], null, 2600), 1);
 });
