@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - scripts/quickRoundsChartCheck.mjs
+      - scripts/quickRoundsPiProbe.mjs
       - .github/workflows/quick-rounds-chart-check.yml
 
 permissions:
@@ -21,4 +22,4 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - run: node scripts/quickRoundsChartCheck.mjs
+      - run: node scripts/quickRoundsPiProbe.mjs
