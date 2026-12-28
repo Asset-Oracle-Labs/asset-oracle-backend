@@ -34,3 +34,22 @@ export function batchGasLimit(estimate: bigint, markets: number): bigint {
   const limit = estimate * 2n + 400_000n * BigInt(Math.max(1, markets));
   return limit > 10_000_000n ? 10_000_000n : limit;
 }
+
+/**
+ * How long one run may spend reading markets one by one (28 Dec 2026). The lifecycle job is stopped after 540 s, and
+ * its saved place (next_market_id) moved only once all 500 markets were read, so when slow chain reads made 500 take
+ * longer than that, every run read the same 500 again and nothing after the loop (closing, finalising, alerts) ran.
+ * Reading stops at this budget and the next run starts where this one stopped. LIFECYCLE_SCAN_BUDGET_SECONDS
+ * changes it (60 to 480 s).
+ */
+export function marketScanBudgetMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = Number(env.LIFECYCLE_SCAN_BUDGET_SECONDS?.trim());
+  const seconds = Number.isFinite(raw) && raw > 0 ? Math.min(480, Math.max(60, Math.floor(raw))) : 300;
+  return seconds * 1000;
+}
+
+/** Where the next run starts: the first market this run did not reach, or the one after its last when it read them all. */
+export function cursorAfterScan(scanIds: readonly number[], stoppedAtId: number | null, totalMarkets: number): number {
+  if (stoppedAtId !== null) return stoppedAtId;
+  return nextMarketCursor(scanIds[scanIds.length - 1], totalMarkets);
+}

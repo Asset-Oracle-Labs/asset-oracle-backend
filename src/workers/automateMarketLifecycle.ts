@@ -93,7 +93,7 @@ const FEE_SWEEP_MIN_WHOLE_TOKENS = BigInt(Math.max(1, Math.trunc(Number(process.
 // One lock per network: testnet keeps its historical key (42421001), mainnet gets its own, so a
 // testnet run can never block mainnet settlement when both share one database.
 const LIFECYCLE_LOCK_KEY = NETWORK.chainId * 1000 + 1;
-import { batchGasLimit, buildMarketScanIds, orderMarketIdsFromCursor, nextMarketCursor } from "./marketLifecycleScheduling.js";
+import { batchGasLimit, buildMarketScanIds, cursorAfterScan, marketScanBudgetMs, orderMarketIdsFromCursor, nextMarketCursor } from "./marketLifecycleScheduling.js";
 import { findLogInBlockRanges } from "./marketLifecycleLogRecovery.js";
 import { isNotFoundError, readAllInBatches, recordedPublicationAction, type RecordedTransactionState } from "./publicationReconcile.js";
 import {
@@ -888,7 +888,17 @@ async function main(): Promise<void> {
       .then(() => true, () => false);
     const scanIds = buildMarketScanIds(currentCount, Number(workerState.rows[0]?.next_market_id ?? 1), MAX_MARKETS_PER_RUN);
     const orderedMarketIds = orderMarketIdsFromCursor(scanIds, nextPayoutMarketId, currentCount);
-    for (const id of orderedMarketIds) {
+    // A time budget for reading markets (28 Dec 2026), so closing, finalising and alerts still run and the next run
+    // carries on from here when chain reads are slow (marketLifecycleScheduling.ts).
+    const scanStartedAt = Date.now();
+    const scanBudget = marketScanBudgetMs();
+    let scanStoppedAt: number | null = null;
+    for (const [index, id] of orderedMarketIds.entries()) {
+      if (Date.now() - scanStartedAt > scanBudget) {
+        scanStoppedAt = id;
+        console.log(`Read ${index} of ${orderedMarketIds.length} markets in ${Math.round(scanBudget / 1000)} s; the next run starts at market ${id}.`);
+        break;
+      }
       try {
         const market = await publicClient.readContract({ address: manager, abi: managerAbi, functionName: "getMarket", args: [BigInt(id)] });
         // Version 5: a closed market's result lives on Verify.
@@ -1165,7 +1175,7 @@ async function main(): Promise<void> {
     }
 
     if (scanIds.length > 0) {
-      const nextMarketId = nextMarketCursor(scanIds[scanIds.length - 1], currentCount);
+      const nextMarketId = cursorAfterScan(scanIds, scanStoppedAt, currentCount);
       await database.query(
         "UPDATE market_lifecycle_worker_state SET next_market_id = $2, updated_at = NOW() WHERE worker_key = $1",
         [WORKER_KEY, nextMarketId],
