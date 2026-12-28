@@ -8,6 +8,11 @@ const jse = replyRows({ success: true, data: [
   { code: "J210", name: "FTSE/JSE Resource 10", value: 50_000 },
 ] });
 
+test("the All-Share index Mansa lists for JSE and Nairobi is found by \"All Share\"", () => {
+  assert.equal(pickValue(replyRows({ data: [{ name: "JSE All Share Index", value: 101_234.5 }] }), { exchangeCode: "JSE", indexName: "All Share" }).value, 101_234.5);
+  assert.equal(pickValue(replyRows({ data: [{ name: "NSE All-Share Index", value: 182.3 }] }), { exchangeCode: "NSE", indexName: "All Share" }).value, 182.3);
+});
+
 test("an index is found by its code, its name or the words asked for", () => {
   assert.equal(pickValue(jse, { exchangeCode: "JSE", indexName: "Top 40" }).value, 82_500.5);
   assert.equal(pickValue(jse, { exchangeCode: "JSE", indexName: "J203" }).value, 90_100);
