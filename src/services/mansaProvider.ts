@@ -131,7 +131,11 @@ export function pickValue(rows: readonly Record<string, unknown>[], target: Mans
   });
   const withValues = loose.filter((row) => rowNumber(row) !== null);
   const distinct = new Set(withValues.map((row) => nameKey(label(row))));
-  if (withValues.length === 0) throw new Error(`Mansa has no ${checked.exchangeCode} index matching "${checked.indexName}".`);
+  if (withValues.length === 0) {
+    const clean = (text: string) => text.replace(/[^A-Za-z0-9 &/.()-]/g, "").trim().slice(0, 40);
+    const listed = rows.slice(0, 20).map((row) => clean(label(row))).filter(Boolean);
+    throw new Error(`Mansa has no ${checked.exchangeCode} index matching "${checked.indexName}"; it lists ${listed.length > 0 ? listed.join("; ") : "no indices"}.`);
+  }
   if (distinct.size > 1) throw new Error(`More than one ${checked.exchangeCode} index matches "${checked.indexName}"; name it exactly.`);
   const row = withValues[0];
   return { value: rowNumber(row)!, label: label(row).slice(0, 80), updatedAt: updatedOf(row) };

@@ -12,7 +12,7 @@ test("an index is found by its code, its name or the words asked for", () => {
   assert.equal(pickValue(jse, { exchangeCode: "JSE", indexName: "Top 40" }).value, 82_500.5);
   assert.equal(pickValue(jse, { exchangeCode: "JSE", indexName: "J203" }).value, 90_100);
   assert.equal(pickValue(jse, { exchangeCode: "JSE", indexName: "Top 40" }).updatedAt, "2026-12-24T15:30:00.000Z");
-  assert.throws(() => pickValue(jse, { exchangeCode: "JSE", indexName: "Top 100" }), /no JSE index/);
+  assert.throws(() => pickValue(jse, { exchangeCode: "JSE", indexName: "Top 100" }), /no JSE index matching "Top 100"; it lists .*FTSE\/JSE Resource 10/);
   // Two different indices that both fit are refused, not guessed.
   const twoFits = [...jse, { code: "J200C", name: "FTSE/JSE Top 40 Capped", value: 1 }];
   assert.throws(() => pickValue(twoFits, { exchangeCode: "JSE", indexName: "Top 40" }), /More than one/);

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asiReading, cleanApiKey, closeForObservation, expectedCloseDate, lagosDateHour, nextSessionOpenMs, parseAsiCloses, parseIndexValue, ngnMarketEvidence } from "./ngnMarketProvider.js";
+import { asiReading, cleanApiKey, closeForObservation, expectedCloseDate, lagosDateHour, nextSessionOpenMs, parseAsiCloses, parseIndexValue, ngnMarketEvidence, indexRows, listedIndices } from "./ngnMarketProvider.js";
 
 // Mon 21 to Fri 25 Dec 2026 is a short week: 25 Dec is a holiday, so the closes are 21, 22, 23, 24 Dec.
 const closes = [
@@ -61,6 +61,21 @@ test("replies are read as documented, and indices are found by NGX's symbol, NGN
   assert.equal(parseIndexValue(indices, "NGXPENSION").value, 12028.02);
   assert.equal(parseIndexValue(indices, "NGXOILGAS").value, 5757.65);
   assert.throws(() => parseIndexValue(indices, "NGXINS"), /no value/);
+});
+
+test("an /indices reply wrapped once more, or with numbers as text, is still read, and a miss lists what came back", () => {
+  const nested = { success: true, data: { count: 2, data: [
+    { symbol: "NGXOILGAS", name: "NGX Oil & Gas Index", value: "5,757.65", change_pct: "0.42%" },
+    { code: "NGXINS", name: "NGX Insurance Index", close: 912.4 },
+  ] } };
+  assert.equal(parseIndexValue(nested, "NGXOILGAS").value, 5757.65);
+  assert.equal(parseIndexValue(nested, "NGXOILGAS").change_pct, 0.42);
+  assert.equal(parseIndexValue(nested, "NGXINS").value, 912.4);
+  assert.equal(indexRows({ success: true, data: { indices: [{ symbol: "NGX30" }] } }).length, 1);
+  assert.throws(() => indexRows({ success: false, error: { code: "PLAN_REQUIRED" } }), /PLAN_REQUIRED/);
+  assert.throws(() => parseIndexValue(nested, "NGXPENSION"), /it lists NGXOILGAS \(NGX Oil & Gas Index, value\); NGXINS/);
+  assert.equal(listedIndices([]), "no indices");
+  assert.equal(listedIndices([{ symbol: "<b>X</b>", name: "a\nb" }]), "BX/B (ab, no value)");
 });
 
 test("sector evidence is refused once the next NGX session has opened, and asked-for numbers are checked first", async () => {

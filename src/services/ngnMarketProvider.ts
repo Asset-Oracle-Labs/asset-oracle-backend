@@ -122,14 +122,11 @@ export const NGX_INDEX_ALIASES: Readonly<Record<string, { symbols: readonly stri
 
 /** Pure: one index's latest value out of an /indices reply (matched on its symbol or a known alias, else its name). */
 export function parseIndexValue(body: unknown, symbol: string): { symbol: string; name: string; value: number; change_pct: number | null } {
-  const record = body && typeof body === "object" ? body as Record<string, unknown> : null;
-  if (!record || record.success !== true) throw new Error(`NGN Market refused the request${errorCode(record)}.`);
-  const rows = (Array.isArray(record.data) ? record.data as unknown[] : [])
-    .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object");
+  const rows = indexRows(body);
   const wanted = symbol.trim().toUpperCase();
   const alias = NGX_INDEX_ALIASES[wanted];
   const symbols = new Set([wanted, ...(alias?.symbols ?? [])]);
-  const bySymbol = rows.filter((item) => symbols.has(String(item.symbol ?? "").trim().toUpperCase()));
+  const bySymbol = rows.filter((item) => symbols.has(rowSymbol(item)));
   // Name match only for a known index, and only when its words pick out exactly one row (never "Pension Broad").
   const byName = bySymbol.length > 0 || !alias ? [] : rows.filter((item) => {
     const words = String(item.name ?? "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
@@ -138,10 +135,55 @@ export function parseIndexValue(body: unknown, symbol: string): { symbol: string
   const matches = bySymbol.length > 0 ? bySymbol : byName;
   if (matches.length > 1) throw new Error(`More than one NGN Market index matches ${wanted}.`);
   const item = matches[0];
-  const value = Number(item?.value);
-  if (!item || !Number.isFinite(value) || value <= 0) throw new Error(`NGN Market has no value for the ${wanted} index.`);
-  const change = Number(item.change_pct);
-  return { symbol: wanted, name: String(item.name ?? wanted).slice(0, 80), value, change_pct: Number.isFinite(change) ? change : null };
+  const value = item ? rowValue(item) : null;
+  if (!item || value === null) throw new Error(`NGN Market has no value for the ${wanted} index; it lists ${listedIndices(rows)}.`);
+  const change = numberOf(item.change_pct ?? item.changePercent ?? item.change_percent);
+  return { symbol: wanted, name: String(item.name ?? wanted).slice(0, 80), value, change_pct: change };
+}
+
+/**
+ * Pure: the index rows of an /indices reply. The documentation shows a bare list in data, but other NGN Market
+ * replies wrap theirs once more (data.data), so a list one level down is taken as well.
+ */
+export function indexRows(body: unknown): Record<string, unknown>[] {
+  const record = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : null;
+  if (!record || record.success === false) throw new Error(`NGN Market refused the request${errorCode(record)}.`);
+  let list: unknown[] = [];
+  if (Array.isArray(record.data)) list = record.data;
+  else if (record.data && typeof record.data === "object") {
+    const inner = record.data as Record<string, unknown>;
+    const key = ["data", "indices", "items", "results"].find((name) => Array.isArray(inner[name]))
+      ?? Object.keys(inner).find((name) => Array.isArray(inner[name]));
+    if (key) list = inner[key] as unknown[];
+  }
+  return list.filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object" && !Array.isArray(row));
+}
+
+function numberOf(raw: unknown): number | null {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+  if (typeof raw !== "string" || !/^\s*-?[\d,]+(\.\d+)?\s*%?\s*$/.test(raw)) return null;
+  const number = Number(raw.replace(/[,%\s]/g, ""));
+  return Number.isFinite(number) ? number : null;
+}
+
+function rowSymbol(row: Record<string, unknown>): string {
+  return String(row.symbol ?? row.code ?? row.ticker ?? "").trim().toUpperCase();
+}
+
+function rowValue(row: Record<string, unknown>): number | null {
+  for (const field of ["value", "close", "current_value", "currentValue", "currentPrice", "level", "last"]) {
+    const number = numberOf(row[field]);
+    if (number !== null && number > 0) return number;
+  }
+  return null;
+}
+
+/** The symbols and names a reply listed, cleaned for a log line, so a mismatch can be fixed from the log. */
+export function listedIndices(rows: readonly Record<string, unknown>[]): string {
+  if (rows.length === 0) return "no indices";
+  const clean = (text: unknown) => String(text ?? "").replace(/[^A-Za-z0-9 &/.()-]/g, "").trim().slice(0, 40);
+  const shown = rows.slice(0, 30).map((row) => `${clean(rowSymbol(row)) || "?"} (${clean(row.name) || "no name"}, ${rowValue(row) === null ? "no value" : "value"})`);
+  return shown.join("; ") + (rows.length > 30 ? `; and ${rows.length - 30} more` : "");
 }
 
 function errorCode(record: Record<string, unknown> | null): string {
@@ -200,7 +242,10 @@ export async function fetchNgnMarketSpots(indices: readonly string[]): Promise<M
   if (others.length > 0) {
     const { body } = await fetchNgxIndices();
     for (const index of others) {
-      try { spots.set(index, parseIndexValue(body, index).value); } catch { /* one missing index skips only its template */ }
+      // One missing index skips only its template, and the log says why.
+      try { spots.set(index, parseIndexValue(body, index).value); } catch (error) {
+        console.error(`Could not read the NGX ${index} index:`, error instanceof Error ? error.message : "Unknown error");
+      }
     }
   }
   return spots;
