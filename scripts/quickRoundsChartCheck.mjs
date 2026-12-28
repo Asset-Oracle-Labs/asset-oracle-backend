@@ -48,6 +48,12 @@ async function recorded(rpc, address, t) {
   const r = await fetch(rpc, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: address, data }, "latest"] }) }).then((x) => x.json()).catch(() => null);
   const hex = r?.result; return hex && hex.length >= 66 ? Number(BigInt(hex.slice(0, 66))) / 1e8 : 0;
 }
+// priceAt's third value: the time of the block the price went into, so recordedAt - mark is when the round settled.
+async function recordedAt(rpc, address, t) {
+  const data = `0x8e07ba2f${t.toString(16).padStart(64, "0")}`;
+  const r = await fetch(rpc, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: address, data }, "latest"] }) }).then((x) => x.json()).catch(() => null);
+  const hex = r?.result; return hex && hex.length >= 194 ? Number(BigInt(`0x${hex.slice(130, 194)}`)) : 0;
+}
 
 const pct = (a, b) => (b ? Math.abs(a - b) / b * 100 : NaN);
 for (const [net, cfg] of Object.entries(NETS)) {
@@ -73,7 +79,8 @@ for (const [net, cfg] of Object.entries(NETS)) {
       for (let i = 5; i >= 0; i--) {
         const t = last - i * 300; const onChain = await recorded(cfg.rpc, cfg.contracts[coin], t);
         const chart = feed.get(t - 60); const oldChart = ex[old]?.get(t - 60);
-        console.log(`  ${new Date(t * 1000).toISOString().slice(11, 16)} recorded ${onChain || "none"} | new chart ${chart ?? "-"} (${chart && onChain ? pct(chart, onChain).toFixed(4) + "%" : "-"}) | old chart (${old}) ${oldChart ?? "-"} (${oldChart && onChain ? pct(oldChart, onChain).toFixed(4) + "%" : "-"})`);
+        const at = await recordedAt(cfg.rpc, cfg.contracts[coin], t);
+        console.log(`  ${new Date(t * 1000).toISOString().slice(11, 16)} settled ${at ? `${at - t} s after the mark` : "-"} | recorded ${onChain || "none"} | new chart ${chart ?? "-"} (${chart && onChain ? pct(chart, onChain).toFixed(4) + "%" : "-"}) | old chart (${old}) ${oldChart ?? "-"} (${oldChart && onChain ? pct(oldChart, onChain).toFixed(4) + "%" : "-"})`);
       }
     }
   }
