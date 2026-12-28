@@ -7,7 +7,7 @@ import { NETWORK, type NetworkName } from "../config/network.js";
  */
 export type DataFeedGroup = "Crypto prices" | "Stablecoins" | "Regional tokens" | "Exchange rates"
   | "RWA" | "Tokenized stocks" | "Tokenized treasuries" | "US economic releases"
-  | "US rates and commodities" | "African economies (World Bank)" | "IMF outlook";
+  | "US rates and commodities" | "African economies (World Bank)" | "IMF outlook" | "African stocks";
 
 export type DataFeed = {
   id: string;
@@ -29,9 +29,10 @@ export type DataFeed = {
    *    "pc1", change from a year ago in percent); a percent change is rounded to one decimal, as officially published;
    *  - "world-bank-latest": the most recent published year (World Bank, annual), dated 1 January;
    *  - "imf-year": the IMF World Economic Outlook figure for the current year (a projection until the year's data is
-   *    final), dated 1 January. Data only: IMF projections never settle a market.
+   *    final), dated 1 January. Data only: IMF projections never settle a market;
+   *  - "ngx-close": a Nigerian Exchange index close, dated to its trading day and read only outside trading hours.
    */
-  reader?: "fred" | "world-bank-latest" | "imf-year";
+  reader?: "fred" | "world-bank-latest" | "imf-year" | "ngx-close";
   /** Published on mainnet only (its richer catalogue); testnet keeps the original set. */
   mainnetOnly?: true;
 };
@@ -175,6 +176,14 @@ export const ALL_DATA_FEEDS: readonly DataFeed[] = [
   {id: "imf-gh-government-debt", name: "Ghana government debt, this year (IMF outlook)", group: "IMF outlook", unit: "percent of GDP", sourceId: "imf", metric: "GGXWDG_NGDP", query: {country: "GHA", indicator: "GGXWDG_NGDP"}, ruleCategory: "Economics", reader: "imf-year"},
   {id: "imf-ke-government-debt", name: "Kenya government debt, this year (IMF outlook)", group: "IMF outlook", unit: "percent of GDP", sourceId: "imf", metric: "GGXWDG_NGDP", query: {country: "KEN", indicator: "GGXWDG_NGDP"}, ruleCategory: "Economics", reader: "imf-year"},
   {id: "imf-za-government-debt", name: "South Africa government debt, this year (IMF outlook)", group: "IMF outlook", unit: "percent of GDP", sourceId: "imf", metric: "GGXWDG_NGDP", query: {country: "ZAF", indicator: "GGXWDG_NGDP"}, ruleCategory: "Economics", reader: "imf-year"},
+  // Owner, 28 Dec 2026: Nigerian Exchange index closes, the same figures the African stocks markets settle on. Read
+  // once a day after the close from the free plan (2 calls a day: the All-Share closes and every index at once).
+  {id: "ngx-all-share-index", name: "NGX All-Share Index, close", group: "African stocks", unit: "index points", sourceId: "ngnmarket", metric: "close", query: {stockIndex: "ASI"}, ruleCategory: "RWA", reader: "ngx-close"},
+  {id: "ngx-oil-gas-index", name: "NGX Oil and Gas Index, close", group: "African stocks", unit: "index points", sourceId: "ngnmarket", metric: "close", query: {stockIndex: "NGXOILGAS"}, ruleCategory: "RWA", reader: "ngx-close"},
+  {id: "ngx-consumer-goods-index", name: "NGX Consumer Goods Index, close", group: "African stocks", unit: "index points", sourceId: "ngnmarket", metric: "close", query: {stockIndex: "NGXCNSMRGDS"}, ruleCategory: "RWA", reader: "ngx-close"},
+  {id: "ngx-industrial-goods-index", name: "NGX Industrial Goods Index, close", group: "African stocks", unit: "index points", sourceId: "ngnmarket", metric: "close", query: {stockIndex: "NGXINDUSTR"}, ruleCategory: "RWA", reader: "ngx-close"},
+  {id: "ngx-insurance-index", name: "NGX Insurance Index, close", group: "African stocks", unit: "index points", sourceId: "ngnmarket", metric: "close", query: {stockIndex: "NGXINS"}, ruleCategory: "RWA", reader: "ngx-close"},
+  {id: "ngx-pension-index", name: "NGX Pension Index, close", group: "African stocks", unit: "index points", sourceId: "ngnmarket", metric: "close", query: {stockIndex: "NGXPENSION"}, ruleCategory: "RWA", reader: "ngx-close"},
   // Mainnet only: more African currencies.
   {id: "usd-xof", name: "USD to XOF exchange rate", group: "Exchange rates", unit: "XOF", sourceId: "exchangerate", metric: "rate", query: {"base": "USD", "quote": "XOF"}, ruleCategory: "Economics", mainnetOnly: true},
   {id: "usd-xaf", name: "USD to XAF exchange rate", group: "Exchange rates", unit: "XAF", sourceId: "exchangerate", metric: "rate", query: {"base": "USD", "quote": "XAF"}, ruleCategory: "Economics", mainnetOnly: true},

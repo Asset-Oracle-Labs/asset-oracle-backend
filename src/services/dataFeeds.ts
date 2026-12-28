@@ -36,6 +36,8 @@ export const DEFAULT_REFRESH_MINUTES: Readonly<Record<string, number>> = {
   fred: 60,
   "world-bank": 1440,
   imf: 1440,
+  // Nigerian Exchange index closes (free plan: 3,000 calls a month, shared with Markets): once a day after the close.
+  ngnmarket: 1440,
 };
 const FALLBACK_REFRESH_MINUTES = 360;
 /** After a failed reading, the feed waits this long before it is tried again. */
@@ -46,9 +48,12 @@ export const RETRY_MINUTES = 30;
  * hours; with the key (500 a day) it retries like any other feed.
  */
 export const BLS_RETRY_MINUTES_WITHOUT_KEY = 360;
+/** A failed (or not yet filed) NGX close waits 3 hours, so a holiday or a missing key never eats the monthly calls. */
+export const NGX_RETRY_MINUTES = 180;
 
 export function retryMinutesFor(sourceId: string, env: NodeJS.ProcessEnv = process.env): number {
   if (sourceId === "bls" && !env.BLS_API_KEY?.trim()) return BLS_RETRY_MINUTES_WITHOUT_KEY;
+  if (sourceId === "ngnmarket") return NGX_RETRY_MINUTES;
   return RETRY_MINUTES;
 }
 

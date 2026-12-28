@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import type { DataFeed } from "./dataFeedCatalog.js";
 import type { DataReading } from "./dataFeeds.js";
 import { fredObservations } from "./dataProviders.js";
 import { isSignedFredQuery } from "./fredSpot.js";
+import { NGX_ALL_SHARE, fetchAsiCloses, fetchNgxIndices, parseIndexValue } from "./ngnMarketProvider.js";
 
 /**
  * Asset Oracle Data readers for feeds that are read directly (not through the market evidence readers), so each value
@@ -56,4 +58,82 @@ export async function readFredFeed(feed: DataFeed): Promise<DataReading[]> {
     feedId: feed.id, value: observation.value, unit: feed.unit, provider: reading.provider, sourceUrl: reading.sourceUrl,
     observedAt: `${observation.date}T00:00:00.000Z`, retrievedAt: reading.retrievedAt, contentHash: reading.contentHash,
   }));
+}
+
+// ---------- Nigerian stocks (NGX) ----------
+
+const LAGOS_OFFSET_MS = 3_600_000;
+/** NGX trades 10:00 to 14:30 Lagos time and a close is final by 15:00; nothing is read from 09:00 to 15:00 on weekdays. */
+const NGX_QUIET_FROM_HOUR = 9;
+const NGX_CLOSE_FINAL_HOUR = 15;
+
+function lagos(ms: number): { date: string; hour: number; weekday: number } {
+  const shifted = new Date(ms + LAGOS_OFFSET_MS);
+  return { date: shifted.toISOString().slice(0, 10), hour: shifted.getUTCHours(), weekday: shifted.getUTCDay() };
+}
+
+/**
+ * Pure: whether an NGX index feed may be read now. Not during a weekday's trading hours (from an hour before the open
+ * until the close is final), when the latest index values are not a close.
+ */
+export function ngxReadWindowOpen(nowMs: number): boolean {
+  const { hour, weekday } = lagos(nowMs);
+  if (weekday === 0 || weekday === 6) return true;
+  return hour < NGX_QUIET_FROM_HOUR || hour >= NGX_CLOSE_FINAL_HOUR;
+}
+
+/**
+ * Pure: the trading day whose close the latest index values are, read outside trading hours: today from 15:00 Lagos
+ * on a weekday, otherwise the weekday before. (A public holiday is not known here; see readNgxFeed.)
+ */
+export function ngxCurrentCloseDay(nowMs: number): string {
+  const { date, hour, weekday } = lagos(nowMs);
+  let cursor = Date.parse(`${date}T00:00:00Z`);
+  if (!(weekday >= 1 && weekday <= 5 && hour >= NGX_CLOSE_FINAL_HOUR)) {
+    do { cursor -= 86_400_000; } while ([0, 6].includes(new Date(cursor).getUTCDay()));
+  }
+  return new Date(cursor).toISOString().slice(0, 10);
+}
+
+/** One run reads each NGX endpoint at most once, whatever the number of index feeds (the free plan is 3,000 calls a month). */
+let asiCloses: ReturnType<typeof fetchAsiCloses> | null = null;
+let ngxIndices: ReturnType<typeof fetchNgxIndices> | null = null;
+function cachedAsiCloses() {
+  asiCloses ??= fetchAsiCloses(5);
+  asiCloses.catch(() => { asiCloses = null; });
+  return asiCloses;
+}
+function cachedNgxIndices() {
+  ngxIndices ??= fetchNgxIndices();
+  ngxIndices.catch(() => { ngxIndices = null; });
+  return ngxIndices;
+}
+
+/**
+ * An NGX index feed, dated to its trading day. The All-Share comes from the dated daily closes. The other indices have
+ * no date on the free plan, so they are read only outside trading hours and dated to the newest All-Share close; if
+ * that close is not the expected trading day yet (not filed, or a public holiday), nothing is stored and the feed is
+ * tried again later.
+ */
+export async function readNgxFeed(feed: DataFeed, nowMs = Date.now()): Promise<DataReading> {
+  const symbol = String(feed.query.stockIndex ?? "").trim().toUpperCase();
+  if (!ngxReadWindowOpen(nowMs)) throw new Error("NGX is trading; its index values are read after the close.");
+  const closes = await cachedAsiCloses();
+  const newest = closes.closes.reduce((best, row) => (row.date > best.date ? row : best));
+  if (symbol === NGX_ALL_SHARE) {
+    return {
+      feedId: feed.id, value: newest.asi, unit: feed.unit, provider: "ngnmarket", sourceUrl: closes.sourceUrl,
+      observedAt: `${newest.date}T00:00:00.000Z`, retrievedAt: closes.retrievedAt,
+      contentHash: createHash("sha256").update(closes.text).digest("hex"),
+    };
+  }
+  const expected = ngxCurrentCloseDay(nowMs);
+  if (newest.date !== expected) throw new Error(`The ${expected} NGX close is not filed yet (or the exchange was closed that day).`);
+  const fetched = await cachedNgxIndices();
+  const index = parseIndexValue(fetched.body, symbol);
+  return {
+    feedId: feed.id, value: index.value, unit: feed.unit, provider: "ngnmarket", sourceUrl: fetched.sourceUrl,
+    observedAt: `${newest.date}T00:00:00.000Z`, retrievedAt: fetched.retrievedAt,
+    contentHash: createHash("sha256").update(fetched.text).digest("hex"),
+  };
 }

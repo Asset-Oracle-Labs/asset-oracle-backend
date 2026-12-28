@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { keccak256, toBytes } from "viem";
 import { DATA_FEEDS, findDataFeed } from "./dataFeedCatalog.js";
-import { BLS_RETRY_MINUTES_WITHOUT_KEY, RETRY_MINUTES, coinFeedValue, dataFingerprint, dataPayload, feedDue, feedNumber, parseHistoryRange, refreshMinutesFor } from "./dataFeeds.js";
+import { BLS_RETRY_MINUTES_WITHOUT_KEY, NGX_RETRY_MINUTES, RETRY_MINUTES, coinFeedValue, dataFingerprint, dataPayload, feedDue, feedNumber, parseHistoryRange, refreshMinutesFor } from "./dataFeeds.js";
 import { selectProvidersForMarket } from "./marketProviderRouter.js";
 
 test("feed IDs are unique, lowercase and URL-safe, and every feed's provider is allowed for its category", () => {
@@ -136,3 +136,11 @@ test("feed quality counts the last successful check, so a monthly figure is not 
   assert.equal(feedQuality(fred, { retrievedAt: monthOld, checkedAt: null }, now, { thinMarket: false, env: {} }).level, "stale");
 });
 
+test("a failed NGX close waits 3 hours (the free plan's calls are shared with Markets)", () => {
+  const now = Date.parse("2026-12-28T16:00:00Z");
+  const ngx = { sourceId: "ngnmarket" };
+  const failed = (minutesAgo: number) => ({ lastAttemptAt: now - minutesAgo * 60_000, lastValueAt: null, lastAttemptFailed: true });
+  assert.equal(feedDue(ngx, failed(NGX_RETRY_MINUTES - 1), now, {}), false);
+  assert.equal(feedDue(ngx, failed(NGX_RETRY_MINUTES), now, {}), true);
+  assert.equal(refreshMinutesFor("ngnmarket", {}), 1440);
+});

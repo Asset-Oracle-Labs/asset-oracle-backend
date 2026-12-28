@@ -17,7 +17,7 @@ import { imfDataMapper } from "../services/dataProviders.js";
 import { imfYearDated } from "../services/economicsData.js";
 import { fetchCoinMarketsSnapshot, type CoinMarketsSnapshot } from "../services/coingeckoBulk.js";
 import { coinFeedValue } from "../services/dataFeeds.js";
-import { readFredFeed } from "../services/dataFeedReaders.js";
+import { ngxReadWindowOpen, readFredFeed, readNgxFeed } from "../services/dataFeedReaders.js";
 import { describeCalls, flushProviderCallCounts, providerCallsToday } from "../services/providerCallCounter.js";
 
 /**
@@ -88,6 +88,7 @@ async function readFeedAll(feed: DataFeed, observationTime: string, cache: Map<s
 }
 
 async function readFeed(feed: DataFeed, observationTime: string, cache: Map<string, RuleEvidence>, batch: CoinMarketsSnapshot | null = null): Promise<DataReading> {
+  if (feed.reader === "ngx-close") return readNgxFeed(feed);
   if (feed.reader === "imf-year") return readImfYearFeed(feed);
   const fromBatch = readingFromBatch(feed, batch, observationTime);
   if (fromBatch) return fromBatch;
@@ -183,7 +184,9 @@ async function main(): Promise<void> {
     const misdated = await deleteMisdatedFredReadings(DATA_FEEDS.filter((feed) => feed.reader === "fred").map((feed) => feed.id));
     if (misdated > 0) console.log(`Asset Oracle Data: removed ${misdated} FRED readings stamped with their read time instead of their date.`);
     const states = await loadFeedStates();
-    const due = DATA_FEEDS.filter((feed) => feedDue(feed, states.get(feed.id), startedAt));
+    // NGX index feeds wait until the session's close is final (they would otherwise read an intraday value).
+    const due = DATA_FEEDS.filter((feed) => feedDue(feed, states.get(feed.id), startedAt) &&
+      (feed.reader !== "ngx-close" || ngxReadWindowOpen(startedAt)));
     // A minute in the past: provider readers refuse an observation time in the future.
     const observationTime = new Date(startedAt - 60_000).toISOString();
     const cache = new Map<string, RuleEvidence>();
