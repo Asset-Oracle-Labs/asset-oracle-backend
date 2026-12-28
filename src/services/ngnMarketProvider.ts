@@ -113,7 +113,8 @@ export function parseAsiCloses(body: unknown): Array<{ date: string; asi: number
 export const NGX_INDEX_ALIASES: Readonly<Record<string, { symbols: readonly string[]; nameWords: readonly string[] }>> = {
   NGX30: { symbols: ["NGX30"], nameWords: ["30"] },
   NGXOILGAS: { symbols: ["NGXOILGAS", "NGXOG"], nameWords: ["oil", "gas"] },
-  NGXCNSMRGDS: { symbols: ["NGXCNSMRGDS", "NGXCONG", "NGXCG"], nameWords: ["consumer", "goods"] },
+  // Not NGXCG: on NGX that is the Corporate Governance Index (28 Dec 2026, the reply matched two indices).
+  NGXCNSMRGDS: { symbols: ["NGXCNSMRGDS", "NGXCONG"], nameWords: ["consumer", "goods"] },
   NGXINDUSTR: { symbols: ["NGXINDUSTR", "NGXINDG", "NGXIND"], nameWords: ["industrial"] },
   NGXINS: { symbols: ["NGXINS", "NGXINSURANCE"], nameWords: ["insurance"] },
   NGXPENSION: { symbols: ["NGXPENSION", "NGXPENS"], nameWords: ["pension"] },
@@ -125,8 +126,10 @@ export function parseIndexValue(body: unknown, symbol: string): { symbol: string
   const rows = indexRows(body);
   const wanted = symbol.trim().toUpperCase();
   const alias = NGX_INDEX_ALIASES[wanted];
-  const symbols = new Set([wanted, ...(alias?.symbols ?? [])]);
-  const bySymbol = rows.filter((item) => symbols.has(rowSymbol(item)));
+  // The first spelling in the list that the reply has wins, so NGX's own symbol is never doubled by an alias.
+  const order = [wanted, ...(alias?.symbols ?? [])];
+  const firstSymbol = order.find((name) => rows.some((item) => rowSymbol(item) === name));
+  const bySymbol = firstSymbol ? rows.filter((item) => rowSymbol(item) === firstSymbol) : [];
   // Name match only for a known index, and only when its words pick out exactly one row (never "Pension Broad").
   const byName = bySymbol.length > 0 || !alias ? [] : rows.filter((item) => {
     const words = String(item.name ?? "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);

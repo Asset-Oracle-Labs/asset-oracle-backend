@@ -63,6 +63,16 @@ test("replies are read as documented, and indices are found by NGX's symbol, NGN
   assert.throws(() => parseIndexValue(indices, "NGXINS"), /no value/);
 });
 
+test("Consumer Goods is never confused with the Corporate Governance index, and NGX's own symbol wins over an alias", () => {
+  const reply = { success: true, data: [
+    { symbol: "NGXCG", name: "NGX Corporate Governance Index", value: 4100.5 },
+    { symbol: "NGXCONG", name: "NGX Consumer Goods Index", value: 1504.88 },
+  ] };
+  assert.equal(parseIndexValue(reply, "NGXCNSMRGDS").value, 1504.88);
+  const both = { success: true, data: [...reply.data, { symbol: "NGXCNSMRGDS", name: "NGX Consumer Goods Index", value: 1505.1 }] };
+  assert.equal(parseIndexValue(both, "NGXCNSMRGDS").value, 1505.1);
+});
+
 test("an /indices reply wrapped once more, or with numbers as text, is still read, and a miss lists what came back", () => {
   const nested = { success: true, data: { count: 2, data: [
     { symbol: "NGXOILGAS", name: "NGX Oil & Gas Index", value: "5,757.65", change_pct: "0.42%" },
