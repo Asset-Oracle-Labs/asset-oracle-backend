@@ -55,3 +55,15 @@ test("targetHalfStep is refused outside official-calendar FRED templates", () =>
   const { targetRounding: _rounding, ...withoutRounding } = raw;
   assert.throws(() => parseGenerationTemplates(JSON.stringify([withoutRounding])), /targetHalfStep/);
 });
+
+test("free extras (owner, 28 Dec 2026): financial stress, 15-year mortgage, euro area and UK releases have dates", () => {
+  const ids = new Set(economics.map((template) => template.id));
+  for (const id of ["fred-us-financial-stress-week", "fred-us-mortgage-15y-week", "ea-inflation-higher", "uk-inflation-higher", "uk-unemployment-higher", "uk-gdp-growth"]) {
+    assert.ok(ids.has(id), id);
+  }
+  const dated = (event: string) => calendar.filter((entry) => entry.event === event).length;
+  assert.ok(dated("US financial stress index (weekly)") >= 20);
+  assert.ok(dated("Euro area inflation flash") >= 5);
+  assert.ok(dated("UK labour market release") >= 2);
+  assert.equal(calendar.find((entry) => entry.event === "UK CPI release")?.at, Date.parse("2027-01-20T07:00:00Z"));
+});

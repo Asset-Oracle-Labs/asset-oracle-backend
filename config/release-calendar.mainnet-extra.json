@@ -278,5 +278,77 @@
     "observationDate": "2027-12-16",
     "source": "https://www.bankofengland.co.uk/news/2026/september/monetary-policy-committee-dates-for-2027",
     "note": "Announcement at 12:00 UK time."
+  },
+  {
+    "event": "Euro area inflation flash",
+    "at": "2027-02-02T10:00:00Z",
+    "period": "January 2027",
+    "observationDate": "2027-02-02",
+    "source": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+    "note": "Eurostat publishes the flash estimate at 11:00 Luxembourg time."
+  },
+  {
+    "event": "Euro area inflation flash",
+    "at": "2027-03-02T10:00:00Z",
+    "period": "February 2027",
+    "observationDate": "2027-03-02",
+    "source": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+    "note": "Eurostat publishes the flash estimate at 11:00 Luxembourg time."
+  },
+  {
+    "event": "Euro area inflation flash",
+    "at": "2027-04-01T09:00:00Z",
+    "period": "March 2027",
+    "observationDate": "2027-04-01",
+    "source": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+    "note": "Eurostat publishes the flash estimate at 11:00 Luxembourg time."
+  },
+  {
+    "event": "Euro area inflation flash",
+    "at": "2027-05-03T09:00:00Z",
+    "period": "April 2027",
+    "observationDate": "2027-05-03",
+    "source": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+    "note": "Eurostat publishes the flash estimate at 11:00 Luxembourg time."
+  },
+  {
+    "event": "Euro area inflation flash",
+    "at": "2027-06-01T09:00:00Z",
+    "period": "May 2027",
+    "observationDate": "2027-06-01",
+    "source": "https://www.ecb.europa.eu/press/calendars/statscal/ges/html/sthicp.en.html",
+    "note": "Eurostat publishes the flash estimate at 11:00 Luxembourg time."
+  },
+  {
+    "event": "UK CPI release",
+    "at": "2027-01-20T07:00:00Z",
+    "period": "December 2026",
+    "observationDate": "2027-01-20",
+    "source": "https://www.ons.gov.uk/releases/consumerpriceinflationukdecember2026timeseries",
+    "note": "ONS publishes at 7:00am UK time."
+  },
+  {
+    "event": "UK labour market release",
+    "at": "2027-01-19T07:00:00Z",
+    "period": "September to November 2026",
+    "observationDate": "2027-01-19",
+    "source": "https://www.ons.gov.uk/releases/uklabourmarketjanuary2027",
+    "note": "ONS publishes at 7:00am UK time."
+  },
+  {
+    "event": "UK labour market release",
+    "at": "2027-02-16T07:00:00Z",
+    "period": "October to December 2026",
+    "observationDate": "2027-02-16",
+    "source": "https://www.ons.gov.uk/releases/uklabourmarketfebruary2027",
+    "note": "ONS publishes at 7:00am UK time."
+  },
+  {
+    "event": "UK GDP first estimate",
+    "at": "2027-02-12T07:00:00Z",
+    "period": "Q4 2026",
+    "observationDate": "2027-02-12",
+    "source": "https://www.ons.gov.uk/releases/gdpfirstquarterlyestimateukoctobertodecember2026",
+    "note": "ONS publishes at 7:00am UK time."
   }
 ]

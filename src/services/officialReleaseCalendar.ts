@@ -81,6 +81,11 @@ export const RELEASE_EVENTS: Readonly<Record<string, { hosts: readonly string[];
   // Validator-decided central bank and statistics releases (owner, 28 Dec 2026).
   "ECB rate decision": { hosts: ["ecb.europa.eu"], regional: false, observationIsReleaseDay: true },
   "BoE rate decision": { hosts: ["bankofengland.co.uk"], regional: false, observationIsReleaseDay: true },
+  "US financial stress index (weekly)": { hosts: ["stlouisfed.org"], regional: false, observationIsReleaseDay: false },
+  "Euro area inflation flash": { hosts: ["ec.europa.eu", "ecb.europa.eu"], regional: false, observationIsReleaseDay: true },
+  "UK CPI release": { hosts: ["ons.gov.uk"], regional: false, observationIsReleaseDay: true },
+  "UK labour market release": { hosts: ["ons.gov.uk"], regional: false, observationIsReleaseDay: true },
+  "UK GDP first estimate": { hosts: ["ons.gov.uk"], regional: false, observationIsReleaseDay: true },
   "Kenya T-bill auction": { hosts: ["centralbank.go.ke"], regional: true, observationIsReleaseDay: true },
   "Nigeria T-bill auction": { hosts: ["cbn.gov.ng"], regional: true, observationIsReleaseDay: true },
   "Stats SA labour force survey": { hosts: ["statssa.gov.za"], regional: true, observationIsReleaseDay: true },
