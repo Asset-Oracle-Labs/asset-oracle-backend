@@ -74,5 +74,989 @@
     "observationDate": "2027-04-01",
     "source": "https://www.bea.gov/news/schedule/next-year",
     "note": "8:30am Eastern (EDT). Add the Q1 and Q3 2027 advance dates when BEA confirms them."
+  },
+  {
+    "event": "US jobs report",
+    "at": "2027-01-08T13:30:00Z",
+    "period": "December 2026",
+    "observationDate": "2026-12-01",
+    "source": "https://www.bls.gov/schedule/2027/01_sched_list.htm",
+    "note": "8:30am Eastern (10:00am for JOLTS); US clocks move forward on 14 March 2027."
+  },
+  {
+    "event": "US jobs report",
+    "at": "2027-02-05T13:30:00Z",
+    "period": "January 2027",
+    "observationDate": "2027-01-01",
+    "source": "https://www.bls.gov/schedule/2027/02_sched_list.htm",
+    "note": "8:30am Eastern (10:00am for JOLTS); US clocks move forward on 14 March 2027."
+  },
+  {
+    "event": "US jobs report",
+    "at": "2027-03-05T13:30:00Z",
+    "period": "February 2027",
+    "observationDate": "2027-02-01",
+    "source": "https://www.bls.gov/schedule/2027/03_sched_list.htm",
+    "note": "8:30am Eastern (10:00am for JOLTS); US clocks move forward on 14 March 2027."
+  },
+  {
+    "event": "US jobs report",
+    "at": "2027-04-02T12:30:00Z",
+    "period": "March 2027",
+    "observationDate": "2027-03-01",
+    "source": "https://www.bls.gov/schedule/2027/04_sched.htm",
+    "note": "8:30am Eastern (10:00am for JOLTS); US clocks move forward on 14 March 2027."
+  },
+  {
+    "event": "US CPI release",
+    "at": "2027-01-13T13:30:00Z",
+    "period": "December 2026",
+    "observationDate": "2026-12-01",
+    "source": "https://www.bls.gov/schedule/2027/01_sched_list.htm",
+    "note": "8:30am Eastern (10:00am for JOLTS); US clocks move forward on 14 March 2027."
+  },
+  {
+    "event": "US CPI release",
+    "at": "2027-02-11T13:30:00Z",
+    "period": "January 2027",
+    "observationDate": "2027-01-01",
+    "source": "https://www.bls.gov/schedule/2027/02_sched_list.htm",
+    "note": "8:30am Eastern (10:00am for JOLTS); US clocks move forward on 14 March 2027."
+  },
+  {
+    "event": "US CPI release",
+    "at": "2027-03-10T13:30:00Z",
+    "period": "February 2027",
+    "observationDate": "2027-02-01",
+    "source": "https://www.bls.gov/schedule/2027/03_sched_list.htm",
+    "note": "8:30am Eastern (10:00am for JOLTS); US clocks move forward on 14 March 2027."
+  },
+  {
+    "event": "US CPI release",
+    "at": "2027-04-13T12:30:00Z",
+    "period": "March 2027",
+    "observationDate": "2027-03-01",
+    "source": "https://www.bls.gov/schedule/2027/04_sched.htm",
+    "note": "8:30am Eastern (10:00am for JOLTS); US clocks move forward on 14 March 2027."
+  },
+  {
+    "event": "US PPI release",
+    "at": "2027-01-14T13:30:00Z",
+    "period": "December 2026",
+    "observationDate": "2026-12-01",
+    "source": "https://www.bls.gov/schedule/2027/01_sched_list.htm",
+    "note": "8:30am Eastern (10:00am for JOLTS); US clocks move forward on 14 March 2027."
+  },
+  {
+    "event": "US PPI release",
+    "at": "2027-02-12T13:30:00Z",
+    "period": "January 2027",
+    "observationDate": "2027-01-01",
+    "source": "https://www.bls.gov/schedule/2027/02_sched_list.htm",
+    "note": "8:30am Eastern (10:00am for JOLTS); US clocks move forward on 14 March 2027."
+  },
+  {
+    "event": "US PPI release",
+    "at": "2027-03-12T13:30:00Z",
+    "period": "February 2027",
+    "observationDate": "2027-02-01",
+    "source": "https://www.bls.gov/schedule/2027/03_sched_list.htm",
+    "note": "8:30am Eastern (10:00am for JOLTS); US clocks move forward on 14 March 2027."
+  },
+  {
+    "event": "US PPI release",
+    "at": "2027-04-14T12:30:00Z",
+    "period": "March 2027",
+    "observationDate": "2027-03-01",
+    "source": "https://www.bls.gov/schedule/2027/04_sched.htm",
+    "note": "8:30am Eastern (10:00am for JOLTS); US clocks move forward on 14 March 2027."
+  },
+  {
+    "event": "US job openings (JOLTS)",
+    "at": "2027-01-05T15:00:00Z",
+    "period": "November 2026",
+    "observationDate": "2026-11-01",
+    "source": "https://www.bls.gov/schedule/2027/01_sched_list.htm",
+    "note": "8:30am Eastern (10:00am for JOLTS); US clocks move forward on 14 March 2027."
+  },
+  {
+    "event": "US job openings (JOLTS)",
+    "at": "2027-02-02T15:00:00Z",
+    "period": "December 2026",
+    "observationDate": "2026-12-01",
+    "source": "https://www.bls.gov/schedule/2027/02_sched_list.htm",
+    "note": "8:30am Eastern (10:00am for JOLTS); US clocks move forward on 14 March 2027."
+  },
+  {
+    "event": "US job openings (JOLTS)",
+    "at": "2027-03-09T15:00:00Z",
+    "period": "January 2027",
+    "observationDate": "2027-01-01",
+    "source": "https://www.bls.gov/schedule/2027/03_sched_list.htm",
+    "note": "8:30am Eastern (10:00am for JOLTS); US clocks move forward on 14 March 2027."
+  },
+  {
+    "event": "US job openings (JOLTS)",
+    "at": "2027-03-30T14:00:00Z",
+    "period": "February 2027",
+    "observationDate": "2027-02-01",
+    "source": "https://www.bls.gov/schedule/2027/03_sched_list.htm",
+    "note": "8:30am Eastern (10:00am for JOLTS); US clocks move forward on 14 March 2027."
+  },
+  {
+    "event": "US retail sales release",
+    "at": "2027-01-15T13:30:00Z",
+    "period": "December 2026",
+    "observationDate": "2026-12-01",
+    "source": "https://census.gov/retail/release_schedule.html",
+    "note": "Advance Monthly Retail Trade report, 8:30am Eastern."
+  },
+  {
+    "event": "US retail sales release",
+    "at": "2027-02-17T13:30:00Z",
+    "period": "January 2027",
+    "observationDate": "2027-01-01",
+    "source": "https://census.gov/retail/release_schedule.html",
+    "note": "Advance Monthly Retail Trade report, 8:30am Eastern."
+  },
+  {
+    "event": "US retail sales release",
+    "at": "2027-03-16T12:30:00Z",
+    "period": "February 2027",
+    "observationDate": "2027-02-01",
+    "source": "https://census.gov/retail/release_schedule.html",
+    "note": "Advance Monthly Retail Trade report, 8:30am Eastern."
+  },
+  {
+    "event": "US retail sales release",
+    "at": "2027-04-16T12:30:00Z",
+    "period": "March 2027",
+    "observationDate": "2027-03-01",
+    "source": "https://census.gov/retail/release_schedule.html",
+    "note": "Advance Monthly Retail Trade report, 8:30am Eastern."
+  },
+  {
+    "event": "US retail sales release",
+    "at": "2027-05-14T12:30:00Z",
+    "period": "April 2027",
+    "observationDate": "2027-04-01",
+    "source": "https://census.gov/retail/release_schedule.html",
+    "note": "Advance Monthly Retail Trade report, 8:30am Eastern."
+  },
+  {
+    "event": "US retail sales release",
+    "at": "2027-06-16T12:30:00Z",
+    "period": "May 2027",
+    "observationDate": "2027-05-01",
+    "source": "https://census.gov/retail/release_schedule.html",
+    "note": "Advance Monthly Retail Trade report, 8:30am Eastern."
+  },
+  {
+    "event": "US industrial production release",
+    "at": "2027-01-15T14:15:00Z",
+    "period": "December 2026",
+    "observationDate": "2026-12-01",
+    "source": "https://www.federalreserve.gov/newsevents/2027-january.htm",
+    "note": "G.17 at 9:15am Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-01-07T13:30:00Z",
+    "period": "week ending 2 January 2027",
+    "observationDate": "2027-01-02",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-01-07T13:30:00Z",
+    "period": "week ending 26 December 2026",
+    "observationDate": "2026-12-26",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-01-07T16:00:00Z",
+    "period": "week ending 2 January 2027",
+    "observationDate": "2027-01-02",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-01-07T17:00:00Z",
+    "period": "week of 7 January 2027",
+    "observationDate": "2027-01-07",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-01-14T13:30:00Z",
+    "period": "week ending 9 January 2027",
+    "observationDate": "2027-01-09",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-01-14T13:30:00Z",
+    "period": "week ending 2 January 2027",
+    "observationDate": "2027-01-02",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-01-14T16:00:00Z",
+    "period": "week ending 9 January 2027",
+    "observationDate": "2027-01-09",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-01-14T17:00:00Z",
+    "period": "week of 14 January 2027",
+    "observationDate": "2027-01-14",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-01-21T13:30:00Z",
+    "period": "week ending 16 January 2027",
+    "observationDate": "2027-01-16",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-01-21T13:30:00Z",
+    "period": "week ending 9 January 2027",
+    "observationDate": "2027-01-09",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-01-21T16:00:00Z",
+    "period": "week ending 16 January 2027",
+    "observationDate": "2027-01-16",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-01-21T17:00:00Z",
+    "period": "week of 21 January 2027",
+    "observationDate": "2027-01-21",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-01-28T13:30:00Z",
+    "period": "week ending 23 January 2027",
+    "observationDate": "2027-01-23",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-01-28T13:30:00Z",
+    "period": "week ending 16 January 2027",
+    "observationDate": "2027-01-16",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-01-28T16:00:00Z",
+    "period": "week ending 23 January 2027",
+    "observationDate": "2027-01-23",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-01-28T17:00:00Z",
+    "period": "week of 28 January 2027",
+    "observationDate": "2027-01-28",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-02-04T13:30:00Z",
+    "period": "week ending 30 January 2027",
+    "observationDate": "2027-01-30",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-02-04T13:30:00Z",
+    "period": "week ending 23 January 2027",
+    "observationDate": "2027-01-23",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-02-04T16:00:00Z",
+    "period": "week ending 30 January 2027",
+    "observationDate": "2027-01-30",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-02-04T17:00:00Z",
+    "period": "week of 4 February 2027",
+    "observationDate": "2027-02-04",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-02-11T13:30:00Z",
+    "period": "week ending 6 February 2027",
+    "observationDate": "2027-02-06",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-02-11T13:30:00Z",
+    "period": "week ending 30 January 2027",
+    "observationDate": "2027-01-30",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-02-11T16:00:00Z",
+    "period": "week ending 6 February 2027",
+    "observationDate": "2027-02-06",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-02-11T17:00:00Z",
+    "period": "week of 11 February 2027",
+    "observationDate": "2027-02-11",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-02-18T13:30:00Z",
+    "period": "week ending 13 February 2027",
+    "observationDate": "2027-02-13",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-02-18T13:30:00Z",
+    "period": "week ending 6 February 2027",
+    "observationDate": "2027-02-06",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-02-18T16:00:00Z",
+    "period": "week ending 13 February 2027",
+    "observationDate": "2027-02-13",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-02-18T17:00:00Z",
+    "period": "week of 18 February 2027",
+    "observationDate": "2027-02-18",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-02-25T13:30:00Z",
+    "period": "week ending 20 February 2027",
+    "observationDate": "2027-02-20",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-02-25T13:30:00Z",
+    "period": "week ending 13 February 2027",
+    "observationDate": "2027-02-13",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-02-25T16:00:00Z",
+    "period": "week ending 20 February 2027",
+    "observationDate": "2027-02-20",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-02-25T17:00:00Z",
+    "period": "week of 25 February 2027",
+    "observationDate": "2027-02-25",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-03-04T13:30:00Z",
+    "period": "week ending 27 February 2027",
+    "observationDate": "2027-02-27",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-03-04T13:30:00Z",
+    "period": "week ending 20 February 2027",
+    "observationDate": "2027-02-20",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-03-04T16:00:00Z",
+    "period": "week ending 27 February 2027",
+    "observationDate": "2027-02-27",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-03-04T17:00:00Z",
+    "period": "week of 4 March 2027",
+    "observationDate": "2027-03-04",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-03-11T13:30:00Z",
+    "period": "week ending 6 March 2027",
+    "observationDate": "2027-03-06",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-03-11T13:30:00Z",
+    "period": "week ending 27 February 2027",
+    "observationDate": "2027-02-27",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-03-11T16:00:00Z",
+    "period": "week ending 6 March 2027",
+    "observationDate": "2027-03-06",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-03-11T17:00:00Z",
+    "period": "week of 11 March 2027",
+    "observationDate": "2027-03-11",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-03-18T12:30:00Z",
+    "period": "week ending 13 March 2027",
+    "observationDate": "2027-03-13",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-03-18T12:30:00Z",
+    "period": "week ending 6 March 2027",
+    "observationDate": "2027-03-06",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-03-18T15:00:00Z",
+    "period": "week ending 13 March 2027",
+    "observationDate": "2027-03-13",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-03-18T16:00:00Z",
+    "period": "week of 18 March 2027",
+    "observationDate": "2027-03-18",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-03-25T12:30:00Z",
+    "period": "week ending 20 March 2027",
+    "observationDate": "2027-03-20",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-03-25T12:30:00Z",
+    "period": "week ending 13 March 2027",
+    "observationDate": "2027-03-13",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-03-25T15:00:00Z",
+    "period": "week ending 20 March 2027",
+    "observationDate": "2027-03-20",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-03-25T16:00:00Z",
+    "period": "week of 25 March 2027",
+    "observationDate": "2027-03-25",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-04-01T12:30:00Z",
+    "period": "week ending 27 March 2027",
+    "observationDate": "2027-03-27",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-04-01T12:30:00Z",
+    "period": "week ending 20 March 2027",
+    "observationDate": "2027-03-20",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-04-01T15:00:00Z",
+    "period": "week ending 27 March 2027",
+    "observationDate": "2027-03-27",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-04-01T16:00:00Z",
+    "period": "week of 1 April 2027",
+    "observationDate": "2027-04-01",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-04-08T12:30:00Z",
+    "period": "week ending 3 April 2027",
+    "observationDate": "2027-04-03",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-04-08T12:30:00Z",
+    "period": "week ending 27 March 2027",
+    "observationDate": "2027-03-27",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-04-08T15:00:00Z",
+    "period": "week ending 3 April 2027",
+    "observationDate": "2027-04-03",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-04-08T16:00:00Z",
+    "period": "week of 8 April 2027",
+    "observationDate": "2027-04-08",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-04-15T12:30:00Z",
+    "period": "week ending 10 April 2027",
+    "observationDate": "2027-04-10",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-04-15T12:30:00Z",
+    "period": "week ending 3 April 2027",
+    "observationDate": "2027-04-03",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-04-15T15:00:00Z",
+    "period": "week ending 10 April 2027",
+    "observationDate": "2027-04-10",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-04-15T16:00:00Z",
+    "period": "week of 15 April 2027",
+    "observationDate": "2027-04-15",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-04-22T12:30:00Z",
+    "period": "week ending 17 April 2027",
+    "observationDate": "2027-04-17",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-04-22T12:30:00Z",
+    "period": "week ending 10 April 2027",
+    "observationDate": "2027-04-10",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-04-22T15:00:00Z",
+    "period": "week ending 17 April 2027",
+    "observationDate": "2027-04-17",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-04-22T16:00:00Z",
+    "period": "week of 22 April 2027",
+    "observationDate": "2027-04-22",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-04-29T12:30:00Z",
+    "period": "week ending 24 April 2027",
+    "observationDate": "2027-04-24",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-04-29T12:30:00Z",
+    "period": "week ending 17 April 2027",
+    "observationDate": "2027-04-17",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-04-29T15:00:00Z",
+    "period": "week ending 24 April 2027",
+    "observationDate": "2027-04-24",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-04-29T16:00:00Z",
+    "period": "week of 29 April 2027",
+    "observationDate": "2027-04-29",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-05-06T12:30:00Z",
+    "period": "week ending 1 May 2027",
+    "observationDate": "2027-05-01",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-05-06T12:30:00Z",
+    "period": "week ending 24 April 2027",
+    "observationDate": "2027-04-24",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-05-06T15:00:00Z",
+    "period": "week ending 1 May 2027",
+    "observationDate": "2027-05-01",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-05-06T16:00:00Z",
+    "period": "week of 6 May 2027",
+    "observationDate": "2027-05-06",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-05-13T12:30:00Z",
+    "period": "week ending 8 May 2027",
+    "observationDate": "2027-05-08",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-05-13T12:30:00Z",
+    "period": "week ending 1 May 2027",
+    "observationDate": "2027-05-01",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-05-13T15:00:00Z",
+    "period": "week ending 8 May 2027",
+    "observationDate": "2027-05-08",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-05-13T16:00:00Z",
+    "period": "week of 13 May 2027",
+    "observationDate": "2027-05-13",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-05-20T12:30:00Z",
+    "period": "week ending 15 May 2027",
+    "observationDate": "2027-05-15",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-05-20T12:30:00Z",
+    "period": "week ending 8 May 2027",
+    "observationDate": "2027-05-08",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-05-20T15:00:00Z",
+    "period": "week ending 15 May 2027",
+    "observationDate": "2027-05-15",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-05-20T16:00:00Z",
+    "period": "week of 20 May 2027",
+    "observationDate": "2027-05-20",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-05-27T12:30:00Z",
+    "period": "week ending 22 May 2027",
+    "observationDate": "2027-05-22",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-05-27T12:30:00Z",
+    "period": "week ending 15 May 2027",
+    "observationDate": "2027-05-15",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-05-27T15:00:00Z",
+    "period": "week ending 22 May 2027",
+    "observationDate": "2027-05-22",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-05-27T16:00:00Z",
+    "period": "week of 27 May 2027",
+    "observationDate": "2027-05-27",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-06-03T12:30:00Z",
+    "period": "week ending 29 May 2027",
+    "observationDate": "2027-05-29",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-06-03T12:30:00Z",
+    "period": "week ending 22 May 2027",
+    "observationDate": "2027-05-22",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-06-03T15:00:00Z",
+    "period": "week ending 29 May 2027",
+    "observationDate": "2027-05-29",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-06-03T16:00:00Z",
+    "period": "week of 3 June 2027",
+    "observationDate": "2027-06-03",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-06-10T12:30:00Z",
+    "period": "week ending 5 June 2027",
+    "observationDate": "2027-06-05",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-06-10T12:30:00Z",
+    "period": "week ending 29 May 2027",
+    "observationDate": "2027-05-29",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-06-10T15:00:00Z",
+    "period": "week ending 5 June 2027",
+    "observationDate": "2027-06-05",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-06-10T16:00:00Z",
+    "period": "week of 10 June 2027",
+    "observationDate": "2027-06-10",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-06-17T12:30:00Z",
+    "period": "week ending 12 June 2027",
+    "observationDate": "2027-06-12",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-06-17T12:30:00Z",
+    "period": "week ending 5 June 2027",
+    "observationDate": "2027-06-05",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-06-17T15:00:00Z",
+    "period": "week ending 12 June 2027",
+    "observationDate": "2027-06-12",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-06-17T16:00:00Z",
+    "period": "week of 17 June 2027",
+    "observationDate": "2027-06-17",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US jobless claims (weekly)",
+    "at": "2027-06-24T12:30:00Z",
+    "period": "week ending 19 June 2027",
+    "observationDate": "2027-06-19",
+    "source": "https://fred.stlouisfed.org/series/ICSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern."
+  },
+  {
+    "event": "US continuing claims (weekly)",
+    "at": "2027-06-24T12:30:00Z",
+    "period": "week ending 12 June 2027",
+    "observationDate": "2027-06-12",
+    "source": "https://fred.stlouisfed.org/series/CCSA",
+    "note": "Department of Labor, Thursdays 8:30am Eastern; continuing claims run a week behind."
+  },
+  {
+    "event": "US weekly economic index",
+    "at": "2027-06-24T15:00:00Z",
+    "period": "week ending 19 June 2027",
+    "observationDate": "2027-06-19",
+    "source": "https://fred.stlouisfed.org/series/WEI/",
+    "note": "FRED updates WEI on Thursdays, about 10:30am Central."
+  },
+  {
+    "event": "US mortgage rate (weekly)",
+    "at": "2027-06-24T16:00:00Z",
+    "period": "week of 24 June 2027",
+    "observationDate": "2027-06-24",
+    "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
+    "note": "Freddie Mac, Thursdays at noon Eastern."
   }
 ]
