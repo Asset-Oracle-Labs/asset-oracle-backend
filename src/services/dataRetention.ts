@@ -7,7 +7,9 @@ import { database } from "../config/database.js";
  * - evidence snapshots, except the newest one for each market and any a validator reviewed;
  * - archived resolution recommendations;
  * - the Telegram alert log;
- * - generator candidates that were already handled (still-pending ones are kept);
+ * - generator candidates that were already handled (still-pending ones are kept, and so is each one whose market
+ *   is still open: the generator reads them to open only one market per
+ *   market type, so deleting a year-end market's record after 15 days let it open a second copy, 28 Dec 2026);
  * - data-feed attempt records.
  * Separately, the Asset Chain copy always goes after 10 days (see CHAIN_COPY_STEPS below).
  * Never touched: markets and proposals, stakes and on-chain records, API keys, referrals, Telegram connections,
@@ -50,7 +52,9 @@ export const RETENTION_STEPS: Step[] = [
     table: "market_generation_candidates",
     sql: `DELETE FROM market_generation_candidates WHERE id IN (
       SELECT id FROM market_generation_candidates
-      WHERE status <> 'PENDING_REVIEW' AND created_at < NOW() - make_interval(days => $1) LIMIT ${BATCH})`,
+      WHERE status <> 'PENDING_REVIEW' AND created_at < NOW() - make_interval(days => $1)
+        AND (proposal->>'closesAt' IS NULL OR (proposal->>'closesAt')::timestamptz < NOW())
+      LIMIT ${BATCH})`,
   },
   {
     table: "data_feed_attempts",
