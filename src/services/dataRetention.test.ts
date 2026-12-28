@@ -21,6 +21,8 @@ test("never deletes markets, keys, referrals, Telegram connections or votes", ()
   assert.match(evidence.sql, /n\.retrieved_at > e\.retrieved_at/); // newest per market kept
   const candidates = RETENTION_STEPS.find((step) => step.table === "market_generation_candidates")!;
   assert.match(candidates.sql, /status <> 'PENDING_REVIEW'/);
+  // A long market's record stays while the market is open, so the generator never opens a second copy of it.
+  assert.match(candidates.sql, /\(proposal->>'closesAt'\)::timestamptz < NOW\(\)\)/);
 });
 
 test("runs in batches, keeps going after a failing step, and does nothing when off", async () => {
