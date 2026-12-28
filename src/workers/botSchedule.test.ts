@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { BOT_JOBS, TIMED_JOBS, intervalSeconds, jobEnvironment, lagosClock, lifecycleJobs, planLifecycleJobs, runTimes, generatorCategoryAt, GENERATOR_CATEGORY_TIMES, generatorRetryTimes, isGeneratorRetryTime } from "./botSchedule.js";
+import { BOT_JOBS, TIMED_JOBS, intervalSeconds, nextRunDelayMs, jobEnvironment, lagosClock, lifecycleJobs, planLifecycleJobs, runTimes, generatorCategoryAt, GENERATOR_CATEGORY_TIMES, generatorRetryTimes, isGeneratorRetryTime } from "./botSchedule.js";
 import { parseEvmChainRegistry } from "../config/chainRegistry.js";
 
 const job = (name: string) => BOT_JOBS.find((item) => item.name === name)!;
@@ -181,4 +181,18 @@ test("match cards run as their own job, apart from the lifecycle job", () => {
   assert.ok(cards.timeoutSeconds < job("lifecycle").timeoutSeconds);
   assert.equal(intervalSeconds(cards, {}), 120);
   assert.equal(intervalSeconds(cards, { BOT_MATCH_CARDS_INTERVAL_SECONDS: "10" }), 60);
+});
+
+test("quick rounds is woken 2 seconds after every 5-minute boundary, as well as every 30 seconds", () => {
+  const quick = job("quick-rounds");
+  assert.deepEqual(quick.wakeAfterBoundary, { everySeconds: 300, offsetSeconds: 2 });
+  const T = 1_796_000_100_000; // a 5-minute boundary, in ms
+  // A run started 10 s before the boundary: the next run is 2 s after it, not 30 s after the last start.
+  assert.equal(nextRunDelayMs(quick, 30_000, T - 10_000, T - 9_000), 3_000 + 8_000);
+  // The boundary run itself: the next one is the usual 30 s later.
+  assert.equal(nextRunDelayMs(quick, 30_000, T + 2_000, T + 4_000), 28_000);
+  // A run that started just before the wake time and ran past it: the next run starts at once (1 s floor).
+  assert.equal(nextRunDelayMs(quick, 30_000, T + 1_000, T + 6_000), 1_000);
+  // Other jobs keep their plain interval.
+  assert.equal(nextRunDelayMs(job("lifecycle"), 60_000, T - 10_000, T - 9_000), 59_000);
 });

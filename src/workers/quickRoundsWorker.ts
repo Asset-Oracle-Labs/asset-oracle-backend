@@ -8,15 +8,22 @@ import { notifyOnce } from "../services/telegramNotifier.js";
 import { dueBoundaries, guardReference, jumpConfirmed, MAX_MOVE_BPS, priceJumpTooLarge, referenceIsOlder, configuredQuickAssets, quickRoundsOnOtherChains, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, recordInBatchOrSingly, ROUND_SECONDS, sourceName, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
 import { adminCard } from "../services/adminMessages.js";
 import { checkRecordedPrices, rememberOwnPrices, sendWithoutSavedNote } from "../services/quickRoundsPriceWatch.js";
+import { fastBoundaries, FAST_RETRY_MS, FAST_WINDOW_SECONDS, NotFinalYet, readFastQuickPrice } from "../services/quickRoundsFastPrice.js";
 
 /**
  * Quick Rounds bot (5-minute up/down on Bitcoin, Ethereum, gold, Solana and BNB: one contract per asset, one operator
- * wallet for all of them, handled one after another so its transactions never clash). Each run records the price for every 5-minute boundary that is at
+ * wallet for all of them). Each run records the price for every 5-minute boundary that is at
  * least 90 seconds old and still inside the contract's 30-minute window, in one transaction. Missed boundaries
  * (after a restart) are caught up the same way; a boundary that can't be priced in time is refunded by the contract.
  * It uses its own operator wallet, so it never competes with the Markets bot for transaction order.
  * Exits at once unless QUICK_ROUNDS_OPERATOR_PRIVATE_KEY and at least one asset's address are set
  * (QUICK_ROUNDS_ADDRESS for Bitcoin; QUICK_ROUNDS_ETH_ADDRESS, QUICK_ROUNDS_GOLD_ADDRESS, QUICK_ROUNDS_SOL_ADDRESS, QUICK_ROUNDS_BNB_ADDRESS).
+ *
+ * Settled within seconds (owner, 28 Dec 2026): the bot is woken about 2 seconds after each 5-minute boundary and reads
+ * the newest boundary's price from the exchanges' trades (quickRoundsFastPrice.ts), the same number the 1-minute candle
+ * will show. While an exchange hasn't yet shown a trade after the boundary it asks again every 2 seconds; after 90
+ * seconds the candle reading takes over as before. The assets are read side by side, and their transactions still go
+ * out one at a time from the one operator wallet (each waits for the one before), so they never clash.
  *
  * Next contract version: the same run also serves Quick Rounds on other chains (BNB Chain, Base) listed in
  * EVM_CHAINS_JSON, each with its own operator key (see quickRoundsOnOtherChains). A chain's failure never stops the
@@ -48,14 +55,7 @@ async function main(): Promise<void> {
     const publicClient = createPublicClient({ chain, transport: http() });
     const walletClient = createWalletClient({ account, chain, transport: http() });
     // One asset failing (a bad address, an exchange outage) never stops the others.
-    for (const { asset, address } of assets) {
-      try {
-        await runAsset(asset, address, account.address, publicClient, walletClient);
-      } catch (error) {
-        failed++;
-        console.error(`Quick Rounds ${asset} stopped:`, error instanceof Error ? error.message : "Unknown error");
-      }
-    }
+    failed += await runAssets(assets, (asset, address, serial) => runAsset(asset, address, account.address, publicClient, walletClient, serial), (asset) => asset);
   }
   failed += await runOtherChains();
   if (failed > 0) process.exitCode = 1;
@@ -93,23 +93,63 @@ async function runOtherChains(): Promise<number> {
       console.error(`Quick Rounds on ${other.name} stopped:`, error instanceof Error ? error.message : "Unknown error");
       continue;
     }
-    for (const { asset, address } of other.assets) {
-      try {
-        await runAsset(asset, address, account.address, publicClient as never, walletClient as never, { chainId: registry.chainId, name: registry.name });
-      } catch (error) {
-        failed++;
-        console.error(`Quick Rounds ${asset} on ${other.name} stopped:`, error instanceof Error ? error.message : "Unknown error");
-      }
-    }
+    failed += await runAssets(
+      other.assets,
+      (asset, address, serial) => runAsset(asset, address, account.address, publicClient as never, walletClient as never, serial, { chainId: registry.chainId, name: registry.name }),
+      (asset) => `${asset} on ${other.name}`,
+    );
   }
   return failed;
+}
+
+/** Runs one chain's assets side by side; their transactions go out one at a time. Returns how many failed. */
+async function runAssets(
+  assets: ReadonlyArray<{ asset: QuickAsset; address: string }>,
+  run: (asset: QuickAsset, address: string, serial: Serial) => Promise<AssetRun>,
+  label: (asset: QuickAsset) => string,
+): Promise<number> {
+  const serial = oneAtATime();
+  const started = Date.now();
+  let failed = 0;
+  let pending = [...assets];
+  // Assets whose newest boundary is still waiting for an exchange to show a trade after it are tried again every 2
+  // seconds, for at most 90 seconds after the run started; after that the next run reads them from candles.
+  while (pending.length > 0) {
+    const results = await Promise.all(pending.map(async (item) => {
+      try {
+        return (await run(item.asset, item.address, serial)).waitingForTrades ? item : null;
+      } catch (error) {
+        failed++;
+        console.error(`Quick Rounds ${label(item.asset)} stopped:`, error instanceof Error ? error.message : "Unknown error");
+        return null;
+      }
+    }));
+    pending = results.filter((item): item is { asset: QuickAsset; address: string } => item !== null);
+    if (pending.length === 0 || Date.now() - started > FAST_WINDOW_SECONDS * 1000) break;
+    await new Promise((resolve) => setTimeout(resolve, FAST_RETRY_MS));
+  }
+  return failed;
+}
+
+type Serial = <T>(work: () => Promise<T>) => Promise<T>;
+type AssetRun = { waitingForTrades: boolean };
+
+/** Runs the work given to it one at a time, in the order it was given, so one wallet never sends two transactions at once. */
+function oneAtATime(): Serial {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(work: () => Promise<T>) => {
+    const next = tail.then(work, work);
+    tail = next.catch(() => undefined);
+    return next;
+  };
 }
 
 async function runAsset(
   asset: QuickAsset, address: string, operatorAddress: `0x${string}`,
   publicClient: ReturnType<typeof createPublicClient>, walletClient: ReturnType<typeof createWalletClient>,
+  serial: Serial,
   otherChain?: { chainId: number; name: string },
-): Promise<void> {
+): Promise<AssetRun> {
   // On another chain, the label names it and the saved notes and alerts are kept apart from the default chain's
   // (the contracts may share an address across chains).
   const label = `${asset === "GOLD" ? "Gold" : asset}${otherChain ? ` on ${otherChain.name}` : ""}`;
@@ -127,7 +167,10 @@ async function runAsset(
   const now = Number(block.timestamp);
   const missing: number[] = [];
   const recorded = new Map<number, bigint>();
-  for (const time of dueBoundaries(now)) {
+  // The newest boundary, 2 to 90 seconds old, is read from the exchanges' trades; older ones from 1-minute candles.
+  const fast = new Set(fastBoundaries(now));
+  let waitingForTrades = false;
+  for (const time of [...dueBoundaries(now), ...fast]) {
     const [price] = await publicClient.readContract({ address: contract, abi, functionName: "priceAt", args: [BigInt(time)] });
     if (price === 0n) missing.push(time);
     else recorded.set(time, price);
@@ -139,8 +182,8 @@ async function runAsset(
   };
   await checkRecordedPrices({ asset, label, contract: watchKey(contract), nowSeconds: now, recorded, readPrice });
   if (missing.length === 0) {
-    console.log(`Quick Rounds ${asset}: every due boundary already has its price.`);
-    return;
+    if (fast.size === 0) console.log(`Quick Rounds ${asset}: every due boundary already has its price.`);
+    return { waitingForTrades: false };
   }
 
   const ready: QuickPrice[] = [];
@@ -157,6 +200,24 @@ async function runAsset(
   };
   for (const time of missing) {
     try {
+      if (fast.has(time)) {
+        // Read from trades; until every exchange shows a trade after the boundary, the boundary waits quietly.
+        let reading: QuickPrice;
+        try {
+          reading = await readFastQuickPrice(time, asset, NETWORK.name === "mainnet");
+        } catch (error) {
+          if (!(error instanceof NotFinalYet)) console.log(`Quick Rounds ${asset}: trades for ${new Date(time * 1000).toISOString().slice(11, 19)} UTC failed (${error instanceof Error ? error.message : "unknown"}); trying again.`);
+          waitingForTrades = true;
+          continue;
+        }
+        const reference = await guardReference(time, previousPrice);
+        // A big move, or nothing to compare with, is left to the candle reading at 90 seconds, which has the
+        // second-exchange check and the alerts. Rounds are never settled faster on a price that needs a closer look.
+        if (!reference || priceJumpTooLarge(reference.price, reading.price)) continue;
+        known.set(time, reading.price);
+        ready.push(reading);
+        continue;
+      }
       // Mainnet (security review, 7 Dec 2026): the middle of three exchanges. Testnet's contract takes only one source.
       const reading = NETWORK.name === "mainnet" ? await readMedianQuickPrice(time, console.log, asset) : await readQuickPrice(time, console.log, asset);
       // Deep audit D7: if the boundary just before is blank, compare with the newest earlier price (within 30 minutes),
@@ -215,7 +276,7 @@ async function runAsset(
       }
     }
   }
-  if (ready.length === 0) return;
+  if (ready.length === 0) return { waitingForTrades };
 
   // Remembered before sending, so the watch above never mistakes the bot's own prices for someone else's.
   if (!await rememberOwnPrices(watchKey(contract), ready)) {
@@ -246,7 +307,8 @@ async function runAsset(
     return receipt.status === "success";
   };
   // Final review L6: one refused boundary no longer holds back the rest; each is retried on its own.
-  const { recorded: sent, refused } = await recordInBatchOrSingly(ready, send);
+  // The wallet's transactions go out one at a time across assets, each after the one before is confirmed.
+  const { recorded: sent, refused } = await serial(() => recordInBatchOrSingly(ready, send));
   for (const item of sent.filter((entry) => unchecked.has(entry.time))) {
     const when = new Date(item.time * 1000).toISOString().slice(11, 16);
     await notifyOnce(
@@ -266,6 +328,7 @@ async function runAsset(
     throw new Error(`${asset} recordPrices refused for ${list} UTC${sent.length > 0 ? ` (${sent.length} other boundaries recorded)` : ""}`);
   }
   if (sent.length > 1) console.log(`Quick Rounds ${asset}: caught up ${sent.length} boundaries (${ROUND_SECONDS / 60}-minute rounds).`);
+  return { waitingForTrades };
 }
 
 main()
