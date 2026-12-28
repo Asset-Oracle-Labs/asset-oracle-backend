@@ -18,7 +18,7 @@ export type BotJob = {
    * Also start a run this many seconds after every multiple of `everySeconds` (Unix time), as well as on the interval.
    * Quick Rounds uses it to read each round's closing price about 2 seconds after the round ends.
    */
-  wakeAfterBoundary?: { everySeconds: number; offsetSeconds: number };
+  wakeAfterBoundary?: { everySeconds: number; offsetSeconds: number; quietBeforeSeconds?: number };
   /** Settings the worker needs, applied only when the owner has not set them. */
   env: Record<string, string>;
   /**
@@ -232,7 +232,9 @@ export const BOT_JOBS: readonly BotJob[] = [
     defaultSeconds: 30,
     minSeconds: 15,
     timeoutSeconds: 180,
-    wakeAfterBoundary: { everySeconds: 300, offsetSeconds: 2 },
+    // No interval run starts in the 40 seconds before a wake: such a run (up to about 35 s on testnet) held up the
+    // wake run, so results came about 16 s after the round ended (owner, 28 Dec 2026).
+    wakeAfterBoundary: { everySeconds: 300, offsetSeconds: 2, quietBeforeSeconds: 40 },
     env: {},
   },
   {
@@ -261,6 +263,9 @@ export function nextRunDelayMs(job: Pick<BotJob, "wakeAfterBoundary">, everyMs: 
     // The next boundary wake after the last run started (a run that started at or after a wake already covered it).
     let nextWake = Math.floor((startedAtMs - offsetMs) / everyBoundaryMs) * everyBoundaryMs + everyBoundaryMs + offsetMs;
     if (nextWake <= startedAtMs) nextWake += everyBoundaryMs;
+    // An interval run due just before the wake waits for the wake instead, so the wake run never queues behind it.
+    const quietMs = (wake.quietBeforeSeconds ?? 0) * 1000;
+    if (nowMs + wait >= nextWake - quietMs) wait = nextWake - nowMs;
     wait = Math.min(wait, nextWake - nowMs);
   }
   return Math.max(1000, wait);

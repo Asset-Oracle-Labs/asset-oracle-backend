@@ -185,12 +185,17 @@ test("match cards run as their own job, apart from the lifecycle job", () => {
 
 test("quick rounds is woken 2 seconds after every 5-minute boundary, as well as every 30 seconds", () => {
   const quick = job("quick-rounds");
-  assert.deepEqual(quick.wakeAfterBoundary, { everySeconds: 300, offsetSeconds: 2 });
+  assert.deepEqual(quick.wakeAfterBoundary, { everySeconds: 300, offsetSeconds: 2, quietBeforeSeconds: 40 });
   const T = 1_796_000_100_000; // a 5-minute boundary, in ms
   // A run started 10 s before the boundary: the next run is 2 s after it, not 30 s after the last start.
   assert.equal(nextRunDelayMs(quick, 30_000, T - 10_000, T - 9_000), 3_000 + 8_000);
   // The boundary run itself: the next one is the usual 30 s later.
   assert.equal(nextRunDelayMs(quick, 30_000, T + 2_000, T + 4_000), 28_000);
+  // An interval run due in the 40 seconds before the wake waits for the wake: started 60 s before the boundary, its next
+  // interval start (30 s before) would be in that window, so the next run is the wake, 62 s after the last start.
+  assert.equal(nextRunDelayMs(quick, 30_000, T - 60_000, T - 50_000), 52_000);
+  // Interval runs well before the window keep their 30 s.
+  assert.equal(nextRunDelayMs(quick, 30_000, T - 120_000, T - 110_000), 20_000);
   // A run that started just before the wake time and ran past it: the next run starts at once (1 s floor).
   assert.equal(nextRunDelayMs(quick, 30_000, T + 1_000, T + 6_000), 1_000);
   // Other jobs keep their plain interval.
