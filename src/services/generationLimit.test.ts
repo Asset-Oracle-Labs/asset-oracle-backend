@@ -19,12 +19,14 @@ test("templates fall into the groups the site shows (owner's market sets, 22 Dec
   const groups = new Map<string, number>();
   for (const template of templates) groups.set(quotaGroupOf(template), (groups.get(quotaGroupOf(template)) ?? 0) + 1);
   assert.deepEqual([...groups.keys()].sort(), [
-    "Digital Assets:regional", "Digital Assets:stablecoin", "Economics", "RWA", "Regional", "Regional:weather",
+    "Digital Assets:market", "Digital Assets:regional", "Digital Assets:stablecoin", "Economics", "RWA", "Regional", "Regional:weather",
     "Sports:american-football", "Sports:basketball", "Sports:football", "Sports:hockey", "Sports:mma", "Sports:tennis",
   ]);
   // Bitcoin, Ethereum, Solana, BNB and XRP price markets were dropped (owner, 22 Dec 2026): Quick Rounds and the
   // range sets cover them.
   assert.equal(groups.get("Digital Assets:major"), undefined);
+  // CoinMarketCap's crypto market figures (owner, 28 Dec 2026): 2 daily and 6 weekly.
+  assert.equal(groups.get("Digital Assets:market"), 8);
   // One "supply grows" market a week per stablecoin: USDT, USDC, cNGN, ZARP, KESm and GHSm.
   assert.equal(groups.get("Digital Assets:stablecoin"), 6);
   // One market per token (owner, 22 Dec 2026): 8 tokens' 24-hour average against the last day's + SHALOM and WNT

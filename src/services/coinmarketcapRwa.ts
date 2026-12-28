@@ -33,7 +33,7 @@ export type CmcRwaQuote = {
   last_updated: string;
 };
 
-function asRecord(value: unknown): Record<string, unknown> | null {
+export function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
@@ -102,9 +102,9 @@ export function checkQuoteFreshness(quote: Pick<CmcRwaQuote, "last_updated">, ob
   }
 }
 
-async function cmcGet(path: string, params: Record<string, string>): Promise<{ body: unknown; text: string; sourceUrl: string; retrievedAt: string }> {
+export async function cmcGet(path: string, params: Record<string, string>): Promise<{ body: unknown; text: string; sourceUrl: string; retrievedAt: string }> {
   const key = process.env.COINMARKETCAP_API_KEY?.trim();
-  if (!key) throw new Error("COINMARKETCAP_API_KEY is required for CoinMarketCap RWA markets.");
+  if (!key) throw new Error("COINMARKETCAP_API_KEY is required for CoinMarketCap markets.");
   const url = new URL(path, BASE_URL);
   for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
   const controller = new AbortController();
@@ -136,7 +136,7 @@ async function cmcGet(path: string, params: Record<string, string>): Promise<{ b
   }
 }
 
-function checkSlugs(slugs: readonly string[]): string[] {
+export function checkSlugs(slugs: readonly string[]): string[] {
   const unique = [...new Set(slugs.map((slug) => slug.trim().toLowerCase()))];
   if (unique.length < 1 || unique.length > 100 || unique.some((slug) => !SLUG.test(slug))) {
     throw new Error("Invalid CoinMarketCap RWA slugs.");
@@ -183,6 +183,10 @@ export type CmcCoinQuote = {
   symbol: string;
   cmc_id: number;
   market_cap: number | null;
+  /** The price change over the last 7 days, in percent (can be negative). */
+  percent_change_7d: number | null;
+  /** The coin's place by market cap on CoinMarketCap (1 is the largest). */
+  cmc_rank: number | null;
   last_updated: string;
   /** CoinMarketCap's own logo address for this coin. */
   logo: string;
@@ -204,6 +208,8 @@ export function parseCmcCoinQuotes(body: unknown): Map<string, CmcCoinQuote> {
       symbol: typeof row.symbol === "string" ? row.symbol : "",
       cmc_id: id,
       market_cap: positive(usd?.market_cap),
+      percent_change_7d: typeof usd?.percent_change_7d === "number" && Number.isFinite(usd.percent_change_7d) ? usd.percent_change_7d : null,
+      cmc_rank: typeof row.cmc_rank === "number" && Number.isInteger(row.cmc_rank) && row.cmc_rank > 0 ? row.cmc_rank : null,
       last_updated: new Date(updated).toISOString(),
       logo: `https://s2.coinmarketcap.com/static/img/coins/64x64/${id}.png`,
     });
@@ -230,5 +236,87 @@ export async function cmcCoinQuoteEvidence(slug: string, observationMs: number):
     retrievedAt,
     contentHash: createHash("sha256").update(text).digest("hex"),
     data: quote,
+  };
+}
+
+// ---------- Owner, 28 Dec 2026: head-to-head tokenised assets and a category's total value (RWA) ----------
+
+/**
+ * tokenized_market_cap_lead: one asset's total tokenised market cap minus another's (query.rwaSlug against
+ * query.versusRwaSlug), above 0 when the first is worth more. category_market_cap: the total market cap of a
+ * CoinMarketCap category named in query.cmcCategory, such as "Tokenized Treasury Bonds (T-Bonds)".
+ */
+export const CMC_RWA_EXTRA_METRICS = ["tokenized_market_cap_lead", "category_market_cap"] as const;
+
+/** Evidence for a head-to-head market: both assets' quotes in one request, each fresh for the observation time. */
+export async function cmcRwaLeadEvidence(slug: string, versusSlug: string, observationMs: number): Promise<DataSourceResult<{
+  slug: string; versus_slug: string; tokenized_market_cap: number; versus_tokenized_market_cap: number; tokenized_market_cap_lead: number; last_updated: string;
+}>> {
+  const [first, second] = checkSlugs([slug, versusSlug]);
+  if (!second) throw new Error("A head-to-head market needs two different CoinMarketCap RWA slugs.");
+  const { body, text, sourceUrl, retrievedAt } = await cmcGet("/v5/real-world-assets/quotes/latest", { rwa_slug: `${first},${second}` });
+  const quotes = parseCmcRwaQuotes(body);
+  const a = quotes.get(first);
+  const b = quotes.get(second);
+  if (!a?.tokenized_market_cap || !b?.tokenized_market_cap) throw new Error(`CoinMarketCap returned no tokenised market cap for ${first} or ${second}.`);
+  const nowMs = Date.parse(retrievedAt);
+  checkQuoteFreshness(a, observationMs, nowMs);
+  checkQuoteFreshness(b, observationMs, nowMs);
+  return {
+    provider: "coinmarketcap-rwa",
+    sourceUrl,
+    retrievedAt,
+    contentHash: createHash("sha256").update(text).digest("hex"),
+    data: {
+      slug: first, versus_slug: second,
+      tokenized_market_cap: a.tokenized_market_cap, versus_tokenized_market_cap: b.tokenized_market_cap,
+      tokenized_market_cap_lead: a.tokenized_market_cap - b.tokenized_market_cap,
+      last_updated: [a.last_updated, b.last_updated].sort()[0],
+    },
+  };
+}
+
+export type CmcCategory = { id: string; name: string; market_cap: number | null; last_updated: string };
+
+/** Pure: the categories in a /v1/cryptocurrency/categories reply. Rows without a name or a usable time are dropped. */
+export function parseCmcCategories(body: unknown): CmcCategory[] {
+  const data = asRecord(body)?.data;
+  const rows = Array.isArray(data) ? data.map(asRecord).filter((row): row is Record<string, unknown> => row !== null) : [];
+  const categories: CmcCategory[] = [];
+  for (const row of rows) {
+    const name = typeof row.name === "string" ? row.name.trim() : "";
+    const updated = typeof row.last_updated === "string" ? Date.parse(row.last_updated) : NaN;
+    if (!name || !Number.isFinite(updated)) continue;
+    categories.push({ id: String(row.id ?? ""), name, market_cap: positive(row.market_cap), last_updated: new Date(updated).toISOString() });
+  }
+  return categories;
+}
+
+/** Pure: the one category with exactly this name (case and spacing ignored). */
+export function findCmcCategory(categories: readonly CmcCategory[], name: string): CmcCategory {
+  const key = name.trim().toLowerCase().replace(/\s+/g, " ");
+  const matches = categories.filter((category) => category.name.toLowerCase().replace(/\s+/g, " ") === key);
+  if (matches.length !== 1) throw new Error(`CoinMarketCap has ${matches.length === 0 ? "no" : "more than one"} category named "${name.slice(0, 80)}".`);
+  return matches[0];
+}
+
+/** Every category's latest market cap (one request, one credit). */
+export async function fetchCmcCategories(): Promise<{ categories: CmcCategory[]; text: string; sourceUrl: string; retrievedAt: string }> {
+  const { body, text, sourceUrl, retrievedAt } = await cmcGet("/v1/cryptocurrency/categories", { limit: "5000" });
+  return { categories: parseCmcCategories(body), text, sourceUrl, retrievedAt };
+}
+
+/** Evidence for a category market: its latest total market cap, accepted only if fresh for the observation time. */
+export async function cmcCategoryEvidence(name: string, observationMs: number): Promise<DataSourceResult<CmcCategory & { category_market_cap: number }>> {
+  const { categories, text, sourceUrl, retrievedAt } = await fetchCmcCategories();
+  const category = findCmcCategory(categories, name);
+  if (!category.market_cap) throw new Error(`CoinMarketCap has no market cap for the "${category.name}" category right now.`);
+  checkQuoteFreshness(category, observationMs, Date.parse(retrievedAt));
+  return {
+    provider: "coinmarketcap-rwa",
+    sourceUrl,
+    retrievedAt,
+    contentHash: createHash("sha256").update(text).digest("hex"),
+    data: { ...category, category_market_cap: category.market_cap },
   };
 }

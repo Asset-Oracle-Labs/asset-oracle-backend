@@ -1,4 +1,5 @@
-import { CMC_COIN_METRICS, CMC_RWA_METRICS } from "./coinmarketcapRwa.js";
+import { CMC_COIN_METRICS, CMC_RWA_EXTRA_METRICS, CMC_RWA_METRICS } from "./coinmarketcapRwa.js";
+import { CMC_MARKET_METRICS, CMC_MARKET_SOURCE } from "./coinmarketcapMarket.js";
 import { RWAPIPE_METRICS } from "./rwaPipe.js";
 import { ASSETCLAW_METRICS } from "./assetClaw.js";
 import { ASSET_CHAIN_POOL_METRICS } from "./assetChainPool.js";
@@ -88,7 +89,9 @@ export function isSupportedMetric(provider: string, metric: string): boolean {
     cricketdata: [...CRICKET_MATCH_METRICS],
     "jolpica-f1": [...F1_METRICS],
     // CoinMarketCap RWA: one tokenized asset's latest quote, prepared by the CoinMarketCap RWA provider.
-    "coinmarketcap-rwa": [...CMC_RWA_METRICS, ...CMC_COIN_METRICS],
+    "coinmarketcap-rwa": [...CMC_RWA_METRICS, ...CMC_COIN_METRICS, ...CMC_RWA_EXTRA_METRICS],
+    // Crypto market figures from CoinMarketCap (owner, 28 Dec 2026).
+    [CMC_MARKET_SOURCE]: [...CMC_MARKET_METRICS],
     // RWA Pipe: one treasury fund across its chains (24-hour value change, total value, yield).
     rwapipe: [...RWAPIPE_METRICS],
     // AssetClaw Markets (partner): Asset Chain tokens (24-hour median price change, live price, volume, liquidity, holders).
@@ -147,6 +150,11 @@ export function extractMetricValue(provider: string, data: unknown, metric: stri
   }
   if (provider === "imf" && metric === "year_value") {
     return imfMarketValue(data, String(query.indicator ?? ""), String(query.country ?? ""), Number(query.year));
+  }
+  // CoinMarketCap crypto market readings carry the market's value ready-made.
+  if (provider === CMC_MARKET_SOURCE) {
+    const value = objectValue(data, "value");
+    return typeof value === "number" && Number.isFinite(value) ? value : null;
   }
   // NGN Market and Mansa readings carry the market's value ready-made.
   if ((provider === "ngnmarket" && (metric === "close" || metric === "week_abs_change_pct")) || (provider === "mansa" && metric === "value")) {

@@ -83,7 +83,8 @@ test("no Regional release templates; the owner's African Economics releases are 
       assert.equal(template.category, String(template.id).startsWith("wealth-") ? "RWA" : "Economics", String(template.id));
       assert.match(String((template.query as { officialUrl?: string }).officialUrl), /^https:\/\//, String(template.id));
     }
-    assert.equal(all.filter((template) => template.sourceId === "coinmarketcap-rwa").length, 0, file);
+    // CoinMarketCap RWA (owner, 28 Dec 2026): tokenised stocks, gold and a treasury category, in the shared list only.
+    assert.equal(all.filter((template) => template.sourceId === "coinmarketcap-rwa").length, file.includes("mainnet-extra") ? 0 : 8, file);
   }
   const extra = JSON.parse(readFileSync("config/market-generation-templates.mainnet-extra.json", "utf8")) as Array<Record<string, unknown>>;
   assert.deepEqual(extra.filter((template) => template.sourceId === "official-release").map((template) => template.id).sort(),

@@ -78,6 +78,12 @@ const resolutionRuleSchema = z.object({
     versusConstructorId: z.string().regex(/^[a-z0-9_]{1,60}$/).optional(),
     // CoinMarketCap RWA markets: the asset's CoinMarketCap RWA slug, such as "tesla".
     rwaSlug: z.string().regex(/^[a-z0-9-]{1,100}$/).optional(),
+    // CoinMarketCap (owner, 28 Dec 2026): the other asset or coin of a head-to-head market, a category's exact name,
+    // and whether a crypto market is a day or a week (Crypto > 24 hours or 7 days).
+    versusRwaSlug: z.string().regex(/^[a-z0-9-]{1,100}$/).optional(),
+    versusCmcSlug: z.string().regex(/^[a-z0-9-]{1,100}$/).optional(),
+    cmcCategory: z.string().trim().min(2).max(80).regex(/^[A-Za-z0-9 ()&.,'-]+$/).optional(),
+    span: z.enum(["day", "week"]).optional(),
     // Asset Chain pool markets: the Uniswap V3 pool the token trades in, and the CoinGecko id of the pool's other token
     // (its USD price turns the pool price into dollars).
     // BLS release markets: the measure taken from the series, and the month the release reports on.
@@ -218,7 +224,11 @@ function refineMarket(market: MarketProposalShape, context: z.RefinementCtx, opt
     cricketdata: ["matchId", "externalId"],
     "jolpica-f1": market.resolutionRule.metric.trim() === "constructor_ahead" ? ["season", "round", "constructorId", "versusConstructorId"] : ["season", "round", "driverId"],
     // Tokenized stocks use the RWA slug; treasury funds listed as coins use the coin slug.
-    "coinmarketcap-rwa": market.resolutionRule.metric.trim() === "market_cap" ? ["cmcSlug"] : ["rwaSlug"],
+    "coinmarketcap-rwa": market.resolutionRule.metric.trim() === "market_cap" ? ["cmcSlug"]
+      : market.resolutionRule.metric.trim() === "category_market_cap" ? ["cmcCategory"]
+        : market.resolutionRule.metric.trim() === "tokenized_market_cap_lead" ? ["rwaSlug", "versusRwaSlug"] : ["rwaSlug"],
+    coinmarketcap: market.resolutionRule.metric.trim() === "percent_change_7d_lead" ? ["span", "cmcSlug", "versusCmcSlug"]
+      : market.resolutionRule.metric.trim() === "cmc_rank" ? ["span", "cmcSlug"] : ["span"],
     rwapipe: ["fundSymbol"],
     // Pool metrics (median price, volume, trades) read the pinned pool's candles; the rest need only the token.
     assetclaw: ["median_price_change_24h_pct", "volume_change_24h_pct", "trades_change_24h_pct"].includes(market.resolutionRule.metric.trim()) ? ["tokenAddress", "poolAddress"] : ["tokenAddress"],
