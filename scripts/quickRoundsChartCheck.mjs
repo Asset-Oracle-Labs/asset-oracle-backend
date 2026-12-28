@@ -121,3 +121,32 @@ for (const coin of ["ETH", "BTC", "XRP"]) {
     console.log(`  ${coin} ${new Date(t * 1000).toISOString().slice(11, 16)}: last trade before ${before[0]?.price} at ${before[0]?.time} (id ${before[0]?.trade_id}); candle close ${candles.get(t - 60)}`);
   }
 }
+
+// Timing probe: how soon after a round's end Coinbase's public trade list shows a trade after it (what the bot waits
+// for on testnet), and how long one Asset Chain testnet read takes.
+console.log("\n==================== Timing probe");
+{
+  const t0 = Date.now();
+  for (let i = 0; i < 5; i++) await recorded(NETS.testnet.rpc, NETS.testnet.contracts.BTC, Math.floor(now / 300) * 300 - 300);
+  console.log(`  one testnet chain read: about ${Math.round((Date.now() - t0) / 5)} ms`);
+  const mark = Math.ceil(Date.now() / 1000 / 300) * 300;
+  const wait = mark * 1000 - Date.now();
+  console.log(`  waiting ${Math.round(wait / 1000)} s for the ${new Date(mark * 1000).toISOString().slice(11, 16)} round end`);
+  await new Promise((res) => setTimeout(res, Math.max(0, wait)));
+  const seenFinal = {};
+  for (let k = 0; k < 25; k++) {
+    const line = [];
+    for (const [coin, pair] of [["BTC", "BTC-USD"], ["ETH", "ETH-USD"], ["GOLD", "PAXG-USD"], ["BNB", "BNB-USD"]]) {
+      const started = Date.now();
+      const r = await fetch(`https://api.exchange.coinbase.com/products/${pair}/trades?limit=5`, { headers: { "user-agent": "asset-oracle-chart-check" } }).catch(() => null);
+      const rows = r?.ok ? await r.json() : [];
+      const newest = Array.isArray(rows) && rows[0] ? Date.parse(rows[0].time) : 0;
+      const final = newest >= mark * 1000;
+      if (final && !seenFinal[coin]) seenFinal[coin] = ((Date.now() - mark * 1000) / 1000).toFixed(1);
+      line.push(`${coin} ${r?.status ?? "x"} ${Date.now() - started}ms newest ${newest ? ((newest - mark * 1000) / 1000).toFixed(1) : "-"}s`);
+    }
+    console.log(`  +${((Date.now() - mark * 1000) / 1000).toFixed(1)}s: ${line.join(" | ")}`);
+    await new Promise((res) => setTimeout(res, 700));
+  }
+  console.log(`  first saw a trade after the round's end: ${JSON.stringify(seenFinal)}`);
+}
