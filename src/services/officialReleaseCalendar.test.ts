@@ -87,9 +87,10 @@ test("no Regional release templates; the owner's African Economics releases are 
   }
   const extra = JSON.parse(readFileSync("config/market-generation-templates.mainnet-extra.json", "utf8")) as Array<Record<string, unknown>>;
   assert.deepEqual(extra.filter((template) => template.sourceId === "official-release").map((template) => template.id).sort(),
-    ["boe-rate-hold", "bog-rate-hold", "cbk-rate-hold", "cbn-mpc-rate-hold", "ecb-rate-hold", "gss-gh-inflation-higher", "ke-tbill-91-day-higher",
+    ["boe-rate-hold", "bog-rate-hold", "cbk-rate-hold", "cbn-mpc-rate-hold", "ea-inflation-higher", "ecb-rate-hold", "gss-gh-inflation-higher", "ke-tbill-91-day-higher",
       "knbs-ke-inflation-higher", "nbs-ng-gdp-growth-higher", "nbs-ng-inflation-higher", "ng-tbill-364-day-higher", "sarb-mpc-rate-cut",
-      "statssa-za-gdp-growth", "statssa-za-inflation-higher", "statssa-za-unemployment-higher"]);
+      "statssa-za-gdp-growth", "statssa-za-inflation-higher", "statssa-za-unemployment-higher", "uk-gdp-growth", "uk-inflation-higher",
+      "uk-unemployment-higher"]);
 });
 
 test("validator-decided sources: no provider, 1-hour wait after the vote", async () => {

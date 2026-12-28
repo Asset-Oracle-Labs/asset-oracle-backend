@@ -1058,5 +1058,205 @@
     "observationDate": "2027-06-24",
     "source": "https://fred.stlouisfed.org/series/MORTGAGE30US",
     "note": "Freddie Mac, Thursdays at noon Eastern."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-01-06T16:00:00Z",
+    "period": "week ending 1 January 2027",
+    "observationDate": "2027-01-01",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-01-13T16:00:00Z",
+    "period": "week ending 8 January 2027",
+    "observationDate": "2027-01-08",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-01-20T16:00:00Z",
+    "period": "week ending 15 January 2027",
+    "observationDate": "2027-01-15",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-01-27T16:00:00Z",
+    "period": "week ending 22 January 2027",
+    "observationDate": "2027-01-22",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-02-03T16:00:00Z",
+    "period": "week ending 29 January 2027",
+    "observationDate": "2027-01-29",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-02-10T16:00:00Z",
+    "period": "week ending 5 February 2027",
+    "observationDate": "2027-02-05",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-02-17T16:00:00Z",
+    "period": "week ending 12 February 2027",
+    "observationDate": "2027-02-12",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-02-24T16:00:00Z",
+    "period": "week ending 19 February 2027",
+    "observationDate": "2027-02-19",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-03-03T16:00:00Z",
+    "period": "week ending 26 February 2027",
+    "observationDate": "2027-02-26",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-03-10T16:00:00Z",
+    "period": "week ending 5 March 2027",
+    "observationDate": "2027-03-05",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-03-17T15:00:00Z",
+    "period": "week ending 12 March 2027",
+    "observationDate": "2027-03-12",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-03-24T15:00:00Z",
+    "period": "week ending 19 March 2027",
+    "observationDate": "2027-03-19",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-03-31T15:00:00Z",
+    "period": "week ending 26 March 2027",
+    "observationDate": "2027-03-26",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-04-07T15:00:00Z",
+    "period": "week ending 2 April 2027",
+    "observationDate": "2027-04-02",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-04-14T15:00:00Z",
+    "period": "week ending 9 April 2027",
+    "observationDate": "2027-04-09",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-04-21T15:00:00Z",
+    "period": "week ending 16 April 2027",
+    "observationDate": "2027-04-16",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-04-28T15:00:00Z",
+    "period": "week ending 23 April 2027",
+    "observationDate": "2027-04-23",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-05-05T15:00:00Z",
+    "period": "week ending 30 April 2027",
+    "observationDate": "2027-04-30",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-05-12T15:00:00Z",
+    "period": "week ending 7 May 2027",
+    "observationDate": "2027-05-07",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-05-19T15:00:00Z",
+    "period": "week ending 14 May 2027",
+    "observationDate": "2027-05-14",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-05-26T15:00:00Z",
+    "period": "week ending 21 May 2027",
+    "observationDate": "2027-05-21",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-06-02T15:00:00Z",
+    "period": "week ending 28 May 2027",
+    "observationDate": "2027-05-28",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-06-09T15:00:00Z",
+    "period": "week ending 4 June 2027",
+    "observationDate": "2027-06-04",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-06-16T15:00:00Z",
+    "period": "week ending 11 June 2027",
+    "observationDate": "2027-06-11",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "US financial stress index (weekly)",
+    "at": "2027-06-23T15:00:00Z",
+    "period": "week ending 18 June 2027",
+    "observationDate": "2027-06-18",
+    "source": "https://fred.stlouisfed.org/series/STLFSI4",
+    "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
   }
 ]

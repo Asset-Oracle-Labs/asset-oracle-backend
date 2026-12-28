@@ -6,8 +6,8 @@ import { fredObservations } from "./dataProviders.js";
  */
 export type FredSpotRequest = { id: string; seriesId: string; units?: string; signed?: boolean };
 
-/** Series whose plain value can be zero or below (owner, 28 Dec 2026: the 10-year minus 2-year gap, the Weekly Economic Index). */
-export const SIGNED_FRED_SERIES: ReadonlySet<string> = new Set(["T10Y2Y", "WEI"]);
+/** Series whose plain value can be zero or below (owner, 28 Dec 2026: the 10-year minus 2-year gap, the Weekly Economic Index, the financial stress index). */
+export const SIGNED_FRED_SERIES: ReadonlySet<string> = new Set(["T10Y2Y", "WEI", "STLFSI4"]);
 
 /** True when a FRED template's value may be zero or negative: any unit transformation, or a signed series. */
 export function isSignedFredQuery(query: { seriesId?: unknown; units?: unknown }): boolean {
