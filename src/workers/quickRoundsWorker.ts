@@ -8,7 +8,7 @@ import { notifyOnce } from "../services/telegramNotifier.js";
 import { dueBoundaries, guardReference, jumpConfirmed, MAX_MOVE_BPS, priceJumpTooLarge, referenceIsOlder, configuredQuickAssets, quickRoundsOnOtherChains, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, recordInBatchOrSingly, ROUND_SECONDS, sourceName, usesOtherExchanges, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
 import { adminCard } from "../services/adminMessages.js";
 import { checkRecordedPrices, rememberOwnPrices, sendWithoutSavedNote } from "../services/quickRoundsPriceWatch.js";
-import { fastBoundaries, FAST_RETRY_MS, FAST_WINDOW_SECONDS, NotFinalYet, readFastQuickPrice } from "../services/quickRoundsFastPrice.js";
+import { fastBoundaries, FAST_RETRY_MS, FAST_WINDOW_SECONDS, NotFinalYet, priceGasLimit, readFastQuickPrice } from "../services/quickRoundsFastPrice.js";
 
 /**
  * Quick Rounds bot (5-minute up/down on Bitcoin, Ethereum, gold, Solana and BNB: one contract per asset, one operator
@@ -301,6 +301,14 @@ async function runAsset(
       const key = `${walletClient.chain?.id ?? 0}:${operatorAddress}`;
       const pending = await publicClient.getTransactionCount({ address: operatorAddress, blockTag: "pending" });
       const nonce = Math.max(pending, nextNonce.get(key) ?? 0);
+      // Testnet, 28 Dec 2026: Asset Chain makes a block only when a transaction comes in, so right after a round ends the
+      // newest block is from before it. Working out the gas runs the call on that block, where the price is still
+      // "too early", so it was refused, and the price went in only when someone else's transaction made a new block
+      // (results 16 to 79 s late). The new block made by this transaction has the current time, so the gas is given
+      // instead of worked out whenever the newest block is older than the newest price sent.
+      const head = await publicClient.getBlock();
+      const newest = Math.max(...batch.map((item) => item.time));
+      const gas = Number(head.timestamp) < newest ? priceGasLimit(batch.length) : undefined;
       try {
         const sent = await walletClient.writeContract({
           account: walletClient.account!,
@@ -310,6 +318,7 @@ async function runAsset(
           functionName: "recordPrices",
           args: [batch.map((item) => BigInt(item.time)), batch.map((item) => item.price), batch.map((item) => item.source)],
           nonce,
+          ...(gas !== undefined ? { gas } : {}),
         });
         nextNonce.set(key, nonce + 1);
         return sent;
