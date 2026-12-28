@@ -5,7 +5,7 @@ import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { EVM_CHAINS } from "../config/chainRegistry.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
-import { dueBoundaries, guardReference, jumpConfirmed, MAX_MOVE_BPS, priceJumpTooLarge, referenceIsOlder, configuredQuickAssets, quickRoundsOnOtherChains, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, recordInBatchOrSingly, ROUND_SECONDS, sourceName, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
+import { dueBoundaries, guardReference, jumpConfirmed, MAX_MOVE_BPS, priceJumpTooLarge, referenceIsOlder, configuredQuickAssets, quickRoundsOnOtherChains, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, recordInBatchOrSingly, ROUND_SECONDS, sourceName, usesOtherExchanges, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
 import { adminCard } from "../services/adminMessages.js";
 import { checkRecordedPrices, rememberOwnPrices, sendWithoutSavedNote } from "../services/quickRoundsPriceWatch.js";
 import { fastBoundaries, FAST_RETRY_MS, FAST_WINDOW_SECONDS, NotFinalYet, readFastQuickPrice } from "../services/quickRoundsFastPrice.js";
@@ -162,13 +162,17 @@ async function runAsset(
     throw new Error(`QUICK_ROUNDS_OPERATOR_PRIVATE_KEY is for ${operatorAddress}, but the ${asset} contract's operator is ${operator}. Nothing sent.`);
   }
 
-  // Chain time, not this server's clock: the contract checks block time.
+  // Chain time, or this server's clock when it is later. On a quiet chain the newest block can be some seconds old, and
+  // a round that ended 2 seconds ago would look as if it hadn't ended yet. The contract checks the time of the block
+  // the price goes into, which is made when the bot sends it.
   const block = await publicClient.getBlock();
-  const now = Number(block.timestamp);
+  const now = Math.max(Number(block.timestamp), Math.floor(Date.now() / 1000));
   const missing: number[] = [];
   const recorded = new Map<number, bigint>();
   // The newest boundary, 2 to 90 seconds old, is read from the exchanges' trades; older ones from 1-minute candles.
-  const fast = new Set(fastBoundaries(now));
+  // Pi is read from candles only (its exchanges' trade lists aren't used yet), so it never waits for trades: before,
+  // it kept every run going for 90 seconds.
+  const fast = new Set(usesOtherExchanges(asset) ? [] : fastBoundaries(now));
   let waitingForTrades = false;
   for (const time of [...dueBoundaries(now), ...fast]) {
     const [price] = await publicClient.readContract({ address: contract, abi, functionName: "priceAt", args: [BigInt(time)] });
