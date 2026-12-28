@@ -34,7 +34,8 @@ test("one question per asset per day, alternating direction, and SHALOM and WNT 
     assert.deepEqual([...firstTwo].sort(), ["SHALOM", "WNT"]);
   }
   const rwa = all.filter((template) => template.category === "RWA");
-  const tesla = (day: number) => planDailyTemplates(rwa, day, 7).find((template) => String(template.query?.coinId) === "tesla-xstock")!.id;
+  // A limit high enough for every RWA asset (the bots run with no limit), so Tesla is in each day's plan.
+  const tesla = (day: number) => planDailyTemplates(rwa, day, 100).find((template) => String(template.query?.coinId) === "tesla-xstock")!.id;
   assert.notEqual(tesla(20000), tesla(20001), "the direction alternates by day");
 });
 

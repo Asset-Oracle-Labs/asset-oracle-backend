@@ -19,17 +19,21 @@ after(() => {
 test("tokenized stocks are CoinGecko xStock price markets that open on weekdays only", () => {
   const all = JSON.parse(readFileSync("config/market-generation-templates.json", "utf8")) as Array<Record<string, unknown>>;
   const stocks = all.filter((template) => template.category === "RWA" && template.sourceId === "coingecko" && String(template.id).includes("xstock"));
-  // Tesla, Nvidia, Apple, S&P 500, SpaceX and Nasdaq 100, above and below.
-  assert.equal(stocks.length, 12);
+  // Tesla, Nvidia, Apple, S&P 500, SpaceX and Nasdaq 100, plus (owner, 28 Dec 2026) Alphabet, Amazon, Meta,
+  // Microsoft, Coinbase, Circle, MicroStrategy and Robinhood, above and below.
+  assert.equal(stocks.length, 28);
   for (const template of stocks) {
     assert.equal(template.weekdaysOnly, true, String(template.id));
     assert.equal(template.metric, "market_data.current_price.usd");
   }
   const parsed = generator.parseGenerationTemplates(JSON.stringify(stocks));
-  assert.equal(parsed.length, 12);
+  assert.equal(parsed.length, 28);
   // CoinGecko's ids: SpaceX's ends in "xstocks" (plural); "spacex-xstock" has no price, so no SpaceX market ever opened.
   const coinIds = new Set(stocks.map((template) => (template.query as { coinId?: string }).coinId));
-  assert.deepEqual([...coinIds].sort(), ["apple-xstock", "nasdaq-xstock", "nvidia-xstock", "sp500-xstock", "spacex-xstocks", "tesla-xstock"]);
+  assert.deepEqual([...coinIds].sort(), [
+    "alphabet-xstock", "amazon-xstock", "apple-xstock", "circle-xstock", "coinbase-xstock", "meta-xstock", "microsoft-xstock",
+    "microstrategy-xstock", "nasdaq-xstock", "nvidia-xstock", "robinhood-xstock", "sp500-xstock", "spacex-xstocks", "tesla-xstock",
+  ]);
 });
 
 test("weekend check uses Lagos time", () => {
