@@ -2,7 +2,9 @@ export type MarketDataCategory = "Digital Assets" | "Sports" | "Economics" | "RW
 
 export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly string[]> = {
   // CoinGecko prices; Asset Chain tokens (the Regional Tokens tab) read on-chain facts or AssetClaw Markets (partner).
-  "Digital Assets": ["coingecko", "assetchain", "assetclaw", "assetchain-network"],
+  // CoinMarketCap (owner, 28 Dec 2026): Fear and Greed, Altcoin Season, Bitcoin's share, the market's and
+  // stablecoins' value, coin against coin and coin rank (Crypto > 24 hours and 7 days).
+  "Digital Assets": ["coingecko", "assetchain", "assetclaw", "assetchain-network", "coinmarketcap"],
   // Football match markets read football-data.org; NBA game markets read API-Sports (api-nba); NFL game markets
   // read API-Sports American Football (api-american-football); tennis matches read the Live Tennis API
   // (livetennisapi). API-Football and Sportmonks stay disabled for now.
@@ -16,8 +18,8 @@ export const CATEGORY_PROVIDER_ALLOWLIST: Record<MarketDataCategory, readonly st
   Economics: ["world-bank", "fred", "exchangerate", "bls", "official-release", "imf"],
   // CoinMarketCap RWA: tokenized stocks, ETFs and treasuries (price, market cap, 24-hour volume).
   // RWA Pipe: tokenized treasury funds (24-hour value change and yield).
-  // CoinGecko: tokenized stocks (xStocks) priced like any coin (Milestone 3). CoinMarketCap RWA stays allowed only so
-  // markets already open on it can still settle; no template uses it any more.
+  // CoinGecko: tokenized stocks (xStocks) priced like any coin (Milestone 3). CoinMarketCap RWA (owner, 28 Dec 2026):
+  // tokenised value of stocks across issuers (Stock), gold (Commodities) and a treasury category (Yield).
   // FRED (owner, 22 Dec 2026): weekly WTI and Brent oil (Commodities) and US petrol (Fuel).
   // DeFiLlama also serves savings and staking rates (yields pools) for the Yield tab.
   // official-release: Wealth net-worth markets, decided by validators from Forbes real-time (lines set by Support).

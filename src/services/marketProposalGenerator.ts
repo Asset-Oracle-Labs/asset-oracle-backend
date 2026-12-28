@@ -25,7 +25,8 @@ import { fetchFredSpots } from "./fredSpot.js";
 import { coingeckoHistoricalPrice, imfDataMapper } from "./dataProviders.js";
 import { imfMarketValue } from "./economicsData.js";
 import { fetchExchangeRateSpots } from "./exchangeRateProvider.js";
-import { CMC_RWA_METRICS, fetchCmcCoinQuotes, fetchCmcRwaQuotes } from "./coinmarketcapRwa.js";
+import { CMC_RWA_METRICS, fetchCmcCategories, fetchCmcCoinQuotes, fetchCmcRwaQuotes, findCmcCategory } from "./coinmarketcapRwa.js";
+import { CMC_MARKET_LINE_METRICS, CMC_MARKET_SOURCE, fetchCmcMarketSpots, isCmcMarketMetric } from "./coinmarketcapMarket.js";
 import { fetchRwaPipeFunds } from "./rwaPipe.js";
 import { ASSET_CHAIN_POOL_METRICS, readPoolMarketAt, viemPoolReader } from "./assetChainPool.js";
 import { BLS_MEASURES, BLS_RELEASES, fetchBlsLatest, fetchBlsSchedule, monthName, referenceMonthFor, type BlsMeasure, type BlsRelease } from "./blsData.js";
@@ -115,7 +116,8 @@ export function readsOverLastWeek(metric: string): boolean {
 }
 /** Sources whose price can settle a month-end or year-end market (read at the close). */
 // NGN Market (27 Dec 2026): the All-Share Index at month end, read from its dated daily closes.
-const PERIOD_PRICE_SOURCES = new Set(["coingecko", "exchangerate", "rwapipe", "ngnmarket"]);
+// CoinMarketCap RWA (owner, 28 Dec 2026): tokenised gold and a treasury category at month end, read at the close.
+const PERIOD_PRICE_SOURCES = new Set(["coingecko", "exchangerate", "rwapipe", "ngnmarket", "coinmarketcap-rwa"]);
 const NFL_SOURCE = "api-american-football";
 const TENNIS_SOURCE = "livetennisapi";
 /** Both tennis players must be ranked in this top group, and one in its top half (top 100, one in the top 50). */
@@ -668,8 +670,11 @@ function supportsDynamicTarget(template: { sourceId: string; metric: string; que
   // median DEX volume).
   if (source === ASSET_CHAIN_NETWORK_SOURCE) return isAssetChainNetworkMetric(metric);
   if (source === "wikipedia") return metric === "views" && typeof template.query.article === "string";
+  // CoinMarketCap crypto market figures (owner, 28 Dec 2026): the line is the figure when the market opens.
+  if (source === CMC_MARKET_SOURCE) return isCmcMarketMetric(metric) && CMC_MARKET_LINE_METRICS.includes(metric);
   if (source === "coinmarketcap-rwa") {
     if (metric === "market_cap") return typeof template.query.cmcSlug === "string";
+    if (metric === "category_market_cap") return typeof template.query.cmcCategory === "string";
     return typeof template.query.rwaSlug === "string" && (CMC_RWA_METRICS as readonly string[]).includes(metric);
   }
   // BLS release markets: the target is the newest published figure for the same measure.
@@ -1734,7 +1739,37 @@ export async function generateNextMarketCandidate(
     }
     // CoinMarketCap RWA: one request for every tokenized-asset template (1 credit for up to 250 assets).
     const cmcTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === "coinmarketcap-rwa");
-    const cmcRwaTemplates = cmcTemplates.filter((template) => template.metric.trim() !== "market_cap");
+    const cmcRwaTemplates = cmcTemplates.filter((template) => (CMC_RWA_METRICS as readonly string[]).includes(template.metric.trim()));
+    const cmcCategoryTemplates = cmcTemplates.filter((template) => template.metric.trim() === "category_market_cap");
+    if (cmcCategoryTemplates.length > 0) {
+      try {
+        const { categories } = await fetchCmcCategories();
+        for (const template of cmcCategoryTemplates) {
+          try {
+            const value = findCmcCategory(categories, String(template.query.cmcCategory ?? "")).market_cap;
+            if (typeof value === "number" && Number.isFinite(value) && value > 0) spotByTemplate.set(template.id, value);
+          } catch (error) {
+            console.error(`Could not read the line for ${template.id}:`, error instanceof Error ? error.message : "Unknown error");
+          }
+        }
+      } catch (error) {
+        console.error("Could not read CoinMarketCap categories; category templates are skipped this run:", error instanceof Error ? error.message : "Unknown error");
+      }
+    }
+    // Crypto market figures (owner, 28 Dec 2026): one request per kind of figure.
+    const cmcMarketTemplates = dynamicTemplates.filter((template) => template.sourceId.trim().toLowerCase() === CMC_MARKET_SOURCE);
+    if (cmcMarketTemplates.length > 0) {
+      if (!process.env.COINMARKETCAP_API_KEY?.trim()) {
+        console.log(`COINMARKETCAP_API_KEY is not set; ${cmcMarketTemplates.length} CoinMarketCap template(s) skipped.`);
+      } else {
+        const spots = await fetchCmcMarketSpots(cmcMarketTemplates.map((template) => template.metric.trim()));
+        for (const template of cmcMarketTemplates) {
+          const metric = template.metric.trim();
+          const value = isCmcMarketMetric(metric) ? spots.get(metric) : undefined;
+          if (typeof value === "number" && Number.isFinite(value) && value > 0) spotByTemplate.set(template.id, value);
+        }
+      }
+    }
     const cmcCoinTemplates = cmcTemplates.filter((template) => template.metric.trim() === "market_cap");
     if (cmcCoinTemplates.length > 0) {
       try {

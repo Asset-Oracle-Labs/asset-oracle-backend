@@ -27,7 +27,8 @@ import { rugbyGame } from "./rugbyGames.js";
 import { cricketMatchInfo } from "./cricketMatches.js";
 import { f1RaceResults } from "./formulaOne.js";
 import { assetChainTokenEvidence } from "./assetChainTokens.js";
-import { cmcCoinQuoteEvidence, cmcRwaQuoteEvidence } from "./coinmarketcapRwa.js";
+import { cmcCategoryEvidence, cmcCoinQuoteEvidence, cmcRwaLeadEvidence, cmcRwaQuoteEvidence } from "./coinmarketcapRwa.js";
+import { CMC_MARKET_SOURCE, cmcMarketEvidence } from "./coinmarketcapMarket.js";
 import { rwaPipeFundEvidence } from "./rwaPipe.js";
 import { rwaPipeStoredEvidence } from "./rwaPipeStored.js";
 import { assetClawEvidence } from "./assetClaw.js";
@@ -171,10 +172,20 @@ export async function fetchRuleEvidence(input: {
       if (rule.metric.trim() === "market_cap") {
         if (!query.cmcSlug) throw new Error("CoinMarketCap coin evidence requires query.cmcSlug.");
         result = await cmcCoinQuoteEvidence(query.cmcSlug, observationTime);
+      } else if (rule.metric.trim() === "category_market_cap") {
+        if (!query.cmcCategory) throw new Error("CoinMarketCap category evidence requires query.cmcCategory.");
+        result = await cmcCategoryEvidence(query.cmcCategory, observationTime);
+      } else if (rule.metric.trim() === "tokenized_market_cap_lead") {
+        if (!query.rwaSlug || !query.versusRwaSlug) throw new Error("CoinMarketCap head-to-head evidence requires query.rwaSlug and query.versusRwaSlug.");
+        result = await cmcRwaLeadEvidence(query.rwaSlug, query.versusRwaSlug, observationTime);
       } else {
         if (!query.rwaSlug) throw new Error("CoinMarketCap RWA evidence requires query.rwaSlug.");
         result = await cmcRwaQuoteEvidence(query.rwaSlug, observationTime);
       }
+      break;
+    case CMC_MARKET_SOURCE:
+      // The figure is accepted only when CoinMarketCap's own time for it is close to the observation time.
+      result = await cmcMarketEvidence(rule.metric.trim(), { cmcSlug: query.cmcSlug, versusCmcSlug: query.versusCmcSlug }, observationTime);
       break;
     case "rwapipe":
       if (!query.fundSymbol) throw new Error("RWA Pipe evidence requires query.fundSymbol.");
@@ -421,7 +432,7 @@ export async function fetchRuleEvidence(input: {
   if (selected === "rwapipe" && normalizedValue === null) {
     throw new Error("RWA Pipe has no value for this fund and metric right now; no evidence was recorded.");
   }
-  if (selected === "coinmarketcap-rwa" && normalizedValue === null) {
+  if ((selected === "coinmarketcap-rwa" || selected === CMC_MARKET_SOURCE) && normalizedValue === null) {
     throw new Error("CoinMarketCap has no value for this metric right now; no evidence was recorded.");
   }
   if (selected === "assetclaw" && normalizedValue === null) {
