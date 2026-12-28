@@ -100,11 +100,50 @@ test("mainnet: the middle of Coinbase, Binance and Kraken, and only when all thr
   await assert.rejects(readFastQuickPrice(T, "BTC", true, exchanges({ coinbase: "100", binance: "102" }), T + 2), NotFinalYet);
 });
 
-test("testnet: Coinbase, as the testnet contract takes one source; Pi stays on candles", async () => {
+test("testnet: Coinbase, as the testnet contract takes one source", async () => {
   const reading = await readFastQuickPrice(T, "SOL", false, exchanges({ coinbase: "190.25" }), T + 2);
   assert.equal(reading.price, 19_025_000_000n);
   assert.equal(reading.source, SOURCE_COINBASE);
-  await assert.rejects(readFastQuickPrice(T, "PI", true, exchanges({})), NotFinalYet);
+});
+
+/** Pi's three exchanges. Each entry: [seconds from T, price][], newest last; undefined leaves the exchange empty. */
+function piExchanges(trades: { kraken?: Array<[number, string]>; okx?: Array<[number, string]>; bitget?: Array<[number, string]> }) {
+  const seen: string[] = [];
+  const fetch = async (url: string): Promise<unknown> => {
+    seen.push(url);
+    if (url.includes("okx.com")) return { code: "0", data: (trades.okx ?? []).map(([at, px], i) => ({ tradeId: String(i + 1), px, ts: String((T + at) * 1000) })).reverse() };
+    if (url.includes("bitget.com")) return { code: "00000", data: (trades.bitget ?? []).map(([at, price], i) => ({ tradeId: String(i + 1), price, ts: String((T + at) * 1000) })).reverse() };
+    return { error: [], result: { PIUSD: (trades.kraken ?? []).map(([at, px], i) => [px, "1", T + at, "b", "l", "", i + 1]), last: "1" } };
+  };
+  return { fetch, seen };
+}
+
+test("Pi: the middle of Kraken, OKX and Bitget from their trades, on both networks, once all three are final", async () => {
+  const all = piExchanges({ kraken: [[-30, "0.0549"], [3, "0.0551"]], okx: [[-2, "0.0548"], [1, "0.0552"]], bitget: [[-5, "0.0550"], [2, "0.0553"]] });
+  for (const mainnet of [false, true]) {
+    const reading = await readFastQuickPrice(T, "PI", mainnet, all.fetch, T + 4);
+    assert.equal(reading.price, 5_490_000n); // middle of 0.0549, 0.0548, 0.0550
+    assert.equal(reading.source, SOURCE_MEDIAN);
+  }
+  assert.ok(all.seen.some((url) => url.includes("okx.com/api/v5/market/trades?instId=PI-USDT")));
+  assert.ok(all.seen.some((url) => url.includes("api.bitget.com/api/v2/spot/market/fills?symbol=PIUSDT")));
+  assert.ok(all.seen.some((url) => url.includes(`Trades?pair=PIUSD&since=${T - 3600}`)));
+  // One exchange not final yet: the boundary waits (two would be enough for the candle reading, never for a fast price).
+  const okxQuiet = piExchanges({ kraken: [[-30, "0.0549"], [3, "0.0551"]], okx: [[-2, "0.0548"]], bitget: [[-5, "0.0550"], [2, "0.0553"]] });
+  await assert.rejects(readFastQuickPrice(T, "PI", false, okxQuiet.fetch, T + 4), NotFinalYet);
+});
+
+test("Pi: quiet for 10 seconds counts as final; Kraken and Bitget keep their last price for a quiet minute, OKX doesn't", async () => {
+  // Kraken last traded 20 minutes ago and Bitget 3 minutes ago, nothing since: their candles repeat that price.
+  const quiet = piExchanges({ kraken: [[-1200, "0.0549"]], okx: [[-2, "0.0548"]], bitget: [[-180, "0.0550"]] });
+  await assert.rejects(readFastQuickPrice(T, "PI", false, quiet.fetch, T + 9), NotFinalYet); // OKX shows trades up to 5 s late
+  assert.equal((await readFastQuickPrice(T, "PI", false, quiet.fetch, T + 10)).price, 5_490_000n);
+  // OKX with no trade in the minute before: whether OKX keeps a candle then isn't known, so the candle reading decides.
+  const okxOld = piExchanges({ kraken: [[-1200, "0.0549"]], okx: [[-61, "0.0548"]], bitget: [[-180, "0.0550"]] });
+  await assert.rejects(readFastQuickPrice(T, "PI", false, okxOld.fetch, T + 20), NotFinalYet);
+  // An exchange with no trade before the boundary at all in its list: waits.
+  const bitgetShort = piExchanges({ kraken: [[-1200, "0.0549"]], okx: [[-2, "0.0548"]], bitget: [[1, "0.0550"]] });
+  await assert.rejects(readFastQuickPrice(T, "PI", false, bitgetShort.fetch, T + 20), NotFinalYet);
 });
 
 test("quiet markets (Gold, BNB on Coinbase): final 5 seconds after the boundary with no trade since", async () => {

@@ -5,7 +5,7 @@ import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { EVM_CHAINS } from "../config/chainRegistry.js";
 import { notifyOnce } from "../services/telegramNotifier.js";
-import { dueBoundaries, guardReference, jumpConfirmed, MAX_MOVE_BPS, priceJumpTooLarge, referenceIsOlder, configuredQuickAssets, quickRoundsOnOtherChains, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, recordInBatchOrSingly, ROUND_SECONDS, sourceName, usesOtherExchanges, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
+import { dueBoundaries, guardReference, jumpConfirmed, MAX_MOVE_BPS, priceJumpTooLarge, referenceIsOlder, configuredQuickAssets, quickRoundsOnOtherChains, QUICK_ASSETS, readMedianQuickPrice, readQuickPrice, recordInBatchOrSingly, ROUND_SECONDS, sourceName, type QuickAsset, type QuickPrice } from "../services/quickRoundsPrice.js";
 import { adminCard } from "../services/adminMessages.js";
 import { checkRecordedPrices, rememberOwnPrices, saveFastTiming, sendWithoutSavedNote, warmUpPriceWatch } from "../services/quickRoundsPriceWatch.js";
 import { FAST_MIN_SECONDS, fastBoundaries, FAST_RETRY_MS, FAST_WINDOW_SECONDS, NotFinalYet, priceGasLimit, readFastQuickPrice } from "../services/quickRoundsFastPrice.js";
@@ -209,9 +209,8 @@ async function runAsset(
   const missing: number[] = [];
   const recorded = new Map<number, bigint>();
   // The newest boundary, 2 to 90 seconds old, is read from the exchanges' trades; older ones from 1-minute candles.
-  // Pi is read from candles only (its exchanges' trade lists aren't used yet), so it never waits for trades: before,
-  // it kept every run going for 90 seconds.
-  const fast = new Set(usesOtherExchanges(asset) ? [] : fastBoundaries(now));
+  // Pi too (owner, 28 Dec 2026), from Kraken's, OKX's and Bitget's trades.
+  const fast = new Set(fastBoundaries(now));
   let waitingForTrades = false;
   const times = [...dueBoundaries(now), ...fast];
   const onChain = await Promise.all(times.map(async (time) => (await publicClient.readContract({ address: contract, abi, functionName: "priceAt", args: [BigInt(time)] }))[0]));
