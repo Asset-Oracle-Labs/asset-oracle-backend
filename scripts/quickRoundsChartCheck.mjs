@@ -7,7 +7,7 @@ const NETS = {
     api: "https://asset-oracle-testnet-backend.onrender.com", rpc: "https://enugu-rpc.assetchain.org", mainnet: false,
     contracts: { BTC: "0x5e54d2A7954f6C9bcA4cF6a22aEAb765A75b25Ef", ETH: "0x3c69A78e214A06c17a7ef8c29edeF07b711C9b8c", GOLD: "0x7d786a9E308012DfFA8500086f8F070170D18B2E", SOL: "0x3CdDDDeDddAEBd8099838D7335daE66005A7129A", BNB: "0x8E5D1C8b89f1e9f5eD61c788F1Dce2D4903b4b6f", ZEC: "0x1b55226883583e0D1334052D10B48B55314e1a27", HYPE: "0x9701ddfb51733da959e20966a3300d24b1fef120", XRP: "0x22F38a78EC9EaDCa6ef0a24d4E170433dd5de39a", PI: "0x67c184108B058A91A5d5f2b363544eAeA27A0db2" },
   },
-  mainnet: { api: "https://api.assetoracleapp.xyz", mainnet: true, contracts: {} },
+  mainnet: { api: "https://asset-oracle-mainnet.onrender.com", mainnet: true, contracts: {} },
 };
 const PAIRS = {
   BTC: ["BTC-USD", "BTCUSDT", "XBTUSD"], ETH: ["ETH-USD", "ETHUSDT", "ETHUSD"], GOLD: ["PAXG-USD", "PAXGUSDT", "PAXGUSD"],
