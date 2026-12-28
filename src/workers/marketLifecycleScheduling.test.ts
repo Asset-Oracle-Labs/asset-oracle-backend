@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildMarketScanIds, cursorAfterScan, marketScanBudgetMs, orderMarketIdsFromCursor, nextMarketCursor } from "./marketLifecycleScheduling.js";
+import { buildMarketScanIds, cursorAfterScan, marketScanBudgetMs, orderMarketIdsFromCursor, nextMarketCursor, scanStopId, withOverdueFirst } from "./marketLifecycleScheduling.js";
 
 test("scans at most the configured limit and continues from a saved cursor", () => {
   assert.deepEqual(buildMarketScanIds(1200, 501, 500), Array.from({ length: 500 }, (_, i) => i + 501));
@@ -49,4 +49,20 @@ test("a run that stops early is picked up where it stopped; a full run moves pas
   assert.equal(cursorAfterScan(scanIds, 512, 2600), 512);
   assert.equal(cursorAfterScan(scanIds, null, 2600), 794);
   assert.equal(cursorAfterScan([2599, 2600], null, 2600), 1);
+});
+
+test("overdue markets are read first and not twice, and ids out of range are left out", () => {
+  assert.deepEqual(withOverdueFirst([2507, 2488, 2507, 0, 9999], [1023, 1024, 2488, 1025], 2614), {
+    ids: [2507, 2488, 1023, 1024, 1025],
+    overdueCount: 2,
+  });
+  assert.deepEqual(withOverdueFirst([], [5, 6], 10), { ids: [5, 6], overdueCount: 0 });
+});
+
+test("a time-budget stop among the overdue markets keeps the loop's place where the run began", () => {
+  const scanIds = [1023, 1024, 1025];
+  const { ids, overdueCount } = withOverdueFirst([2507, 2488], scanIds, 2614);
+  assert.equal(scanStopId(ids, 1, overdueCount, scanIds), 1023);
+  assert.equal(scanStopId(ids, 3, overdueCount, scanIds), 1024);
+  assert.equal(cursorAfterScan(scanIds, scanStopId(ids, 0, overdueCount, scanIds), 2614), 1023);
 });
