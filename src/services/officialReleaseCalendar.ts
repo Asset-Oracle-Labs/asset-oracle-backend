@@ -92,6 +92,8 @@ export const RELEASE_EVENTS: Readonly<Record<string, { hosts: readonly string[];
   "Stats SA GDP release": { hosts: ["statssa.gov.za"], regional: true, observationIsReleaseDay: true },
   // IMF World Economic Outlook (April and October). observationDate is 1 January of the year the markets ask about.
   "IMF World Economic Outlook": { hosts: ["imf.org"], regional: false, observationIsReleaseDay: false },
+  // Culture > Awards (owner, 28 Dec 2026): validator-decided winner markets on African award categories.
+  "Grammy Awards": { hosts: ["grammy.com"], regional: true, observationIsReleaseDay: true },
 };
 
 /** True when the source link is on the event's official site (the site itself or a subdomain). */

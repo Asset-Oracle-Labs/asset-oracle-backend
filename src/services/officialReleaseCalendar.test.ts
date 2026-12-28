@@ -79,8 +79,10 @@ test("no Regional release templates; the owner's African Economics releases are 
     const all = JSON.parse(readFileSync(file, "utf8")) as Array<Record<string, unknown>>;
     const official = all.filter((template) => template.sourceId === "official-release");
     for (const template of official) {
-      // Wealth (RWA): weekly net-worth markets on Forbes; everything else is an Economics release.
-      assert.equal(template.category, String(template.id).startsWith("wealth-") ? "RWA" : "Economics", String(template.id));
+      // Wealth (RWA): weekly net-worth markets on Forbes; Culture award winners (Regional, 28 Dec 2026); everything
+      // else is an Economics release.
+      const id = String(template.id);
+      assert.equal(template.category, id.startsWith("wealth-") ? "RWA" : id.startsWith("grammy-") ? "Regional" : "Economics", id);
       assert.match(String((template.query as { officialUrl?: string }).officialUrl), /^https:\/\//, String(template.id));
     }
     assert.equal(all.filter((template) => template.sourceId === "coinmarketcap-rwa").length, 0, file);

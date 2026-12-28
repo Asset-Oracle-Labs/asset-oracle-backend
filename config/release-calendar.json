@@ -1258,5 +1258,13 @@
     "observationDate": "2027-06-18",
     "source": "https://fred.stlouisfed.org/series/STLFSI4",
     "note": "FRED updates STLFSI4 on Wednesdays, about 10:00am Central."
+  },
+  {
+    "event": "Grammy Awards",
+    "at": "2027-02-07T19:00:00Z",
+    "period": "2027 Grammys",
+    "observationDate": "2027-02-07",
+    "source": "https://www.grammy.com/news/2027-grammys-nominations-best-african-music-performance-nominees/",
+    "note": "Ceremony Sunday 7 Feb 2027 in Los Angeles. 11:00am Pacific, before the Premiere Ceremony, where Best African Music Performance is usually presented. Confirm the Premiere Ceremony start time once the Recording Academy publishes it."
   }
 ]
