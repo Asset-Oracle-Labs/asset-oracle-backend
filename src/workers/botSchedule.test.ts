@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { BOT_JOBS, TIMED_JOBS, intervalSeconds, nextRunDelayMs, jobEnvironment, lagosClock, lifecycleJobs, planLifecycleJobs, runTimes, generatorCategoryAt, GENERATOR_CATEGORY_TIMES, generatorRetryTimes, isGeneratorRetryTime } from "./botSchedule.js";
+import { BOT_JOBS, TIMED_JOBS, boundaryHoldMs, intervalSeconds, nextRunDelayMs, jobEnvironment, lagosClock, lifecycleJobs, planLifecycleJobs, runTimes, generatorCategoryAt, GENERATOR_CATEGORY_TIMES, generatorRetryTimes, isGeneratorRetryTime } from "./botSchedule.js";
 import { parseEvmChainRegistry } from "../config/chainRegistry.js";
 
 const job = (name: string) => BOT_JOBS.find((item) => item.name === name)!;
@@ -198,4 +198,22 @@ test("quick rounds starts 10 seconds before every 5-minute boundary, and no inte
   assert.equal(nextRunDelayMs(quick, 30_000, T - 11_000, T - 5_000), 1_000);
   // Other jobs keep their plain interval.
   assert.equal(nextRunDelayMs(job("lifecycle"), 60_000, T - 10_000, T - 9_000), 59_000);
+});
+
+test("other jobs don't start in the 15 s before a 5-minute boundary, or while its Quick Rounds run is going", () => {
+  const T = 1_796_000_100_000; // a 5-minute boundary, in ms
+  assert.equal(boundaryHoldMs(T - 20_000, false), 0);
+  assert.equal(boundaryHoldMs(T - 15_000, false), 15_000);
+  assert.equal(boundaryHoldMs(T - 3_000, false), 3_000);
+  // At the boundary with the Quick Rounds run going: wait in 1-second steps until it ends, at most 45 s after.
+  assert.equal(boundaryHoldMs(T, true), 1_000);
+  assert.equal(boundaryHoldMs(T + 20_000, true), 1_000);
+  assert.equal(boundaryHoldMs(T + 44_500, true), 500);
+  assert.equal(boundaryHoldMs(T + 45_000, true), 0);
+  // The run is over: start at once.
+  assert.equal(boundaryHoldMs(T + 5_000, false), 0);
+  // Just before the boundary with a run going (the wake run starts 10 s early): wait past the boundary, then recheck.
+  assert.equal(boundaryHoldMs(T - 8_000, true), 9_000);
+  // A Quick Rounds run started 10 s before the boundary counts as the boundary's run.
+  assert.ok(boundaryHoldMs(T - 10_000, true) > 0);
 });
