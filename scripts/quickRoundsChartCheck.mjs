@@ -78,3 +78,29 @@ for (const [net, cfg] of Object.entries(NETS)) {
     }
   }
 }
+
+// Coinbase trades vs its candle at the last two five-minute marks (BTC, ETH): checks that the last trade before a mark,
+// which the bot now settles on, is the number Coinbase's 1-minute candle closes on, and how Coinbase's paging moves.
+console.log("\n==================== Coinbase trades vs candle close");
+for (const coin of ["ETH", "BTC", "XRP"]) {
+  const pair = PAIRS[coin][0];
+  const candles = byMinute(((await tryGet(`https://api.exchange.coinbase.com/products/${pair}/candles?granularity=60`)) ?? []).map((r) => ({ t: r[0], c: Number(r[4]) })));
+  const marks = [1, 2].map((i) => Math.floor((now - 30) / 300) * 300 - (i - 1) * 300);
+  let after = null; const seen = [];
+  for (let page = 0; page < 40; page++) {
+    const url = `https://api.exchange.coinbase.com/products/${pair}/trades?limit=1000${after ? `&after=${after}` : ""}`;
+    const r = await fetch(url, { headers: { "user-agent": "asset-oracle-chart-check" } });
+    const rows = r.ok ? await r.json() : [];
+    if (!Array.isArray(rows) || rows.length === 0) { console.log(`  ${coin} page ${page}: empty (${r.status})`); break; }
+    const ids = rows.map((x) => BigInt(x.trade_id)); const times = rows.map((x) => x.time).sort();
+    if (page < 3) console.log(`  ${coin} page ${page}: ids ${ids.reduce((a, b) => (a < b ? a : b))}..${ids.reduce((a, b) => (a > b ? a : b))}, times ${times[0]}..${times[times.length - 1]}, header cb-after ${r.headers.get("cb-after")}`);
+    seen.push(...rows);
+    if (rows.some((x) => Date.parse(x.time) < (marks[1] - 60) * 1000)) break;
+    after = r.headers.get("cb-after") ?? String(ids.reduce((a, b) => (a < b ? a : b)));
+    await new Promise((res) => setTimeout(res, 150));
+  }
+  for (const t of marks) {
+    const before = seen.filter((x) => Date.parse(x.time) < t * 1000).sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : Number(BigInt(b.trade_id) - BigInt(a.trade_id))));
+    console.log(`  ${coin} ${new Date(t * 1000).toISOString().slice(11, 16)}: last trade before ${before[0]?.price} at ${before[0]?.time} (id ${before[0]?.trade_id}); candle close ${candles.get(t - 60)}`);
+  }
+}
