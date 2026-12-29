@@ -17,7 +17,7 @@ import { exchangeRateLatest, frankfurterCovers, frankfurterRate, ratesAgree } fr
 import { afrifluxDayEvidence, afrifluxPeriodEvidence } from "./afrifluxProvider.js";
 import { ngnMarketEvidence } from "./ngnMarketProvider.js";
 import { mansaEvidence } from "./mansaProvider.js";
-import { firmsCount, openMeteoDayEvidence, usgsCount, wikipediaViews, type OpenMeteoKind } from "./regionalProviders.js";
+import { openMeteoDayEvidence, usgsCount, wikipediaViews, type OpenMeteoKind } from "./regionalProviders.js";
 import { footballDataMatch } from "./footballDataProvider.js";
 import { nbaGame } from "./nbaProvider.js";
 import { nflGame } from "./nflProvider.js";
@@ -326,12 +326,6 @@ export async function fetchRuleEvidence(input: {
       }
       result = await usgsCount(query.startDate, query.endDate, query.minMagnitude, regionBboxOf(query as Record<string, unknown>));
       break;
-    case "nasa-firms": {
-      if (!query.country || !query.startDate || !query.endDate) throw new Error("NASA FIRMS evidence requires query.country, query.startDate and query.endDate.");
-      const days = Math.round((Date.parse(query.endDate) - Date.parse(query.startDate)) / 86_400_000) + 1;
-      result = await firmsCount(query.country, query.startDate, days);
-      break;
-    }
     case "wikipedia": {
       if (!query.article || !query.startDate || !query.endDate) throw new Error("Wikipedia evidence requires query.article, query.startDate and query.endDate.");
       const main = await wikipediaViews(query.article, query.startDate, query.endDate);
