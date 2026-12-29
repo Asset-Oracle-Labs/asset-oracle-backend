@@ -28,8 +28,8 @@ const TALLY_PER_TX = 100;
 const SPORTS_CHALLENGE_SECONDS = 4n * 3600n;
 const VOTING_PERIOD_MS = 48 * HOUR;
 const SAFETY_TIMEOUT_MS = 30 * 24 * HOUR;
-const FACTS_RETRY_MS = 30 * 60_000;
-const MAX_FACTS_ATTEMPTS = 24;
+export const FACTS_RETRY_MS = 30 * 60_000;
+export const MAX_FACTS_ATTEMPTS = 24;
 
 export type MatchCardSettings = { contract: Address | null; maxLive: number; generateEveryMs: number; minLeadMs: number };
 

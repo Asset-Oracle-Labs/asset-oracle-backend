@@ -16,3 +16,14 @@ test("only the providers' https crest hosts are fetched", async () => {
   assert.equal(crestUrlAllowed(null), false);
   assert.equal(crestUrlAllowed("not a url"), false);
 });
+
+test("a card's result check tells validators when voting opens", async () => {
+  process.env.DATABASE_URL ??= "postgres://localhost/unused";
+  const { resultCheck } = await import("./matchCards.js");
+  const resolve_after = new Date("2026-12-29T17:00:00Z");
+  assert.deepEqual(resultCheck({ suggested: null, facts_attempts: 0, resolve_after }), {
+    resultCheck: "waiting", resolveAfter: "2026-12-29T17:00:00.000Z", byHandFrom: "2026-12-30T04:30:00.000Z",
+  });
+  assert.equal(resultCheck({ suggested: ["YES", "NO"], facts_attempts: 1, resolve_after }).resultCheck, "read");
+  assert.equal(resultCheck({ suggested: null, facts_attempts: 24, resolve_after }).resultCheck, "by-hand");
+});
