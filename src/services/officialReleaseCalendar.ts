@@ -74,6 +74,10 @@ export const RELEASE_EVENTS: Readonly<Record<string, { hosts: readonly string[];
   "US job openings (JOLTS)": { hosts: ["bls.gov"], regional: false, observationIsReleaseDay: false },
   "US retail sales release": { hosts: ["census.gov"], regional: false, observationIsReleaseDay: false },
   "US industrial production release": { hosts: ["federalreserve.gov"], regional: false, observationIsReleaseDay: false },
+  // RWA > Real estate (owner, 29 Dec 2026): US housing figures read from FRED, dated from the publishers' own schedules.
+  "US housing starts release": { hosts: ["census.gov"], regional: false, observationIsReleaseDay: false },
+  "US new home sales release": { hosts: ["census.gov"], regional: false, observationIsReleaseDay: false },
+  "US home prices (Case-Shiller)": { hosts: ["spglobal.com"], regional: false, observationIsReleaseDay: false },
   "US jobless claims (weekly)": { hosts: ["stlouisfed.org", "dol.gov"], regional: false, observationIsReleaseDay: false },
   "US continuing claims (weekly)": { hosts: ["stlouisfed.org", "dol.gov"], regional: false, observationIsReleaseDay: false },
   "US weekly economic index": { hosts: ["stlouisfed.org", "dallasfed.org"], regional: false, observationIsReleaseDay: false },
