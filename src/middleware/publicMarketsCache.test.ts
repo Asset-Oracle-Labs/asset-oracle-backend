@@ -88,3 +88,19 @@ test("market verification sub-paths are never served from, or stored in, the lis
   assert.equal(listHandled, 0);
   assert.deepEqual(listAgain.body, { markets: [{ id: "market-1" }], count: 1 });
 });
+
+test("the whole list (?include=finished) and the recent list are cached apart", () => {
+  const cache = createPublicMarketsCache({ ttlMs: 15_000 });
+  const call = (url: string, include?: string, body?: unknown) => {
+    const res = response();
+    let handled = 0;
+    const req = { ...request(url), query: include ? { include } : {} } as unknown as Request;
+    cache(req, res.res, () => { handled += 1; res.res.status(200).json(body); });
+    return { handled, body: res.body };
+  };
+  assert.equal(call("/api/markets/public", undefined, { count: 1 }).handled, 1);
+  const whole = call("/api/markets/public?include=finished", "finished", { count: 9 });
+  assert.equal(whole.handled, 1);
+  assert.deepEqual(call("/api/markets/public?include=finished", "finished").body, { count: 9 });
+  assert.deepEqual(call("/api/markets/public").body, { count: 1 });
+});

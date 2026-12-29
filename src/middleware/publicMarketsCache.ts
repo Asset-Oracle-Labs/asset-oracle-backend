@@ -16,7 +16,8 @@ export function createPublicMarketsCache(options: { ttlMs?: number } = {}): Requ
   const cacheKey = (req: import("express").Request) => {
     const raw = typeof req.query?.chainId === "string" ? req.query.chainId.trim() : "";
     if (raw && !/^[1-9]\d*$/.test(raw)) return null;
-    return `public-markets:${raw || "default"}`;
+    const include = typeof req.query?.include === "string" ? req.query.include.trim().toLowerCase() : "";
+    return `public-markets:${raw || "default"}:${include === "finished" || include === "all" ? "all" : "recent"}`;
   };
 
   return (req, res, next) => {

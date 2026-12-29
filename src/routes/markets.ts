@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { includesFinished, shownInPublicList } from "../services/publicListWindow.js";
 import { proposalChecks } from "../services/supportDesk.js";
 import { marketInfluence } from "../services/influenceableMarkets.js";
 import { knownMissingLogos, marketLogoUrls } from "../services/logoPlaceholder.js";
@@ -885,8 +886,10 @@ marketsRouter.get("/onchain/:id/odds-history", async (req, res, next) => {
 });
 
 marketsRouter.get("/public", async (req, res, next) => {
+  // Whether this request asks for finished markets of every age too (?include=finished).
+  const wholeList = includesFinished(req.query.include);
   try {
-    const key = `public:${String(req.query.chainId ?? "")}`;
+    const key = `public:${String(req.query.chainId ?? "")}:${wholeList ? "all" : "recent"}`;
     const cached = publicListCache.get(key) ?? null;
     const action = publicListAction(cached?.at ?? null, Date.now());
     if (action !== "build" && cached) {
@@ -929,8 +932,18 @@ marketsRouter.get("/public", async (req, res, next) => {
     }
 
     const lifecycleNames = ["OPEN", "CLOSED", "DISPUTED", "SETTLED", "REFUNDABLE", "CANCELLED", "ARBITRATION"] as const;
-    const acceptedTeamIdentity = await listAcceptedFootballTeamIdentity(markets.map((market) => market.id));
-    const marketsWithLifecycle = await mapWithConcurrency(markets, 10, async (market) => {
+    // Finished markets more than a week past their close leave the default list (owner, 29 Dec 2026). Ones already
+    // known to be final are left out before any work is done on them.
+    const builtAt = Date.now();
+    const listChainId = publicationChain.chainId;
+    const knownFinalOf = (market: (typeof markets)[number]) => market.onchainMarketId && market.onchainManagerAddress
+      ? FINAL_LIFECYCLE_CACHE.get(`${listChainId}:${market.onchainManagerAddress.toLowerCase()}:${market.onchainMarketId}`) ?? null
+      : null;
+    const listed = wholeList
+      ? markets
+      : markets.filter((market) => shownInPublicList({ closesAt: market.closesAt, onchainLifecycleStatus: knownFinalOf(market) }, builtAt));
+    const acceptedTeamIdentity = await listAcceptedFootballTeamIdentity(listed.map((market) => market.id));
+    const readMarkets = await mapWithConcurrency(listed, 10, async (market) => {
       const rule = market.resolutionRule as typeof market.resolutionRule & {
         query?: { coinId?: string; protocol?: string; rwaSlug?: string; cmcSlug?: string; search?: string };
       };
@@ -976,6 +989,8 @@ marketsRouter.get("/public", async (req, res, next) => {
         return { ...market, onchainLifecycleStatus: null, teamIdentity: acceptedTeamIdentity.get(market.id) ?? null, assetIdentity };
       }
     });
+
+    const marketsWithLifecycle = wholeList ? readMarkets : readMarkets.filter((market) => shownInPublicList(market, builtAt));
 
     return {
       status: 200,
