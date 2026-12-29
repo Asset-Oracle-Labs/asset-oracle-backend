@@ -15,8 +15,8 @@ Backend-only provider clients and admin-authenticated routes. Provider credentia
 | Economic & financial | FRED | Implemented; series observations |
 | Economic & financial | World Bank | Implemented; country indicator observations |
 | Regional & global events | GDELT | Implemented; article discovery with bounded timespan |
-| Regional & global events | Open-Meteo | Active (Milestone 3): 20 cities' high temperature, rain and PM2.5; waves (Lagos, Cape Town); River Niger flow. Lines from recent averages |
-| Regional & global events | USGS | Active (Milestone 3): earthquake counts per week, month and year |
+| Regional & global events | Open-Meteo | Active (Milestone 3): 28 cities' high temperature, rain and PM2.5 (22 African); sea waves at 12 spots (10 African coasts, Nazaré, Hawaii's North Shore); flow of 13 rivers (11 African, the Amazon, the Mississippi). Lines from recent averages |
+| Regional & global events | USGS | Active (Milestone 3): daily earthquake counts for Africa, the East African Rift, North Africa and the Mediterranean, Japan and the world |
 | Regional & global events | NASA FIRMS | Removed 29 Dec 2026: NASA's country fire search kept refusing (HTTP 400), so the fire markets were taken out |
 | Regional & global events | Wikipedia | Active (Milestone 3): page views per week, single page or head-to-head |
 | Economic & financial | Frankfurter (ECB) | Second source for exchange rates it covers; >1% disagreement goes to validators |
