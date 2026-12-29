@@ -3,6 +3,8 @@ import { privateKeyToAccount } from "viem/accounts";
 import { database } from "../config/database.js";
 import { NETWORK, getRpcUrl } from "../config/network.js";
 import { CURRENT_ASSET_ORACLE_MARKET_MANAGER_ADDRESS } from "../config/assetOracle.js";
+import { notifyOnce } from "./telegramNotifier.js";
+import { adminCard } from "./adminMessages.js";
 
 /**
  * The gas of every operating wallet (bot, Quick Rounds operator, validators) and how many days it lasts, for the
@@ -108,6 +110,70 @@ export function daysLeft(balanceWei: bigint, perDayWei: bigint | null): number |
   return Number((balanceWei * 10n) / perDayWei) / 10;
 }
 
+/**
+ * Low gas (owner, 29 Dec 2026): the testnet bot ran dry and markets stopped closing with no warning, because testnet
+ * gets no scheduled gas. The hourly check now tells the owner on Telegram when an operating wallet is running low.
+ * "low" is under LOW_GAS_DAYS days left, or under LOW_GAS_FLOOR when its daily use isn't known yet; "empty" is under
+ * EMPTY_GAS_DAYS days left (or a tenth of the floor). Daily use is the higher of the 7-day average and the last day's
+ * use, so a sudden jump (new work for the bot) is caught before the average catches up.
+ */
+export const LOW_GAS_DAYS = 2;
+export const EMPTY_GAS_DAYS = 0.5;
+export const LOW_GAS_FLOOR_WEI = 50_000_000_000_000_000n; // 0.05 of the gas token
+
+export function recentDailyUse(snapshots: readonly Snapshot[]): bigint | null {
+  const average = dailyUse(snapshots);
+  const last = snapshots.length >= 2 ? snapshots[snapshots.length - 2].balanceWei - snapshots[snapshots.length - 1].balanceWei : null;
+  const lastFullDay = snapshots.length >= 3 ? snapshots[snapshots.length - 3].balanceWei - snapshots[snapshots.length - 2].balanceWei : null;
+  const candidates = [average, last, lastFullDay].filter((value): value is bigint => value !== null && value > 0n);
+  return candidates.length ? candidates.reduce((a, b) => (b > a ? b : a)) : null;
+}
+
+/** Pure: whether a wallet's gas is fine, low or nearly empty. */
+export function gasLevel(balanceWei: bigint, perDayWei: bigint | null): { level: "ok" | "low" | "empty"; daysLeft: number | null } {
+  const left = daysLeft(balanceWei, perDayWei);
+  if (left === null) {
+    if (balanceWei < LOW_GAS_FLOOR_WEI / 10n) return { level: "empty", daysLeft: null };
+    return { level: balanceWei < LOW_GAS_FLOOR_WEI ? "low" : "ok", daysLeft: null };
+  }
+  return { level: left < EMPTY_GAS_DAYS ? "empty" : left < LOW_GAS_DAYS ? "low" : "ok", daysLeft: left };
+}
+
+/** What the wallet's work stops when it runs dry, for the alert. */
+const STOPS: Record<WalletRole, string> = {
+  bot: "Markets and match cards stop opening, closing and paying out.",
+  "quick-rounds": "Quick Rounds stop recording prices.",
+  validator: "This validator can't vote.",
+};
+
+async function alertLowGas(wallets: readonly OperatingWallet[], balances: readonly (bigint | null)[]): Promise<number> {
+  const history = await snapshotsFor(wallets.map((wallet) => wallet.address)).catch(() => new Map<string, Snapshot[]>());
+  const day = new Date().toISOString().slice(0, 10);
+  let sent = 0;
+  for (const [index, wallet] of wallets.entries()) {
+    const balance = balances[index];
+    if (balance === null || balance === undefined) continue;
+    const perDay = recentDailyUse(history.get(wallet.address.toLowerCase()) ?? []);
+    const { level, daysLeft: left } = gasLevel(balance, perDay);
+    if (level === "ok") continue;
+    const symbol = NETWORK.nativeSymbol;
+    const ok = await notifyOnce(`gas-${level}:${NETWORK.name}:${wallet.address.toLowerCase()}:${day}`, adminCard({
+      icon: level === "empty" ? "🛑" : "⛽",
+      title: `${wallet.label} gas ${level === "empty" ? "nearly empty" : "running low"} on ${NETWORK.chainName}`,
+      lines: [STOPS[wallet.role]],
+      facts: [
+        ["Wallet", wallet.address],
+        ["Balance", `${Number(formatEther(balance)).toFixed(4)} ${symbol}`],
+        ["Uses per day", perDay === null ? "not known yet" : `${Number(formatEther(perDay)).toFixed(4)} ${symbol}`],
+        ["Lasts", left === null ? "unknown" : left < 1 ? `about ${Math.max(1, Math.round(left * 24))} hours` : `about ${left} days`],
+      ],
+      action: `Send ${symbol} to this wallet on ${NETWORK.chainName}.`,
+    }), "admin").catch(() => false);
+    if (ok) sent += 1;
+  }
+  return sent;
+}
+
 let tablesReady: Promise<void> | null = null;
 export function ensureTables(): Promise<void> {
   tablesReady ??= (async () => {
@@ -192,7 +258,8 @@ export function reserveAccount(env: NodeJS.ProcessEnv = process.env) {
 }
 
 /**
- * Hourly: records today's balance of every operating wallet, for the owner's gas dashboard (how long each wallet lasts).
+ * Hourly: records today's balance of every operating wallet, for the owner's gas dashboard (how long each wallet lasts),
+ * and tells the owner on Telegram when one is running low (at most once a day per wallet and level).
  * Gas itself goes out on the owner's schedule from the top-up wallet (weeklyGas.ts). Never throws.
  */
 export async function runGasCheck(): Promise<{ recorded: number }> {
@@ -214,6 +281,7 @@ export async function runGasCheck(): Promise<{ recorded: number }> {
       summary.recorded += 1;
     }
     await database.query("DELETE FROM wallet_gas_snapshots WHERE network = $1 AND day < CURRENT_DATE - 35", [NETWORK.name]);
+    await alertLowGas(wallets, balances);
   } catch (error) {
     console.warn("Gas check skipped:", error instanceof Error ? error.message : "unknown error");
   }
