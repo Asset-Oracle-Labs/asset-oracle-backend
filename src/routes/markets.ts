@@ -886,8 +886,9 @@ marketsRouter.get("/onchain/:id/odds-history", async (req, res, next) => {
 });
 
 marketsRouter.get("/public", async (req, res, next) => {
+  // Whether this request asks for finished markets of every age too (?include=finished).
+  const wholeList = includesFinished(req.query.include);
   try {
-    const wholeList = includesFinished(req.query.include);
     const key = `public:${String(req.query.chainId ?? "")}:${wholeList ? "all" : "recent"}`;
     const cached = publicListCache.get(key) ?? null;
     const action = publicListAction(cached?.at ?? null, Date.now());
