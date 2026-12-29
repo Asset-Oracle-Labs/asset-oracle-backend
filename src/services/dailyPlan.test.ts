@@ -68,19 +68,28 @@ test("with no daily limit every asset still gets one question a day, so opposite
 });
 
 test("longer markets that ask exact opposites never open together", () => {
-  const twins = oppositeTwins(all);
-  assert.deepEqual(twins.get("rwapipe-usdy-yield-7d-up")?.map((template) => template.id), ["rwapipe-usdy-yield-7d-down"]);
-  assert.deepEqual(twins.get("rwapipe-buidl-total-value-7d-down")?.map((template) => template.id), ["rwapipe-buidl-total-value-7d-up"]);
+  const t = (id: string, comparison: string): PlanTemplate => ({
+    id, category: "RWA", sourceId: "rwapipe", metric: "total_tvl", comparison, closeAfterMinutes: 10080, query: { fundSymbol: "BUIDL" },
+  } as PlanTemplate);
+  const pair = [t("fund-7d-up", "ABOVE"), t("fund-7d-down", "BELOW")];
+  const twins = oppositeTwins(pair);
+  assert.deepEqual(twins.get("fund-7d-up")?.map((template) => template.id), ["fund-7d-down"]);
+  assert.deepEqual(twins.get("fund-7d-down")?.map((template) => template.id), ["fund-7d-up"]);
   // Lines apart (+5% and -5%) and range ladders can both be "no", so they are not opposites.
+  const shipped = oppositeTwins(all);
   for (const id of ["btc-week-above-plus-5", "btc-week-below-minus-5", "range-btc-week-plus-4"]) {
-    assert.equal(twins.has(id), false, id);
+    assert.equal(shipped.has(id), false, id);
   }
-  const rwa = all.filter((template) => template.category === "RWA");
   for (const day of [20000, 20001]) {
-    const ids = new Set(planDailyTemplates(rwa, day, UNLIMITED_PER_CATEGORY).map((template) => template.id));
-    for (const pair of ["buidl-total-value", "benji-total-value", "usyc-yield", "usdy-yield", "usdy-total-value"]) {
-      const both = [`rwapipe-${pair}-7d-up`, `rwapipe-${pair}-7d-down`].filter((id) => ids.has(id));
-      assert.equal(both.length, 1, `${pair}: one of the two on day ${day}`);
-    }
+    const ids = new Set(planDailyTemplates(pair, day, UNLIMITED_PER_CATEGORY).map((template) => template.id));
+    assert.equal(ids.size, 1, `one of the two on day ${day}`);
   }
+});
+
+test("each tokenised fund has one weekly market, not a higher and a lower one (owner, 29 Dec 2026)", () => {
+  const weekly = all.filter((template) => template.sourceId === "rwapipe" && /-7d-(up|down)$/.test(template.id));
+  assert.equal(weekly.some((template) => template.id.endsWith("-7d-down")), false);
+  const keys = weekly.map((template) => `${String((template.query as { fundSymbol?: string }).fundSymbol)} ${template.metric}`);
+  assert.equal(new Set(keys).size, keys.length);
+  for (const symbol of ["WTGXX", "USTB"]) assert.ok(keys.includes(`${symbol} total_tvl`), symbol);
 });

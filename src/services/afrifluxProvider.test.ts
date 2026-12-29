@@ -51,35 +51,11 @@ test("a day settles only once AfriFlux marks it complete", () => {
   assert.throws(() => completeDay(points, "2026-12-10"), /no figure/);
 });
 
-test("one market a week per app (owner, 14 Dec 2026), about one whole day after staking closes (19 Dec 2026)", () => {
-  const mainnet = parseGenerationTemplates(repositoryConfigJson("config/market-generation-templates.json", "mainnet")!);
-  const afriflux = mainnet.filter((template) => template.sourceId === "afriflux");
-  assert.deepEqual(afriflux.map((template) => template.id).sort(), ["afriflux-busha-money-in-day", "afriflux-grey-finance-money-in-day", "afriflux-monica-vs-quidax-day", "afriflux-obiex-money-in-day", "afriflux-spenda-money-in-day"]);
-  for (const template of afriflux) {
-    assert.equal(template.category, "Regional");
-    assert.equal(template.window, "day");
-    // Opens on Sundays only, so each app still costs one credit to open and one to settle a week.
-    assert.equal(template.openOnLagosWeekday, 0);
-    assert.equal(template.resolveAfterMinutes - template.closeAfterMinutes, 1590);
-    assert.equal(isDailyTemplate(template), false);
-    assert.notEqual(template.metric, "wallets");
-    // The day counted comes after staking closes: it is one day, never a period already under way.
-    assert.equal(template.query.startDate, template.query.endDate);
+test("no AfriFlux markets open any more (owner, 29 Dec 2026: the Fintech tab is gone); the provider stays to settle older ones", () => {
+  for (const network of ["mainnet", "testnet"] as const) {
+    const templates = parseGenerationTemplates(repositoryConfigJson("config/market-generation-templates.json", network, process.cwd(), {})!);
+    assert.equal(templates.filter((template) => template.sourceId === "afriflux").length, 0, network);
   }
-  const race = afriflux.find((template) => template.metric === "inflow_lead")!;
-  assert.equal(race.targetValue, 0);
-  assert.equal(race.comparison, "ABOVE");
-  assert.equal(race.query.versusVenue, "Quidax");
-  const singles = afriflux.filter((template) => template.metric === "inflow_usd");
-  assert.deepEqual(singles.map((template) => template.query.venue).sort(), ["Busha", "Grey Finance", "Obiex", "Spenda"]);
-  for (const single of singles) {
-    assert.equal(single.targetMode, "percent_from_spot");
-    assert.equal(single.targetValue, undefined, "never a fixed line");
-    assert.equal(single.query.versusVenue, undefined);
-    assert.ok(single.question.includes(String(single.query.venue)), "the question names the app it is about");
-  }
-  const testnet = parseGenerationTemplates(repositoryConfigJson("config/market-generation-templates.json", "testnet", process.cwd(), {})!);
-  assert.equal(testnet.filter((template) => template.sourceId === "afriflux").length, afriflux.length);
 });
 
 test("a weekly AfriFlux template, wallets, or a head-to-head against itself is refused", () => {

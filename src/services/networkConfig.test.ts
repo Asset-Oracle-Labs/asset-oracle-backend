@@ -75,7 +75,8 @@ test("testnet carries mainnet's full market set unless MAINNET_MARKETS_ON_TESTNE
   const testnet = JSON.parse(repositoryConfigJson(TEMPLATES_FILE, "testnet", process.cwd(), {})!) as { id: string }[];
   const plain = JSON.parse(repositoryConfigJson(TEMPLATES_FILE, "testnet", process.cwd(), { MAINNET_MARKETS_ON_TESTNET: "false" })!) as { id: string }[];
   const mainnet = JSON.parse(repositoryConfigJson(TEMPLATES_FILE, "mainnet", process.cwd(), {})!) as { id: string }[];
-  assert.ok(testnet.some((template) => template.id.startsWith("afriflux-")));
+  // Mainnet-only templates (the central bank and statistics-office releases) reach testnet too.
+  assert.ok(testnet.some((template) => template.id === "cbn-mpc-rate-hold"));
   assert.equal(testnet.length, mainnet.length);
-  assert.ok(!plain.some((template) => template.id.startsWith("afriflux-")));
+  assert.ok(!plain.some((template) => template.id === "cbn-mpc-rate-hold"));
 });
