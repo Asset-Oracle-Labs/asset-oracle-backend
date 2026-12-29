@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { NETWORK } from "../config/network.js";
-import { matchCardSettings } from "../services/matchCardKeeper.js";
+import { FACTS_RETRY_MS, MAX_FACTS_ATTEMPTS, matchCardSettings } from "../services/matchCardKeeper.js";
 import { getMatchCard, initializeMatchCardStore, listMatchCards, type MatchCardRow, type MatchCardStatus } from "../services/matchCardStore.js";
 
 /**
@@ -10,6 +10,19 @@ import { getMatchCard, initializeMatchCardStore, listMatchCards, type MatchCardR
  * Mounted at /api/match-cards. Empty until MATCH_CARDS_ADDRESS is set.
  */
 const router = Router();
+
+/**
+ * Where a card's result stands for validators (owner, 29 Dec 2026), so Verify only asks for votes once there is
+ * something to vote on: "waiting" until the bot has read the game's result (it starts at resolveAfter and retries every
+ * 30 minutes), "read" once it has, and "by-hand" when the provider never showed a result and validators check the
+ * game themselves. byHandFrom is when the bot's last try is due.
+ */
+export function resultCheck(row: Pick<MatchCardRow, "suggested" | "facts_attempts" | "resolve_after">) {
+  const resolveAfter = new Date(row.resolve_after).getTime();
+  const byHandFrom = new Date(resolveAfter + (MAX_FACTS_ATTEMPTS - 1) * FACTS_RETRY_MS).toISOString();
+  const state = row.suggested ? "read" : row.facts_attempts >= MAX_FACTS_ATTEMPTS ? "by-hand" : "waiting";
+  return { resultCheck: state, resolveAfter: new Date(resolveAfter).toISOString(), byHandFrom };
+}
 let ready: Promise<void> | null = null;
 
 function publicCard(row: MatchCardRow, detail: boolean) {
@@ -33,6 +46,7 @@ function publicCard(row: MatchCardRow, detail: boolean) {
     ...(detail ? {
       questions: row.layout.questions.map((q, index) => ({ index, text: q.text, rules: q.rules, group: q.group, suggested: row.suggested?.[index] ?? null, verifyQuestionId: row.verify_question_ids?.[String(index)] ?? null })),
       resultRead: Boolean(row.suggested),
+      ...resultCheck(row),
     } : {}),
   };
 }
