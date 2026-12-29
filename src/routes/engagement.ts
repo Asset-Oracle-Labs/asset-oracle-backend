@@ -14,10 +14,12 @@ import { matchCardSettings } from "../services/matchCardKeeper.js";
 import { matchCardExists } from "../services/matchCardStore.js";
 import { postApprovedWinners } from "../services/engagementJobs.js";
 import { walletNotifications } from "../services/walletNotifications.js";
+import { cleanSeenKeys, getNotificationReads, markNotificationsSeen, type NotificationReads } from "../services/notificationReads.js";
 
 /**
  * Milestone 5 engagement API. Reading is public (comments, stats, leaderboards, competition, practice records);
  * anything that writes needs a verified wallet session, and moderation needs the owner or a Support admin wallet.
+ * One exception: marking the bell as opened needs no sign-in, like reading it (see notificationReads.ts).
  */
 const engagementRouter = Router();
 
@@ -136,13 +138,28 @@ engagementRouter.get("/stats/:address", async (req, res, next) => {
   } catch (error) { return next(error); }
 });
 
-// The bell: results, payouts, refunds and points for one wallet. Public data, so no sign-in.
+// The bell: results, payouts, refunds and points for one wallet, and what the wallet has already seen there.
+// Public data, so no sign-in. Not cached, so opening the bell on one device clears it on the next refresh elsewhere.
 engagementRouter.get("/notifications/:address", async (req, res, next) => {
   try {
     const parsed = address.safeParse(req.params.address);
     if (!parsed.success) return res.status(400).json({ error: "Invalid wallet address." });
-    res.set("Cache-Control", "public, max-age=30");
-    return res.json(await walletNotifications(lower(parsed.data)));
+    const wallet = lower(parsed.data);
+    const [feed, seen] = await Promise.all([
+      walletNotifications(wallet),
+      getNotificationReads(wallet).catch((): NotificationReads | null => null),
+    ]);
+    res.set("Cache-Control", "private, no-cache");
+    return res.json({ ...feed, seen });
+  } catch (error) { return next(error); }
+});
+
+// The bell was opened with these items in it (owner's request, 29 Dec 2026). No sign-in, like reading the bell.
+engagementRouter.post("/notifications/:address/seen", async (req, res, next) => {
+  try {
+    const parsed = address.safeParse(req.params.address);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid wallet address." });
+    return res.json({ seen: await markNotificationsSeen(lower(parsed.data), cleanSeenKeys(req.body?.keys)) });
   } catch (error) { return next(error); }
 });
 
