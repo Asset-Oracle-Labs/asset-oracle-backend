@@ -53,6 +53,7 @@ import { initializeTelegramLinkStore } from "./services/telegramLinks.js";
 import { database } from "./config/database.js";
 import { initializeReferralStore } from "./services/referralStore.js";
 import { initializeProfileStore } from "./services/profileStore.js";
+import { initializeNotificationReadStore } from "./services/notificationReads.js";
 import { initializeMarketStore } from "./services/marketStore.js";
 import { initializeValidatorEvidenceStore } from "./services/validatorEvidenceStore.js";
 import { initializeMarketEvidenceStore } from "./services/marketEvidenceStore.js";
@@ -284,6 +285,7 @@ async function startServer(): Promise<void> {
     await initializeWalletAuth();
     await initializeReferralStore();
     await initializeProfileStore();
+    await initializeNotificationReadStore();
     await initializePointsStore();
     // Mainnet only: testnet points carried over (all-time, not seasons). Never stops the server from starting.
     await applyTestnetPointsCarryover().catch((error) => console.error("Testnet points carryover skipped:", error instanceof Error ? error.message : "Unknown error"));
