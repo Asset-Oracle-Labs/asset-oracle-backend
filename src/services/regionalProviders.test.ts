@@ -74,13 +74,13 @@ test("window periods: tomorrow, the rest of the month, the rest of the year, and
   assert.equal(generator.windowMarketTimes({ closeAfterMinutes: 10080, resolveAfterMinutes: 11580 }, "2026-12-07", Date.parse("2026-12-07T21:00:00Z")), null);
 });
 
-test("every Regional template passes the generator's checks: 20 cities x 3, waves, river, quakes, Wikipedia, Culture awards (no fire markets: removed 29 Dec 2026)", () => {
+test("every Regional template passes the generator's checks: 28 cities x 3, 12 sea-wave spots, 13 rivers, 6 quake counts, Wikipedia, Culture awards (no fire markets: removed 29 Dec 2026; more Weather markets, mostly African, 29 Dec 2026)", () => {
   const all = JSON.parse(readFileSync("config/market-generation-templates.json", "utf8")) as Array<Record<string, unknown>>;
   const regional = all.filter((template) => template.category === "Regional");
-  assert.equal(regional.length, 82);
-  assert.equal(generator.parseGenerationTemplates(JSON.stringify(regional)).length, 82);
+  assert.equal(regional.length, 131);
+  assert.equal(generator.parseGenerationTemplates(JSON.stringify(regional)).length, 131);
   const count = (source: string) => regional.filter((template) => template.sourceId === source).length;
-  assert.deepEqual([count("open-meteo"), count("usgs"), count("nasa-firms"), count("wikipedia"), count("official-release")], [63, 3, 0, 11, 5]);
+  assert.deepEqual([count("open-meteo"), count("usgs"), count("nasa-firms"), count("wikipedia"), count("official-release")], [109, 6, 0, 11, 5]);
   // Counts are about one whole day after staking closes (19 Dec 2026), never a week that is already under way.
   const counted = regional.filter((item) => item.sourceId !== "open-meteo" && item.sourceId !== "official-release");
   for (const template of counted) assert.equal(template.window, "day", String(template.id));

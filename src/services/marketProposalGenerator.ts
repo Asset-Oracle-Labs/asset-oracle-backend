@@ -1050,7 +1050,9 @@ const SAMPLE_MATCH: Pick<FootballMatch, "home" | "away" | "competitionName" | "k
 // RWA has no cap of its own (owner, 26 Dec 2026: RWA is the main business and keeps growing: Nigerian stocks,
 // commodities, Wealth); only the whole list's limit below applies to it.
 // Economics 120 (80 until 28 Dec 2026, raised for the fuller free set on every Economics tab).
-const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 100, RWA: Number.POSITIVE_INFINITY, Economics: 120, Regional: 120, Sports: 60 };
+// Regional 160 (120 until 29 Dec 2026, raised for more rivers, sea waves, African cities and earthquake regions on the
+// Weather tabs; owner).
+const MAX_TEMPLATES_PER_CATEGORY: Record<string, number> = { "Digital Assets": 100, RWA: Number.POSITIVE_INFINITY, Economics: 120, Regional: 160, Sports: 60 };
 
 /**
  * Sources switched off until the owner pays for them. Empty since 16 Dec 2026: tennis runs on the Live Tennis API free
