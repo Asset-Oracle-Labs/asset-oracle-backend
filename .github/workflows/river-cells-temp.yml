@@ -22,17 +22,21 @@ jobs:
           python3 - <<'PY'
           import json, urllib.request, time
           templates = json.load(open("config/market-generation-templates.json"))
-          rivers = [t for t in templates if (t.get("query") or {}).get("kind") == "river_discharge"]
+          only = {"river-benue-makurdi", "river-zambezi-victoria-falls", "river-amazon-obidos"}
+          rivers = [t for t in templates if (t.get("query") or {}).get("kind") == "river_discharge" and t["id"] in only]
           offs = [round(-0.2 + 0.05 * i, 2) for i in range(9)]
           for t in rivers:
               q = t["query"]; lat0, lon0 = q["latitude"], q["longitude"]
               pts = [(round(lat0 + a, 3), round(lon0 + b, 3)) for a in offs for b in offs]
               url = ("https://flood-api.open-meteo.com/v1/flood?daily=river_discharge&past_days=7&forecast_days=1"
                      "&latitude=" + ",".join(str(p[0]) for p in pts) + "&longitude=" + ",".join(str(p[1]) for p in pts))
-              try:
-                  body = json.load(urllib.request.urlopen(url, timeout=60))
-              except Exception as e:
-                  print(t["id"], "ERROR", e); continue
+              body = None
+              for attempt in range(4):
+                  try:
+                      body = json.load(urllib.request.urlopen(url, timeout=90)); break
+                  except Exception as e:
+                      print(t["id"], "try", attempt + 1, "ERROR", e); time.sleep(10)
+              if body is None: continue
               rows = body if isinstance(body, list) else [body]
               res = []
               for p, r in zip(pts, rows):
