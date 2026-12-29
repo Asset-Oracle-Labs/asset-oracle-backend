@@ -3,8 +3,8 @@ import { NETWORK } from "../config/network.js";
 import { currentManager, finalResult, initializeOddsHistoryStore, readManyPools, type MarketPools } from "./crowdOdds.js";
 
 /**
- * Settled markets leave the site 30 days after they are decided (SETTLED_MARKET_RETENTION_DAYS; 0 = off, never
- * under 7). Users are told on the card and in the docs. Before a market's rows go, a tiny summary is kept in
+ * Settled markets leave the site 7 days after they are decided (owner, 29 Dec 2026; was 30.
+ * SETTLED_MARKET_RETENTION_DAYS; 0 = off, never under 7). Users are told on the card and in the docs. Before a market's rows go, a tiny summary is kept in
  * `market_outcome_summaries` (question, result, dates, final pools, the evidence used) so /v1/outcomes still has it.
  *
  * Removed with the market: its proposal row and, through ON DELETE CASCADE, its evidence, recommendations and
@@ -15,7 +15,7 @@ import { currentManager, finalResult, initializeOddsHistoryStore, readManyPools,
  */
 export function settledRetentionDays(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.SETTLED_MARKET_RETENTION_DAYS?.trim();
-  if (!raw) return 30;
+  if (!raw) return 7;
   const days = Math.trunc(Number(raw));
   return Number.isFinite(days) && days > 0 ? Math.max(7, days) : 0;
 }

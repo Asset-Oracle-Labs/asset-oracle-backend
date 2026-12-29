@@ -413,7 +413,7 @@ async function main(): Promise<void> {
     }
     await ensureSchema("lifecycle-transactions", createLifecycleTransactionTables);
 
-    // Once a day: delete old working records (testnet: after 15 days) and settled markets (30 days) so the database stays small.
+    // Once a day: delete old working records (testnet: after 15 days) and settled markets (7 days) so the database stays small.
     // Shared, chain-agnostic housekeeping runs only in the default chain's job (SCOPE.primary).
     if (SCOPE.primary) try {
       const days = retentionDays(process.env, NETWORK.name);
@@ -428,7 +428,7 @@ async function main(): Promise<void> {
           console.warn("Asset Chain copy clean-up skipped:", error instanceof Error ? error.message : "Unknown error");
           return {};
         });
-        // Settled markets leave the site 30 days after they are decided (both networks; a summary is kept).
+        // Settled markets leave the site 7 days after they are decided (both networks; a summary is kept).
         const settledDays = settledRetentionDays();
         const settled = await removeSettledMarkets(settledDays).catch((error) => {
           console.warn("Settled-market removal skipped:", error instanceof Error ? error.message : "Unknown error");

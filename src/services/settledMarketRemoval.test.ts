@@ -11,8 +11,8 @@ const DAY = 86_400_000;
 const now = Date.UTC(2026, 11, 3);
 const pools = (status: number, resolvedAt: number | null, outcome = 1) => ({ yes: 10n, no: 5n, total: 15n, outcome, status, resolvedAt });
 
-test("30 days by default on every network; 0 turns it off; never under 7", () => {
-  assert.equal(settledRetentionDays({}), 30);
+test("7 days by default on every network; 0 turns it off; never under 7", () => {
+  assert.equal(settledRetentionDays({}), 7);
   assert.equal(settledRetentionDays({ SETTLED_MARKET_RETENTION_DAYS: "60" }), 60);
   assert.equal(settledRetentionDays({ SETTLED_MARKET_RETENTION_DAYS: "3" }), 7);
   assert.equal(settledRetentionDays({ SETTLED_MARKET_RETENTION_DAYS: "0" }), 0);
