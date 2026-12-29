@@ -7,7 +7,6 @@ import type { DataSourceResult } from "./dataProviders.js";
  * - Open-Meteo (weather, air quality, marine, flood). Free for testing; before mainnet OPEN_METEO_API_KEY is set and the
  *   paid ("customer-") hosts are used.
  * - USGS earthquake catalogue (free, no key).
- * - NASA FIRMS satellite fire detections (free key: NASA_FIRMS_MAP_KEY; without it these markets are not made).
  * - Wikipedia page views (Wikimedia REST API, free, no key).
  *
  * The "line" of a market (the X in "above X") is never hard-coded: it comes from the recent values of the same place or
@@ -92,8 +91,8 @@ async function fetchText(provider: string, url: URL, redact: string[] = []): Pro
     const response = await fetch(url, { headers: { accept: "application/json, text/csv", "user-agent": USER_AGENT }, signal: controller.signal });
     if (!response.ok) {
       // A rate limit says which limit it hit (minute, hour or day), so the log shows whether waiting helps.
-      // Any other refusal keeps the start of the provider's own answer, so the run log shows why (owner, 24 Dec 2026:
-      // NASA FIRMS answered HTTP 400 with no reason shown). The answer passes through the same redaction as the URL.
+      // Any other refusal keeps the start of the provider's own answer, so the run log shows why (owner, 24 Dec 2026).
+      // The answer passes through the same redaction as the URL.
       const body = await response.text().catch(() => "");
       let reason = response.status === 429 ? limitReason(body) : body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
       for (const secret of redact) if (secret) reason = reason.split(secret).join("[REDACTED]");
@@ -320,52 +319,6 @@ export async function usgsCount(start: string, end: string, minMagnitude: number
   const count = parseUsgsCount(JSON.parse(fetched.text));
   if (count === null) throw new Error("USGS did not return a count.");
   return asResult("usgs", fetched, { count, start, end, minMagnitude });
-}
-
-// ---------------------------------------------------------------- NASA FIRMS fires
-
-export function firmsMapKey(env: NodeJS.ProcessEnv = process.env): string | null {
-  const key = env.NASA_FIRMS_MAP_KEY?.trim();
-  return key && /^[A-Za-z0-9]{16,64}$/.test(key) ? key : null;
-}
-
-/** Pure: rows in a FIRMS CSV (header excluded). */
-export function countFirmsRows(csv: string): number {
-  const lines = csv.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  if (lines.length === 0 || !/latitude/i.test(lines[0])) throw new Error("NASA FIRMS returned an unexpected response.");
-  return lines.length - 1;
-}
-
-export const FIRMS_MAX_DAYS_PER_REQUEST = 5;
-
-/** Pure: consecutive requests of at most 5 days that cover `days` days from `start`. */
-export function firmsChunks(start: string, days: number): Array<{ start: string; days: number }> {
-  const chunks: Array<{ start: string; days: number }> = [];
-  for (let offset = 0; offset < days; offset += FIRMS_MAX_DAYS_PER_REQUEST) {
-    chunks.push({ start: addDays(start, offset), days: Math.min(FIRMS_MAX_DAYS_PER_REQUEST, days - offset) });
-  }
-  return chunks;
-}
-
-/** Fire detections (VIIRS, near real time) in a country over `days` days starting on `start` (at most 10). */
-export async function firmsCount(countryIso3: string, start: string, days: number): Promise<DataSourceResult<{ count: number; country: string; start: string; days: number }>> {
-  const key = firmsMapKey();
-  if (!key) throw new Error("NASA_FIRMS_MAP_KEY is not set; wildfire markets are switched off.");
-  if (!/^[A-Z]{3}$/.test(countryIso3) || !DAY.test(start) || !Number.isInteger(days) || days < 1 || days > 10) {
-    throw new Error("Invalid NASA FIRMS query.");
-  }
-  // FIRMS answers at most 5 days per request (HTTP 400 for more), so a week is read as 5 days and then 2.
-  let count = 0;
-  const texts: string[] = [];
-  let first: { text: string; sourceUrl: string; retrievedAt: string } | null = null;
-  for (const chunk of firmsChunks(start, days)) {
-    const url = new URL(`https://firms.modaps.eosdis.nasa.gov/api/country/csv/${key}/VIIRS_SNPP_NRT/${countryIso3}/${chunk.days}/${chunk.start}`);
-    const fetched = await getText("nasa-firms", url, [key]);
-    count += countFirmsRows(fetched.text);
-    texts.push(fetched.text);
-    first ??= fetched;
-  }
-  return asResult("nasa-firms", { ...first!, text: texts.join("\n") }, { count, country: countryIso3, start, days });
 }
 
 // ---------------------------------------------------------------- Wikipedia page views

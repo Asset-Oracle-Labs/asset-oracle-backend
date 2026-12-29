@@ -1,6 +1,6 @@
 import { getMarketProposal } from "./marketStore.js";
 import {
-  addDays, firmsCount, firmsMapKey, openMeteoDayEvidence, openMeteoRainChance, usgsCount, wikipediaViews,
+  addDays, openMeteoDayEvidence, openMeteoRainChance, usgsCount, wikipediaViews,
   OPEN_METEO_KINDS, OPEN_METEO_KIND_METRIC, type OpenMeteoKind,
 } from "./regionalProviders.js";
 
@@ -14,7 +14,7 @@ export type RegionalReading = {
   comparison: string;
   /** Rain: forecast chance in percent. */
   chance?: number | null;
-  /** Quakes and fires: the window's last day; used for "days left". */
+  /** Quakes: the window's last day; used for "days left". */
   endDate?: string;
   /** Wikipedia head-to-head. */
   article?: string;
@@ -65,14 +65,6 @@ export async function readRegional(market: { category?: string; resolutionRule: 
       ? { minLatitude: query.minLatitude as number, maxLatitude: query.maxLatitude as number, minLongitude: query.minLongitude as number, maxLongitude: query.maxLongitude as number }
       : undefined;
     const count = await usgsCount(start, last, Number(query.minMagnitude), bbox).then((result) => result.data.count).catch(() => null);
-    return { ...base, value: count, endDate: end };
-  }
-  if (source === "nasa-firms") {
-    if (!firmsMapKey()) return { ...base, value: null, endDate: end };
-    const last = minDay(end, today(nowMs));
-    if (last < start) return { ...base, value: 0, endDate: end };
-    const days = Math.min(10, Math.round((Date.parse(last) - Date.parse(start)) / 86_400_000) + 1);
-    const count = await firmsCount(String(query.country), start, days).then((result) => result.data.count).catch(() => null);
     return { ...base, value: count, endDate: end };
   }
   if (source === "wikipedia") {
