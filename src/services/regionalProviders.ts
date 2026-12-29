@@ -242,6 +242,9 @@ export function lineFromRecent(values: number[], kind: OpenMeteoKind): number | 
   let line = Math.round(mean / step) * step;
   if (kind === "precipitation") line = Math.max(1, line);
   if (kind === "pm2_5") line = Math.max(5, line);
+  // A river point that reads under 10 m³/s is off the main channel (29 Dec 2026: eight new river points read 0 and
+  // opened "above 0" markets with a sure answer), so it makes no market until the point is moved.
+  if (kind === "river_discharge" && line < 10) return null;
   return Math.round(line * 100) / 100;
 }
 

@@ -47,6 +47,10 @@ test("lines come from recent values, rounded, never hard-coded", () => {
   assert.equal(lineFromRecent([0, 0, 0.2], "precipitation"), 1);
   assert.equal(lineFromRecent([1.12, 1.31, 1.2], "wave_height"), 1.2);
   assert.equal(lineFromRecent([1, 2], "temperature_max"), null);
+  // A river point off the main channel (near-zero flow) makes no market; a real river keeps its line.
+  assert.equal(lineFromRecent([0, 0, 0.4], "river_discharge"), null);
+  assert.equal(lineFromRecent([2, 3, 4], "river_discharge"), null);
+  assert.equal(lineFromRecent([1020, 1030, 1041], "river_discharge"), 1030);
 });
 
 test("USGS and Wikipedia parsing", () => {

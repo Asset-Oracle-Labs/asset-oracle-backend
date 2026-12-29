@@ -1,0 +1,48 @@
+name: River cells (temporary, read-only)
+
+# Temporary (owner, 29 Dec 2026): lists Open-Meteo flood (GloFAS) river discharge around each river template's point,
+# so points can be moved onto the main channel. Reads a public API only; no secrets. Removed before this PR merges.
+on:
+  pull_request:
+    paths: [".github/workflows/river-cells-temp.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  cells:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Discharge around each river point
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, time
+          templates = json.load(open("config/market-generation-templates.json"))
+          rivers = [t for t in templates if (t.get("query") or {}).get("kind") == "river_discharge"]
+          offs = [round(-0.2 + 0.05 * i, 2) for i in range(9)]
+          for t in rivers:
+              q = t["query"]; lat0, lon0 = q["latitude"], q["longitude"]
+              pts = [(round(lat0 + a, 3), round(lon0 + b, 3)) for a in offs for b in offs]
+              url = ("https://flood-api.open-meteo.com/v1/flood?daily=river_discharge&past_days=7&forecast_days=1"
+                     "&latitude=" + ",".join(str(p[0]) for p in pts) + "&longitude=" + ",".join(str(p[1]) for p in pts))
+              try:
+                  body = json.load(urllib.request.urlopen(url, timeout=60))
+              except Exception as e:
+                  print(t["id"], "ERROR", e); continue
+              rows = body if isinstance(body, list) else [body]
+              res = []
+              for p, r in zip(pts, rows):
+                  vals = [v for v in (r.get("daily") or {}).get("river_discharge", [])[:7] if v is not None]
+                  mean = sum(vals) / len(vals) if vals else -1
+                  res.append((mean, p, r.get("latitude"), r.get("longitude")))
+              here = [x for x in res if x[1] == (round(lat0, 3), round(lon0, 3))]
+              res.sort(reverse=True)
+              print(f"{t['id']} at ({lat0}, {lon0}): here {here[0][0]:.1f}" if here else t["id"])
+              for mean, p, glat, glon in res[:5]:
+                  print(f"   {mean:10.1f} m3/s  asked {p}  cell ({glat}, {glon})")
+              time.sleep(2)
+          PY
