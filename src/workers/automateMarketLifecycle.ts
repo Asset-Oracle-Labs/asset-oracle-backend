@@ -35,6 +35,7 @@ import { syncReclaimedProposalFees } from "../services/reclaimedProposalFees.js"
 import { retentionDays, runChainCopyRetention, runRetention } from "../services/dataRetention.js";
 import { removeSettledMarkets, settledRetentionDays } from "../services/settledMarketRemoval.js";
 import { runGasCheck } from "../services/opsMonitor.js";
+import { onchainRules } from "../services/onchainRules.js";
 import { runFeeCreatorWatch } from "../services/feeCreatorWatch.js";
 import { runWeeklyGas } from "../services/weeklyGas.js";
 import { adminCard } from "../services/adminMessages.js";
@@ -627,12 +628,8 @@ async function main(): Promise<void> {
     for (const proposal of contractPaused ? [] : waitingToPublish) {
       try {
       const closeTime = BigInt(Math.floor(Date.parse(proposal.closesAt) / 1000));
-      const rules = JSON.stringify({
-        ...proposal.resolutionRule,
-        resolvesAt: proposal.resolvesAt,
-        description: proposal.resolutionRule.description,
-        proposalId: proposal.id,
-      });
+      // Every rule term except the provider query, which is read from our server (owner, 29 Dec 2026: less gas).
+      const rules = onchainRules({ id: String(proposal.id), resolvesAt: proposal.resolvesAt, resolutionRule: proposal.resolutionRule as unknown as Record<string, unknown> & { description?: unknown } });
 
       // Only proposals with a durable attempt record are scanned on-chain.
       // New proposals skip the historical market scan and go straight to a recorded attempt.
