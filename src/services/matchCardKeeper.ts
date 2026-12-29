@@ -117,7 +117,29 @@ const verifyAbi = [
   { type: "function", name: "expireVoting", stateMutability: "nonpayable", inputs: [{ name: "questionId", type: "uint256" }], outputs: [] },
 ] as const;
 
-export type CardState = { status: number; questionCount: number; askCursor: number; pickedMask: bigint };
+export type CardState = { status: number; questionCount: number; askCursor: number; pickedMask: bigint; askedCount?: number; finalCount?: number };
+
+/** AssetOracleVerify Status values the keeper needs. */
+const VERIFY_STATUS = { VOTING: 1, PROPOSED: 2, DISPUTED: 3, FINAL: 4 } as const;
+/** Verify's DISPUTE_TIMEOUT (7 days, the same on Verify and Verify V2). */
+const DISPUTE_TIMEOUT_SECONDS = 7 * 24 * 3600;
+
+export type VerifyQuestionState = { status: number; proposedAt: bigint; challengePeriod: bigint; disputeFiledAt: bigint };
+
+/**
+ * Pure (owner, 29 Dec 2026): how many of a card's Verify questions resolveQuestions could take now: final, or a
+ * proposed result past its challenge window, or a dispute past its timeout. The contract doesn't refuse a call that
+ * takes nothing, so the keeper used to pay for one every two minutes for every card waiting on votes (about 0.45 RWA
+ * a day on testnet). It now sends only when this is more than the card has already taken (finalCount).
+ */
+export function resolvableCount(questions: readonly (VerifyQuestionState | null)[], nowMs: number): number {
+  const now = BigInt(Math.floor(nowMs / 1000));
+  return questions.filter((q) => q && (
+    Number(q.status) === VERIFY_STATUS.FINAL
+    || (Number(q.status) === VERIFY_STATUS.PROPOSED && now >= BigInt(q.proposedAt) + BigInt(q.challengePeriod))
+    || (Number(q.status) === VERIFY_STATUS.DISPUTED && BigInt(q.disputeFiledAt) > 0n && now >= BigInt(q.disputeFiledAt) + BigInt(DISPUTE_TIMEOUT_SECONDS))
+  )).length;
+}
 
 /** Pure: the question indexes a card's slips picked (the ones Verify is asked about). */
 export function pickedIndexes(mask: bigint, count: number): number[] {
@@ -187,7 +209,10 @@ export async function runMatchCardKeeper(clients: Clients, settings: MatchCardSe
   };
   const cardOf = async (id: bigint) => {
     const card = await read({ address: contract, abi: matchCardsAbi, functionName: "getCard", args: [id] }) as Record<string, unknown>;
-    return { status: Number(card.status), questionCount: Number(card.questionCount), askCursor: Number(card.askCursor), pickedMask: BigInt(card.pickedMask as bigint) } as CardState;
+    return {
+      status: Number(card.status), questionCount: Number(card.questionCount), askCursor: Number(card.askCursor), pickedMask: BigInt(card.pickedMask as bigint),
+      askedCount: Number(card.askedCount ?? 0), finalCount: Number(card.finalCount ?? 0),
+    } as CardState;
   };
 
   const creator = await read({ address: contract, abi: matchCardsAbi, functionName: "isCardCreator", args: [clients.account] }) as boolean;
@@ -308,7 +333,14 @@ export async function runMatchCardKeeper(clients: Clients, settings: MatchCardSe
         }
       }
       let state = await cardOf(id);
-      if (state.status === CARD_STATUS.RESOLVING && await send(contract, matchCardsAbi, "resolveQuestions", [id, 128n])) {
+      // Read Verify first (free) and pay for resolveQuestions only when it has a new final result to take.
+      let worthResolving = false;
+      if (state.status === CARD_STATUS.RESOLVING && state.askCursor >= state.questionCount) {
+        const states = await Promise.all(ids.map((questionId) => read({ address: verify, abi: verifyAbi, functionName: "getQuestion", args: [BigInt(questionId)] })
+          .then((q) => q as VerifyQuestionState).catch(() => null)));
+        worthResolving = resolvableCount(states, nowMs) > (state.finalCount ?? 0) || (state.askedCount ?? 0) === (state.finalCount ?? 0);
+      }
+      if (worthResolving && await send(contract, matchCardsAbi, "resolveQuestions", [id, 128n])) {
         summary.resolved++;
         state = await cardOf(id);
       }
