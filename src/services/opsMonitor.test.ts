@@ -71,3 +71,19 @@ test("validators read on-chain are added once and numbered after the configured 
   assert.deepEqual(merged[2], { role: "validator", label: "Validator 2", address: "0x9B829CEdfaded274dbe89e2495f4816E1195A49D" });
   assert.equal(mergeValidators([], []).length, 0);
 });
+
+test("low gas: under two days left is low, under half a day is nearly empty, using the higher of average and last day", async () => {
+  const { gasLevel, recentDailyUse } = await import("./opsMonitor.js");
+  const snaps = (values: string[]) => values.map((value, index) => ({ day: `2026-12-${20 + index}`, balanceWei: parseEther(value) }));
+  // 0.2 a day for a week, then a 0.65 day: the jump counts.
+  const history = snaps(["3", "2.8", "2.6", "2.4", "2.2", "2.0", "1.35", "1.3"]);
+  assert.equal(recentDailyUse(history), parseEther("0.65"));
+  assert.deepEqual(gasLevel(parseEther("5"), parseEther("0.65")).level, "ok");
+  assert.deepEqual(gasLevel(parseEther("1"), parseEther("0.65")), { level: "low", daysLeft: 1.5 });
+  assert.deepEqual(gasLevel(parseEther("0.2"), parseEther("0.65")), { level: "empty", daysLeft: 0.3 });
+  // No use known yet: a fixed floor.
+  assert.equal(gasLevel(parseEther("0.04"), null).level, "low");
+  assert.equal(gasLevel(parseEther("0.001"), null).level, "empty");
+  assert.equal(gasLevel(parseEther("1"), null).level, "ok");
+  assert.equal(recentDailyUse([]), null);
+});
